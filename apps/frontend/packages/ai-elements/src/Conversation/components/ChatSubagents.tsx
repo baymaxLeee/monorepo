@@ -5,6 +5,7 @@ import { useId } from "react";
 
 import { parseToolOutcome, toolOutcomePayload } from "../lib/tool-outcome";
 import { ChatDelegatedTask } from "./ChatDelegatedTask";
+import type { MessageFileHost } from "./ChatFileTag";
 import { useToolDisclosure } from "./useToolDisclosure";
 
 type ToolPart = Extract<UIMessage["parts"][number], { toolCallId: string }>;
@@ -75,11 +76,13 @@ export function ChatSubagents({
   part,
   conversationId,
   delegatedParentSessionId,
+  fileHost,
   errorText,
 }: {
   part: ToolPart;
   conversationId?: string;
   delegatedParentSessionId?: string;
+  fileHost?: MessageFileHost;
   errorText?: string;
 }) {
   const name = getToolName(part);
@@ -98,6 +101,7 @@ export function ChatSubagents({
   if (name === "spawn_agent" && !failed && conversationId && typeof output.taskId === "string") {
     return (
       <ChatDelegatedTask
+        fileHost={fileHost}
         conversationId={conversationId}
         taskId={output.taskId}
         parentSessionId={delegatedParentSessionId}

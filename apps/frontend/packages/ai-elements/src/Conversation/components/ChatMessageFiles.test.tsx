@@ -311,6 +311,7 @@ test("untrusted, ambiguous and out-of-root destinations never navigate, load med
     "./\\secret",
     "./bad%5Cname",
     "./%00",
+    "./bad\0name",
     "./bad%ZZ",
     "./name?download",
     "./name#item",
@@ -420,4 +421,90 @@ test("virtualization skips metadata rows and accounts for links in unmounted par
   expect(screen.getAllByRole("button", { name: /^打开文件/ }).map((b) => b.textContent)).toEqual(["animation.mp4"]);
   view.rerender(reply([report], { onOpenFile: vi.fn() }));
   expect(screen.getByRole("button", { name: "打开文件 tool_test_report.md" })).toBeTruthy();
+});
+
+test("a streamed code label never opens a matching file before the destination arrives", async () => {
+  const doc = file("/workspace/doc.md", "d");
+  const chunks: UIMessageChunk[] = [
+    { type: "start", messageId: "turn" },
+    doc,
+    { type: "text-start", id: "answer" },
+    ...["请看 [**`doc.md`**", "]", "(", "https://example.com/doc.md)"].map((delta) => ({
+      type: "text-delta" as const,
+      id: "answer",
+      delta,
+    })),
+    { type: "text-end", id: "answer" },
+    { type: "finish" },
+  ];
+  const stream = new ReadableStream<UIMessageChunk>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(chunk);
+      controller.close();
+    },
+  });
+  const onOpenFile = vi.fn();
+  const view = render(reply([]));
+  for await (const message of readUIMessageStream<ChatUIMessage>({ stream, terminateOnError: true })) {
+    view.rerender(reply(message.parts, { streaming: true, onOpenFile }));
+    expect(view.container.querySelector("p button")).toBeNull();
+    if (message.parts.some((part) => part.type === "data-file")) {
+      expect(screen.getByRole("button", { name: "打开文件 doc.md" })).toBeTruthy();
+    }
+  }
+  expect(screen.getByRole("link", { name: "doc.md" }).getAttribute("href")).toBe("https://example.com/doc.md");
+  view.rerender(reply([doc, text("先看 `doc.md`，另见 [`doc.md`]")], { streaming: true, onOpenFile }));
+  expect(view.container.querySelectorAll("p button")).toHaveLength(1);
+  view.rerender(reply([doc, text("先看 [`doc.md`]")], { onOpenFile, partIndex: 0, showFooter: true }));
+  fireEvent.click(screen.getByRole("button", { name: "打开文件 doc.md" }));
+  expect(onOpenFile).toHaveBeenCalledExactlyOnceWith(doc.id);
+});
+
+test("bare filename locations survive sanitization without treating URL protocols as files", () => {
+  const doc = file("/workspace/work/doc.md", "d");
+  const literal = file("/workspace/work/doc.md:42", "e");
+  const onOpenFile = vi.fn();
+  const { container } = render(
+    reply(
+      [
+        doc,
+        literal,
+        file("/workspace/javascript", "b"),
+        text("[定义](doc.md:9:3) [原文](doc.md:42) [编码](doc.md%3A7) [无效](javascript:123) [不完整](doc.md:9:x)"),
+      ],
+      { onOpenFile },
+    ),
+  );
+  expect(container.querySelector("a")).toBeNull();
+  const buttons = screen.getAllByRole("button", { name: /^打开文件/ });
+  expect(buttons.map((button) => button.textContent)).toEqual(["定义", "原文", "编码", "javascript"]);
+  for (const button of buttons.slice(0, 3)) fireEvent.click(button);
+  expect(onOpenFile.mock.calls).toEqual([[doc.id], [literal.id], [doc.id]]);
+});
+
+test("a partly successful image tool exposes its failure alongside the published file", async () => {
+  render(
+    reply([
+      {
+        type: "tool-generate_images",
+        toolCallId: "batch",
+        toolMetadata: { agent: { uiKind: "artifact" } },
+        state: "output-available",
+        input: {},
+        output: {
+          ok: false,
+          status: "partial",
+          data: { files: [image.data] },
+          error: { code: "incomplete", message: "已发布 1/2 张图片", retryable: false },
+        },
+      },
+      image,
+      text("[封面](composition.png)"),
+    ]),
+  );
+  const tool = await screen.findByRole("button", { name: /generate_images.*部分成功/ });
+  fireEvent.click(tool);
+  expect(screen.getByText("已发布 1/2 张图片")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "打开文件 封面" }));
+  expect(useChatStore.getState().imagePreview.images).toMatchObject([{ fileId: image.id }]);
 });

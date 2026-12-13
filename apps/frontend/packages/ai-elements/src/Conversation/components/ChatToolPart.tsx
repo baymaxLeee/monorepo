@@ -13,6 +13,7 @@ import { isClientTool, toolSettled, toolUiKind } from "../lib/conversation-messa
 import { parseToolOutcome } from "../lib/tool-outcome";
 import { AskUserAnsweredCard } from "./AskUserAnsweredCard";
 import { AskUserToolCard } from "./AskUserToolCard";
+import type { MessageFileHost } from "./ChatFileTag";
 import { ChatSearchResults, searchResultKind } from "./ChatSearchResults";
 import { ChatSubagents } from "./ChatSubagents";
 import { ChatTerminalTool } from "./ChatTerminalTool";
@@ -24,6 +25,7 @@ export function ChatToolPart({
   part,
   conversationId,
   delegatedParentSessionId,
+  fileHost,
   interactionBindings = [],
   interactionResponseState = "idle",
   interactionController,
@@ -31,6 +33,7 @@ export function ChatToolPart({
   part: Extract<UIMessage["parts"][number], { toolCallId: string }>;
   conversationId?: string;
   delegatedParentSessionId?: string;
+  fileHost?: MessageFileHost;
   interactionBindings?: readonly InteractionPresentationBinding[];
   interactionResponseState?: InteractionResponsePresentationState;
   interactionController?: InteractionResponseController;
@@ -124,6 +127,7 @@ export function ChatToolPart({
     return (
       <ChatSubagents
         errorText={errorText}
+        fileHost={fileHost}
         conversationId={conversationId}
         delegatedParentSessionId={delegatedParentSessionId}
         part={part}
@@ -147,13 +151,15 @@ export function ChatToolPart({
         <ToolHeader
           title={part.title}
           statusLabel={
-            askUserInput && part.state === "input-available"
-              ? interactionResponseState === "submitting"
-                ? "提交中"
-                : interactionResponseState === "accepted"
-                  ? "已回答"
-                  : "等待回答"
-              : undefined
+            outcome?.status === "partial" && part.state === "output-available" && !part.preliminary
+              ? "部分成功"
+              : askUserInput && part.state === "input-available"
+                ? interactionResponseState === "submitting"
+                  ? "提交中"
+                  : interactionResponseState === "accepted"
+                    ? "已回答"
+                    : "等待回答"
+                : undefined
           }
           preliminary={!hasError && part.state === "output-available" && part.preliminary}
           type={part.type}

@@ -4,7 +4,7 @@ import test from "node:test";
 import type { Tool } from "ai";
 
 import { isToolOutcome } from "../core/outcome.js";
-import { createUploadArtifactsTool, fileDataChunks } from "./artifacts.js";
+import { createUploadArtifactsTool, fileDataParts } from "./artifacts.js";
 
 const published = {
   file_id: "a".repeat(32),
@@ -23,6 +23,9 @@ test("deliverables use workspace paths and publish each selected file once", asy
     return { ...published, filename: path };
   });
   const definition = manifest.tool as Tool<unknown, unknown>;
+  assert.ok(typeof definition.description === "string");
+  assert.match(definition.description, /earlier turns/iu);
+  assert.match(definition.description, /in this turn/iu);
   assert.ok(definition.execute);
   const result = await definition.execute(
     { paths: ["demo.js", "other.js", "demo.js"] },
@@ -56,21 +59,11 @@ test("a failed batch reports already published files and stops before the remain
 
 test("terminal artifact tool output becomes an ordered persistent data part", () => {
   assert.deepEqual(
-    fileDataChunks({
-      type: "tool-output-available",
-      toolCallId: "save",
-      output: { ok: true, status: "completed", data: { files: [published] } },
-      toolMetadata: { agent: { uiKind: "artifact" } },
-    }),
+    fileDataParts({ ok: true, status: "completed", data: { files: [published] } }, { agent: { uiKind: "artifact" } }),
     [{ type: "data-file", id: published.file_id, data: published }],
   );
   assert.deepEqual(
-    fileDataChunks({
-      type: "tool-output-available",
-      toolCallId: "save",
-      output: { ok: true, status: "completed", data: { files: [published] } },
-      toolMetadata: { agent: { uiKind: "terminal" } },
-    }),
+    fileDataParts({ ok: true, status: "completed", data: { files: [published] } }, { agent: { uiKind: "terminal" } }),
     [],
   );
 });
@@ -86,21 +79,11 @@ test("all artifact-producing tools project the same files output into persistent
   };
 
   assert.deepEqual(
-    fileDataChunks({
-      type: "tool-output-available",
-      toolCallId: "image",
-      output: { ok: true, status: "completed", data: { files: [image] } },
-      toolMetadata: { agent: { uiKind: "artifact" } },
-    }),
+    fileDataParts({ ok: true, status: "completed", data: { files: [image] } }, { agent: { uiKind: "artifact" } }),
     [{ type: "data-file", id: image.file_id, data: image }],
   );
   assert.deepEqual(
-    fileDataChunks({
-      type: "tool-output-available",
-      toolCallId: "video",
-      output: { ok: true, status: "completed", data: { files: [video] } },
-      toolMetadata: { agent: { uiKind: "artifact" } },
-    }),
+    fileDataParts({ ok: true, status: "completed", data: { files: [video] } }, { agent: { uiKind: "artifact" } }),
     [{ type: "data-file", id: video.file_id, data: video }],
   );
 });
@@ -108,12 +91,9 @@ test("all artifact-producing tools project the same files output into persistent
 test("Desktop write projection requires an in-workspace committed revision", () => {
   const local = { root: "/workspace", tool: "write_file" };
   const project = (path: string, sha256 = "b".repeat(64)) =>
-    fileDataChunks(
-      {
-        type: "tool-output-available",
-        toolCallId: "write",
-        output: { ok: true, status: "completed", data: { path, sha256, created: true } },
-      },
+    fileDataParts(
+      { ok: true, status: "completed", data: { path, sha256, created: true } },
+      { agent: { source: "builtin" } },
       local,
     );
   assert.deepEqual(project("/workspace-other/report.md"), []);
@@ -135,18 +115,14 @@ test("Desktop write projection requires an in-workspace committed revision", () 
 
 test("only committed artifact rows with a workspace path enter file parts, including partial batches", () => {
   const { workspace_path: _, ...incomplete } = published;
-  const chunk = {
-    type: "tool-output-available" as const,
-    toolCallId: "publish",
-    toolMetadata: { agent: { uiKind: "artifact" } },
-    output: {
-      ok: false,
-      status: "partial",
-      data: { files: [incomplete, { ...published, size_bytes: 7 }] },
-      error: { code: "missing", message: "file missing", retryable: false },
-    },
+  const metadata = { agent: { uiKind: "artifact" } };
+  const output = {
+    ok: false,
+    status: "partial",
+    data: { files: [incomplete, { ...published, size_bytes: 7 }] },
+    error: { code: "missing", message: "file missing", retryable: false },
   };
-  assert.deepEqual(fileDataChunks(chunk), [{ type: "data-file", id: published.file_id, data: published }]);
-  assert.deepEqual(fileDataChunks({ ...chunk, preliminary: true }), []);
-  assert.deepEqual(fileDataChunks({ ...chunk, output: { ...chunk.output, status: "failed" } }), []);
+  assert.deepEqual(fileDataParts(output, metadata), [{ type: "data-file", id: published.file_id, data: published }]);
+  assert.deepEqual(fileDataParts({ ok: true, status: "running", progress: output.data }, metadata), []);
+  assert.deepEqual(fileDataParts({ ...output, status: "failed" }, metadata), []);
 });

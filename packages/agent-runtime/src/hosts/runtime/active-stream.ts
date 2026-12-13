@@ -1,5 +1,6 @@
 import type { UIMessageChunk } from "ai";
 
+import { dataPartKey } from "./data-parts.js";
 import type { RuntimeInteractionPresentationBinding } from "./ui-message.js";
 
 interface ActiveDelta {
@@ -121,7 +122,7 @@ export class ActiveStreamProjection {
         return;
       default:
         if (isDataChunk(chunk) && chunk.id) {
-          this.#replaceLatest(`data:${chunk.type}:${chunk.id}`, chunk);
+          this.#replaceLatest(dataPartKey(chunk), chunk);
           return;
         }
         this.#push(chunk);
@@ -235,7 +236,7 @@ export class ActiveStreamProjection {
         return;
 
       default:
-        if (isDataChunk(chunk) && chunk.id) this.#latest.set(`data:${chunk.type}:${chunk.id}`, index);
+        if (isDataChunk(chunk) && chunk.id) this.#latest.set(dataPartKey(chunk), index);
     }
   }
 

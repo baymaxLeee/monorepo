@@ -6,6 +6,7 @@ import { useMemo, useState } from "react";
 import type { ChildStreamSnapshot } from "../lib/agent-tree-stream";
 import type { ChatUIMessage } from "../lib/chat-message";
 import { useChildStream } from "./AgentTreeView";
+import type { MessageFileHost } from "./ChatFileTag";
 import { ChatMessageView } from "./ChatMessageView";
 import { isExecutionRequest } from "./SessionApproval";
 
@@ -32,7 +33,7 @@ function taskState(child: ChildStreamSnapshot | undefined, cloudError?: string) 
   return frame.status;
 }
 
-type TaskIdentity = { conversationId: string; taskId: string; parentSessionId?: string };
+type TaskIdentity = { conversationId: string; taskId: string; parentSessionId?: string; fileHost?: MessageFileHost };
 
 // Both hosts send complete child snapshots. Share unchanged parts only while
 // this transcript is visible, without retaining previous frame histories.
@@ -65,12 +66,14 @@ function ChildTranscript({
   taskId,
   parentSessionId,
   assignment,
+  fileHost,
 }: TaskIdentity & { assignment?: string }) {
   const selectMessages = useMemo(() => childTranscriptSelector(taskId, assignment), [taskId, assignment]);
   const { messages, childSessionId } = useChildStream(taskId, parentSessionId, selectMessages);
   return messages.map((message) => (
     <ChatMessageView
       key={message.id}
+      {...fileHost}
       message={message}
       showHeader={false}
       showFooter={false}

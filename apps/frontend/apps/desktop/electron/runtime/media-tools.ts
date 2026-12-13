@@ -4,6 +4,7 @@ import { lstat, mkdir, open, realpath, rename, rm } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve } from "node:path";
 
 import {
+  publishMediaBatch,
   generateImagesInputSchema,
   generateVideoInputSchema,
   localWorkspaceFile,
@@ -176,12 +177,13 @@ async function persistRemoteFile(
         size += chunk.value.byteLength;
         if (size > MAX_LOCAL_MEDIA_BYTES) throw new Error("媒体文件超过允许大小");
         hash.update(chunk.value);
-        await handle.write(chunk.value);
+        await handle.writeFile(chunk.value, { signal });
       }
     } finally {
       await reader.cancel().catch(() => undefined);
       reader.releaseLock();
     }
+    signal?.throwIfAborted();
     await handle.sync();
     const published = localWorkspaceFile({
       root: workspace,
@@ -192,6 +194,7 @@ async function persistRemoteFile(
     });
     if (!published) throw new Error("无法在工作区发布媒体文件");
     await handle.close();
+    signal?.throwIfAborted();
     await rename(temporary, target);
     return { ...published, size_bytes: size };
   } catch (error) {
@@ -209,30 +212,13 @@ export async function persistRemoteMedia(
   input: GenerateImagesInput | GenerateVideoInput,
   signal?: AbortSignal,
 ): Promise<GeneratedMediaOutput> {
-  const used = new Set<string>();
-  const filenames = remote.files.map((file, index) => {
-    const original = safeFilename(file.filename, index);
-    if (!used.has(original)) {
-      used.add(original);
-      return original;
-    }
-    const dot = original.lastIndexOf(".");
-    const stem = dot > 0 ? original.slice(0, dot) : original;
-    const extension = dot > 0 ? original.slice(dot) : "";
-    let suffix = 2;
-    let candidate = `${stem}-${suffix}${extension}`;
-    while (used.has(candidate)) candidate = `${stem}-${++suffix}${extension}`;
-    used.add(candidate);
-    return candidate;
-  });
-  const files = await Promise.all(
-    remote.files.map((file, index) =>
-      persistRemoteFile(sessionSnapshot, operationRef, file, filenames[index]!, signal),
-    ),
-  );
   const expectsImages = "prompts" in input;
   if ((expectsImages && remote.kind !== "image") || (!expectsImages && remote.kind !== "video")) {
     throw new Error("媒体生成返回了错误的媒体类型");
   }
-  return { files };
+  return publishMediaBatch(
+    remote.files.map((file, index) => safeFilename(file.filename, index)),
+    (name, index) => persistRemoteFile(sessionSnapshot, operationRef, remote.files[index]!, name, signal),
+    signal,
+  );
 }

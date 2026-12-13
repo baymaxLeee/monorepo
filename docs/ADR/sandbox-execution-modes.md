@@ -500,7 +500,7 @@ Runtime server 数据库按 [Session Runtime 的绿地模型](session-runtime.md
 
 云端 [Cloud Kernel host](../../apps/backend/services/runtime/src/application/agent/runs/cloud-kernel-host.ts) 通过 [RunSandbox adapter](../../apps/backend/services/runtime/src/application/agent/adapters/cloud-sandbox.ts) 使用 [Runtime Sandbox Engine](../../apps/backend/services/runtime/src/sandbox/engine.ts)。shared [`driveKernel`](../../packages/agent-runtime/src/execution/core/kernel-host.ts) 独占 ModelRun、Call、Interaction 与 next-action 语义；Cloud 只执行已 claim 的 effect。controller 按 Session 命名物理 guest，按 attempt/generation 管理执行权、期限、finalization 和回收。
 
-云端代码使用稳定路径恢复、warm inventory/Storage 对账、静止文件清单、新增/修改/删除自动提交、内容与路径 generation fencing，以及成员退出、工作区分离、最终写回和崩溃后的对账回收。`upload_artifacts` 批量发布用户需要的新文件或修改后的内容。生成媒体由生成工具发布，内容没有变化时直接引用返回路径。工作区持久化独立于显式发布。每次调用的 occurrence 只记录内部来源，内容相同的保存沿用原 revision。
+云端代码使用稳定路径恢复、warm inventory/Storage 对账、静止文件清单、新增/修改/删除自动提交、内容与路径 generation fencing，以及成员退出、工作区分离、最终写回和崩溃后的对账回收。`upload_artifacts` 在恢复工作区基准后批量发布当轮交付物，包含再次请求的既有文件。生成工具已在当轮发布的媒体可直接引用。工作区持久化独立于显式发布。每次发布的 occurrence 绑定文件和精确版本，供子任务预览校验。相同内容沿用原 revision 和 ETag。
 
 活跃 run 的在线编辑中，Sandbox guest 先阻止新命令并短暂等待已准入命令结束，再授予带操作 token 的工作区写屏障；Runtime 在屏障内核对磁盘摘要与编辑器 etag，将新字节原子替换到同一路径，再提交 Storage revision 和 Runtime 当前引用。业务提交失败时恢复原字节；无法恢复时保留屏障，使用同一幂等操作重试，不能开放分叉工作区。等待预算耗尽、恢复/收尾状态或其他编辑仍返回 `workspace_busy`，前端保留草稿后重试。每个受控模型 step 对账文件 etag；通知不是事实源。
 

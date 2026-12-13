@@ -13,6 +13,7 @@ import type {
 
 import { renderAgentMessage } from "../agent/prompt.js";
 import { canonicalDigest } from "../protocol/canonical.js";
+import { importedModelOutput } from "../protocol/session-events/families/delivery.js";
 import type {
   ImportedMessage,
   ImportedPart,
@@ -98,10 +99,6 @@ function ordered<T extends { readonly introducedAt: number; readonly introducedI
 
 function providerOptions(value: JsonObject | undefined): ProviderOptions | undefined {
   return value === undefined ? undefined : (structuredClone(value) as ProviderOptions);
-}
-
-function jsonOutput(value: JsonValue | undefined): ToolResultOutput {
-  return typeof value === "string" ? { type: "text", value } : { type: "json", value: structuredClone(value ?? null) };
 }
 
 function modelFileData(value: ModelFileData): FileData {
@@ -200,17 +197,13 @@ async function userMessage(
   return content.length === 0 ? undefined : { role: "user", content };
 }
 
-function importedToolOutput(part: Extract<ImportedPart, { readonly type: "tool" }>): ToolResultOutput {
-  return part.error !== undefined ? { type: "error-text", value: part.error } : jsonOutput(part.output);
-}
-
 async function importedUserContent(
   parts: readonly ImportedPart[],
   options: SessionModelMessageProjectionOptions,
 ): Promise<UserContent> {
   const content: Array<TextPart | FilePart> = [];
   for (const part of parts) {
-    if (part.type === "tool" || part.type === "step-start") continue;
+    if (part.type !== "text" && part.type !== "file") continue;
     if (part.type === "text") {
       content.push({ type: "text", text: part.text });
       continue;
@@ -233,52 +226,43 @@ async function importedMessages(
       if (typeof content === "string" || content.length > 0) result.push({ role: "user", content });
       continue;
     }
-    let text: TextPart[] = [];
-    let calls: Array<{
-      readonly call: Extract<ImportedPart, { readonly type: "tool" }>;
-      readonly toolCallId: string;
-    }> = [];
+    let assistant: Exclude<AssistantContent, string> = [];
+    let tools: ToolContent = [];
     const flush = () => {
-      if (calls.length === 0) return;
-      result.push({
-        role: "assistant",
-        content: [
-          ...text,
-          ...calls.map(({ call, toolCallId }) => ({
-            type: "tool-call" as const,
-            toolCallId,
-            toolName: call.name,
-            input: structuredClone(call.input ?? {}),
-          })),
-        ],
-      });
-      result.push({
-        role: "tool",
-        content: calls.map(({ call, toolCallId }) => ({
-          type: "tool-result" as const,
-          toolCallId,
-          toolName: call.name,
-          output: importedToolOutput(call),
-        })),
-      });
-      text = [];
-      calls = [];
+      if (assistant.length) {
+        const only = assistant.length === 1 ? assistant[0] : undefined;
+        result.push({ role: "assistant", content: only?.type === "text" ? only.text : assistant });
+      }
+      if (tools.length) result.push({ role: "tool", content: tools });
+      assistant = [];
+      tools = [];
     };
     for (const [partIndex, part] of message.parts.entries()) {
-      if (part.type === "text") {
+      if (part.type === "step-start") {
         flush();
-        text.push({ type: "text", text: part.text });
+      } else if (part.type === "steering-message") {
+        flush();
+        const steering = await userMessage(part.parts, options);
+        if (steering) result.push(steering);
+      } else if (part.type === "text") {
+        assistant.push({ type: "text", text: part.text });
       } else if (part.type === "tool") {
-        calls.push({
-          call: part,
-          toolCallId: `imported:${deliveryId}:${offset + messageIndex}:${partIndex}`,
+        const toolCallId = `imported:${deliveryId}:${offset + messageIndex}:${partIndex}`;
+        assistant.push({
+          type: "tool-call",
+          toolCallId,
+          toolName: part.name,
+          input: structuredClone(part.input ?? {}),
+        });
+        tools.push({
+          type: "tool-result",
+          toolCallId,
+          toolName: part.name,
+          output: toolOutput(importedModelOutput(part)),
         });
       }
     }
     flush();
-    if (text.length > 0) {
-      result.push({ role: "assistant", content: text.length === 1 ? text[0]!.text : text });
-    }
   }
   return result;
 }

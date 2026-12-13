@@ -1,5 +1,6 @@
 // The same AI SDK transport and reducer back the React useChat hook.
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
@@ -7,15 +8,25 @@ import {
   DefaultChatTransport,
   createUIMessageStreamResponse,
   isToolUIPart,
+  readUIMessageStream,
   validateUIMessages,
   type UIMessage,
   type UIMessageChunk,
 } from "ai";
 
+import { freezeToolResultOutput } from "../../execution/ai-sdk-values.js";
+import { completedSettlement } from "../../execution/tool-port/call-executor.js";
+import { callSettled, unknownEffectOutput } from "../../harness/call-facts.js";
+import { projectSessionModelMessages } from "../../harness/messages.js";
 import { fact, toRuntimeSessionCommit, transition } from "../../harness/session-machine/commit.js";
 import { chatDataPartSchemas } from "../../protocol/generated/chat-ui.js";
 import { emptySessionView, foldLine } from "../../protocol/session-projection/index.js";
+import { createPlanningToolManifests } from "../../tools/interaction/plan.js";
+import { createUploadArtifactsTool } from "../../tools/publication/artifacts.js";
 import { ActiveStreamProjection } from "./active-stream.js";
+import { reconcileDataParts } from "./data-parts.js";
+import { importedSessionHistory } from "./history.js";
+import { persistentPart } from "./tool-presentation.js";
 import { committedSessionChunks, SessionUIStream } from "./ui-message-stream.js";
 import { projectSessionUIMessages } from "./ui-message.js";
 
@@ -342,4 +353,362 @@ test("error and finish survive the active snapshot in wire order", async () => {
   assert.equal(live.status, "error");
   assert.deepEqual(live.errors, ["Turn failed."]);
   assert.deepEqual(await reconnect(f.snapshot()), live);
+});
+
+test("live publication reads only the new Call and history uses settlement order within a commit", async () => {
+  const f = journal();
+  const file = {
+    file_id: "a".repeat(32),
+    title: "图表",
+    filename: "plot.png",
+    workspace_path: "/workspace/plot.png",
+    media_type: "image/png",
+    updated: false,
+    etag: `"${"b".repeat(32)}"`,
+  };
+  const request = (ordinal: number) =>
+    fact("call.requested", {
+      callId: String(ordinal),
+      capability: {
+        kind: "tool",
+        name: "upload_artifacts",
+        metadata: { agent: { source: "builtin", uiKind: "artifact" } },
+      },
+      catalogRevision: "c",
+      executionOwner: "runtime",
+      input: {},
+      inputDigest: "input",
+      ordinal,
+      owner: { modelRunId: "m" },
+    });
+  const settle = (ordinal: number, data: typeof file) => {
+    const output = { ok: true, status: "completed", data: { files: [data] } };
+    return fact("call.settled", {
+      callId: String(ordinal),
+      modelOutput: { type: "json", value: output },
+      outcome: "completed",
+      output,
+    });
+  };
+  const first = { ...file, file_id: "c".repeat(32), filename: "report.png", workspace_path: "/workspace/report.png" };
+  const edit = { ...file, updated: true, etag: `"${"d".repeat(32)}"` };
+  f.apply(request(0), settle(0, first));
+  const previous = f.view.calls["0"]!;
+  let reads = 0;
+  const saved = previous.output;
+  Object.defineProperty(previous, "output", {
+    configurable: true,
+    get() {
+      reads++;
+      return saved;
+    },
+  });
+  f.apply(request(1), request(2));
+  f.apply(settle(2, file), settle(1, edit));
+  const search = {
+    ok: true,
+    status: "completed",
+    data: { results: [{ title: "Report", url: "https://example.org/report" }] },
+  };
+  f.apply(
+    fact("call.requested", {
+      ...request(3).data,
+      capability: {
+        kind: "tool",
+        name: "web_search",
+        metadata: { agent: { sourceProjection: { kind: "url-results" } } },
+      },
+    }),
+    fact("call.settled", {
+      callId: "3",
+      modelOutput: { type: "json", value: search },
+      outcome: "completed",
+      output: search,
+    }),
+  );
+  assert.equal(reads, 0);
+  Object.defineProperty(previous, "output", { value: saved });
+  const emitted = (await reconnect(f.live)).files;
+  const messages = projectSessionUIMessages(f.view);
+  assert.deepEqual(
+    messages.at(-1)?.parts.filter((p) => p.type === "data-file"),
+    emitted,
+  );
+  assert.deepEqual(
+    emitted,
+    [first, edit].map((data) => ({ type: "data-file", id: data.file_id, data })),
+  );
+  assert.deepEqual((await reconnect(f.snapshot())).files, emitted);
+
+  const copy = emptySessionView();
+  const files = { through: "turn", attachmentRef: () => undefined };
+  const imported = importedSessionHistory(f.view, "source", files);
+  const prefix = importedSessionHistory(f.view, "source");
+  assert.ok(!prefix.some((message) => message.parts.some((part) => part.type === "data-file")));
+  assert.deepEqual(importedSessionHistory(f.view, "source", { ...files, through: "missing" }), []);
+  const commit = toRuntimeSessionCommit(
+    transition([
+      fact("session.started", {}),
+      fact("delivery.admitted", { deliveryId: "branch", history: imported }),
+      fact("turn.started", { turnId: "import", cause: { deliveryId: "branch" }, follows: null }),
+      fact("delivery.consumed", { turnId: "import", deliveryId: "branch", parts: [], history: imported }),
+    ]),
+    { at: "2026-12-02T00:00:00.000Z", commitId: "fork" },
+  );
+  foldLine(copy, commit.line, copy.position);
+  assert.deepEqual(
+    projectSessionUIMessages(copy)[0]?.parts.filter((p) => p.type === "data-file"),
+    emitted,
+  );
+  const context = await projectSessionModelMessages(copy);
+  assert.deepEqual(
+    context.map((m) => m.role),
+    ["assistant", "tool"],
+  );
+  assert.doesNotMatch(JSON.stringify(context), /"data-file"/);
+});
+
+test("partial publication keeps the failed Call and the usable SDK output through replay", async () => {
+  const f = journal();
+  const file = {
+    file_id: "a".repeat(32),
+    filename: "doc.md",
+    title: "doc.md",
+    media_type: "text/markdown",
+    workspace_path: "/workspace/doc.md",
+    updated: false,
+    etag: `"${"b".repeat(32)}"`,
+  };
+  const tool = createUploadArtifactsTool(async (path) => {
+    if (path === "missing") throw new Error("missing");
+    return file;
+  }).tool!;
+  const input = { paths: ["doc.md", "missing"] };
+  const toolCallId = "publish";
+  const output = await tool.execute!(input, { toolCallId, messages: [], context: {} });
+  const modelOutput = freezeToolResultOutput(await tool.toModelOutput!({ toolCallId, input, output }));
+  const result = completedSettlement(toolCallId, "upload_artifacts", output, modelOutput);
+  assert.equal(result.outcome, "failed");
+  f.apply(
+    fact("call.requested", {
+      callId: toolCallId,
+      capability: {
+        kind: "tool",
+        name: "upload_artifacts",
+        metadata: { agent: { source: "builtin", uiKind: "artifact" } },
+      },
+      catalogRevision: "c",
+      executionOwner: "runtime",
+      input,
+      inputDigest: "i",
+      ordinal: 0,
+      owner: { modelRunId: "m" },
+    }),
+    callSettled({
+      callId: toolCallId,
+      outcome: result.outcome,
+      output: result.output,
+      error: result.error,
+      modelOutput: result.modelOutput,
+    }),
+  );
+  const history = projectSessionUIMessages(f.view)[0]!;
+  for (const state of [
+    await reconnect(f.live),
+    await reconnect(f.snapshot()),
+    {
+      tools: history.parts.filter(isToolUIPart),
+      files: history.parts.filter((part) => part.type === "data-file"),
+    },
+  ]) {
+    const part = state.tools[0];
+    assert.equal(part?.state, "output-available");
+    assert.deepEqual(part.output, output);
+    assert.deepEqual(state.files, [{ type: "data-file", id: file.file_id, data: file }]);
+  }
+});
+
+test("fork and child imports keep frozen receipts, model boundaries and consumed steering without replaying a call", async () => {
+  const f = journal();
+  const input = { plan: [{ step: "save", status: "in_progress" as const, deliverable: "artifact" as const }] };
+  const plan = createPlanningToolManifests()[0]!.tool!;
+  const output = await plan.execute!(input, { toolCallId: "plan", messages: [], context: {} });
+  const modelOutput = freezeToolResultOutput(await plan.toModelOutput!({ toolCallId: "plan", input, output }));
+  const request = (callId: string, name: string, run: string) =>
+    fact("call.requested", {
+      callId,
+      owner: { modelRunId: run },
+      capability: { kind: "tool", name },
+      catalogRevision: "catalog",
+      executionOwner: "runtime",
+      input: callId === "plan" ? input : { path: "report.md" },
+      inputDigest: "i",
+      ordinal: 0,
+    });
+  const model = (modelRunId: string) =>
+    f.apply(
+      fact("model.requested", { modelRunId, owner: { turnId: "turn" }, settingsRevision: 1 }),
+      fact("model.started", { modelRunId, attempt: 0, modelId: "model" }),
+    );
+  f.apply(
+    request("plan", "update_plan", "m"),
+    fact("model.settled", { modelRunId: "m", outcome: "completed", finishReason: "tool-calls" }),
+  );
+  f.apply(callSettled({ callId: "plan", outcome: "completed", output, modelOutput }));
+  model("m2");
+  f.apply(
+    request("write", "write_file", "m2"),
+    fact("model.settled", { modelRunId: "m2", outcome: "completed", finishReason: "tool-calls" }),
+  );
+  f.apply(
+    callSettled({
+      callId: "write",
+      outcome: "abandoned",
+      reason: "execution-outcome-unknown",
+      error: { code: "HOST_OPERATION_INTERRUPTED", message: "host lost" },
+      modelOutput: unknownEffectOutput("host lost"),
+    }),
+  );
+  f.apply(
+    fact("delivery.admitted", { deliveryId: "correction", source: { turnInput: "follow-up", targetTurnId: "turn" } }),
+    fact("delivery.consumed", {
+      turnId: "turn",
+      deliveryId: "correction",
+      parts: [{ kind: "text", text: "Do not publish." }],
+    }),
+  );
+  model("m3");
+  f.apply(
+    fact("content.completed", {
+      kind: "text",
+      partId: "answer",
+      modelRunId: "m3",
+      ordinal: 0,
+      phase: "reply",
+      value: "ok",
+    }),
+    fact("model.settled", { modelRunId: "m3", finishReason: "stop", outcome: "completed" }),
+  );
+  const expected = await projectSessionModelMessages(f.view);
+  const results = (messages: typeof expected) =>
+    messages.flatMap((m) =>
+      m.role === "tool" ? m.content.flatMap((c) => (c.type === "tool-result" ? [c.output] : [])) : [],
+    );
+  assert.deepEqual(results(expected), [{ type: "text", value: "Plan updated" }, unknownEffectOutput("host lost")]);
+  for (const files of [undefined, { through: "turn", attachmentRef: () => undefined }]) {
+    let view = f.view;
+    for (const pass of [1, 2]) {
+      const history = importedSessionHistory(view, "source", files);
+      const copy = emptySessionView();
+      const commit = toRuntimeSessionCommit(
+        transition([
+          fact("session.started", {}),
+          fact("delivery.admitted", { deliveryId: "d", source: { channel: "fork" }, history }),
+          fact("turn.started", { cause: { deliveryId: "d" }, turnId: "copy" + pass, follows: null }),
+          fact("delivery.consumed", { deliveryId: "d", history, turnId: "copy" + pass, parts: [] }),
+          fact("delivery.settled", { deliveryId: "d", turnId: "copy" + pass, outcome: "handled" }),
+          fact("turn.settled", { turnId: "copy" + pass, outcome: "completed" }),
+        ]),
+        { at: "2026-12-02T00:00:00.000Z", commitId: "copy" },
+      );
+      foldLine(copy, JSON.parse(JSON.stringify(commit.line)), 0);
+      const context = await projectSessionModelMessages(copy);
+      assert.deepEqual(results(context), results(expected));
+      assert.deepEqual(
+        context.map((m) => m.role),
+        expected.map((m) => m.role),
+      );
+      assert.deepEqual(
+        context.filter((m) => m.role === "user"),
+        expected.filter((m) => m.role === "user"),
+      );
+      const parts = projectSessionUIMessages(copy)[0]!.parts;
+      assert.ok(parts.some((part) => part.type === "steering-message" && part.id === "correction"));
+      assert.ok(!JSON.stringify(parts).includes("Plan updated"));
+      assert.deepEqual(Object.keys(copy.calls), []);
+      view = copy;
+    }
+  }
+});
+
+test("data revisions match SDK identity even for independent new kinds with overlapping names and IDs", async () => {
+  const first = { type: "data-metric", id: "daily:1", data: { value: 1 } } as const;
+  const other = { type: "data-metric:daily", id: "1", data: { value: 2 } } as const;
+  const sameId = { type: "data-total", id: first.id, data: { value: 3 } } as const;
+  const latest = { ...first, data: { value: 4 } };
+  const changes = [first, other, sameId, latest];
+  const expected = [latest, other, sameId];
+  const projection = new ActiveStreamProjection();
+  const stream = new ReadableStream<UIMessageChunk>({
+    start(controller) {
+      for (const chunk of changes) {
+        controller.enqueue(chunk);
+        projection.apply(chunk);
+      }
+      controller.close();
+    },
+  });
+  let current: UIMessage | undefined;
+  for await (const message of readUIMessageStream({ stream, terminateOnError: true })) current = message;
+  assert.deepEqual(current?.parts, expected);
+  assert.deepEqual(projection.snapshot(), expected);
+  assert.deepEqual(reconcileDataParts(changes), expected);
+});
+
+test("the journal, model projection and execution layers do not depend on product presentation", () => {
+  for (const dir of [
+    "kernel",
+    "execution",
+    "harness",
+    "protocol/session-events",
+    "protocol/session-projection",
+    "hosts/fenced",
+  ]) {
+    const root = new URL(`../../${dir}/`, import.meta.url);
+    for (const path of readdirSync(root, { recursive: true, encoding: "utf8" })) {
+      if (!path.endsWith(".ts") || /\.(?:test|vitest)\.ts$/u.test(path)) continue;
+      assert.doesNotMatch(
+        readFileSync(new URL(path, root), "utf8"),
+        /["']data-file["']|(?:generated\/chat-ui|tools\/publication|hosts\/runtime\/tool-presentation)[.\/]/u,
+        path,
+      );
+    }
+  }
+});
+
+test("only registered, correctly bound persistent data can be restored", () => {
+  const id = "f".repeat(32);
+  const data = {
+    file_id: id,
+    filename: "a",
+    title: "a",
+    media_type: "text/plain",
+    workspace_path: "a",
+    updated: false,
+    etag: '"' + id + '"',
+  };
+  const part = { type: "data-file", id, data };
+  assert.deepEqual(persistentPart(part), part);
+  assert.throws(() => persistentPart({ ...part, type: "data-metric" }));
+  assert.throws(() => persistentPart({ ...part, id: "b".repeat(32) }));
+  assert.throws(() => persistentPart({ ...part, transient: true }));
+  assert.throws(() => persistentPart({ ...part, data: { ...data, private_url: "private" } }));
+});
+
+test("an unresolved model receipt never falls back to the displayed tool result", () => {
+  const f = journal();
+  f.apply(
+    fact("call.requested", {
+      callId: "lookup",
+      capability: { kind: "tool", name: "lookup" },
+      catalogRevision: "c",
+      executionOwner: "runtime",
+      owner: { modelRunId: "m" },
+      input: {},
+      inputDigest: "i",
+      ordinal: 0,
+    }),
+    callSettled({ callId: "lookup", outcome: "completed", output: "display", modelOutputRef: { ref: "stored" } }),
+  );
+  assert.throws(() => importedSessionHistory(f.view, "source"), /without its frozen model output/);
 });

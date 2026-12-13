@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import {
+  publishMediaBatch,
   createMediaToolManifests as createSharedMediaToolManifests,
   type GenerateImagesInput,
   type GenerateVideoInput,
@@ -43,24 +44,26 @@ async function resolveReferences(
   return sandbox.resolveMediaReferences(paths, prefixes, options.abortSignal);
 }
 
-async function publishGeneratedFile(input: {
-  options: ToolExecutionOptions<MediaToolContext>;
-  taskId: string;
-  index: number;
-  file: GeneratedTaskFile;
-}) {
-  const filename = workspaceFilename(input.file.filename) ?? `generated-${input.index + 1}`;
-  const sandbox = input.options.experimental_sandbox;
+function publishGeneratedFiles(
+  options: ToolExecutionOptions<MediaToolContext>,
+  taskId: string,
+  files: GeneratedTaskFile[],
+) {
+  const sandbox = options.experimental_sandbox;
   if (!(sandbox instanceof RunSandbox)) throw new Error("generated media requires the active Cloud run sandbox");
-  const path = `/workspace/generated-media/${input.taskId}/${filename}`;
-  return persistGeneratedMediaFile({
-    sandbox,
-    file: input.file,
-    path,
-    toolCallId: input.options.toolCallId,
-    artifactIndex: input.index,
-    abortSignal: input.options.abortSignal,
-  });
+  return publishMediaBatch(
+    files.map((file, index) => workspaceFilename(file.filename) ?? `generated-${index + 1}`),
+    (filename, index) =>
+      persistGeneratedMediaFile({
+        sandbox,
+        file: files[index]!,
+        path: `/workspace/generated-media/${taskId}/${filename}`,
+        toolCallId: options.toolCallId,
+        artifactIndex: index,
+        abortSignal: options.abortSignal,
+      }),
+    options.abortSignal,
+  );
 }
 
 export async function persistGeneratedMediaFile(input: {
@@ -88,6 +91,7 @@ export async function persistGeneratedMediaFile(input: {
     }),
   );
   await input.sandbox.writeFile({ path: input.path, content: bounded, abortSignal: input.abortSignal });
+  input.abortSignal?.throwIfAborted();
   const published = await input.sandbox.save(
     input.path,
     { toolCallId: input.toolCallId, artifactIndex: input.artifactIndex },
@@ -117,10 +121,7 @@ async function generateImages(
       sessionId: context.sessionId,
       signal: abortSignal,
     });
-    const images = await Promise.all(
-      result.images.map((file, index) => publishGeneratedFile({ options, taskId: task.id, index, file })),
-    );
-    return { files: images };
+    return await publishGeneratedFiles(options, task.id, result.images);
   } catch (error) {
     if (abortSignal?.aborted || (error instanceof Error && error.name === "AbortError")) throw error;
     logger.error({ toolCallId, err: error }, "generate_images failed");
@@ -148,8 +149,7 @@ async function generateVideo(
       sessionId: context.sessionId,
       signal: abortSignal,
     });
-    const file = await publishGeneratedFile({ options, taskId: task.id, index: 0, file: result.video });
-    return { files: [file] };
+    return await publishGeneratedFiles(options, task.id, [result.video]);
   } catch (error) {
     if (abortSignal?.aborted || (error instanceof Error && error.name === "AbortError")) throw error;
     logger.error({ toolCallId, err: error }, "generate_video failed");

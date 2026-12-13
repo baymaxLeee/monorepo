@@ -1068,6 +1068,8 @@ rm -- ${shellQuote(absolute)}`,
     const path = writableSandboxPath(candidate);
     const workspacePath = `/workspace/${path}`;
     if (!isValidWorkspacePath(workspacePath)) throw new Error("Invalid workspace file path.");
+    // Opening restores earlier turns and records the authoritative checkout.
+    const session = await this.ensure(signal);
     const baseline = (await this.deps.checkout(this.context.sessionId, this.context)).find(
       (file) => file.workspace_path === workspacePath,
     );
@@ -1079,7 +1081,6 @@ rm -- ${shellQuote(absolute)}`,
         throw new Error("Workspace path is already a published Session file and cannot be uploaded again.");
       }
     }
-    const session = await this.ensure(signal);
     const filename = path.split("/").at(-1)!;
     const occurrenceId = createHash("sha256")
       .update(
@@ -1148,7 +1149,7 @@ rm -- ${shellQuote(absolute)}`,
           }
         },
       );
-      return publishedFileResult(file, true);
+      return publishedFileResult(file, file.etag !== baseline.etag);
     }
     const body = await this.deps.sandbox().download(session.id, this.scope, path, this.operationSignal(signal));
     try {

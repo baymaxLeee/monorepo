@@ -23,11 +23,12 @@ import {
   type RuntimeTurnAttemptSettlement,
 } from "../../hosts/fenced/storage.js";
 import { committedSessionChunks } from "../../hosts/runtime/ui-message-stream.js";
+import { projectSessionUIMessages } from "../../hosts/runtime/ui-message.js";
 import { canonicalDigest } from "../../protocol/canonical.js";
 import { emptySessionView, foldLine } from "../../protocol/session-projection/index.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
 import { openSessionCommitPublisher } from "../session-events/session-publisher.js";
-import { importedSessionHistory, importSessionFork } from "./pending-history.js";
+import { importSessionFork } from "./pending-history.js";
 import { RuntimeInteractionResponseStaleError, RuntimeSession, StoredRuntimeSession } from "./session.js";
 
 class ConflictingJournal implements RuntimeSessionJournal<SessionView> {
@@ -937,51 +938,22 @@ test("ask_user accepts only raw complete answers and owns the CallResult in resp
 test("a fork atomically imports one immutable transcript without admitting executable work", async () => {
   const session = new RuntimeSession("forked", new MemoryStore());
   const principal = { type: "user" as const, id: "owner" };
-  const history = importedSessionHistory(
-    [
-      {
-        id: "question",
-        role: "user",
-        parts: [{ type: "file", mediaType: "image/png", url: "data:image/png;base64,aA==" }],
-      },
-      {
-        id: "answer",
-        role: "assistant",
-        parts: [
-          {
-            type: "dynamic-tool",
-            toolName: "lookup",
-            toolCallId: "source-call",
-            state: "output-available",
-            input: {},
-            output: "found",
-          },
-          {
-            type: "dynamic-tool",
-            toolName: "apply_patch",
-            toolCallId: "patch-call",
-            state: "output-available",
-            input: "*** Begin Patch\n*** Add File: result.txt\n+done\n*** End Patch",
-            output: { ok: true },
-          },
-        ],
-      },
-    ],
-    "original",
-  );
-  assert.ok(history.every((entry) => !("text" in entry)));
-  assert.deepEqual(history[0]?.parts, [
-    { type: "file", mediaType: "image/png", filename: undefined, unavailable: true },
-  ]);
-  assert.deepEqual(history[1]?.parts, [
-    { type: "tool", name: "lookup", input: {}, output: "found" },
+  const history = [
+    { id: "question", role: "user", parts: [{ type: "file", mediaType: "image/png", unavailable: true }] },
     {
-      type: "tool",
-      name: "apply_patch",
-      input: "*** Begin Patch\n*** Add File: result.txt\n+done\n*** End Patch",
-      output: { ok: true },
+      id: "answer",
+      role: "assistant",
+      parts: [
+        { type: "tool", name: "lookup", input: {}, output: "found" },
+        {
+          type: "tool",
+          name: "apply_patch",
+          input: "*** Begin Patch\n*** Add File: result.txt\n+done\n*** End Patch",
+          output: { ok: true },
+        },
+      ],
     },
-  ]);
+  ] as const;
   await importSessionFork(session, history, principal);
   assert.equal((await importSessionFork(session, history, principal)).type, "replayed");
   await assert.rejects(importSessionFork(session, [], principal), /different history/);
@@ -990,6 +962,10 @@ test("a fork atomically imports one immutable transcript without admitting execu
   assert.match(view.session.latestTurnId!, /^[0-9a-f]{32}$/);
   assert.equal(view.turns[view.session.latestTurnId!]?.outcome, "completed");
   assert.equal(view.deliveries["fork-delivery:forked"]?.outcome, "handled");
+  assert.deepEqual(
+    projectSessionUIMessages(view).map((message) => message.id),
+    ["question", "answer"],
+  );
   assert.deepEqual(Object.keys(view.calls), []);
 });
 

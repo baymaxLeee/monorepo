@@ -35,7 +35,7 @@ import { workspaceFileRef } from "../lib/workspace-file-path";
 import { shallowEqualSnapshot, shallowEqualSnapshotList } from "./chat-render-cache";
 import { ChatCheckpoint } from "./ChatCheckpoint";
 import { Sources } from "./ChatCitedResponse";
-import { UnreferencedFiles } from "./ChatFileTag";
+import { UnreferencedFiles, type MessageFileHost } from "./ChatFileTag";
 import { ChatMessagePart, openMessageImage, type MessageImage } from "./ChatMessagePart";
 import { visibleMessageParts } from "./ChatPlanState";
 
@@ -55,7 +55,7 @@ const StableSources = memo(
     previous.resolveSourceAction === next.resolveSourceAction,
 );
 
-export interface ChatMessageViewProps {
+export interface ChatMessageViewProps extends MessageFileHost {
   message: ChatUIMessage;
   partIndex?: number;
   showHeader?: boolean;
@@ -68,10 +68,6 @@ export interface ChatMessageViewProps {
   delegatedParentSessionId?: string;
   streaming: boolean;
   onOpenArtifact?: (documentId: string) => void;
-  onOpenFile?: (fileId: string) => void;
-  onOpenWorkspaceFile?: (path: string) => void;
-  resolveWorkspaceImage?: (path: string) => Promise<string | undefined>;
-  workspaceRoot?: string;
   resolveSourceHref?: (source: SourceItem) => string | undefined;
   resolveSourceAction?: (source: SourceItem) => (() => Promise<void>) | undefined;
   branch?: MessageBranchGroup;

@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
 
 import { TurnAbortError } from "@repo/agent-runtime";
-import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, ne, or, sql, type SQL } from "drizzle-orm";
+import type postgres from "postgres";
 
 import { getDb } from "../infrastructure/persistence/index.js";
 import {
@@ -310,18 +311,48 @@ export async function listSessionFiles(
   return rows.map(({ file }) => toSessionFile(file));
 }
 
-export async function getSessionFile(
+async function readSessionFile(
   sessionId: string,
   fileId: string,
-  db: Pick<ChatTransaction, "select"> = getDb(),
+  scope: SQL,
+  db: Pick<ChatTransaction, "select">,
 ): Promise<SessionFile> {
   const [row] = await db
-    .select({ file: sessionFiles })
+    .select()
     .from(sessionFiles)
-    .innerJoin(sessions, eq(sessions.id, sessionFiles.sessionId))
-    .where(and(scopeCondition({ sessionId }), eq(sessionFiles.id, fileId)));
+    .where(and(eq(sessionFiles.id, fileId), scope));
   if (!row) throw new NotFoundError(`file ${fileId} not found in session ${sessionId}`);
-  return toSessionFile(row.file);
+  const file = toSessionFile(row);
+  return file.session_id === sessionId ? file : { ...file, session_id: sessionId, editable: false };
+}
+
+export function getSessionFile(sessionId: string, fileId: string, db: Pick<ChatTransaction, "select"> = getDb()) {
+  return readSessionFile(sessionId, fileId, eq(sessionFiles.sessionId, sessionId), db);
+}
+
+// The conversation viewer can read a child publication, never its private
+// workspace or a later unpublished revision. Writes and model inputs stay local.
+export function getSessionFileForPreview(sessionId: string, fileId: string) {
+  const publishedByChild = sql`EXISTS (
+    WITH RECURSIVE tree(id) AS (
+      SELECT ${sessionId}::text WHERE NOT EXISTS (
+        SELECT 1 FROM session_child_sessions parent WHERE parent.id = ${sessionId}
+      )
+      UNION
+      SELECT edge.id FROM session_child_sessions edge JOIN tree ON tree.id = edge.session_id
+      WHERE edge.owner_type = 'task' AND NOT EXISTS (
+        SELECT 1 FROM session_child_sessions other
+        WHERE other.id = edge.id AND other.session_id <> edge.session_id
+      )
+    )
+    SELECT 1 FROM session_artifact_occurrences publication JOIN tree ON tree.id = publication.session_id
+    WHERE publication.session_id = ${sessionFiles.sessionId}
+      AND publication.file_id = ${sessionFiles.id}
+      AND publication.asset_id = ${sessionFiles.assetId}
+      AND publication.revision_id = ${sessionFiles.revisionId}
+      AND publication.workspace_path = ${sessionFiles.workspacePath}
+  )`;
+  return readSessionFile(sessionId, fileId, or(eq(sessionFiles.sessionId, sessionId), publishedByChild)!, getDb());
 }
 
 export async function getSessionAttachment(sessionId: string, fileId: string, db?: Pick<ChatTransaction, "select">) {
@@ -873,58 +904,33 @@ export async function releaseSessionFileClaims(tx: ChatTransaction, sessionIds: 
     );
 }
 
-export async function forkSessionFileRows(
-  tx: ChatTransaction,
-  input: FileScope & {
-    sourceSessionId: string;
-    now: Date;
-  },
-): Promise<Record<string, string>> {
-  const sourceFiles = await tx
-    .select()
-    .from(sessionFiles)
-    .where(eq(sessionFiles.sessionId, input.sourceSessionId))
-    .orderBy(asc(sessionFiles.createdAt), asc(sessionFiles.id));
-  const fileIds = Object.fromEntries(sourceFiles.map((file) => [file.id, randomBytes(16).toString("hex")]));
-  if (sourceFiles.length === 0) return fileIds;
-
-  await tx.insert(sessionFiles).values(
-    sourceFiles.map((file) => ({
-      id: fileIds[file.id]!,
-      sessionId: input.sessionId,
-      assetId: file.assetId,
-      revisionId: file.revisionId,
-      title: file.title,
-      filename: file.filename,
-      workspacePath: file.workspacePath,
-      workspaceState: file.workspaceState,
-      pathGeneration: file.pathGeneration,
-      mediaType: file.mediaType,
-      sizeBytes: file.sizeBytes,
-      sha256: file.sha256,
-      idempotencyKey: `fork:${input.sessionId}:${file.id}`,
-      createdAt: input.now,
-      updatedAt: input.now,
-      contentGeneration: 1n,
-      contentEtag: newContentEtag(),
-      lastWriterType: file.lastWriterType,
-      lastWriterId: file.lastWriterId,
-    })),
-  );
-  await tx.insert(assetClaimIntents).values(
-    sourceFiles.map((file) => ({
-      ownerType: "session_file",
-      ownerId: fileIds[file.id]!,
-      slot: "source",
-      assetId: file.assetId,
-      revisionId: file.revisionId,
-      kind: "strong",
-      generation: 1n,
-      desiredState: "active",
-      nextAttemptAt: input.now,
-      createdAt: input.now,
-      updatedAt: input.now,
-    })),
-  );
-  return fileIds;
+/** The source Session lock fences workspace edits until the new owners and
+ * their exact-revision claims commit with the imported transcript. */
+export async function forkSessionFileRows(sql: postgres.TransactionSql, sourceId: string, targetId: string) {
+  const rows = await sql<{ source_id: string; id: string; content_etag: string }[]>`
+    WITH originals AS MATERIALIZED (
+      SELECT f.*, replace(gen_random_uuid()::text, '-', '') AS new_id
+      FROM session_files f WHERE f.session_id = ${sourceId}
+    ), copies AS (
+      INSERT INTO session_files (
+        id, session_id, asset_id, revision_id, title, filename, workspace_path, workspace_state, path_generation,
+        media_type, size_bytes, sha256, idempotency_key, created_at, updated_at, content_generation, content_etag,
+        last_writer_type, last_writer_id
+      )
+      SELECT new_id, ${targetId}, asset_id, revision_id, title, filename, workspace_path, workspace_state,
+        path_generation, media_type, size_bytes, sha256, 'fork:' || id, now(), now(), 1,
+        replace(gen_random_uuid()::text, '-', ''), last_writer_type, last_writer_id
+      FROM originals RETURNING id, asset_id, revision_id, content_etag
+    ), claims AS (
+      INSERT INTO asset_claim_intents (
+        owner_type, owner_id, slot, asset_id, revision_id, kind, generation, desired_state, next_attempt_at,
+        created_at, updated_at
+      )
+      SELECT 'session_file', id, 'source', asset_id, revision_id, 'strong', 1, 'active', now(), now(), now()
+      FROM copies
+    )
+    SELECT originals.id AS source_id, copies.id, copies.content_etag
+    FROM copies JOIN originals ON copies.id = originals.new_id
+  `;
+  return new Map(rows.map((row) => [row.source_id, { file_id: row.id, etag: formatContentEtag(row.content_etag) }]));
 }

@@ -1,6 +1,6 @@
 import { basename, isAbsolute, relative } from "node:path";
 
-import { tool, type ToolExecutionOptions, type UIMessageChunk } from "ai";
+import { tool, type ToolExecutionOptions } from "ai";
 import { z } from "zod";
 
 import { canonicalDigest } from "../../protocol/canonical.js";
@@ -74,7 +74,7 @@ export function createUploadArtifactsTool<CONTEXT extends Record<string, unknown
     "upload_artifacts",
     tool<UploadArtifactsInput, ToolEmission<UploadedArtifacts>, CONTEXT>({
       description:
-        "Publish new or changed workspace deliverables in one batch. Exclude drafts, intermediate files and unchanged published results such as generated media. Link each returned workspace_path in your answer.",
+        "Publish requested workspace deliverables in one batch, including files from earlier turns when linking them again. Exclude drafts, intermediate files and unchanged results already published in this turn, including generated media. Link each returned workspace_path in your answer.",
       inputSchema: uploadArtifactsInputSchema,
       ...(options.contextSchema ? { contextSchema: options.contextSchema } : {}),
       execute: async (input, execution) => {
@@ -103,11 +103,13 @@ export function createUploadArtifactsTool<CONTEXT extends Record<string, unknown
   );
 }
 
-/** Rebuild the same published-file parts from a settled journal Call that the live stream emitted. */
-export function projectToolFiles(toolMetadata: unknown, output: unknown): PublishedWorkspaceFile[] {
-  if (!toolMetadata || typeof toolMetadata !== "object" || !("agent" in toolMetadata)) return [];
+export function publishesFiles(toolMetadata: unknown): boolean {
+  if (!toolMetadata || typeof toolMetadata !== "object" || !("agent" in toolMetadata)) return false;
   const { agent } = toolMetadata;
-  if (!agent || typeof agent !== "object" || !("uiKind" in agent) || agent.uiKind !== "artifact") return [];
+  return !!agent && typeof agent === "object" && "uiKind" in agent && agent.uiKind === "artifact";
+}
+
+function projectToolFiles(output: unknown): PublishedWorkspaceFile[] {
   const data = toolOutcomeData(output);
   if (!data || typeof data !== "object" || !("files" in data) || !Array.isArray(data.files)) return [];
   return data.files.flatMap((value) => {
@@ -167,14 +169,15 @@ function localWriteFiles(root: string, name: string, output: unknown): Published
   });
 }
 
-/** Project the trusted terminal tool result into an ordered, persistent UI data part. */
-export function fileDataChunks(chunk: UIMessageChunk, localWrite?: { root: string; tool: string }): UIMessageChunk[] {
-  if (chunk.type !== "tool-output-available" || chunk.preliminary) return [];
-  const files = localWrite
-    ? localWriteFiles(localWrite.root, localWrite.tool, chunk.output)
-    : projectToolFiles(chunk.toolMetadata, chunk.output);
+/** Only the host supplies a local workspace for a trusted built-in write. */
+export function fileDataParts(output: unknown, metadata: unknown, localWrite?: { root: string; tool: string }) {
+  const files = publishesFiles(metadata)
+    ? projectToolFiles(output)
+    : localWrite
+      ? localWriteFiles(localWrite.root, localWrite.tool, output)
+      : [];
   return files.map((data) => ({
-    type: "data-file",
+    type: "data-file" as const,
     id: data.file_id,
     data,
   }));

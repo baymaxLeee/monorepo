@@ -33,8 +33,7 @@ vi.mock("./ChatStream", () => ({
           onClick={() =>
             onActivePlanChange({
               toolCallId: "1",
-              todos: [{ id: "1", content: "核对结果", status: "in_progress" }],
-              deliverableCompletion: { artifact: [], image: [], video: [] },
+              todos: [{ id: "1", content: "核对结果", status: "running" }],
             })
           }
         >

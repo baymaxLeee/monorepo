@@ -122,3 +122,35 @@ func TestProjectionPublishesInteractionTransport(t *testing.T) {
 		t.Fatalf("delegated stream must have one root conversation parameter, got %v", parameters)
 	}
 }
+
+func TestForkProjectsProductIdentityAndRequiresRequestID(t *testing.T) {
+	doc, err := ProjectFile("../../../../../../../schemas/openapi/runtime-server.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var contract map[string]any
+	if err := json.Unmarshal(doc, &contract); err != nil {
+		t.Fatal(err)
+	}
+	path := object(object(contract["paths"])["/conversations/{conversation_id}/forks"])
+	operation := object(path["post"])
+	schema := func(contentOwner any) map[string]any {
+		content := object(object(contentOwner)["content"])
+		return object(object(content["application/json"])["schema"])
+	}
+	body := schema(operation["requestBody"])
+	if !slices.Contains(array(body["required"]), "request_id") {
+		t.Fatal("fork must require the caller's durable request identity")
+	}
+	response := schema(object(operation["responses"])["201"])
+	fields := object(response["properties"])
+	required := array(response["required"])
+	if fields["source_session_id"] != nil || slices.Contains(required, "source_session_id") {
+		t.Fatal("fork returned a Runtime identifier instead of the source conversation")
+	}
+	for _, field := range []string{"id", "source_conversation_id", "source_message_id"} {
+		if fields[field] == nil || !slices.Contains(required, any(field)) {
+			t.Fatalf("fork does not declare %s", field)
+		}
+	}
+}

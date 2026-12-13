@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { tool } from "ai";
 import { MockLanguageModelV4, convertArrayToReadableStream } from "ai/test";
+import { z } from "zod";
 
 import { estimateModelContextTokens } from "../../context/active-context.js";
 import { ContextEngine, type SessionModelContext } from "../../context/engine/context-engine.js";
@@ -33,12 +35,15 @@ import {
   type CreateRuntimeSessionInput,
   type RuntimeSessionRead,
 } from "../../hosts/fenced/storage.js";
+import { importedSessionHistory } from "../../hosts/runtime/history.js";
 import { committedSessionChunks, SessionUIStream } from "../../hosts/runtime/ui-message-stream.js";
+import { projectSessionUIMessages } from "../../hosts/runtime/ui-message.js";
 import { pendingProviderCallIds } from "../../kernel/projection.js";
 import { canonicalDigest } from "../../protocol/canonical.js";
 import { emptySessionView, foldLine } from "../../protocol/session-projection/index.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
-import { manifestsToTools } from "../../tools/core/manifest.js";
+import { defineAgentTool, manifestsToTools } from "../../tools/core/manifest.js";
+import { toolCompleted } from "../../tools/core/outcome.js";
 import { estimateReviewTokens } from "../../tools/guardian/prompt.js";
 import { collectTranscript } from "../../tools/guardian/transcript.js";
 import { createInteractionToolManifests } from "../../tools/interaction/ask-user.js";
@@ -52,7 +57,7 @@ import { recordModelResult, type ModelStepEvent } from "../model-port/call/respo
 import { ModelRunPreview } from "../model-port/stream/emission.js";
 import { compilePermissionProfile } from "../policy/permissions.js";
 import { openSessionCommitPublisher } from "../session-events/session-publisher.js";
-import { executeCalls } from "../tool-port/call-executor.js";
+import { completedSettlement, executeCalls } from "../tool-port/call-executor.js";
 import { ActiveTurn } from "./active-turn.js";
 import { admitTurnOwner, type PhysicalOwner } from "./owner-boot.js";
 import { runSessionLoop } from "./program.js";
@@ -2908,4 +2913,116 @@ test("the same deferred provider call stays open across two local receipts and c
   assert.equal(pendingProviderCallIds(closed, "turn-1").size, 0);
   assert.equal(driveKernel(closed).type, "complete-turn");
   assert.equal(JSON.stringify(await projectSessionModelMessages(closed)).split("sdk output").length, 2);
+});
+
+test("a new artifact tool reaches the ordinary Call path once and forks without rerunning", async () => {
+  const journal = new MemoryJournal();
+  const session = new StoredRuntimeSession("session", journal);
+  const turnId = "turn-1";
+  const toolCallId = "export";
+  const input = { report: "costs" };
+  const file = {
+    file_id: "1".repeat(32),
+    filename: "costs.csv",
+    title: "costs.csv",
+    media_type: "text/csv",
+    workspace_path: "/workspace/costs.csv",
+    updated: false,
+    etag: '"' + "a".repeat(32) + '"',
+  };
+  let runs = 0;
+  const report = defineAgentTool(
+    "export_csv",
+    tool({
+      description: "Export the requested report.",
+      inputSchema: z.object({ report: z.string() }),
+      execute: async () => {
+        runs++;
+        return toolCompleted({ files: [file] });
+      },
+    }),
+    { capability: "files", effect: "add", trust: "closed", execution: "inline", uiKind: "artifact" },
+    { summary: "Export a report." },
+  );
+  const tools = manifestsToTools([report]);
+  const writer = execution(session);
+  await session.transition({ at: "2026-12-02T00:00:00.000Z", commitId: "open" }, (view) =>
+    admitAndReceive(view, {
+      turnId,
+      delivery: {
+        deliveryId: "open",
+        principal: { type: "user", id: "owner" },
+        parts: [{ kind: "text", text: "export" }],
+      },
+    }),
+  );
+  await writer.beginModelRun({ stepNumber: 0, modelId: "model", settingsRevision: 1 });
+  await writer.recordModelRun(
+    recordModelResult(
+      "session",
+      turnId,
+      0,
+      {
+        content: [{ type: "tool-call", toolCallId, toolName: report.name, input }],
+        finishReason: "tool-calls",
+        response: { id: "generation", messages: [], modelId: "model", timestamp: new Date() },
+        usage: compactionSampleUsage,
+      } as ModelStepEvent,
+      new ModelRunPreview(writer.modelRunId(0), () => {}),
+      tools,
+      [],
+    ),
+  );
+  const driver = new TurnExecution(
+    session,
+    { turnId, attemptEpoch: 1 },
+    programTestHost({
+      async bindExecution() {
+        return { execution: writer };
+      },
+      async modelTransport() {
+        return assert.fail("unexpected model invocation");
+      },
+      async reconcileSyntheticEffect() {
+        return assert.fail("unexpected reconciliation");
+      },
+      async planSyntheticCall(callId, scope) {
+        const definition = tools[scope.view.calls[callId]!.capability.name]!;
+        return {
+          execution: { callId, action: {}, authority: {}, effectClass: "write", operationId: callId, policy: "policy" },
+          decision: { type: "allow", policy: "write" },
+          effectInput: input,
+          async execute() {
+            const output = await definition.execute!(input, { toolCallId: callId, messages: [], context: {} });
+            const modelOutput = freezeToolResultOutput(
+              await definition.toModelOutput!({ toolCallId: callId, input, output }),
+            );
+            return completedSettlement(callId, report.name, output, modelOutput);
+          },
+        };
+      },
+    }),
+  );
+  assert.equal((await driver.next()).action.type, "execute-calls");
+  const { view } = await new StoredRuntimeSession("session", journal).load();
+  assert.equal(view.calls[toolCallId]?.outcome, "completed");
+  assert.equal(Object.keys(view.effects).length, 1);
+  assert.equal(Object.keys(view.attempts).length, 1);
+  assert.deepEqual(
+    projectSessionUIMessages(view)
+      .at(-1)!
+      .parts.filter((p) => p.type === "data-file"),
+    [{ type: "data-file", id: file.file_id, data: file }],
+  );
+  const dest = { file_id: "2".repeat(32), etag: '"' + "b".repeat(32) + '"' };
+  const history = importedSessionHistory(view, "session", {
+    through: turnId,
+    attachmentRef: () => undefined,
+    publication: () => dest,
+  });
+  const copied = history.at(-1)!.parts;
+  const receipt = copied.find((p) => p.type === "tool");
+  assert.deepEqual(receipt?.modelOutput, { type: "json", value: { files: [{ ...file, ...dest }] } });
+  assert.doesNotMatch(JSON.stringify(copied), new RegExp(file.file_id));
+  assert.equal(runs, 1);
 });

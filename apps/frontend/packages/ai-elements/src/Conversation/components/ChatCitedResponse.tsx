@@ -95,7 +95,7 @@ function FileReference({ reference, children }: { reference: MarkdownFileReferen
   return (
     <ChatFileTag
       filename={filename}
-      title={filename + location}
+      title={reference.label || filename + location}
       displayPath={workspaceFileDisplayPath(workspaceRoot, target) + location}
       onOpen={() => onOpenWorkspaceFile(target)}
     />

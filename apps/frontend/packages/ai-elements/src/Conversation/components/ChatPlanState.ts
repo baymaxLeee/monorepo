@@ -1,55 +1,51 @@
+import type { WorkflowStatus } from "@repo/ai-elements";
 import { getToolName, isToolUIPart, type UIMessage } from "ai";
 import { z } from "zod";
 
 import type { ChatUIMessage } from "../lib/chat-message";
 import { toolSettled, toolUiKind } from "../lib/conversation-messages";
-import { publishedWorkspaceFileSchema } from "../lib/generated/chat-ui";
+import { planSnapshotSchema, publishedWorkspaceFileSchema } from "../lib/generated/chat-ui";
 import { parseToolOutcome } from "../lib/tool-outcome";
-import type { DeliverableCompletion, DeliverableKind, TodoItem } from "./ChatTodoListCard";
-import { parseTodoListOutput } from "./ChatTodoListCard";
 
 type ToolPart = Extract<UIMessage["parts"][number], { toolCallId: string }>;
-type DeliverablePartStatus = DeliverableCompletion[DeliverableKind][number];
-
+type Plan = z.infer<typeof planSnapshotSchema>["plan"];
+type Deliverable = NonNullable<Plan[number]["deliverable"]>;
 export type ActiveTodoList = {
   toolCallId: string;
-  todos: TodoItem[];
-  deliverableCompletion: DeliverableCompletion;
+  todos: { id: string; content: string; status: WorkflowStatus }[];
 };
 
-// Each SDK snapshot clones the part wrapper, but a settled output keeps its
-// identity. The transcript and composer share these projections until GC.
-const plans = new WeakMap<object, ReturnType<typeof parseTodoListOutput>>();
-const deliveries = new WeakMap<object, DeliverablePartStatus>();
+// SDK snapshots can clone the wrapper while keeping the same settled output.
+// Cache the immutable inputs only. Later calls and Turn status remain live.
+const plans = new WeakMap<object, Plan | null>();
+const deliveries = new WeakMap<object, WorkflowStatus>();
 const publishedBatch = z.object({ files: z.array(publishedWorkspaceFileSchema).min(1) });
 
 function settledPlan(output: unknown) {
   if (!output || typeof output !== "object") return null;
   const cached = plans.get(output);
   if (cached !== undefined) return cached;
-  const plan = parseTodoListOutput(output);
+  const outcome = parseToolOutcome(output);
+  const parsed = outcome?.status === "completed" && planSnapshotSchema.safeParse(outcome.data);
+  const plan = parsed && parsed.success ? parsed.data.plan : null;
   plans.set(output, plan);
   return plan;
 }
 
-function emptyDeliverableCompletion(): DeliverableCompletion {
-  return { artifact: [], image: [], video: [] };
-}
-
-function deliverableKind(part: ToolPart): DeliverableKind | null {
+function deliverableKind(part: ToolPart): Deliverable | null {
+  if (toolUiKind(part) !== "artifact") return null;
   const toolName = getToolName(part);
   if (toolName === "generate_images") return "image";
   if (toolName === "generate_video") return "video";
-  return toolUiKind(part) === "artifact" ? "artifact" : null;
+  return "artifact";
 }
 
-function deliverablePartStatus(part: ToolPart): DeliverablePartStatus {
-  if (part.state === "output-error") {
-    return /取消|cancel/i.test(part.errorText) ? "cancelled" : "error";
-  }
+function deliverablePartStatus(part: ToolPart): WorkflowStatus {
+  if (part.state === "output-denied") return "cancelled";
+  if (part.state === "output-error") return /取消|cancel/i.test(part.errorText) ? "cancelled" : "failed";
   if (part.state !== "output-available" || part.preliminary) return "running";
   const { output } = part;
-  if (!output || typeof output !== "object") return "error";
+  if (!output || typeof output !== "object") return "failed";
   const cached = deliveries.get(output);
   if (cached) return cached;
   const outcome = parseToolOutcome(output);
@@ -58,9 +54,32 @@ function deliverablePartStatus(part: ToolPart): DeliverablePartStatus {
       ? "running"
       : outcome?.status === "completed" && publishedBatch.safeParse(outcome.data).success
         ? "completed"
-        : "error";
+        : "failed";
   deliveries.set(output, status);
   return status;
+}
+
+// One subsequent tool call owns one unfinished step of the same kind, even
+// when the batch contains several files. A plan refresh starts a new window.
+function projectSteps(message: ChatUIMessage, start: number, plan: Plan): ActiveTodoList["todos"] {
+  const batches: Record<Deliverable, WorkflowStatus[]> = { artifact: [], image: [], video: [] };
+  for (let index = start; index < message.parts.length; index++) {
+    const part = message.parts[index];
+    if (!part || !isToolUIPart(part)) continue;
+    const kind = deliverableKind(part);
+    if (kind) batches[kind].push(deliverablePartStatus(part));
+  }
+  const cursor: Record<Deliverable, number> = { artifact: 0, image: 0, video: 0 };
+  return plan.map(({ step, status, deliverable }, index) => {
+    let effective: WorkflowStatus = status === "in_progress" ? "running" : status;
+    if (deliverable && status !== "completed" && status !== "cancelled") {
+      effective = batches[deliverable][cursor[deliverable]++] ?? effective;
+    }
+    if (message.metadata?.status === "cancelled" && (effective === "pending" || effective === "running")) {
+      effective = "cancelled";
+    }
+    return { id: String(index), content: step, status: effective };
+  });
 }
 
 // The persisted UIMessage tool parts remain authoritative. This projection gives
@@ -77,19 +96,8 @@ export function projectMessageActiveTodoList(message: ChatUIMessage): ActiveTodo
       continue;
     const snapshot = settledPlan(part.output);
     if (!snapshot) continue;
-    if (snapshot.todos.length === 0) return null;
-    const deliverableCompletion = emptyDeliverableCompletion();
-    for (let index = partIndex + 1; index < message.parts.length; index++) {
-      const candidate = message.parts[index];
-      if (!candidate || !isToolUIPart(candidate)) continue;
-      const deliverable = deliverableKind(candidate);
-      if (deliverable) deliverableCompletion[deliverable].push(deliverablePartStatus(candidate));
-    }
-    return {
-      toolCallId: part.toolCallId,
-      todos: snapshot.todos,
-      deliverableCompletion,
-    };
+    if (!snapshot.length) return null;
+    return { toolCallId: part.toolCallId, todos: projectSteps(message, partIndex + 1, snapshot) };
   }
   return undefined;
 }

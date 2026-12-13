@@ -31,6 +31,19 @@ export function isTurnFollowUp(source: DeliveryRow["source"], turnId: string) {
   );
 }
 
+/** A fork imports an immutable prefix without executing a new assistant response. */
+export function isSessionForkImport(delivery: DeliveryRow): boolean {
+  const { source } = delivery;
+  return (
+    source !== undefined &&
+    "channel" in source &&
+    source.channel === "fork" &&
+    delivery.outcome === "handled" &&
+    delivery.history !== undefined &&
+    !delivery.parts?.length
+  );
+}
+
 export function isTaskMessage(source: DeliveryRow["source"]): boolean {
   return source !== undefined && "taskId" in source;
 }

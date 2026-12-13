@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { publishedWorkspaceFileSchema } from "../../protocol/generated/chat-ui.js";
 import { defineAgentTool, withToolExposure } from "../core/manifest.js";
+import { shouldRethrowToolError, toolPartial, type ToolEmission } from "../core/outcome.js";
 
 export const imageResolutionSchema = z.enum(["1K", "1.5K", "2K"]);
 export const imageAspectRatioSchema = z.enum(["1:1", "4:3", "3:4", "16:9", "9:16", "3:2", "2:3", "21:9"]);
@@ -56,6 +57,38 @@ export type GenerateImagesInput = z.infer<typeof generateImagesInputSchema>;
 export type GenerateVideoInput = z.infer<typeof generateVideoInputSchema>;
 export type GeneratedMediaOutput = z.infer<typeof generatedMediaOutputSchema>;
 
+// Reserve names in prompt order, before concurrent downloads can overwrite a
+// sibling. Hosts supply validated basenames. A failed download cannot end the
+// Call while other writes are still running.
+export async function publishMediaBatch(
+  filenames: readonly string[],
+  publish: (filename: string, index: number) => Promise<GeneratedMediaOutput["files"][number]>,
+  signal?: AbortSignal,
+): Promise<GeneratedMediaOutput> {
+  signal?.throwIfAborted();
+  const used = new Set<string>();
+  const names = filenames.map((original) => {
+    const dot = original.lastIndexOf(".");
+    const stem = dot > 0 ? original.slice(0, dot) : original;
+    const extension = dot > 0 ? original.slice(dot) : "";
+    let name = original;
+    let suffix = 1;
+    while (used.has(name.normalize("NFC").toLowerCase())) name = `${stem}-${++suffix}${extension}`;
+    used.add(name.normalize("NFC").toLowerCase());
+    return name;
+  });
+  const results = await Promise.allSettled(names.map(async (name, index) => publish(name, index)));
+  signal?.throwIfAborted();
+  const files: GeneratedMediaOutput["files"] = [];
+  for (const result of results) {
+    if (result.status === "fulfilled") files.push(result.value);
+    else if (shouldRethrowToolError(result.reason, signal)) throw result.reason;
+  }
+  if (!files.length)
+    throw results.find((result) => result.status === "rejected")?.reason ?? new Error("No media was published");
+  return { files };
+}
+
 export interface MediaToolPort<CONTEXT extends Record<string, unknown> = Record<string, unknown>> {
   generateImages(input: GenerateImagesInput, options: ToolExecutionOptions<CONTEXT>): Promise<GeneratedMediaOutput>;
   generateVideo(input: GenerateVideoInput, options: ToolExecutionOptions<CONTEXT>): Promise<GeneratedMediaOutput>;
@@ -69,7 +102,7 @@ export function createMediaToolManifests<CONTEXT extends Record<string, unknown>
 ) {
   const imageManifest = defineAgentTool(
     "generate_images",
-    tool<GenerateImagesInput, GeneratedMediaOutput, CONTEXT>({
+    tool<GenerateImagesInput, GeneratedMediaOutput | ToolEmission<GeneratedMediaOutput>, CONTEXT>({
       description:
         "Generate images with the configured Seedream capability from complete prompts and optional workspace image references. Include every image the user asks to use in reference_paths; video and audio paths are invalid. This call can take several minutes and returns only after durable generation and file publication finish. The host publishes the returned files. Continue with any remaining requested work.",
       inputSchema: generateImagesInputSchema,
@@ -86,7 +119,18 @@ export function createMediaToolManifests<CONTEXT extends Record<string, unknown>
       strict: true,
       outputSchema: generatedMediaOutputSchema,
       ...(options.contextSchema ? { contextSchema: options.contextSchema } : {}),
-      execute: (input, options) => port.generateImages(input, options),
+      execute: async (input, options) => {
+        const output = generatedMediaOutputSchema.parse(await port.generateImages(input, options));
+        const requested = input.prompts.length;
+        const published = output.files.length;
+        if (published === requested) return output;
+        return toolPartial(output, {
+          code: "image_batch_incomplete",
+          message: `请求生成 ${requested} 张图片，已发布 ${published} 张。`,
+          retryable: false,
+          details: { requested, published },
+        });
+      },
     }),
     {
       capability: "media",

@@ -52,6 +52,16 @@ func Project(runtimeDocument []byte) ([]byte, error) {
 	delete(agentRunProperties, "plugin_activations")
 	delete(agentRunProperties, "host_context")
 	stringSchema := map[string]any{"type": "string"}
+	// Fork is a Chat-owned response. Interaction source_session_id fields,
+	// in contrast, must keep their Runtime identities.
+	fork := object(object(projectedPaths["/conversations/{conversation_id}/forks"])["post"])
+	created := object(object(fork["responses"])["201"])
+	object(object(created["content"])["application/json"])["schema"] = map[string]any{
+		"type": "object", "required": []any{"id", "source_conversation_id", "source_message_id"},
+		"properties": map[string]any{
+			"id": stringSchema, "source_conversation_id": stringSchema, "source_message_id": stringSchema,
+		},
+	}
 	pluginSelectionSchema := map[string]any{
 		"type": "object", "required": []any{"plugin_id"}, "additionalProperties": false,
 		"properties": map[string]any{

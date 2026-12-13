@@ -18,7 +18,7 @@ import {
   useInteractionResponseController,
 } from "@repo/ai-elements/conversation";
 import type { ChatTranscriptHandle } from "@repo/ai-elements/conversation/components/ChatTranscript";
-import { useRunInputSubmission } from "@repo/ai-elements/conversation/hooks/useRunInputSubmission";
+import { useIdempotentSubmission } from "@repo/ai-elements/conversation/hooks/useIdempotentSubmission";
 import { useChatStore } from "@repo/ai-elements/conversation/store/useChatStore";
 import type { PromptInputRef, PromptInputValue } from "@repo/ai-elements/prompt-input";
 import { getLocalInferenceConfig, type GetLocalInferenceConfig200 } from "@repo/api/chat";
@@ -324,7 +324,7 @@ export function LocalSession({
     },
     [bridge, initial.id],
   );
-  const submitDraft = useRunInputSubmission();
+  const submitDraft = useIdempotentSubmission();
   const submit = useCallback(
     async (value: PromptInputValue) => {
       if (!value.text.trim() && value.tokens.length === 0) return;

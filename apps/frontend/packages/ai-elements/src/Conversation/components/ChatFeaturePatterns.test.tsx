@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 
 import type { ChatUIMessage } from "../lib/chat-message";
+import { ChatActivePlan } from "./ChatActivePlan";
 import { ChatCheckpoint } from "./ChatCheckpoint";
 import { ChatCitedResponse } from "./ChatCitedResponse";
 import { ChatComposerControls } from "./ChatComposerControls";
@@ -302,7 +303,7 @@ test("local workspace Markdown links render as file tags with their full path", 
     />,
   );
 
-  const tag = screen.getByRole("button", { name: "打开文件 local report.md" });
+  const tag = screen.getByRole("button", { name: "打开文件 本地报告" });
   expect(container.querySelector(".lucide-book-open-text")).toBeTruthy();
   fireEvent.focus(tag);
   await waitFor(() => {
@@ -316,10 +317,10 @@ test("local workspace Markdown links render as file tags with their full path", 
 });
 
 test.each([
-  ["/workspace/src/tables.ts:89", "/workspace/src/tables.ts", "tables.ts:89"],
-  ["./src/tables.ts:89:3", "src/tables.ts", "tables.ts:89:3"],
-  ["/workspace/src/tables.ts", "/workspace/src/tables.ts", "tables.ts"],
-])("opens the file referenced by %s", (href, path, label) => {
+  ["/workspace/src/tables.ts:89", "/workspace/src/tables.ts"],
+  ["./src/tables.ts:89:3", "src/tables.ts"],
+  ["/workspace/src/tables.ts", "/workspace/src/tables.ts"],
+])("opens the file referenced by %s", (href, path) => {
   const openWorkspaceFile = vi.fn();
   render(
     <ChatCitedResponse
@@ -330,7 +331,7 @@ test.each([
       onOpenWorkspaceFile={openWorkspaceFile}
     />,
   );
-  fireEvent.click(screen.getByRole("button", { name: `打开文件 ${label}` }));
+  fireEvent.click(screen.getByRole("button", { name: "打开文件 定义" }));
   expect(openWorkspaceFile).toHaveBeenCalledExactlyOnceWith(path);
 });
 
@@ -479,11 +480,11 @@ const publicationError = { code: "failed", message: "missing file", retryable: f
 test.each([
   ["published", { ok: true, status: "completed", data: { files: [publishedReport] } }, "completed"],
   ["progress", { ok: true, status: "running", progress: { done: 1, total: 2 } }, "running"],
-  ["failure", { ok: false, status: "failed", error: publicationError }, "error"],
-  ["partial", { ok: false, status: "partial", data: { files: [publishedReport] }, error: publicationError }, "error"],
-  ["missing batch", { ok: true, status: "completed", data: publishedReport }, "error"],
-  ["empty batch", { ok: true, status: "completed", data: { files: [] } }, "error"],
-  ["invalid result", null, "error"],
+  ["failure", { ok: false, status: "failed", error: publicationError }, "failed"],
+  ["partial", { ok: false, status: "partial", data: { files: [publishedReport] }, error: publicationError }, "failed"],
+  ["missing batch", { ok: true, status: "completed", data: publishedReport }, "failed"],
+  ["empty batch", { ok: true, status: "completed", data: { files: [] } }, "failed"],
+  ["invalid result", null, "failed"],
 ] as const)(
   "sandbox publication %s settles the associated artifact todo from real outcomes",
   (_case, output, expected) => {
@@ -510,13 +511,11 @@ test.each([
         output,
       },
     ];
-    expect(projectActiveTodoList([{ id: "reply", role: "assistant", parts }])?.deliverableCompletion.artifact).toEqual([
-      expected,
-    ]);
+    expect(projectActiveTodoList([{ id: "reply", role: "assistant", parts }])?.todos[0]?.status).toBe(expected);
     expect(
       projectActiveTodoList([{ id: "reply", role: "assistant", parts: [...parts, { ...todo, toolCallId: "next" }] }])
-        ?.deliverableCompletion.artifact,
-    ).toEqual([]);
+        ?.todos[0]?.status,
+    ).toBe("running");
   },
 );
 test("a preliminary tool output cannot replace the plan or complete a deliverable", () => {
@@ -547,7 +546,7 @@ test("a preliminary tool output cannot replace the plan or complete a deliverabl
   ];
   const active = projectActiveTodoList([{ id: "reply", role: "assistant", parts }]);
   expect(active?.todos.map((item) => item.content)).toEqual(["保存报告"]);
-  expect(active?.deliverableCompletion.artifact).toEqual(["running"]);
+  expect(active?.todos[0]?.status).toBe("running");
 });
 
 test("a failed plan update keeps the latest successful snapshot", () => {
@@ -666,4 +665,85 @@ test("checkpoint prevents duplicate requests and preserves retry after failure",
   await screen.findByRole("alert");
   await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
   expect(screen.getByRole("alert").textContent).toContain("网络不可用");
+});
+
+test("a cancelled Turn retains committed batches and stops every unfinished step on replay", () => {
+  const plan = {
+    type: "tool-update_plan",
+    toolCallId: "plan",
+    toolMetadata: { agent: { uiKind: "todo-list" } },
+    state: "output-available",
+    input: {},
+    output: {
+      ok: true,
+      status: "completed",
+      data: {
+        plan: [
+          { step: "旧报告", status: "completed", deliverable: "artifact" },
+          { step: "新报告", status: "in_progress", deliverable: "artifact" },
+          { step: "首批图片", status: "pending", deliverable: "image" },
+          { step: "第二批图片", status: "pending", deliverable: "image" },
+          { step: "视频", status: "pending", deliverable: "video" },
+          { step: "核实数据", status: "pending" },
+        ],
+      },
+    },
+  } as const;
+  const upload = {
+    type: "tool-upload_artifacts",
+    toolCallId: "upload",
+    toolMetadata: { agent: { uiKind: "artifact" } },
+    state: "output-available",
+    input: {},
+    output: { ok: true, status: "completed", data: { files: [publishedReport] } },
+  } as const;
+  const parts: ChatUIMessage["parts"] = [
+    plan,
+    upload,
+    { ...upload, type: "tool-generate_images", toolCallId: "other", toolMetadata: {} },
+    { ...upload, type: "tool-generate_images", toolCallId: "first" },
+    {
+      ...upload,
+      type: "tool-generate_images",
+      toolCallId: "second",
+      output: { ok: false, status: "partial", data: { files: [publishedReport] }, error: publicationError },
+    },
+    {
+      type: "tool-generate_video",
+      toolCallId: "video",
+      input: {},
+      state: "output-denied",
+      approval: { id: "denied", approved: false },
+      toolMetadata: upload.toolMetadata,
+    },
+  ];
+  const message = { id: "reply", role: "assistant" as const, parts };
+  const active = projectActiveTodoList([message]);
+  expect(active).toBeTruthy();
+  const view = render(<ChatActivePlan plan={active!} />);
+  expect(screen.getByRole("button", { name: /3\/6 已完成 · 1 已取消 · 1 失败/ })).toBeTruthy();
+  const cancelled = projectActiveTodoList([{ ...message, metadata: { status: "cancelled" } }]);
+  view.rerender(<ChatActivePlan plan={cancelled!} />);
+  expect(screen.getByRole("button", { name: /3\/6 已完成 · 2 已取消 · 1 失败/ })).toBeTruthy();
+  expect(plan.output.data.plan[1].status).toBe("in_progress");
+});
+
+test("a persisted cancelled step is terminal and an invalid update cannot erase the preceding plan", () => {
+  const snapshot = (status: string) =>
+    ({
+      type: "tool-update_plan",
+      toolCallId: status,
+      toolMetadata: { agent: { uiKind: "todo-list" } },
+      state: "output-available",
+      input: {},
+      output: { ok: true, status: "completed", data: { plan: [{ step: "报告", status, deliverable: "artifact" }] } },
+    }) as const;
+  const active = projectActiveTodoList([
+    {
+      id: "replay",
+      role: "assistant",
+      parts: [snapshot("cancelled"), snapshot("invalid")],
+    },
+  ]);
+  expect(active?.todos[0]?.status).toBe("cancelled");
 });

@@ -5,9 +5,9 @@ import type { LanguageModelV4Source as Source } from "@ai-sdk/provider";
 import { isToolOutcome } from "../core/outcome.js";
 import type { ToolSourceProjection } from "../core/types.js";
 
-export function sourceProjection(part: { toolMetadata?: unknown }): ToolSourceProjection | null {
-  if (!part.toolMetadata || typeof part.toolMetadata !== "object" || Array.isArray(part.toolMetadata)) return null;
-  const agent = (part.toolMetadata as Record<string, unknown>).agent;
+export function sourceProjection(toolMetadata: unknown): ToolSourceProjection | null {
+  if (!toolMetadata || typeof toolMetadata !== "object" || Array.isArray(toolMetadata)) return null;
+  const agent = (toolMetadata as Record<string, unknown>).agent;
   if (!agent || typeof agent !== "object" || Array.isArray(agent)) return null;
   const projection = (agent as Record<string, unknown>).sourceProjection;
   if (!projection || typeof projection !== "object" || Array.isArray(projection)) return null;
@@ -77,10 +77,4 @@ export function toolSources(projection: ToolSourceProjection, output: unknown): 
   }
 
   return projected;
-}
-
-/** Rebuild the same source parts from a settled journal Call that the live stream emitted. */
-export function projectToolSources(toolMetadata: unknown, output: unknown): Source[] {
-  const projection = sourceProjection({ toolMetadata });
-  return projection === null ? [] : toolSources(projection, output);
 }

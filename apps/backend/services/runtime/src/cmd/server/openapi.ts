@@ -259,8 +259,12 @@ const openapi = {
             "application/json": {
               schema: {
                 type: "object",
-                required: ["message_id"],
-                properties: { message_id: { type: "string", minLength: 1, maxLength: 32 } },
+                required: ["message_id", "request_id"],
+                additionalProperties: false,
+                properties: {
+                  message_id: { type: "string", minLength: 1, maxLength: 32 },
+                  request_id: { type: "string", minLength: 8, maxLength: 64 },
+                },
               },
             },
           },
@@ -276,7 +280,7 @@ const openapi = {
             },
           }),
           "404": { description: "Source or checkpoint not found in the caller scope" },
-          "409": { description: "Active run, processing files, or expired snapshot reservation" },
+          "409": { description: "Active run, unavailable file snapshot or conflicting request identity" },
         },
       },
     },

@@ -24,10 +24,48 @@ function textContent(node: RootContent): string {
   return "children" in node ? node.children.map(textContent).join("") : "";
 }
 
+// A basename followed by a line number looks like a URL scheme to the
+// sanitizer. Escape only this narrow Markdown destination before sanitizing.
+// The decoded name still has to match a published file in this message.
+export const filenameLocation = /^[a-z][a-z\d+.-]*\.[a-z\d+-]+:\d+(?::\d+)?$/iu;
+function escapeFilenameLocations() {
+  return (tree: Root, file: { toString(): string }) => {
+    const source = file.toString();
+    if (!source.includes(":")) return;
+    function visit(node: Root | RootContent) {
+      if (node.type === "element" && node.tagName === "a") {
+        const start = node.position?.start.offset;
+        const { href } = node.properties;
+        if (start !== undefined && source[start] === "[" && typeof href === "string" && filenameLocation.test(href)) {
+          node.properties.href = href.replaceAll(":", "%3A");
+        }
+      } else if ("children" in node) node.children.forEach(visit);
+    }
+    visit(tree);
+  };
+}
+
+const fileSanitizePlugins = [escapeFilenameLocations, ...markdownSanitizePlugins];
+
+// Remend protects an unfinished destination, but a delta can end exactly
+// after the label's closing bracket. Code in that label isn't standalone.
+function trailingLabelStart(source: string) {
+  const text = source.trimEnd();
+  if (!text.endsWith("]") || !text.includes("`")) return source.length;
+  let depth = 0;
+  for (let i = text.length - 1; i >= 0; i--) {
+    if (text[i - 1] === "\\") continue;
+    if (text[i] === "]") depth++;
+    if (text[i] === "[" && --depth === 0) return i;
+  }
+  return source.length;
+}
+
 // The sanitized tree still has the original destination. Harden would turn
 // "./path" into "/path" or drop a bare path. Keep it out of DOM attributes.
 function markFileReferences(tree: Root, source: string) {
   const references: MarkdownFileReference[] = [];
+  const pendingLabel = trailingLabelStart(source);
   function visit(node: Root | RootContent) {
     if (node.type === "element") {
       if (node.tagName === "pre") return;
@@ -35,7 +73,8 @@ function markFileReferences(tree: Root, source: string) {
       const marker = start !== undefined ? source[start] : undefined;
       let ref: MarkdownFileReference | undefined;
       if (node.tagName === "code") {
-        if (marker === "`") ref = { kind: "code", value: textContent(node) };
+        if (marker === "`" && start !== undefined && start < pendingLabel)
+          ref = { kind: "code", value: textContent(node) };
       } else if (node.tagName === "a" || node.tagName === "img") {
         const image = node.tagName === "img";
         const url = image ? node.properties.src : node.properties.href;
@@ -53,8 +92,9 @@ function markFileReferences(tree: Root, source: string) {
       } else {
         node.children.forEach(visit);
       }
-      // Never interpret a link's own label as another action.
-      if (ref) {
+      // CommonMark replaces a NUL with U+FFFD. Do not open a different
+      // file whose name contains the replacement character.
+      if (ref && !source.slice(start, node.position?.end.offset).includes("\0")) {
         node.data = { ...node.data, fileReference: ref };
         references.push(ref);
       }
@@ -66,7 +106,7 @@ function markFileReferences(tree: Root, source: string) {
 
 export const fileRemendOptions = { inlineCode: false };
 export const conversationRehypePlugins = [
-  ...markdownSanitizePlugins,
+  ...fileSanitizePlugins,
   () => (tree: Root, file: { toString(): string }) => {
     markFileReferences(tree, file.toString());
   },
@@ -84,7 +124,7 @@ const parser = unified()
     math.remarkPlugin,
   ])
   .use(remarkRehype, { allowDangerousHtml: true })
-  .use(markdownSanitizePlugins)
+  .use(fileSanitizePlugins)
   .freeze();
 
 export function createMarkdownFileIndex() {

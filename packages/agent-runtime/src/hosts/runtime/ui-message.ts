@@ -1,4 +1,3 @@
-import type { JSONObject } from "@ai-sdk/provider";
 import type { ProviderMetadata, UIMessage } from "ai";
 
 import { interactionResponseBinding } from "../../harness/hitl/responses.js";
@@ -8,16 +7,8 @@ import {
   APPROVAL_DECLINE_OPTION_ID,
   APPROVAL_SESSION_OPTION_ID,
 } from "../../protocol/session-events/families/approval.js";
-import type { JsonObject, JsonValue, UserPart } from "../../protocol/session-events/index.js";
-import {
-  callTurn,
-  contentPartTurn,
-  conversation,
-  isAgentMessageSource,
-  isTurnFollowUp,
-  isVisibleAgentMessage,
-  openingDelivery,
-} from "../../protocol/session-projection/selectors.js";
+import type { JsonObject, UserPart } from "../../protocol/session-events/index.js";
+import { callTurn, contentPartTurn, conversation } from "../../protocol/session-projection/selectors.js";
 import type {
   CallRow,
   ContentPartRow,
@@ -26,8 +17,10 @@ import type {
   SessionView,
   TurnRow,
 } from "../../protocol/session-projection/tables.js";
-import { fileDataChunks } from "../../tools/publication/artifacts.js";
-import { projectToolSources } from "../../tools/research/source-stream.js";
+import { sourceProjection, toolSources } from "../../tools/research/source-stream.js";
+import { reconcileDataParts } from "./data-parts.js";
+import { hasToolOutput, historicalToolMetadata, persistentPart, toolDataParts } from "./tool-presentation.js";
+import { sessionTranscript, visibleDeliveryId } from "./transcript.js";
 
 export type RuntimeUIMessage = UIMessage;
 
@@ -53,22 +46,8 @@ export interface SessionUIMessageProjectionOptions {
   readonly resolveUserFileUrl?: (part: Extract<UserPart, { readonly kind: "file" }>) => string | undefined;
 }
 
-interface PlacedPart {
-  readonly position: number;
-  readonly index: number;
-  readonly rank: number;
-  readonly ordinal: number;
-  readonly part: RuntimeUIMessage["parts"][number];
-}
-
 function providerMetadata(value: ContentPartRow["providerOptions"]): ProviderMetadata | undefined {
   return value === undefined ? undefined : (structuredClone(value) as unknown as ProviderMetadata);
-}
-
-export function visibleDeliveryId(delivery: Pick<DeliveryRow, "deliveryId" | "source">): string {
-  return isVisibleAgentMessage(delivery.source)
-    ? `agent-message-${delivery.source!.agentMessage.sender}:${delivery.deliveryId}`
-    : delivery.deliveryId;
 }
 
 export function projectRuntimeUserParts(
@@ -83,19 +62,21 @@ export function projectRuntimeUserParts(
   });
 }
 
-function importedMessages(delivery: DeliveryRow): RuntimeUIMessage[] {
+function importedMessages(delivery: DeliveryRow, options: SessionUIMessageProjectionOptions): RuntimeUIMessage[] {
   return (delivery.history ?? []).map((message, index) => {
     const parts: RuntimeUIMessage["parts"] = message.parts.flatMap((part, partIndex): RuntimeUIMessage["parts"] => {
       if (part.type === "step-start") return [part];
+      if ("data" in part) return message.role === "assistant" ? [persistentPart(part)] : [];
+      if (part.type === "steering-message")
+        return message.role === "assistant" ? [steeringPart(part.id, part.parts, options)] : [];
       if (part.type === "text")
         return [{ type: "text", text: part.text, ...(message.role === "assistant" && { state: "done" as const }) }];
       if (part.type === "file") {
-        return part.url === undefined
-          ? []
-          : [{ type: "file", url: part.url, filename: part.filename, mediaType: part.mediaType }];
+        return projectRuntimeUserParts([{ ...part, kind: "file" }], options);
       }
       const base = {
         type: `tool-${part.name}`,
+        toolMetadata: historicalToolMetadata(part),
         toolCallId: `${delivery.deliveryId}:imported:${index}:tool:${partIndex}`,
         input: part.input ?? {},
       };
@@ -211,7 +192,7 @@ export function toolPart(view: SessionView, call: CallRow): RuntimeUIMessage["pa
         } as RuntimeUIMessage["parts"][number])
       : ({ ...base, state: "input-available" } as RuntimeUIMessage["parts"][number]);
   }
-  if (call.outcome === "completed") {
+  if (hasToolOutput(call)) {
     return {
       ...base,
       state: "output-available",
@@ -259,7 +240,7 @@ export function toolPart(view: SessionView, call: CallRow): RuntimeUIMessage["pa
   } as RuntimeUIMessage["parts"][number];
 }
 
-function sourcePart(value: JsonValue | undefined): RuntimeUIMessage["parts"] {
+function sourcePart(value: unknown): RuntimeUIMessage["parts"] {
   if (value === null || value === undefined || typeof value !== "object" || Array.isArray(value)) return [];
   const source = value as Record<string, unknown>;
   if (source.type !== "source") return [];
@@ -334,58 +315,22 @@ function contentParts(row: ContentPartRow): RuntimeUIMessage["parts"] {
   return [];
 }
 
-export function companionParts(call: CallRow, options: SessionUIMessageProjectionOptions): RuntimeUIMessage["parts"] {
-  if (call.status !== "settled") return [];
-  const metadata = call.capability.metadata;
-  const localWrite =
-    options.localWorkspaceRoot &&
-    call.executionOwner === "runtime" &&
-    metadata?.agent &&
-    typeof metadata.agent === "object" &&
-    "source" in metadata.agent &&
-    metadata.agent.source === "builtin" &&
-    ["write_file", "apply_patch"].includes(call.capability.name)
-      ? { root: options.localWorkspaceRoot, tool: call.capability.name }
-      : undefined;
-  return [
-    ...projectToolSources(metadata, call.output).map((source): RuntimeUIMessage["parts"][number] =>
-      source.sourceType === "url"
-        ? {
-            type: "source-url",
-            sourceId: source.id,
-            url: source.url,
-            ...(source.providerMetadata && typeof source.providerMetadata === "object"
-              ? { providerMetadata: source.providerMetadata as ProviderMetadata }
-              : {}),
-            title: source.title,
-          }
-        : {
-            type: "source-document",
-            sourceId: source.id,
-            mediaType: source.mediaType,
-            title: source.title,
-            filename: source.filename,
-            providerMetadata: source.providerMetadata,
-          },
-    ),
-    ...fileDataChunks(
-      {
-        type: "tool-output-available",
-        toolCallId: call.callId,
-        output: call.output,
-        toolMetadata: metadata as JSONObject,
-      },
-      localWrite,
-    ).map((chunk) => chunk as RuntimeUIMessage["parts"][number]),
-  ];
+/** A stream commit and a history projection both read each new file batch
+ * exactly once. Only citations need earlier Calls from this Turn. */
+export function turnCompanions(view: SessionView, turnId: string, options: SessionUIMessageProjectionOptions) {
+  let sources: ReturnType<typeof turnToolSources> | undefined;
+  return (call: CallRow): RuntimeUIMessage["parts"] => {
+    if (call.status !== "settled") return [];
+    const metadata = call.capability.metadata;
+    const citations = sourceProjection(metadata)
+      ? ((sources ??= turnToolSources(view, turnId)).get(call.callId) ?? [])
+      : [];
+    return [...citations, ...toolDataParts(call, options.localWorkspaceRoot)];
+  };
 }
 
 /** Tool citations use their first appearance in the Turn, including provider citations. */
-export function turnCompanions(
-  view: SessionView,
-  turnId: string,
-  options: SessionUIMessageProjectionOptions,
-): Map<string, RuntimeUIMessage["parts"]> {
+function turnToolSources(view: SessionView, turnId: string): Map<string, RuntimeUIMessage["parts"]> {
   const native = Object.values(view.contentParts)
     .filter((row) => row.kind === "source" && contentPartTurn(view, row) === turnId)
     .sort((a, b) => a.introducedAt - b.introducedAt || a.introducedIndex - b.introducedIndex);
@@ -396,6 +341,8 @@ export function turnCompanions(
   const result = new Map<string, RuntimeUIMessage["parts"]>();
   let next = 0;
   for (const call of settled) {
+    const projection = sourceProjection(call.capability.metadata);
+    if (!projection) continue;
     while (next < native.length) {
       const row = native[next]!;
       if (
@@ -408,36 +355,29 @@ export function turnCompanions(
     }
     result.set(
       call.callId,
-      companionParts(call, options).filter((part) => {
-        if (!("sourceId" in part)) return true;
-        if (seen.has(part.sourceId)) return false;
-        seen.add(part.sourceId);
-        return true;
-      }),
+      toolSources(projection, call.output)
+        .flatMap(sourcePart)
+        .filter((part) => {
+          if (!("sourceId" in part)) return true;
+          if (seen.has(part.sourceId)) return false;
+          seen.add(part.sourceId);
+          return true;
+        }),
     );
   }
   return result;
 }
 
-function materializeParts(placed: PlacedPart[]): RuntimeUIMessage["parts"] {
-  const parts: RuntimeUIMessage["parts"] = [];
-  const files = new Map<string, number>();
-  for (const { part } of placed) {
-    if (part.type === "data-file" && part.id) {
-      const index = files.get(part.id);
-      if (index !== undefined) {
-        parts[index] = part;
-        continue;
-      }
-      files.set(part.id, parts.length);
-    }
-    parts.push(part);
-  }
-  return parts;
-}
-
 function selectedTurns(view: SessionView): ReadonlySet<string> {
   return new Set(conversation(view).map((turn) => turn.turnId));
+}
+
+function steeringPart(id: string, parts: readonly UserPart[], options: SessionUIMessageProjectionOptions) {
+  return {
+    type: "steering-message",
+    id,
+    parts: projectRuntimeUserParts(parts, options),
+  } as RuntimeUIMessage["parts"][number];
 }
 
 /** Canonical journal-to-UI projection shared by Cloud and Desktop. */
@@ -446,107 +386,36 @@ export function projectSessionUIMessages(
   options: SessionUIMessageProjectionOptions = {},
 ): RuntimeUIMessage[] {
   const messages: RuntimeUIMessage[] = [];
-  for (const turn of conversation(view)) {
-    const deliveries = Object.values(view.deliveries)
-      .filter((delivery) => delivery.turnId === turn.turnId)
-      .sort(
-        (left, right) =>
-          (left.consumedAt ?? left.introducedAt) - (right.consumedAt ?? right.introducedAt) ||
-          (left.consumedIndex ?? left.introducedIndex) - (right.consumedIndex ?? right.introducedIndex),
-      );
-    const initial = openingDelivery(view, turn.turnId);
-    if (initial !== undefined) {
-      messages.push(...importedMessages(initial));
-      if (
-        (initial.parts?.length ?? 0) > 0 &&
-        (isVisibleAgentMessage(initial.source) || !isAgentMessageSource(initial.source))
-      ) {
-        messages.push({
-          id: initial.deliveryId,
-          role: "user",
-          parts: projectRuntimeUserParts(initial.parts ?? [], options),
-        });
-      }
-    }
-
-    const placed: PlacedPart[] = [];
-    for (const model of Object.values(view.modelRuns)) {
-      if ("turnId" in model.owner && model.owner.turnId === turn.turnId && model.status !== "requested") {
-        placed.push({
-          position: model.introducedAt,
-          index: model.introducedIndex,
-          rank: -1,
-          ordinal: -1,
-          part: { type: "step-start" },
-        });
-      }
-    }
-    for (const delivery of deliveries) {
-      if (
-        delivery === initial ||
-        (!isTurnFollowUp(delivery.source, turn.turnId) && !isVisibleAgentMessage(delivery.source)) ||
-        !delivery.parts?.length
-      )
-        continue;
-      if (
-        delivery.status === "settled" &&
-        (delivery.outcome === "ignored" || delivery.outcome === "refused" || delivery.outcome === "failed")
-      ) {
-        continue;
-      }
-      placed.push({
-        position: delivery.consumedAt ?? delivery.introducedAt,
-        index: delivery.consumedIndex ?? delivery.introducedIndex,
-        rank: 2,
-        ordinal: 0,
-        part: {
-          type: "steering-message",
-          id: visibleDeliveryId(delivery),
-          parts: projectRuntimeUserParts(delivery.parts ?? [], options),
-        } as RuntimeUIMessage["parts"][number],
-      });
-    }
-    for (const content of Object.values(view.contentParts)) {
-      const modelRun = content.modelRunId === undefined ? undefined : view.modelRuns[content.modelRunId];
-      const turnId = content.turnId ?? (modelRun && "turnId" in modelRun.owner ? modelRun.owner.turnId : undefined);
-      if (turnId !== turn.turnId) continue;
-      for (const part of contentParts(content)) {
-        placed.push({
-          position: content.introducedAt,
-          index: content.introducedIndex,
-          rank: 0,
-          ordinal: content.ordinal ?? Number.MAX_SAFE_INTEGER,
-          part,
-        });
-      }
-    }
-    const companions = turnCompanions(view, turn.turnId, options);
-    for (const call of Object.values(view.calls)) {
-      if (callTurn(view, call) !== turn.turnId || call.outcome === "abandoned") continue;
-      const parts = [toolPart(view, call), ...(companions.get(call.callId) ?? [])];
-      for (const [offset, part] of parts.entries()) {
-        placed.push({
-          position: offset === 0 ? call.introducedAt : call.closedAt!,
-          index: offset === 0 ? call.introducedIndex : call.closedIndex!,
-          rank: 1,
-          ordinal: call.ordinal + offset / 1000,
-          part,
-        });
-      }
-    }
-    placed.sort(
-      (left, right) =>
-        left.position - right.position ||
-        left.ordinal - right.ordinal ||
-        left.rank - right.rank ||
-        left.index - right.index,
-    );
-    if (placed.length > 0 || turn.status === "running" || turn.status === "settled") {
-      const metadata = assistantMetadata(view, turn.turnId, options);
+  for (const entry of sessionTranscript(view)) {
+    if (entry.type === "history") {
+      messages.push(...importedMessages(entry.delivery, options));
+    } else if (entry.type === "user") {
       messages.push({
-        id: turn.turnId,
+        id: entry.delivery.deliveryId,
+        role: "user",
+        parts: projectRuntimeUserParts(entry.delivery.parts ?? [], options),
+      });
+    } else {
+      const metadata = assistantMetadata(view, entry.turnId, options);
+      const companions = turnCompanions(view, entry.turnId, options);
+      const parts = entry.parts.flatMap((part): RuntimeUIMessage["parts"] => {
+        switch (part.type) {
+          case "step-start":
+            return [part];
+          case "content":
+            return contentParts(part.row);
+          case "call":
+            return [toolPart(view, part.call)];
+          case "result":
+            return companions(part.call);
+          case "supplement":
+            return [steeringPart(visibleDeliveryId(part.delivery), part.delivery.parts ?? [], options)];
+        }
+      });
+      messages.push({
+        id: entry.turnId,
         role: "assistant",
-        parts: materializeParts(placed),
+        parts: reconcileDataParts(parts),
         ...(metadata && { metadata }),
       });
     }

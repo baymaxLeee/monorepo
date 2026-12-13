@@ -59,7 +59,7 @@ Chat 继续向浏览器提供 `/conversations` 产品 API：
 - 创建时，Chat 先在本地预留产品会话并保存 Runtime 请求，取得 Session ID 后绑定映射；
 - 查询和所有 conversation 子资源按映射转发；Chat 在边界把 Session 标识、资源 URL 和上下文分类投影为 conversation-facing wire contract，不能把 `runtime_session_id` 暴露给浏览器；
 - Chat 负责列表、手动命名和项目/Canvas 绑定。共享 Runtime 在接收首条用户消息的同一笔提交里记录 `session.title-set`，两端从该事件读取自动标题。
-- 分叉沿用同一预留与绑定流程，持久化请求指向源 Session 和消息。浏览器收到新 conversation ID 及来源标识；
+- 分叉沿用同一预留与绑定流程。Chat 将 `message_id` 和 `request_id` 连同源 Session 路径持久化，向浏览器返回新会话的 `id`、`source_conversation_id` 和 `source_message_id`。Runtime 用源 Session 和请求键确定分支身份，同键异起点拒绝。重放成功请求先返回既有分支，不受源会话后续运行或文件变化影响。
 - Chat 不持久化 messages、run journal、tool execution、Sandbox 或 Job；
 - Chat 或其他产品宿主负责解析 Admin/Knowledge/Storage/Canvas 的业务授权，并向 Runtime 投影短期 capability；Runtime worker/sandbox 只消费 tenant-neutral 的 Session/资源能力。
 
@@ -117,7 +117,7 @@ Cloud 的 `session_turn_sandbox_executions` 区分进程执行权和环境存续
 
 `wait_agent` 从当前 journal 位置订阅输入。投递给当前 Turn 的 follow-up 或子任务寄回的消息可以唤醒等待。排到下一轮的用户消息保留在队列中。
 
-清理责任必须持久化，server/controller 重启后仍能完成 finalization、retain 或 fenced destroy。成功路径冻结 workspace、提交 Storage/effect、`retain_scope` 后，attempt 才能以 `retained` 终态释放；保存或 retain 失败保持 `finalizing` 供 reconciler 重试。物理硬期限与容量回收仍有界，达到期限不得伪造保存成功。关闭 Session 拒绝新输入与 Job，取消未完成执行，保留历史和资产；删除是独立操作。fork 只复制完整历史切点及对应文件快照，不复制 guest、live Job、审批授权或副作用执行权。
+清理责任必须持久化，server/controller 重启后仍能完成 finalization、retain 或 fenced destroy。成功路径冻结 workspace、提交 Storage/effect、`retain_scope` 后，attempt 才能以 `retained` 终态释放；保存或 retain 失败保持 `finalizing` 供 reconciler 重试。物理硬期限与容量回收仍有界，达到期限不得伪造保存成功。关闭 Session 拒绝新输入与 Job，取消未完成执行，保留历史和资产；删除是独立操作。[云端分叉](../../apps/backend/services/runtime/src/application/session-fork.ts)锁定源 Session，拒绝进行中的 Turn 和未释放的沙箱执行。历史截至选定回复，分叉导入本身不产生新回复。工作区取创建分支时的[当前文件快照](editable-conversation-files.md#分支引用与回收)。创建 Session、导入历史和登记文件归属在同一事务中完成。[分支历史](../../packages/agent-runtime/src/hosts/runtime/history.ts)按日志顺序保留模型步、用户纠偏、工具回执和已合并的 `data-file`。附件引用、工具展示结果、冻结的模型结果和文件标签中的发布身份同步绑定到目标 Session。模型只读取对应的模型回执，文件标签不会再次入模。导入不复制 guest、live Job、审批授权或副作用执行权。
 
 删除时，[finalizeSessionTree](../../packages/agent-runtime/src/execution/session/finalization.ts) 先结束当前 Session，再递归处理已物化的子会话，按子节点在前的顺序返回清理清单。Cloud 建子和删除按 Session ID 顺序加锁，建子必须仍有开放的父会话和运行中的 Task。删除事务复核整棵树已结束、没有有效租约、环境已释放，写入所有文件引用的释放意图并删除对应会话。Desktop 通过 SQLite 事务移除整棵子树。已排队的调度在确认父会话不存在后终止。
 

@@ -2,13 +2,21 @@ import { forkConversation } from "@repo/api/chat";
 import { useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 
+import { useIdempotentSubmission } from "./useIdempotentSubmission";
+
 export function useForkConversation(conversationId: string) {
   const navigate = useNavigate();
+  const submit = useIdempotentSubmission();
   return useCallback(
-    async (messageId: string) => {
-      const result = await forkConversation(conversationId, { message_id: messageId }, { skipErrorNotify: true });
-      navigate(`/platform/chat/conversations/${result.id}`, { state: { refreshConversationHistory: true } });
-    },
-    [conversationId, navigate],
+    (messageId: string) =>
+      submit(JSON.stringify([conversationId, messageId]), async (requestId) => {
+        const result = await forkConversation(
+          conversationId,
+          { message_id: messageId, request_id: requestId },
+          { skipErrorNotify: true },
+        );
+        navigate(`/platform/chat/conversations/${result.id}`, { state: { refreshConversationHistory: true } });
+      }),
+    [conversationId, navigate, submit],
   );
 }

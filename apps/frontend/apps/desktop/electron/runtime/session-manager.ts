@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { cp, realpath, rm, stat } from "node:fs/promises";
-import { pathToFileURL } from "node:url";
+import { join, relative } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
   ActiveStreamProjection,
@@ -41,7 +42,7 @@ import {
   type InteractionResponseCommand,
   type Principal,
 } from "@repo/agent-runtime";
-import type { UIMessage, UIMessageChunk } from "ai";
+import type { UIMessageChunk } from "ai";
 
 import type {
   DesktopBridge,
@@ -56,6 +57,7 @@ import type {
   LocalUserMessagePart,
 } from "../../contracts/bridge.generated";
 import type { InferenceConfig, ReasoningEffort } from "../../contracts/inference.generated";
+import { within } from "../sandboxing/path";
 import { attachmentDirectory, resolveAttachmentReference, selectedWorkspacePath, storeAttachment } from "./attachments";
 import {
   assertDesktopProviderConfig,
@@ -530,10 +532,10 @@ export class DesktopSessionManager {
     };
   }
   async forkSession(id: string, target: string) {
-    const source = this.store.snapshot(id);
-    if (this.closed || this.active.has(id) || source.status === "waiting") throw new Error("请先结束当前轮次");
-    const index = source.messages.findIndex((m) => m.id === target && m.role === "assistant");
-    if (index < 0) throw new Error("回答不存在");
+    const { view } = this.journal.loadProjection(id);
+    if (this.closed || this.active.has(id) || Object.values(view.turns).some((turn) => turn.status === "running"))
+      throw new Error("请先结束当前轮次");
+    const source = this.store.sessionDetails(id, view);
     const newId = randomUUID();
     const oldRoot = attachmentDirectory(this.options.directory, id);
     const newRoot = attachmentDirectory(this.options.directory, newId);
@@ -542,11 +544,18 @@ export class DesktopSessionManager {
         if (err.code !== "ENOENT") throw err;
         return null;
       });
+      const history = importedSessionHistory(view, id, {
+        through: target,
+        localWorkspaceRoot: source.workspace,
+        attachmentRef({ ref, url }) {
+          const path = ref ?? (url?.startsWith("file:") ? fileURLToPath(url) : undefined);
+          if (!path) return;
+          if (!exists || !within(oldRoot, path)) throw new Error("分支附件不属于原会话");
+          return join(newRoot, relative(oldRoot, path));
+        },
+      });
+      if (history.at(-1)?.role !== "assistant") throw new Error("回答不存在");
       if (exists) await cp(oldRoot, newRoot, { recursive: true, errorOnExist: true, force: false });
-      const messages: UIMessage[] = JSON.parse(
-        JSON.stringify(source.messages.slice(0, index + 1)),
-        (_key, value: unknown) => (typeof value === "string" ? value.replaceAll(oldRoot + "/", newRoot + "/") : value),
-      );
       const createdAt = new Date().toISOString();
       const settings = this.journal.settings(source.id);
       this.journal.createSession({
@@ -569,12 +578,7 @@ export class DesktopSessionManager {
         updatedAt: createdAt,
       });
       const session = new StoredRuntimeSession(newId, this.journal);
-      await importSessionFork(
-        session,
-        importedSessionHistory(finalizeInterruptedMessages(messages, "已在原会话结束"), id),
-        { type: "user", id: "desktop-user" },
-        createdAt,
-      );
+      await importSessionFork(session, history, { type: "user", id: "desktop-user" }, createdAt);
       return newId;
     } catch (error) {
       try {
@@ -916,7 +920,7 @@ export class DesktopSessionManager {
       },
       readForkHistory: async (id, position) => {
         const { view } = this.journal.loadProjection(id, position);
-        return importedSessionHistory(this.store.snapshot(id, view).messages, id);
+        return importedSessionHistory(view, id);
       },
       wake: (id) => this.wakeSession(id),
       ...this.cleanupHost(),

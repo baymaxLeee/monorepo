@@ -25,7 +25,7 @@ HMAC 的 upload capability 上传，裸 session ID 不授权；最后由 owner �
 
 Web Chat 通过已授权的产品会话申请上传。Runtime 将身份、Session 和前端的 `client_ref` 绑定到 Storage 上传凭据。上传完成后，Runtime 校验归属和状态，在同一个事务中登记固定 revision 的会话文件和 strong Claim intent。重复完成会返回同一个 `file_id`。同名文件按上传 ID 分目录，原件在沙箱中的稳定只读路径为 `/workspace/sources/attachments/<upload-id>/<filename>`。
 
-消息只保存 AI SDK 原生 `file` 引用。Chat 将当前产品会话的文件路由映射到 Runtime Session，Runtime 从文件记录取得文件名、类型和路径。模型通过工作区工具读取普通文件，视觉输入按需从 Storage 的原件生成有尺寸上限的图片。显式导入知识时，Knowledge 管理相应文档。生成媒体的会话引用由 Runtime 持有。
+用户附件使用 AI SDK 原生 `file`。工具发布的文件由共享 Runtime 从已提交结果投影为[正文文件引用](chat-ui-protocol.md#91-文件身份与正文引用)。Chat 将当前产品会话的文件路由映射到 Runtime Session，Runtime 从文件记录取得文件名、类型和路径。模型通过工作区工具读取普通文件，视觉输入按需从 Storage 的原件生成有尺寸上限的图片。显式导入知识时，Knowledge 管理相应文档。生成媒体的会话引用由 Runtime 持有。
 
 服务上传使用 caller-scoped 幂等键；相同键/元数据重放返回已有 revision，冲突元数据拒绝。上传完成
 时 Storage 为 caller 创建覆盖精确 revision 的 24 小时 active lease，作为该 workload 接纳资源的
@@ -50,7 +50,7 @@ active strong/snapshot Claim，或仍有效的 upload lease；仅知道 Asset/Re
 
 Agent 用 Bash 在稳定路径操作文件，通过 `upload_artifacts({ paths })` 按路径批量交付。宿主解析身份与版本，保留既有文件的并发校验。云端收尾自动持久化草稿，下一轮按原路径恢复。外部原件保留在只读 `sources/`。大文本的可选预览不阻断原件发布下载。执行资源与网络边界见 [Sandbox](../微服务/sandbox.md)。
 
-普通文件由主 Agent 在 Sandbox 中完成并逐个发布。HTML 内容与脚本归产物本身；预览宿主不按页数裁剪或改写模型文档。预览按需读取存储的 HTML，以签名资源 URL 为相对路径基准，在允许脚本执行的隔离 iframe 中呈现。[预览行为测试](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatDocumentArtifactPanel.test.tsx)
+Agent 在 Sandbox 中完成普通文件，按需批量发布。根会话预览子任务文件时，Runtime 校验唯一的任务归属链和匹配当前文件、路径、Asset、revision 的发布记录，按该版本只读签发。编辑和模型输入仍需本会话的文件归属。HTML 内容与脚本归产物本身；预览宿主不按页数裁剪或改写模型文档。预览按需读取存储的 HTML，以签名资源 URL 为相对路径基准，在允许脚本执行的隔离 iframe 中呈现。[预览行为测试](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatDocumentArtifactPanel.test.tsx)
 
 HTML 的浏览器依赖由产物作者负责交付。Bash 中安装包或访问 CDN 成功不代表预览浏览器能够访问；保存单个 HTML 也不会发布工作目录里的相邻文件。除平台明确提供的 runtime 外，优先将固定版本依赖打包并把必要 JS/CSS/资源内联到 HTML，同时处理传递 import、CSS url()、字体、worker 与 WASM；无法自包含的外部依赖须明确保留其联网要求。可选字体/样式提供本地退化，不臆造平台 runtime 地址。宿主不自动改写 HTML、代理任意 CDN 或放宽 iframe 隔离。此交付边界参考 OpenAI 的[嵌入式 UI 打包方式](https://developers.openai.com/plugins/build/chatgpt-ui#bundle-for-the-iframe)；执行环境联网权限与浏览器资源可达性是两个独立条件。
 

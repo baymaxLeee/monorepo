@@ -4,10 +4,11 @@ import test from "node:test";
 
 import { and, eq } from "drizzle-orm";
 
-import { getDb, getSql } from "../infrastructure/persistence/index.js";
+import { closeSql, getDb, getSql } from "../infrastructure/persistence/index.js";
 import {
   assetClaimIntents,
   sessionArtifactOccurrences,
+  sessionChildSessions,
   sessionCommits,
   sessionFiles,
   sessionFileSaveOperations,
@@ -17,20 +18,15 @@ import {
   sessionTurns,
   sessions,
 } from "../infrastructure/persistence/schema.js";
-import { ConflictError } from "./errors.js";
-import { saveSessionFile, type SessionFileSaveCandidate } from "./session-files.js";
+import { ConflictError, NotFoundError } from "./errors.js";
+import {
+  getSessionFile,
+  getSessionFileForPreview,
+  saveSessionFile,
+  type SessionFileSaveCandidate,
+} from "./session-files.js";
 
-const url = process.env.RUNTIME_FILE_SAVE_TEST_URL;
-if (!url) throw new Error("RUNTIME_FILE_SAVE_TEST_URL must point to an isolated migrated Runtime database");
-const connection = new URL(url);
-Object.assign(process.env, {
-  ENVIRONMENT: "development",
-  POSTGRES_HOST: connection.hostname,
-  POSTGRES_PORT: connection.port,
-  POSTGRES_USER: decodeURIComponent(connection.username),
-  POSTGRES_PASSWORD: decodeURIComponent(connection.password),
-  POSTGRES_DATABASE: connection.pathname.slice(1),
-});
+const postgres = { skip: process.env.RUNTIME_POSTGRES_INTEGRATION !== "1", timeout: 20_000 };
 
 const writerId = "file-save-test";
 const id = () => randomBytes(16).toString("hex");
@@ -48,11 +44,24 @@ function candidate(content: string, assetId = randomUUID()): SessionFileSaveCand
   };
 }
 
-test("session file save CAS, idempotency, no-op, and Claim switch", { timeout: 20_000 }, async (t) => {
-  t.after(async () => getSql().end());
+test("session file save CAS, idempotency, no-op, and Claim switch", postgres, async (t) => {
+  const sessionIds: string[] = [];
+  t.after(async () => {
+    try {
+      const sql = getSql();
+      if (sessionIds.length) {
+        await sql`DELETE FROM asset_claim_intents WHERE owner_type = 'session_file'
+          AND owner_id IN (SELECT id FROM session_files WHERE session_id IN ${sql(sessionIds)})`;
+        await sql`DELETE FROM sessions WHERE id IN ${sql(sessionIds)}`;
+      }
+    } finally {
+      await closeSql();
+    }
+  });
 
   async function seed() {
     const sessionId = id();
+    sessionIds.push(sessionId);
     const fileId = id();
     const now = new Date("2026-01-01T00:00:00.000Z");
     const assetId = randomUUID();
@@ -260,79 +269,126 @@ test("session file save CAS, idempotency, no-op, and Claim switch", { timeout: 2
     assert.deepEqual(operations.map((operation) => operation.status).sort(), ["conflict", "succeeded"]);
   });
 
-  await t.test("the save primitive accepts a user commit after workspace coordination", async () => {
-    const seeded = await seed();
-    const turnId = id();
-    await getDb()
-      .insert(sessionTurns)
-      .values({
-        id: turnId,
+  await t.test(
+    "the root can only preview a uniquely owned child publication until a user edits its revision",
+    async () => {
+      const seeded = await seed();
+      const turnId = id();
+      await getDb()
+        .insert(sessionTurns)
+        .values({
+          id: turnId,
+          sessionId: seeded.sessionId,
+          causeJson: { type: "test" },
+          introducedPosition: 0,
+          introducedIndex: 0,
+          status: "running",
+          startedAt: new Date(),
+        });
+      await getDb().insert(sessionTurnAttempts).values({
+        turnId,
+        attemptEpoch: 1n,
         sessionId: seeded.sessionId,
-        causeJson: { type: "test" },
-        introducedPosition: 0,
-        introducedIndex: 0,
+        operation: "internal",
+
+        historyRevision: 0n,
+        settingsRevision: 1n,
         status: "running",
         startedAt: new Date(),
       });
-    await getDb().insert(sessionTurnAttempts).values({
-      turnId,
-      attemptEpoch: 1n,
-      sessionId: seeded.sessionId,
-      operation: "internal",
-
-      historyRevision: 0n,
-      settingsRevision: 1n,
-      status: "running",
-      startedAt: new Date(),
-    });
-    await getDb()
-      .insert(sessionTurnLeases)
-      .values({
-        sessionId: seeded.sessionId,
-        turnId,
-        attemptEpoch: 1n,
-        heartbeatAt: new Date(),
-        expiresAt: new Date(Date.now() + 60_000),
-      });
-    const publish = {
-      sessionId: seeded.sessionId,
-      fileId: seeded.fileId,
-      expectedEtag: etag("1"),
-      contentSha256: sha("old\n"),
-      operationId: "present-existing",
-      writerType: "agent" as const,
-      writerId: turnId,
-      sandboxAttempt: { runId: turnId, attemptEpoch: "1" },
-      publication: { occurrenceId: id(), callId: "publish", artifactIndex: 0 },
-    };
-    for (let retry = 0; retry < 2; retry++) {
-      await saveSessionFile(publish, async () => assert.fail("unchanged publication uploaded bytes"));
-    }
-    const rows = await getDb()
-      .select()
-      .from(sessionArtifactOccurrences)
-      .where(eq(sessionArtifactOccurrences.sessionId, seeded.sessionId));
-    assert.equal(rows.length, 1);
-    assert.equal(rows[0].revisionId, seeded.revisionId);
-    let uploaded = false;
-    const saved = await saveSessionFile(
-      {
+      await getDb()
+        .insert(sessionTurnLeases)
+        .values({
+          sessionId: seeded.sessionId,
+          turnId,
+          attemptEpoch: 1n,
+          heartbeatAt: new Date(),
+          expiresAt: new Date(Date.now() + 60_000),
+        });
+      const parent = await seed();
+      const root = await seed();
+      const unrelated = await seed();
+      async function delegate(ancestor: string, child: string) {
+        const parentTurn = id();
+        await getDb()
+          .insert(sessionTurns)
+          .values({
+            id: parentTurn,
+            sessionId: ancestor,
+            causeJson: { type: "test" },
+            introducedPosition: 0,
+            introducedIndex: 0,
+            status: "running",
+            startedAt: new Date(),
+          });
+        await getDb().insert(sessionChildSessions).values({
+          id: child,
+          sessionId: ancestor,
+          turnId: parentTurn,
+          ownerType: "task",
+          ownerId: id(),
+          name: "child",
+          introducedPosition: 0,
+          introducedIndex: 1,
+          createdAt: new Date(),
+        });
+      }
+      await delegate(root.sessionId, parent.sessionId);
+      await delegate(parent.sessionId, seeded.sessionId);
+      await assert.rejects(getSessionFileForPreview(root.sessionId, seeded.fileId), NotFoundError);
+      const publish = {
         sessionId: seeded.sessionId,
         fileId: seeded.fileId,
         expectedEtag: etag("1"),
-        contentSha256: sha("user draft\n"),
-        operationId: "active-run-edit",
-        writerType: "user",
-        writerId,
-      },
-      async () => {
-        uploaded = true;
-        return candidate("user draft\n", seeded.assetId);
-      },
-    );
-    assert.equal(saved.sha256, sha("user draft\n"));
-    assert.equal(saved.last_writer.type, "user");
-    assert.equal(saved.last_writer.id, writerId);
-    assert.equal(uploaded, true);
-  });
+        contentSha256: sha("old\n"),
+        operationId: "present-existing",
+        writerType: "agent" as const,
+        writerId: turnId,
+        sandboxAttempt: { runId: turnId, attemptEpoch: "1" },
+        publication: { occurrenceId: id(), callId: "publish", artifactIndex: 0 },
+      };
+      for (let retry = 0; retry < 2; retry++) {
+        await saveSessionFile(publish, async () => assert.fail("unchanged publication uploaded bytes"));
+      }
+      const rows = await getDb()
+        .select()
+        .from(sessionArtifactOccurrences)
+        .where(eq(sessionArtifactOccurrences.sessionId, seeded.sessionId));
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].revisionId, seeded.revisionId);
+      const childFile = await getSessionFileForPreview(root.sessionId, seeded.fileId);
+      assert.equal(childFile.session_id, root.sessionId);
+      assert.equal(childFile.editable, false);
+      assert.equal((await getSessionFileForPreview(seeded.sessionId, seeded.fileId)).editable, true);
+      await assert.rejects(getSessionFile(root.sessionId, seeded.fileId), NotFoundError);
+      await assert.rejects(getSessionFileForPreview(unrelated.sessionId, seeded.fileId), NotFoundError);
+      // Malformed multi-parent ownership must not let either root serve the file.
+      await delegate(unrelated.sessionId, parent.sessionId);
+      await assert.rejects(getSessionFileForPreview(unrelated.sessionId, seeded.fileId), NotFoundError);
+      await assert.rejects(getSessionFileForPreview(root.sessionId, seeded.fileId), NotFoundError);
+      await getDb().delete(sessionChildSessions).where(eq(sessionChildSessions.sessionId, unrelated.sessionId));
+      assert.equal((await getSessionFileForPreview(root.sessionId, seeded.fileId)).id, seeded.fileId);
+      let uploaded = false;
+      const saved = await saveSessionFile(
+        {
+          sessionId: seeded.sessionId,
+          fileId: seeded.fileId,
+          expectedEtag: etag("1"),
+          contentSha256: sha("user draft\n"),
+          operationId: "active-run-edit",
+          writerType: "user",
+          writerId,
+        },
+        async () => {
+          uploaded = true;
+          return candidate("user draft\n", seeded.assetId);
+        },
+      );
+      assert.equal(saved.sha256, sha("user draft\n"));
+      assert.equal(saved.last_writer.type, "user");
+      assert.equal(saved.last_writer.id, writerId);
+      assert.equal(uploaded, true);
+      await assert.rejects(getSessionFileForPreview(root.sessionId, seeded.fileId), NotFoundError);
+    },
+  );
 });

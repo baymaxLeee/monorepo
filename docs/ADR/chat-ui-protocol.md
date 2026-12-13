@@ -199,17 +199,17 @@ flowchart LR
 
 Chat 按 `toolMetadata.agent.source` 识别 MCP，在同一工具行展示 running 快照内的 `progress`、可选的 `total` 和 `message`。进度达到总量时仍由 `preliminary` 决定是否等待。中间快照不会替换已确认计划、标记交付完成、刷新 Canvas 或挂载 MCP App。AI SDK 首次发布的工作消息仍可能原地变化，渲染投影为未结束的工具、流式文本和推理保留浅快照，已完成的内容继续复用。
 
-应用 ToolOutcome 继续承载 domain data、partial/blocked/failed 等业务事实； `toModelOutput` 控制给模型的表示。不能用 ToolOutcome 吞掉 Abort、审批拒绝或原生输入错误，也不能把 SDK `toolSearch` 的原生协议结果套入业务 envelope。
+应用 ToolOutcome 承载业务数据和 `partial`、`blocked`、`failed` 等结果，`toModelOutput` 控制给模型的表示。对于 `partial`，Call 保持失败终态，流、重连和历史用非 preliminary 的 `output-available` 同时保留可用结果与失败原因。不能用 ToolOutcome 吞掉 Abort、审批拒绝或原生输入错误，也不能把 SDK `toolSearch` 的原生协议结果套入业务 envelope。
 
 委派工具共享 `uiKind: subagent`。`spawn_agent` 的 terminal tool output 返回 taskId、childSessionId 与 durable acceptance 状态。Subagent 卡片通过 root 授权的会话树订阅读取各 ChildSession 的独立游标，复用主消息 renderer，持续展示多个 child Turn 的 text、reasoning、tools 和 source-owned Interaction。卡片使用最新 child Turn 的 journal outcome 展示完成、失败或取消。列表和等待操作中的任务状态只代表工具返回时的快照。
 
 [会话树](../../apps/frontend/packages/ai-elements/src/Conversation/lib/agent-tree-stream.ts)由根会话持有。Cloud 的共享连接失败统一在输入区提供重连，Desktop 的独立订阅失败在对应卡片提供重连。两端在重连期间保留最后一帧，只接受同一子会话游标更大的快照。[子任务卡片](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatDelegatedTask.tsx)折叠时只订阅展示状态，展开后读取最新子会话内容。主会话的审批区按来源绑定和待审批操作更新，卡片折叠或移出虚拟窗口均不影响审批。
 
-每层子会话复用主会话的消息布局。卡片用 `spawn_agent` 的输入展示唯一的首条右侧气泡，排除导入历史和框架派发指令。后续按子会话快照中的顺序和消息类型呈现。`followup_task` 开启新 Turn 的 `role:user` 输入靠右。运行期间送达的 `send_message` 在当前回复的 `steering-message` 位置靠左显示为虚线「补充」。发送工具的回执不生成子会话消息，任务状态变化也不改变已有消息的位置。
+每层子会话复用主会话的消息布局和文件打开入口。子消息只匹配自己的文件。云端主会话只能只读预览子任务已经发布且当前版本仍匹配的文件，不能借此编辑或挂载子会话的工作区。卡片用 `spawn_agent` 的输入展示唯一的首条右侧气泡，排除导入历史和框架派发指令。后续按子会话快照中的顺序和消息类型呈现。`followup_task` 开启新 Turn 的 `role:user` 输入靠右。运行期间送达的 `send_message` 在当前回复的 `steering-message` 位置靠左显示为虚线「补充」。发送工具的回执不生成子会话消息，任务状态变化也不改变已有消息的位置。
 
 子任务成功时由子 agent 通过 `send_message(parent)` 主动汇报，Runtime 更新任务生命周期。失败或取消时，Runtime 向 parent mailbox 投递 typed `task_result` framework message，由后续 parent ModelRun 消费。
 
-云端 `upload_artifacts` 和两端 `generate_images`、`generate_video` 使用相同的 `uiKind: artifact` 和终态 `files[]`。调用、审批、进度和错误仍由工具 part 表达。计划清单只把成功且包含已发布文件的批次记为完成。部分成功的批次保留失败提示，已发布的文件仍可打开。空批次或无效终态标记为失败。
+云端 `upload_artifacts` 和两端 `generate_images`、`generate_video` 使用相同的 `uiKind: artifact` 和终态 `files[]`。调用、审批、进度和错误仍由工具 part 表达。[计划清单](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatPlanState.ts)按最近一次有效 `update_plan` 的 `deliverable` 区分普通文件、图片和视频。每次后续调用只对应同类的一个未完成步骤，按步骤顺序匹配，整批图片算一次。成功且非空的有效批次才计为完成。部分成功的批次保留失败提示，已发布文件仍可打开。拒绝审批会取消对应步骤，取消 Turn 只把仍待处理或执行中的步骤标为已取消。
 
 ### 7.2 客户端工具
 
@@ -264,11 +264,11 @@ Provider 提供的来源由 `sendSources: true` 进入原生 parts；原生 cita
 | `generate_images` / `generate_video` 发布媒体 | 一个普通 `tool-*` 终态 `files[]` output + 每文件一个 `data-file` | 与其他产物使用同一文件结果；工具结果保留生命周期和诊断，预览只由 MIME 决定 |
 | 云端 `upload_artifacts` 发布产物 | 一个批量 `tool-*` 终态 output + 每文件一个 `data-file` | 工具结果保留调用、审批、失败与执行记录；成功文件在正文显示紧凑 file tag |
 
-[共享投影](../../packages/agent-runtime/src/tools/publication/artifacts.ts)从已提交的工具输出产生持久 `data-file`。Desktop 的 `write_file` 和 `apply_patch` 也从工作区内的已提交写入产生同一引用。生成媒体已经在工具内完成发布，内部下载地址只用于宿主交接。文件身份、版本和同 ID 更新遵循[流协议](../../schemas/streaming/chat-uimessage-stream.md#file-identity-and-placement)。同一工具调用只展示一次执行详情，文件展示由消息统一处理。
+[共享投影](../../packages/agent-runtime/src/tools/publication/artifacts.ts)从已提交的工具输出产生持久 `data-file`。Desktop 的 `write_file` 和 `apply_patch` 也从工作区内的已提交写入产生同一引用。媒体生成工具直接发布结果，内部下载地址只用于宿主交接。同一轮中无需重复上传未变的内容。新一轮需要再次交付云端文件时，模型调用 `upload_artifacts` 在当前消息建立引用，内容未变时沿用既有版本。同一提交内按照工具结果的完成顺序更新文件，首次出现的位置不变。分支沿用消息中已合并的文件顺序。共享投影只允许已声明并校验通过的持久数据进入分支，按完整的 `(type, id)` 区分不同类型的同名结果。文件身份、版本和同 ID 更新遵循[流协议](../../schemas/streaming/chat-uimessage-stream.md#file-identity-and-placement)。同一工具调用只展示一次执行详情，文件展示由消息统一处理。
 
 [执行环境指令](../../packages/agent-runtime/src/context/environment.ts)要求模型用工具返回的路径写普通 Markdown 链接，放在相关语句、列表、表格或结尾。正文保留原文和 citation 偏移。模型不生成业务 part、特殊协议或 HTML 控件。
 
-- [正文解析](../../apps/frontend/packages/ai-elements/src/Conversation/lib/markdown-file-references.ts)在 Streamdown 清洗后、URL 规范化前保留路径。Markdown 路径链接和图片语法变成无网络请求的候选节点，图片使用替代文字。文件标签沿用整个 Markdown 节点的位置。原生引用落在标签内部时仍显示在标签旁边。行内代码只按完整字面值匹配。代码块、公式、原始 HTML 属性、外部链接的标签和未写完的链接不形成文件操作。外部 URL 继续通过 harden，受阻目标只保留可读文字。
+- [正文解析](../../apps/frontend/packages/ai-elements/src/Conversation/lib/markdown-file-references.ts)对形如 `report.md:12:3` 的 Markdown 目标先转义数字位置中的冒号，避免清洗器将文件名当成协议。Streamdown 清洗后、URL 规范化前保留路径。Markdown 路径链接和图片语法变成无网络请求的候选节点，图片使用替代文字。文件标签沿用整个 Markdown 节点的位置。原生引用落在标签内部时仍显示在标签旁边。行内代码只按完整字面值匹配。代码块、公式、原始 HTML 属性、外部链接的标签和未写完的链接不形成文件操作。流恰好停在标签末尾时，标签里的反引号也不单独触发文件操作。外部 URL 继续通过 harden，受阻目标只保留可读文字。
 - [文件匹配](../../apps/frontend/packages/ai-elements/src/Conversation/lib/message-files.ts)只查当前 assistant 消息。链接目标按 URL 解码一次，先匹配完整工作区路径，未命中时才去掉 `:行号` 或 `:行号:列号`。只写文件名时必须唯一。显式路径不按末段猜测，歧义、越界或非法路径不触发文件操作。Desktop 的 shell 文件可能没有发布记录，此时只接受明确的 `./` 路径或工作区内绝对链接，仍由宿主受限 helper 授权读取。
 - [消息视图](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatMessageView.tsx)保留每个正文引用，按发布顺序在末尾补列未引用文件。文件 part 不占独立虚拟行。未挂载的文本也用相同的 Markdown 块与语法树规则计算。文件先到或后到、断线重连、终止与重新打开均按当前消息计算。图片按原始 part 位置进入 ImagePreview，视频、音频、文档和代码进入对应宿主的 ArtifactPanel。
 

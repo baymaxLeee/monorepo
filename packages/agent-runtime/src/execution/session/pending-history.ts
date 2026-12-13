@@ -1,58 +1,8 @@
-import { getToolName, isToolUIPart, type UIMessage } from "ai";
-
-import { toJsonValue } from "../../harness/call-facts.js";
 import { fact, transition } from "../../harness/session-machine/commit.js";
 import { admitAndReceive, turnIdForDelivery } from "../../harness/session-machine/transitions.js";
 import { canonicalDigest } from "../../protocol/canonical.js";
-import type { Principal } from "../../protocol/session-events/envelope.js";
-import type { ImportedMessage, ImportedPart } from "../../protocol/session-events/families/delivery.js";
+import type { Principal, ImportedMessage } from "../../protocol/session-events/index.js";
 import type { RuntimeSession } from "./session.js";
-
-function importPart(part: UIMessage["parts"][number]): ImportedPart[] {
-  if (part.type === "step-start") return [part];
-  if (part.type === "text") return [{ type: "text", text: part.text }];
-  if (part.type === "file") {
-    return [
-      {
-        type: "file",
-        mediaType: part.mediaType,
-        filename: part.filename,
-        ...(/^https?:\/\//i.test(part.url) ? { url: part.url } : { unavailable: true as const }),
-      },
-    ];
-  }
-  if (!isToolUIPart(part) || (part.state === "output-available" && part.preliminary)) return [];
-  if (part.state !== "output-available" && part.state !== "output-error" && part.state !== "output-denied") return [];
-  const base = {
-    type: "tool" as const,
-    name: getToolName(part),
-    input: part.input === undefined ? undefined : toJsonValue(part.input),
-  };
-  return part.state === "output-available"
-    ? [{ ...base, output: toJsonValue(part.output) }]
-    : [{ ...base, error: part.state === "output-error" ? part.errorText : "Tool execution denied" }];
-}
-
-/** Project the selected transcript to imported Delivery history. */
-export function importedSessionHistory(
-  messages: readonly Pick<UIMessage, "id" | "role" | "parts">[],
-  sourceId: string,
-): ImportedMessage[] {
-  return messages.flatMap((message): ImportedMessage[] => {
-    if (message.role !== "user" && message.role !== "assistant") return [];
-    const parts = message.parts.flatMap(importPart);
-    return [
-      {
-        id: message.id,
-        role: message.role,
-        parts,
-        ...(message.role === "assistant" && {
-          metadata: { fork: { conversationId: sourceId, messageId: message.id } },
-        }),
-      },
-    ];
-  });
-}
 
 /** Install a fork in one commit so recovery can never execute the history import as a model Turn. */
 export function importSessionFork(

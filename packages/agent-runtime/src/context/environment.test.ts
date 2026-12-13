@@ -65,8 +65,9 @@ test("execution guidance describes each host’s file delivery boundary", () => 
   assert.match(desktop, /\[.*?\]\(\.\/[^)]+\)/u);
   assert.doesNotMatch(desktop, /upload_artifacts/u);
   assert.match(cloud, /upload_artifacts/u);
-  assert.match(cloud, /new or changed/u);
-  assert.match(cloud, /unchanged/u);
+  assert.match(cloud, /unchanged files from earlier turns/iu);
+  assert.match(cloud, /already published in this turn/iu);
+  assert.doesNotMatch(cloud, /skip unchanged published files/iu);
   assert.match(cloud, /\[.*?\]\(\/workspace\/[^)]+\)/u);
 });
 

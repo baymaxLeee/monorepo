@@ -5,11 +5,15 @@ import type { ChatUIMessage } from "../lib/chat-message";
 import { createUnreferencedFilesProjection, type MessageFile, type MessageFiles } from "../lib/message-files";
 import { workspaceFileDisplayPath } from "../lib/workspace-file-path";
 
-export type FileActions = {
-  onOpenImage?: (partIndex: number) => void;
+export type MessageFileHost = {
+  resolveWorkspaceImage?: (path: string) => Promise<string | undefined>;
   onOpenFile?: (fileId: string) => void;
   onOpenWorkspaceFile?: (path: string) => void;
   workspaceRoot?: string;
+};
+
+export type FileActions = Omit<MessageFileHost, "resolveWorkspaceImage"> & {
+  onOpenImage?: (partIndex: number) => void;
 };
 
 export function UnreferencedFiles({

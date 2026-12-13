@@ -75,7 +75,7 @@ hostExecutionId + hostIncarnation + hostCapabilityDigest
 | completed / failed / cancelled             | 使用已存证据提交唯一 CallResult                               |
 | 旧 incarnation running、身份冲突或证据缺失 | `unknown`，禁止盲目重放；冻结结果要求模型先检查操作是否已发生 |
 
-Host completed evidence 必须同时保存 raw output 与冻结后的 `modelOutput`。正常执行、恢复、模型历史和 compaction 都读取同一 `modelOutput`；工具升级或 UI 转换不能重写过去模型看到的结果。
+Host completed evidence 必须同时保存 raw output 与冻结后的 `modelOutput`。正常执行、恢复、模型历史和 compaction 都读取同一 `modelOutput`。工具升级或 UI 转换不能重写过去模型看到的结果。分支和子任务导入时，字面文本、JSON 或错误文本与冻结回执完全一致时只保存一份。不同的回执按原 SDK 类型单独保存，包括拒绝执行和操作结果未知时的重试警告。无法解析的模型回执引用会中止导入。
 
 模型签发的 `call.settled` 必须携带 `modelOutput` 或 `modelOutputRef`；共享 checker 在 journal append 前拒绝缺失结果的 commit。Call 不允许通过 `outputOf` 引用另一 Call 的结果。journal-native denial、级联 interruption/abandonment 和 Host recovery 都在各自 canonical producer 处冻结结果，模型投影不为缺失结果增加 legacy fallback。
 

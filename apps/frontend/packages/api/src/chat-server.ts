@@ -1293,12 +1293,17 @@ export type ForkConversationBody = {
    * @maxLength 32
    */
   message_id: string;
+  /**
+   * @minLength 8
+   * @maxLength 64
+   */
+  request_id: string;
 };
 
 export type ForkConversation201 = {
   id: string;
+  source_conversation_id: string;
   source_message_id: string;
-  source_session_id: string;
 };
 
 export type GetConversationHistoryParams = {

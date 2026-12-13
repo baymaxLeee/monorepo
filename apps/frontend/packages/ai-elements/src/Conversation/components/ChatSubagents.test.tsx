@@ -7,6 +7,7 @@ import type { ChatUIMessage } from "../lib/chat-message";
 import { followCloudAgentTree, type DelegatedTaskStreamFrame } from "../lib/delegated-task-stream";
 import { ConversationHostContext, type ConversationHost } from "../lib/session-host";
 import { AgentTreeProvider, AgentTreeObserver } from "./AgentTreeView";
+import { ChatMessageView } from "./ChatMessageView";
 import { ChatPrompt } from "./ChatPrompt";
 import { ChatSubagents } from "./ChatSubagents";
 
@@ -827,3 +828,67 @@ test("collapsed/unmounted child cards still expose descendant approvals only at 
   view.unmount();
   expect(streamCalls.every(({ signal }) => signal.aborted)).toBe(true);
 });
+
+test.each(["cloud", "local"])(
+  "a %s child opens its inline and unreferenced files through the root viewer",
+  async (host) => {
+    const follow = vi.mocked(followCloudAgentTree);
+    follow.mockResolvedValueOnce(undefined);
+    const message: ChatUIMessage = {
+      id: "root-turn",
+      role: "assistant",
+      parts: [{ ...worker, toolMetadata: { agent: { uiKind: "subagent" } } }],
+    };
+    const open = vi.fn();
+    render(
+      <AgentTreeProvider conversationId="root">
+        <AgentTreeObserver messages={[message]} />
+        <ChatMessageView
+          message={message}
+          conversationId="root"
+          streaming={false}
+          busy={false}
+          {...(host === "cloud" ? { onOpenFile: open } : { onOpenWorkspaceFile: open, workspaceRoot: "/project" })}
+        />
+      </AgentTreeProvider>,
+    );
+    const files = ["budget", "checklist"].map((name, index) => {
+      const id = String(index).repeat(32);
+      const filename = name + ".md";
+      return {
+        type: "data-file" as const,
+        id,
+        data: {
+          file_id: id,
+          filename,
+          title: filename,
+          media_type: "text/markdown",
+          updated: false,
+          workspace_path: host === "cloud" ? "/workspace/" + filename : filename,
+          etag: `"${id}"`,
+        },
+      };
+    });
+    const frame: DelegatedTaskStreamFrame = {
+      ...runningFrame(2),
+      messages: [
+        {
+          id: "reply",
+          role: "assistant",
+          parts: [
+            ...files,
+            { type: "text", text: "[预算](budget.md)" + (host === "local" ? " [清单外文件](/project/other.md)" : "") },
+          ],
+        },
+      ],
+    };
+    await act(async () => follow.mock.calls.at(-1)![1]({ taskId: "one", name: "budget", frame }));
+    fireEvent.click(await screen.findByRole("button", { name: "打开文件 预算" }));
+    fireEvent.click(screen.getByRole("button", { name: "打开文件 checklist.md" }));
+    expect(open.mock.calls).toEqual(files.map((file) => [host === "cloud" ? file.id : file.data.workspace_path]));
+    if (host === "local") {
+      fireEvent.click(screen.getByRole("button", { name: "打开文件 清单外文件" }));
+      expect(open).toHaveBeenLastCalledWith("/project/other.md");
+    }
+  },
+);

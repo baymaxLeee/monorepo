@@ -149,7 +149,7 @@ test("twenty text updates reuse the settled plan and files until their outputs c
     }),
   );
   expect(onActivePlanChange).toHaveBeenCalledTimes(2);
-  expect(onActivePlanChange.mock.lastCall?.[0].deliverableCompletion.artifact).toEqual(["error"]);
+  expect(onActivePlanChange.mock.lastCall?.[0].todos[0].status).toBe("failed");
   view.rerender(content("清空", { ok: true, status: "completed", data: { plan: [] } }));
   expect(onActivePlanChange).toHaveBeenLastCalledWith(null);
 });

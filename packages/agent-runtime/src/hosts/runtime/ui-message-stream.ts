@@ -15,16 +15,15 @@ import {
 } from "../../protocol/session-projection/selectors.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
 import type { RuntimeSessionSettings, RuntimeSessionProjection, RuntimeSessionCommit } from "../fenced/storage.js";
+import { isSupersededCall, visibleDeliveryId } from "./transcript.js";
 import {
   assistantMetadata,
-  companionParts,
   projectCallInteractionBinding,
   projectRuntimeUserParts,
   projectSessionInteractionBindings,
   projectSessionUIMessages,
   toolPart,
   turnCompanions,
-  visibleDeliveryId,
   type SessionUIMessageProjectionOptions,
 } from "./ui-message.js";
 
@@ -120,13 +119,13 @@ export function* committedSessionChunks(
   turnId: string,
   options: SessionUIMessageProjectionOptions = {},
 ): Generator<UIMessageChunk> {
-  let companions: ReturnType<typeof turnCompanions> | undefined;
+  const companions = turnCompanions(view, turnId, options);
   const events = line.facts;
   // Remove withdrawn prompts and superseded client calls from the live SDK step.
   const rebuild = events.some((event) => {
     if (event.type === "call.settled" && event.data.outcome === "abandoned") {
       const call = view.calls[event.data.callId];
-      return call && callTurn(view, call) === turnId;
+      return call && isSupersededCall(call) && callTurn(view, call) === turnId;
     }
     if (event.type !== "interaction.settled" || event.data.outcome === "accepted" || event.data.outcome === "declined")
       return false;
@@ -243,9 +242,7 @@ export function* committedSessionChunks(
           providerMetadata: part.resultProviderMetadata,
         };
       if (part.state === "output-denied") yield { type: "tool-output-denied", toolCallId: call.callId };
-      if (companionParts(call, options).length === 0) continue;
-      companions ??= turnCompanions(view, turnId, options);
-      for (const companion of companions.get(call.callId) ?? []) {
+      for (const companion of companions(call)) {
         if (
           companion.type === "source-url" ||
           companion.type === "source-document" ||

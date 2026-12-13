@@ -122,10 +122,35 @@ async function upsert(sql: QuerySql, table: string, primaryKey: readonly string[
   );
 }
 
+// Resolve the revision in a separate statement after taking the Session
+// lock. A concurrent settings commit can advance the revision while we wait.
+// A joined FOR UPDATE could then look for that revision in the old snapshot.
+export async function lockSessionSettings(sql: postgres.TransactionSql, sessionId: string) {
+  const [session] = await sql<{ current_settings_revision: string }[]>`
+    SELECT current_settings_revision FROM sessions WHERE id = ${sessionId} FOR UPDATE
+  `;
+  if (!session) return;
+  const [settings] = await sql<RuntimeSessionSettings[]>`
+    SELECT provider_id AS "providerId", model, reasoning_effort AS "reasoningEffort",
+           authorization_mode AS "authorizationMode"
+    FROM session_settings WHERE session_id = ${sessionId} AND revision = ${session.current_settings_revision}
+  `;
+  if (!settings) throw new Error(`Runtime Session ${sessionId} is missing its current settings`);
+  return { revision: session.current_settings_revision, settings };
+}
+
 /** PostgreSQL implementation of the one authoritative Runtime Session commit journal. */
 export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<SessionView> {
+  // A fork uses its own short-lived journal so file claims and import commit
+  // share a transaction without publishing uncommitted views to live readers.
+  constructor(private readonly transaction?: postgres.TransactionSql) {}
+
+  private transact<T>(run: (sql: postgres.TransactionSql) => Promise<T>, options = "") {
+    return this.transaction ? run(this.transaction) : getSql().begin(options, run);
+  }
+
   async dispatchHostOperation(sessionId: string, operation: RuntimeHostOperationRecord) {
-    const sql = getSql();
+    const sql = this.transaction ?? getSql();
     const inserted = await sql<{ operation_id: string }[]>`INSERT INTO session_host_operations(
       session_id,operation_id,input_digest,host_execution_id,host_incarnation,host_capability_digest,state,dispatched_at
     ) VALUES(
@@ -143,7 +168,7 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
     owner: Pick<RuntimeHostOperationRecord, "hostExecutionId" | "hostIncarnation">,
     settlement: Pick<RuntimeHostOperationRecord, "state" | "output" | "modelOutput" | "error" | "endedAt">,
   ) {
-    const sql = getSql();
+    const sql = this.transaction ?? getSql();
     const updated = await sql<{ operation_id: string }[]>`UPDATE session_host_operations SET
       state=${settlement.state},
       output_json=${settlement.output === undefined ? null : jsonParameter(sql, settlement.output as postgres.JSONValue)}::jsonb,
@@ -164,7 +189,7 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
   }
 
   async loadHostOperation(sessionId: string, operationId: string): Promise<RuntimeHostOperationRecord | null> {
-    const sql = getSql();
+    const sql = this.transaction ?? getSql();
     const [row] = await sql<Record<string, unknown>[]>`
       SELECT * FROM session_host_operations WHERE session_id=${sessionId} AND operation_id=${operationId}`;
     if (!row) return null;
@@ -209,7 +234,7 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
 
   async createSession(input: CreateRuntimeSessionInput, parent?: { sessionId: string; taskId: string }): Promise<void> {
     const at = input.createdAt ?? new Date().toISOString();
-    await getSql().begin(async (sql) => {
+    await this.transact(async (sql) => {
       await sql`SET CONSTRAINTS ALL DEFERRED`;
       // Serialize late child materialization with parent finalization. An
       // independent history fork has no edge and uses ordinary creation.
@@ -222,40 +247,16 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
             AND edge.owner_type='task' AND task.id=${parent.taskId} AND task.status='running'`;
         if (!link) throw new Error("Delegated session no longer has a running parent task");
       }
-      const [existing] = await sql<{ current_settings_revision: number }[]>`
-        SELECT current_settings_revision
-        FROM sessions
-        WHERE id = ${input.sessionId}
-        FOR UPDATE
-      `;
+      const existing = await lockSessionSettings(sql, input.sessionId);
       if (existing && parent) return;
       if (existing) {
-        const [settings] = await sql<
-          {
-            provider_id: string;
-            model: string;
-            reasoning_effort: string | null;
-            authorization_mode: string;
-          }[]
-        >`
-          SELECT provider_id, model, reasoning_effort, authorization_mode
-          FROM session_settings
-          WHERE session_id = ${input.sessionId}
-            AND revision = ${existing.current_settings_revision}
-        `;
-        const actual = settings && {
-          providerId: settings.provider_id,
-          model: settings.model,
-          reasoningEffort: settings.reasoning_effort,
-          authorizationMode: settings.authorization_mode,
-        };
-        const expected = {
-          providerId: input.settings.providerId,
-          model: input.settings.model,
-          reasoningEffort: input.settings.reasoningEffort ?? null,
-          authorizationMode: input.settings.authorizationMode,
-        };
-        if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+        const actual = existing.settings;
+        if (
+          actual.providerId !== input.settings.providerId ||
+          actual.model !== input.settings.model ||
+          actual.reasoningEffort !== (input.settings.reasoningEffort ?? null) ||
+          actual.authorizationMode !== input.settings.authorizationMode
+        ) {
           throw new Error("Runtime Session identity was reused with different settings");
         }
         return;
@@ -279,35 +280,21 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
   }
 
   async appendSettings(sessionId: string, patch: Partial<RuntimeSessionSettings>) {
-    return getSql().begin(async (sql) => {
-      const [session] = await sql<{ current_settings_revision: string }[]>`
-        SELECT current_settings_revision FROM sessions WHERE id = ${sessionId} FOR UPDATE
-      `;
+    return this.transact(async (sql) => {
+      const session = await lockSessionSettings(sql, sessionId);
       if (!session) return false;
-
-      const [current] = await sql<
-        {
-          provider_id: string;
-          model: string;
-          reasoning_effort: RuntimeSessionSettings["reasoningEffort"];
-          authorization_mode: RuntimeSessionSettings["authorizationMode"];
-        }[]
-      >`
-        SELECT provider_id, model, reasoning_effort, authorization_mode FROM session_settings
-        WHERE session_id = ${sessionId} AND revision = ${session.current_settings_revision}
-      `;
-      if (!current) throw new Error(`Runtime Session ${sessionId} is missing its current settings`);
+      const current = session.settings;
       const settings = {
-        providerId: patch.providerId ?? current.provider_id,
+        providerId: patch.providerId ?? current.providerId,
         model: patch.model ?? current.model,
-        reasoningEffort: patch.reasoningEffort ?? current.reasoning_effort ?? "medium",
-        authorizationMode: patch.authorizationMode ?? current.authorization_mode,
+        reasoningEffort: patch.reasoningEffort ?? current.reasoningEffort ?? "medium",
+        authorizationMode: patch.authorizationMode ?? current.authorizationMode,
       };
       if (
-        settings.providerId === current.provider_id &&
+        settings.providerId === current.providerId &&
         settings.model === current.model &&
-        settings.reasoningEffort === (current.reasoning_effort ?? "medium") &&
-        settings.authorizationMode === current.authorization_mode
+        settings.reasoningEffort === (current.reasoningEffort ?? "medium") &&
+        settings.authorizationMode === current.authorizationMode
       )
         return true;
 
@@ -321,7 +308,7 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
           AND lease.expires_at > clock_timestamp()
         FOR UPDATE OF attempt, lease
       `;
-      const revision = (BigInt(session.current_settings_revision) + 1n).toString();
+      const revision = (BigInt(session.revision) + 1n).toString();
       const at = new Date().toISOString();
       await sql`
         INSERT INTO session_settings
@@ -352,31 +339,28 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
 
   async load(sessionId: string, beforePosition?: number): Promise<RuntimeSessionRead<SessionView>> {
     const context = SessionProjectionContext.open(this, sessionId);
-    const { incarnation, view, currentSettingsRevision } = await getSql().begin(
-      "isolation level repeatable read read only",
-      async (sql) => {
-        const [session] = await sql<
-          { next_commit_position: number; current_settings_revision: string; incarnation: string }[]
-        >`
+    const { incarnation, view, currentSettingsRevision } = await this.transact(async (sql) => {
+      const [session] = await sql<
+        { next_commit_position: number; current_settings_revision: string; incarnation: string }[]
+      >`
         SELECT s.next_commit_position, s.current_settings_revision, initial.xmin::text AS incarnation
         FROM sessions s JOIN session_settings initial ON initial.session_id=s.id AND initial.revision=1
         WHERE s.id = ${sessionId}
       `;
-        if (!session) throw new Error(`Runtime Session ${sessionId} does not exist`);
-        const view = await readView(
-          sql,
-          context,
-          session.incarnation,
-          Number(session.next_commit_position),
-          beforePosition,
-        );
-        return {
-          incarnation: session.incarnation,
-          view,
-          currentSettingsRevision: Number(session.current_settings_revision),
-        };
-      },
-    );
+      if (!session) throw new Error(`Runtime Session ${sessionId} does not exist`);
+      const view = await readView(
+        sql,
+        context,
+        session.incarnation,
+        Number(session.next_commit_position),
+        beforePosition,
+      );
+      return {
+        incarnation: session.incarnation,
+        view,
+        currentSettingsRevision: Number(session.current_settings_revision),
+      };
+    }, "isolation level repeatable read read only");
     return { ...context.publish(incarnation, view), currentSettingsRevision };
   }
 
@@ -441,7 +425,7 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
     turnAttempt?: RuntimeCommitGuard,
   ): Promise<AppendCommitResult<SessionView>> {
     const delivery = turnAttempt?.type === "write" ? turnAttempt.delivery : undefined;
-    const { source, mailbox } = await getSql().begin(async (sql) => {
+    const { source, mailbox } = await this.transact(async (sql) => {
       await sql`SET CONSTRAINTS ALL DEFERRED`;
       if (delivery)
         await sql`SELECT id FROM sessions WHERE id IN (${sessionId},${delivery.sessionId}) ORDER BY id FOR UPDATE`;

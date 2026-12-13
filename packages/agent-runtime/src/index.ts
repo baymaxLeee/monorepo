@@ -1,4 +1,5 @@
-export { importedSessionHistory, importSessionFork } from "./execution/session/pending-history.js";
+export { importedSessionHistory } from "./hosts/runtime/history.js";
+export { importSessionFork } from "./execution/session/pending-history.js";
 export { SessionUIStream } from "./hosts/runtime/ui-message-stream.js";
 export { ActiveStreamProjection } from "./hosts/runtime/active-stream.js";
 export { TurnAbortError, turnAbortKind } from "./execution/session/turn-control.js";
@@ -56,6 +57,7 @@ export {
   type WebSearchOutput,
 } from "./tools/research/web.js";
 export {
+  publishMediaBatch,
   createMediaToolManifests,
   generateImagesInputSchema,
   generateVideoInputSchema,
@@ -171,5 +173,5 @@ export type {
 export { escapeXmlText } from "./context/instructions/xml.js";
 export { finalizeSessionTree, settleOwnedTurn } from "./execution/session/finalization.js";
 export { errorInfo as runtimeErrorInfo } from "./harness/facts.js";
-export { turnInputs } from "./protocol/session-projection/selectors.js";
+export { isSessionForkImport, turnInputs } from "./protocol/session-projection/selectors.js";
 export { SessionProjectionContext, replaySessionCommits, subscribeSessionLines } from "./hosts/fenced/session-lines.js";

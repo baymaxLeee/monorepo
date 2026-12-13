@@ -125,8 +125,7 @@ function Conversation({
         <ChatPrompt
           activePlan={{
             toolCallId: "plan",
-            todos: [{ id: "check", content: "核对结果", status: "in_progress" }],
-            deliverableCompletion: { artifact: [], image: [], video: [] },
+            todos: [{ id: "check", content: "核对结果", status: "running" }],
           }}
         />
       </AgentTreeProvider>

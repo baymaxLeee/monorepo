@@ -1,5 +1,5 @@
 import type { ChatUIDataTypes, ChatUIMessage } from "./chat-message";
-import { createMarkdownFileIndex, type MarkdownFileReference } from "./markdown-file-references";
+import { createMarkdownFileIndex, filenameLocation, type MarkdownFileReference } from "./markdown-file-references";
 
 export type MessageFile = ChatUIDataTypes["file"] & { partIndex: number };
 
@@ -30,7 +30,7 @@ function filePath({ kind, value }: MarkdownFileReference) {
   } catch {
     return;
   }
-  if (/^[a-z][a-z\d+.-]*:|[\\\p{Cc}]/iu.test(path)) return;
+  if (/[\\\p{Cc}]/iu.test(path) || (/^[a-z][a-z\d+.-]*:/iu.test(path) && !filenameLocation.test(path))) return;
   const segments = path.replace(/^(?:\.\/|\/)/u, "").split("/");
   if (segments.some((segment) => !segment || segment === "." || segment === "..")) return;
   return path;

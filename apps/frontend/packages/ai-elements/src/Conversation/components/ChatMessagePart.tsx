@@ -19,6 +19,7 @@ import { workspaceFileDisplayPath, workspaceFileRef } from "../lib/workspace-fil
 import { type ImagePreviewRef, useChatStore } from "../store/useChatStore";
 import { shallowEqualSnapshot, shallowEqualSnapshotList } from "./chat-render-cache";
 import { ChatCitedResponse } from "./ChatCitedResponse";
+import type { MessageFileHost } from "./ChatFileTag";
 import { ChatMessageFilePart } from "./ChatMessageFilePart";
 import { SteeringBubble } from "./SteeringBubble";
 const ToolPartView = lazy(() => import("./ChatToolPart").then((m) => ({ default: m.ChatToolPart })));
@@ -30,7 +31,7 @@ export function openMessageImage(conversationId: string, images: MessageImage[],
   if (selected >= 0) useChatStore.getState().openImagePreview(conversationId, images, selected);
 }
 
-type ChatMessagePartProps = {
+type ChatMessagePartProps = MessageFileHost & {
   part: ChatUIMessage["parts"][number];
   sources: SourceItem[];
   files: MessageFiles;
@@ -40,10 +41,6 @@ type ChatMessagePartProps = {
   streaming: boolean;
   variant: "user" | "assistant";
   onOpenArtifact?: (documentId: string) => void;
-  onOpenFile?: (fileId: string) => void;
-  onOpenWorkspaceFile?: (path: string) => void;
-  resolveWorkspaceImage?: (path: string) => Promise<string | undefined>;
-  workspaceRoot?: string;
   resolveSourceHref?: (source: SourceItem) => string | undefined;
   resolveSourceAction?: (source: SourceItem) => (() => Promise<void>) | undefined;
   imageRefs: MessageImage[];
@@ -253,6 +250,7 @@ export const ChatMessagePart = memo(function ChatMessagePart({
         }
       >
         <ToolPartView
+          fileHost={{ onOpenFile, onOpenWorkspaceFile, resolveWorkspaceImage, workspaceRoot }}
           conversationId={conversationId}
           delegatedParentSessionId={delegatedParentSessionId}
           part={part}

@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { validateUIMessages, type UIMessage } from "ai";
 
-import { finalizeCancelledParts, finalizeTerminalParts } from "./cancellation.js";
+import { finalizeInterruptedParts } from "./turn-cancellation.js";
 
 for (const state of ["approval-requested", "approval-responded"] as const) {
   test(`cancelled ${state} remains a valid native message on hydration and replay`, async () => {
@@ -21,7 +21,7 @@ for (const state of ["approval-requested", "approval-responded"] as const) {
         } as UIMessage["parts"][number],
       ],
     };
-    const parts = finalizeCancelledParts(original.parts);
+    const parts = finalizeInterruptedParts(original.parts, "已取消。");
     const validated = await validateUIMessages({ messages: [{ ...original, parts }] });
     assert.equal((validated[0]!.parts[0] as { state: string }).state, "output-error");
     assert.equal((original.parts[0] as { state: string }).state, state);
@@ -44,7 +44,7 @@ test("failed approved tool calls preserve the approval fact and gain a terminal 
     ],
   };
 
-  const parts = finalizeTerminalParts(original.parts, "failed");
+  const parts = finalizeInterruptedParts(original.parts, "执行失败，工具未返回结果。");
   const validated = await validateUIMessages({ messages: [{ ...original, parts }] });
   const terminal = validated[0]!.parts[0] as { state: string; approval?: { approved?: boolean }; errorText?: string };
   assert.equal(terminal.state, "output-error");

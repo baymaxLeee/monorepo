@@ -12,5 +12,4 @@ export {
 } from "./runs/run.js";
 export { cancelRun } from "./runs/lease.js";
 export { reconcileSandboxExecutions, startSandboxExecutionReconciler } from "./runs/sandbox-executions.js";
-export { isRunActive } from "./runs/physical.js";
 export { acceptAgentRunInput, getAgentRunInput, listAgentRunInputs, type AgentRunInputView } from "./runs/steering.js";

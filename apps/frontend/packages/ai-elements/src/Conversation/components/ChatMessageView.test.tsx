@@ -77,7 +77,7 @@ test("local assistant Markdown links open workspace previews", () => {
     />,
   );
 
-  fireEvent.click(screen.getByRole("button", { name: "打开文件 demo.md" }));
+  fireEvent.click(screen.getByRole("button", { name: "打开文件 查看报告" }));
   expect(onOpenWorkspaceFile).toHaveBeenCalledWith("reports/demo.md");
 });
 

@@ -112,7 +112,7 @@ Claim intent 的 generation 随内容切换递增并绑定同 Asset 的新精确
 用带 expected SHA-256 的 `write_file` 完整覆盖；目录发现、CLI、生成二进制和批处理仍由 Bash 完成。
 这些工具都进入同一个 sandbox/approval/audit 边界，不能通过宿主文件系统旁路。`upload_artifacts({ paths })`
 只指定对用户可见的交付物，不承担工作草稿保存。Runtime 依据本轮导入或发布的路径基准解析文件身份，
-已有文件按 ETag 与路径代际更新，新路径登记新身份。冲突保留修改并报告失败；另存需要显式选择新路径。
+已有文件按 ETag 与路径代际更新，新路径登记新身份。即使发布是本轮第一次工作区操作，也先恢复路径基准。再次交付未变文件只登记本次发布记录，复用原文件 ID、ETag 和 revision。冲突保留修改并报告失败；另存需要显式选择新路径。
 运行收尾负责持久化其余工作文件。
 
 运行中用户保存仍经过工作区写屏障和 CAS。审批、回收、恢复和并发协调见 [Sandbox 双模式决策](sandbox-execution-modes.md)。
@@ -140,7 +140,7 @@ CodeEditor 保存原始文本，不做 JSON parse/stringify 或默认格式化�
 
 ## 分支、引用与回收
 
-会话 fork 延续现有规则：创建独立 file_id/owner/Claim，引用分支时的精确 Asset/revision，共享不可变字节。分支随后可向共享 Asset 追加 revision，但仅更新本分支的 Runtime 引用；另一分支不得跟随 Storage head。用户另存为与会话 fork 是不同操作，前者创建新 Asset，后者保留既有快照共享。
+[云端会话分叉](../../apps/backend/services/runtime/src/application/session-fork.ts)为每个文件创建独立的 file_id、ETag 和强 Claim 意图，引用分支时的精确 Asset/revision，共享不可变字节。原生附件、消息里的 `data-file` 和历史工具结果中的发布引用都改指分支自己的文件。再次分叉也只从当前分支绑定文件。任一所需文件缺失时整笔事务回滚。分支随后可向共享 Asset 追加 revision，但仅更新本分支的 Runtime 引用；另一分支不得跟随 Storage head。用户另存为与会话 fork 是不同操作，前者创建新 Asset，后者保留既有快照共享。
 
 首期明确沿用现有 **Asset 级回收**：只要 Asset 仍有阻塞 Claim，其 revisions 均保留；旧 revision 以及上传完成但未赢得 Runtime CAS 的 revision 不立即删除。整个 Asset 无保留引用、upload lease 到期并满足保留窗口后，再按现有 fencing 与共享 Blob 检查回收。首期不顺带引入 revision 级 GC。
 

@@ -34,7 +34,7 @@ Chat PostgreSQL 保存产品会话及其 Runtime 映射（`conversations`）和�
 
 写票、改票和撤销在同一事务中更新 `message_feedback_outbox`。配置 ClickHouse 导出的环境由 Chat 后台批量投递；不可用时保留待发送记录。分析读取 `chat_analytics.message_feedback`，该视图按版本取最新评分并排除撤销，含投票的云端会话删除后也会移除相应评分。该表独立于 OTel trace 保留策略。
 
-- `POST /conversations`：先持久化带请求键的产品会话和 Runtime 请求，再绑定返回的 Session ID；分叉沿用同一流程；
+- `POST /conversations`：先持久化带请求键的产品会话和 Runtime 请求，再绑定返回的 Session ID；分叉沿用同一流程。`POST /conversations/{conversation_id}/forks` 需要 `message_id` 和 `request_id`，重试复用同一请求键。成功返回分支 `id`、`source_conversation_id` 和 `source_message_id`。
 - `GET/PATCH /conversations/{id}`：按用户、tenant、workspace 查询产品会话；详情合并 Runtime 投影，手动标题写入 Chat；
 - `DELETE /conversations/{id}`：先保存删除意图，Runtime 确认成功或返回 404 后才移除映射。失败保留意图，重试仍定位同一 Session；
 - `/conversations/{id}/*` 执行路由：把 product id 映射为 Runtime Session id 后流式代理；

@@ -573,15 +573,6 @@ export async function getAgentRunById(runId: string, sessionId?: string) {
   };
 }
 
-export async function isRunActive(sessionId: string): Promise<boolean> {
-  const [turn] = await getDb()
-    .select({ id: sessionTurns.id })
-    .from(sessionTurns)
-    .where(and(eq(sessionTurns.sessionId, sessionId), eq(sessionTurns.status, "running")))
-    .limit(1);
-  return turn !== undefined;
-}
-
 /** Read the logical Turn's first frozen plugin projection under the current physical lease. */
 export async function readAgentRunPluginSnapshot(token: RunLeaseToken): Promise<PersistedTurnPluginSnapshot | null> {
   return withRunLease(token, async (tx) => {

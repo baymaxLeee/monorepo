@@ -387,6 +387,34 @@ test("a rejected guest rebind keeps the original failure and settles the stale c
   assert.deepEqual(f.executionStates, ["restoring", "releasing", "released"]);
 });
 
+test("the first action of a later turn can present an unchanged file without writing new bytes", async () => {
+  const f = fixture();
+  const file = sessionFile({
+    workspace_path: "/workspace/work/source.bin",
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+  });
+  f.deps.files = async () => [file];
+  const occurrences: string[] = [];
+  f.deps.update = async (input) => {
+    assert.equal(input.fileId, file.id);
+    assert.equal(input.contentSha256, file.sha256);
+    assert.equal(input.expectedEtag, file.etag);
+    occurrences.push(input.publication!.callId);
+    return file;
+  };
+  const run = new RunSandbox(context, f.deps);
+  try {
+    const published = await run.save(file.workspace_path, { toolCallId: "present-again", artifactIndex: 0 });
+    assert.equal(published.file_id, file.id);
+    assert.equal(published.etag, file.etag);
+    assert.equal(published.updated, false);
+    assert.deepEqual(occurrences, ["present-again"]);
+    assert.ok(!f.calls.includes("upload") && !f.calls.includes("publish"));
+  } finally {
+    await run.dispose();
+  }
+});
+
 test("a file published after checkout cannot re-enter artifact publication", async () => {
   const f = fixture();
   const run = new RunSandbox(context, f.deps);

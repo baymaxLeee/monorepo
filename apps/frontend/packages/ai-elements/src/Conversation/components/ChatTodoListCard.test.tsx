@@ -8,7 +8,7 @@ test("active plan summarizes the current step and progress and remains collapsib
     <ChatTodoListCard
       todos={[
         { id: "done", content: "安装 Base UI", status: "completed" },
-        { id: "current", content: "替换组件导入", status: "in_progress" },
+        { id: "current", content: "替换组件导入", status: "running" },
         { id: "next", content: "运行类型检查", status: "pending" },
       ]}
     />,
@@ -31,9 +31,8 @@ test("settled plan exposes failures and cancellations in its compact summary", (
       todos={[
         { id: "done", content: "完成迁移", status: "completed" },
         { id: "cancelled", content: "跳过旧适配器", status: "cancelled" },
-        { id: "failed", content: "运行类型检查", status: "in_progress", deliverable: "artifact" },
+        { id: "failed", content: "运行类型检查", status: "failed" },
       ]}
-      deliverableCompletion={{ artifact: ["error"], image: [], video: [] }}
     />,
   );
 

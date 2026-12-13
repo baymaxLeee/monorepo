@@ -10,7 +10,6 @@ import {
   StoredRuntimeSession,
   type AuthorizationMode,
   type Principal,
-  importSessionFork,
   importedSessionHistory,
   type ResponseValue,
   type RuntimeInteractionPresentationBinding,
@@ -37,7 +36,7 @@ import { coordinateCloudWorkspaceUserEdit } from "./cloud-workspace-edit.js";
 import { ConflictError, NotFoundError } from "./errors.js";
 import { assertEditableFileSize } from "./file-edit-limits.js";
 import {
-  getSessionFile,
+  getSessionFileForPreview,
   listSessionFiles,
   releaseSessionFileClaims,
   saveSessionFile,
@@ -360,22 +359,16 @@ export async function createSession(input: {
   return toSession(await getSessionRecord(sessionId));
 }
 
-function importSessionHistory(history: readonly Message[], sourceId: string) {
-  return importedSessionHistory(
-    history.map(({ id, role, content }) => ({ id, role, parts: content.parts })),
-    sourceId,
-  );
-}
-
 export async function readForkHistory(sessionId: string, beforePosition: number) {
   const { view } = await journal.load(sessionId, beforePosition);
-  return importSessionHistory(await listMessages(sessionId, view), sessionId);
+  return importedSessionHistory(view, sessionId);
 }
 
-async function createDerivedSession(source: SessionRecord, targetSessionId: string, taskId?: string) {
+export async function openDelegatedSession(work: { parentSessionId: string; childSessionId: string; taskId: string }) {
+  const source = await getSessionRecord(work.parentSessionId);
   await journal.createSession(
     {
-      sessionId: targetSessionId,
+      sessionId: work.childSessionId,
       settings: {
         providerId: source.providerId,
         model: source.model,
@@ -383,26 +376,9 @@ async function createDerivedSession(source: SessionRecord, targetSessionId: stri
         authorizationMode: source.authorizationMode as AuthorizationMode,
       },
     },
-    taskId === undefined ? undefined : { sessionId: source.id, taskId },
+    { sessionId: source.id, taskId: work.taskId },
   );
-}
-
-export async function openDelegatedSession(work: { parentSessionId: string; childSessionId: string; taskId: string }) {
-  const source = await getSessionRecord(work.parentSessionId);
-  await createDerivedSession(source, work.childSessionId, work.taskId);
   return runtimeSession(work.childSessionId);
-}
-
-export async function forkSessionFromHistory(
-  source: SessionRecord,
-  targetSessionId: string,
-  history: Message[],
-): Promise<void> {
-  await createDerivedSession(source, targetSessionId);
-  await importSessionFork(runtimeSession(targetSessionId), importSessionHistory(history, source.id), {
-    id: "conversation-user",
-    type: "user",
-  });
 }
 
 async function updateSessionSettings(
@@ -598,7 +574,7 @@ export async function authorizeFileDelivery(
   expectedRevision?: string,
   maxDim?: number,
 ) {
-  const file = await getSessionFile(sessionId, fileId);
+  const file = await getSessionFileForPreview(sessionId, fileId);
   if (expectedRevision !== undefined && expectedRevision !== file.revision_id) {
     throw new ConflictError("session file changed while loading", "file_content_conflict");
   }
@@ -621,4 +597,4 @@ export function hasKnowledgeSourceReference(history: Message[], sourceId: string
   return history.some((message) => message.content.parts.some((part) => isKnowledgeSourcePart(part, sourceId)));
 }
 
-export { getSessionFile };
+export { getSessionFileForPreview };

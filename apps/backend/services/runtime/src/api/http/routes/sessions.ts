@@ -18,7 +18,7 @@ import {
   getSessionHistory,
   getSessionTitles,
   getFeedbackTarget,
-  getSessionFile,
+  getSessionFileForPreview,
   selectSessionHistory,
   updateSessionAuthorizationMode,
   updateSessionFileContent,
@@ -198,7 +198,7 @@ export function createSessionsRoutes(dependencies: { toolCatalog: ToolCatalog })
   sessionsRoutes.get(
     "/:sessionId/files/:fileId",
     defineHandler({ param: fileParamSchema })(async (c, { param }) => {
-      const file = await getSessionFile(param.sessionId, param.fileId);
+      const file = await getSessionFileForPreview(param.sessionId, param.fileId);
       c.header("ETag", file.etag);
       c.header("Cache-Control", "no-store");
       return c.json(file);
@@ -246,8 +246,8 @@ export function createSessionsRoutes(dependencies: { toolCatalog: ToolCatalog })
     "/:sessionId/forks",
     defineHandler({
       param: sessionParamSchema,
-      json: z.object({ message_id: z.string().min(1).max(32) }).strict(),
-    })(async (c, { param, json }) => c.json(await forkSession(param.sessionId, json.message_id), 201)),
+      json: z.object({ message_id: z.string().min(1).max(32), request_id: z.string().min(8).max(64) }).strict(),
+    })(async (c, { param, json }) => c.json(await forkSession(param.sessionId, json.message_id, json.request_id), 201)),
   );
 
   sessionsRoutes.delete(

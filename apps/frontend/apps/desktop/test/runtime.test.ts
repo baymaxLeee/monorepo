@@ -530,20 +530,24 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const fork = await runtime.forkSession(sessionSnapshot.id, first);
     expect(runtime.journal.loadProjection(fork).position).toBe(1);
     const forked = runtime.get(fork).messages;
-    expect(forked.slice(0, -1)).toEqual(
+    expect(forked).toEqual(
       original.map((message) =>
         message.role === "assistant"
           ? { ...message, metadata: { fork: { conversationId: sessionSnapshot.id, messageId: message.id } } }
           : message,
       ),
     );
-    expect(forked.at(-1)).toMatchObject({ role: "assistant", parts: [] });
+    await runtime.send(fork, user("继续处理"), randomUUID());
+    const continued = (await done(runtime, fork)).messages;
+    expect(continued.slice(0, -2)).toEqual(forked);
+    expect(continued.slice(-2).map((message) => message.role)).toEqual(["user", "assistant"]);
     await runtime.close();
     runtimes.splice(runtimes.indexOf(runtime), 1);
     const reopened = new DesktopSessionManager(options);
     runtimes.push(reopened);
     expect(reopened.get(sessionSnapshot.id).messages).toEqual(original);
     expect(reopened.get(sessionSnapshot.id).branches).toHaveLength(2);
+    expect(reopened.get(fork).messages).toEqual(continued);
   });
 
   it("retries a connection-only model failure three times and reports recovery", async () => {
@@ -1884,7 +1888,12 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
         }),
       },
     );
-    await f.runtime.send(f.sessionSnapshot.id, user("生成并编辑图标"), randomUUID());
+    const reference = await f.runtime.importAttachment(f.sessionSnapshot.id, "参考 图.png", Buffer.from([1, 2, 3]));
+    await f.runtime.send(
+      f.sessionSnapshot.id,
+      [{ type: "file", mediaType: "image/png", filename: "参考 图.png", ref: reference }, ...user("生成并编辑图标")],
+      randomUUID(),
+    );
     const completed = await done(f.runtime, f.sessionSnapshot.id);
     expect(completed.status).toBe("idle");
     expect(await readFile(join(completed.workspace, path), "utf8")).toBe(edited);
@@ -1895,6 +1904,15 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(live[1]?.id).toBe(live[0]?.id);
     expect(live[1]?.data).toMatchObject({ workspace_path: path, updated: true, media_type: "image/svg+xml" });
     expect(completed.messages.flatMap((m) => m.parts).filter((p) => p.type === "data-file")).toEqual([live[1]]);
+    const forkId = await f.runtime.forkSession(completed.id, completed.messages.at(-1)!.id);
+    const fork = f.runtime.get(forkId);
+    expect(fork.messages.map((message) => message.id)).toEqual(completed.messages.map((message) => message.id));
+    expect(fork.messages.flatMap((m) => m.parts).filter((p) => p.type === "data-file")).toEqual([live[1]]);
+    const file = fork.messages[0]?.parts.find((part) => part.type === "file");
+    const target = reference.replace(f.sessionSnapshot.id, fork.id);
+    expect(file).toMatchObject({ type: "file", url: pathToFileURL(target).href, filename: "参考 图.png" });
+    expect(await readFile(target)).toEqual(Buffer.from([1, 2, 3]));
+    expect(step).toBe(5);
   });
 
   it("exposes ask_user on every root turn and resumes from a validated answer", async () => {

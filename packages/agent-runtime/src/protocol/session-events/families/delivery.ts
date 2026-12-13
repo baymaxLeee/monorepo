@@ -1,8 +1,10 @@
+import type { DataUIPart } from "ai";
 import { z } from "zod";
 
 import { DELIVERY_OUTCOMES } from "../catalog.js";
 import { conforming, envelopeOf, id, jsonObject, jsonValue, principal, userPart } from "../common.js";
 import type { Envelope, JsonObject, JsonValue, Principal, UserPart } from "../envelope.js";
+import { modelToolOutput, type ModelToolOutput } from "./call.js";
 
 interface AgentMessageSource {
   readonly onBehalfOf?: Principal;
@@ -57,19 +59,32 @@ export interface ImportedTextPart {
 }
 
 /**
- * A file attachment recorded on an {@link ImportedMessage}. Holds display metadata only; inline
- * bytes and framework-internal ref schemes are never written to the session stream.
+ * A file attachment on an {@link ImportedMessage}. Only the destination host
+ * can bind a private attachment ref. Never carry inline bytes or source URLs for private files.
  */
 export interface ImportedFilePart {
   readonly type: "file";
   readonly mediaType: string;
   readonly filename?: string;
   readonly size?: number;
+  /** Destination-owned attachment, resolved just like a live user file. */
+  readonly ref?: string;
   /** Public HTTP(S) URL when the imported file carried one. */
   readonly url?: string;
   /** Set when no public URL is recorded (for example inline data or a channel-private ref). */
   readonly unavailable?: true;
 }
+
+/** Only the envelope belongs to the journal. The presentation owner validates its payload. */
+type ImportedDataPart = Required<DataUIPart<Record<string, JsonValue>>>;
+
+const importedDataPart = conforming<ImportedDataPart>()(
+  z.strictObject({
+    type: z.templateLiteral(["data-", z.string().min(1)]),
+    id,
+    data: jsonValue,
+  }),
+);
 
 /**
  * A completed tool call recorded on an {@link ImportedMessage}. The runtime did not run it, so the stream
@@ -78,23 +93,40 @@ export interface ImportedFilePart {
 export type ImportedToolPart = {
   readonly type: "tool";
   readonly name: string;
+  /** The frozen model receipt when it differs from the literal output or error. */
+  readonly modelOutput?: ModelToolOutput;
   /** The call's JSON input. Absent when omitted on import, which the model reads as `{}`. */
   readonly input?: JsonValue;
 } & (
   | {
-      /** The result the model reads for a completed call. */
+      /** Public presentation metadata retained by the importing host. */
+      readonly toolMetadata?: JsonObject;
+      /** The result shown in the transcript, including any partial result. */
       readonly output: JsonValue;
       readonly error?: never;
     }
   | {
       readonly output?: never;
-      /** The error message the model reads for a failed call. */
+      /** The displayed error for a failed call. */
       readonly error: string;
     }
 );
 
+/** Literal results need no second copy in the journal. */
+export function importedModelOutput(part: ImportedToolPart): ModelToolOutput {
+  if (part.modelOutput !== undefined) return part.modelOutput;
+  if (part.error !== undefined) return { type: "error-text", value: part.error };
+  return typeof part.output === "string" ? { type: "text", value: part.output } : { type: "json", value: part.output };
+}
+
 /** One structured part recorded on an {@link ImportedMessage}. */
-export type ImportedPart = { readonly type: "step-start" } | ImportedTextPart | ImportedFilePart | ImportedToolPart;
+export type ImportedPart =
+  | { readonly type: "step-start" }
+  | ImportedTextPart
+  | ImportedFilePart
+  | ImportedToolPart
+  | { readonly type: "steering-message"; readonly id: string; readonly parts: readonly UserPart[] }
+  | ImportedDataPart;
 
 /**
  * A message from conversation the runtime did not run, such as a transcript an app stored. It names no
@@ -180,6 +212,7 @@ const importedFilePart = conforming<ImportedFilePart>()(
     filename: z.string().optional(),
     mediaType: z.string(),
     size: z.number().optional(),
+    ref: z.string().optional(),
     type: z.literal("file"),
     unavailable: z.literal(true).optional(),
     url: z.string().optional(),
@@ -190,6 +223,8 @@ const importedToolPart = conforming<ImportedToolPart>()(
   z.union([
     z.strictObject({
       error: z.never().optional(),
+      toolMetadata: jsonObject.optional(),
+      modelOutput: modelToolOutput.optional(),
       input: jsonValue.optional(),
       name: z.string(),
       output: jsonValue,
@@ -197,6 +232,7 @@ const importedToolPart = conforming<ImportedToolPart>()(
     }),
     z.strictObject({
       error: z.string(),
+      modelOutput: modelToolOutput.optional(),
       input: jsonValue.optional(),
       name: z.string(),
       output: z.never().optional(),
@@ -206,7 +242,14 @@ const importedToolPart = conforming<ImportedToolPart>()(
 );
 
 const importedPart = conforming<ImportedPart>()(
-  z.union([z.strictObject({ type: z.literal("step-start") }), importedTextPart, importedFilePart, importedToolPart]),
+  z.union([
+    z.strictObject({ type: z.literal("step-start") }),
+    importedTextPart,
+    importedFilePart,
+    importedToolPart,
+    z.strictObject({ type: z.literal("steering-message"), id, parts: z.array(userPart) }),
+    importedDataPart,
+  ]),
 );
 
 const importedMessage = conforming<ImportedMessage>()(

@@ -83,10 +83,10 @@ export function renderExecutionEnvironment(environment: ExecutionEnvironment): s
   const body = [
     escapeXmlText(JSON.stringify(environment)),
     ...(localOnRequest ? [LOCAL_ON_REQUEST_GUIDANCE] : []),
-    "Use short, descriptive Markdown links for requested deliverables, including images. Place each link next to the relevant text or in a list at the end. Use the exact workspace_path returned by the tool, URL-encoding special characters. Generated media is already published.",
+    "Use short, descriptive Markdown links for requested deliverables, including images. Place each link next to the relevant text or in a list at the end. Use the exact workspace_path returned by the tool, URL-encoding special characters. Generated media is already published in the turn that produced it.",
     environment.deliverables === "workspace-reference"
       ? "For local files created by write_file, apply_patch or shell commands, link the workspace-relative path, e.g. [Report](./reports/final%20report.md)."
-      : "Use upload_artifacts to publish new or changed deliverables together. Skip unchanged published files. Only link successfully published files, e.g. [Report](/workspace/work/final%20report.md).",
+      : "Use upload_artifacts for deliverables you link in this reply, including requested unchanged files from earlier turns. Skip unchanged files already published in this turn. Only link successful results, e.g. [Report](/workspace/work/final%20report.md).",
   ].join("\n");
   return xmlSection(INSTRUCTION_SECTION_TAGS.executionEnvironment, body)!;
 }

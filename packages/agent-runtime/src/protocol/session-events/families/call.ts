@@ -222,7 +222,7 @@ const modelToolContentPart = z.discriminatedUnion("type", [
   }),
   z.strictObject({ providerOptions: contentProviderOptions, type: z.literal("custom") }),
 ]);
-const modelToolOutput = conforming<ModelToolOutput>()(
+export const modelToolOutput = conforming<ModelToolOutput>()(
   z.union([
     z.strictObject({ providerOptions: providerOptions.optional(), type: z.literal("text"), value: z.string() }),
     z.strictObject({ providerOptions: providerOptions.optional(), type: z.literal("json"), value: jsonValue }),

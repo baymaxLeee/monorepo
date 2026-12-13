@@ -108,7 +108,7 @@ Turn 受理事务同时写入 Delivery、Turn、首次 physical attempt 和去�
 
 工作区由同一会话树的成员共享。Cloud 宿主等最后一个成员退出后才冻结工作区。代际和接管规则见[会话生命周期](session-runtime.md)。
 
-子任务设置 `fork_turns=all` 时，首次 Delivery 从 `child.opened` 之前的父会话 journal 前缀导入历史。导入消息以唯一的 `id` 和结构化 `parts` 保存。延迟调度和崩溃恢复使用同一个位置。
+子任务设置 `fork_turns=all` 时，首次 Delivery 从 `child.opened` 之前的父会话 journal 前缀导入历史。导入消息以唯一的 `id` 和结构化 `parts` 保存。延迟调度和崩溃恢复使用同一个位置。[历史导入](../../packages/agent-runtime/src/hosts/runtime/history.ts)和界面读取同一份[有序日志投影](../../packages/agent-runtime/src/hosts/runtime/transcript.ts)。导入按模型步保留已结算的工具回执和用户中途补充的输入。子任务前缀跳过未结算调用、展示数据和父会话私有附件绑定。分支和子任务都不会从 UI 卡片重新推导模型回执，也不会把历史调用登记为可执行工作。
 
 `settleOwnedTurn` 在一笔事务中写入 Turn 终态和 physical attempt 终态，并校验当前执行权。投影位置已变化时，完成动作重新读取 journal。活动 physical attempt 从位置 `P` 的一致快照启动有序 stream，先发布该快照，再由共享 `SessionCommitPublisher` 从 `P` 起读取 journal；每条 line 按自身位置折叠出唯一 post-commit view 后发布，不能依赖写入该 line 的 `RuntimeSession` 对象通知。`publishedState` 在每次决策前等待 publisher 覆盖其读取的 journal 前缀，等待 Interaction 的唤醒发生在同一 line 发布之后；正常结束也要先发布最终前缀再写 `finish`。PostgreSQL `LISTEN/NOTIFY` 与 Desktop `EventTarget` 只是低延迟唤醒提示，按位置补读和有界重查负责丢失最后一条提示后的恢复。旧 attempt 释放 publisher 后不得发布 replacement attempt 的 line。stream/telemetry 发布失败不能把已经 durable 的 append 重新报告为失败。
 
@@ -172,7 +172,7 @@ canonical journal 与 bounded model projection 分离。每次 ModelRun 从权�
 
 模型与工具继续投影为官方 AI SDK UIMessage parts；自定义 `data-*` 只表达官方原语没有覆盖的持久产品事实，并遵守 [Chat UIMessage stream contract](../../schemas/streaming/chat-uimessage-stream.md)。
 
-一个逻辑 Turn 对应一个稳定 assistant UIMessage 容器。时间线保留各次采样的过程输出，Turn 终结直接提交当前投影的 reply。Call 的 requested/started/settled 和 Interaction 的 opened/settled 是 durable facts；运行中的 token 与 tool-input preview 只存在于 AI SDK live stream。重连先读取当前 materialized live snapshot，进程恢复则只从 journal 重建已提交状态；客户端不能覆盖服务器已提交的 tool part 或 `toolCallId`。Cloud 通过一条根会话 SSE 观察委派树，Runtime 以已提交的父子关系发现子会话。Desktop 通过 IPC 观察同源投影。父 Task 提交 child 关系后即可观察该 ChildSession。物理存储创建前首次快照为游标 0 的 working 状态，随后从该游标消费同一条 source-owned journal stream。root 页面通过 Session tree 授权递归订阅，在同一 Subagent 卡片复用主消息 renderer 展示多次 child Turn。child transcript 不复制到 parent journal 或 parent 模型上下文。根会话的 `AgentTreeStream` 是递归订阅唯一 owner，子卡片仅消费快照；折叠、虚拟化卸载和父页面重渲染不重建 stream。审批区域与消息区复用同一订阅，细节见[工具执行、授权与阻塞交互](tool-execution-and-interactions.md#独立审批入口与授权作用域)。
+每个执行回复的逻辑 Turn 对应一个稳定 assistant UIMessage 容器。分叉时只导入历史的 Turn 保留在日志里，界面展示导入的消息，不追加空回复。时间线保留各次采样的过程输出，Turn 终结直接提交当前投影的 reply。Call 的 requested/started/settled 和 Interaction 的 opened/settled 是 durable facts；运行中的 token 与 tool-input preview 只存在于 AI SDK live stream。重连先读取当前 materialized live snapshot，进程恢复则只从 journal 重建已提交状态；客户端不能覆盖服务器已提交的 tool part 或 `toolCallId`。Cloud 通过一条根会话 SSE 观察委派树，Runtime 以已提交的父子关系发现子会话。Desktop 通过 IPC 观察同源投影。父 Task 提交 child 关系后即可观察该 ChildSession。物理存储创建前首次快照为游标 0 的 working 状态，随后从该游标消费同一条 source-owned journal stream。root 页面通过 Session tree 授权递归订阅，在同一 Subagent 卡片复用主消息 renderer 展示多次 child Turn。child transcript 不复制到 parent journal 或 parent 模型上下文。根会话的 `AgentTreeStream` 是递归订阅唯一 owner，子卡片仅消费快照；折叠、虚拟化卸载和父页面重渲染不重建 stream。审批区域与消息区复用同一订阅，细节见[工具执行、授权与阻塞交互](tool-execution-and-interactions.md#独立审批入口与授权作用域)。
 
 [共享投影](../../packages/agent-runtime/src/hosts/runtime/ui-message.ts)从 Turn 的已提交错误生成对用户公开的提示。额度预占未通过仍按执行失败结算，产品层按[消息协议](chat-ui-protocol.md)展示警告。真正的故障保留错误状态。模型调用通过 SDK 的 `onError` 捕获首个原因，避免默认日志打印请求正文或无输出异常覆盖拒绝原因。重试边界和审批失败时的拒绝策略保持不变。
 
@@ -200,7 +200,7 @@ delegation 是父 Call 创建的 Session-owned Task actor 与 ChildSession，Chi
 
 ## 文件、Artifact 与命令输出
 
-Cloud 在工作区最后一个成员退出后冻结并写回文件。显式发布绑定稳定文件身份和不可变 revision。Desktop 直接使用选定的工作区，生成媒体和原生文件工具在同一路径上共用文件身份。两端从[同一份协议](../../schemas/streaming/chat-ui.ts)校验并投影已提交的 `data-file`。模型用返回的 `workspace_path` 在回答中写普通 Markdown 链接。生成媒体已完成发布，内容没有变化时无需再次上传。[正文引用与预览](chat-ui-protocol.md#91-文件身份与正文引用)由 Chat 处理，文件定位不依赖模型编写 ID、流标记或临时下载地址。
+Cloud 在工作区最后一个成员退出后冻结并写回文件。显式发布绑定稳定文件身份和不可变 revision。Desktop 直接使用选定的工作区，生成媒体和原生文件工具在同一路径上共用文件身份。工具在共享 manifest 声明结果用途。[展示投影](../../packages/agent-runtime/src/hosts/runtime/tool-presentation.ts)读取已提交结果，校验允许持久化的业务数据，并在分支中绑定目标资源。通用 Delivery 只校验 SDK 数据部件的类型、身份和 JSON 结构。新的展示类型在协议和投影中定义。只有需要改变执行、等待或恢复语义时，才调整相应的状态转换和执行权限。两端从[同一份协议](../../schemas/streaming/chat-ui.ts)校验并投影已提交的 `data-file`。模型用返回的 `workspace_path` 在回答中写普通 Markdown 链接。[媒体工具](../../packages/agent-runtime/src/tools/media/media.ts)写入前为同批文件分配互不冲突的名称，等待全部写入结束，再按请求顺序返回已发布文件。仅部分图片成功时返回不可自动重试的 `partial`，全部失败或取消时不构造成功批次。当轮已发布的内容没有变化时直接引用。后续 Turn 需要再次交付云端文件时，通过 `upload_artifacts` 发布当轮引用。[正文引用与预览](chat-ui-protocol.md#91-文件身份与正文引用)由 Chat 处理，文件定位不依赖模型编写 ID、流标记或临时下载地址。
 
 Bash 保持一个模型工具，支持启动、轮询和 stdin；完整 stdout/stderr 由 host 从进程开始持续保留，模型只看有界窗口。只有实际截断时才返回可读取的完整日志引用。terminal/process service 严格属于创建它的 logical Turn 和当前 live physical owner。等待子任务或已绑定工作区的交互时，原 owner 保持进程与 journal 订阅。未绑定工作区的交互可挂起当前 attempt。详见[会话等待与恢复](session-runtime.md#sandbox-边界)。Turn 结束、取消、失败、显式 Stop 或 owner 丢失时关闭全部句柄并 fence 旧 authority；replacement physical attempt 只能从 journal 与完整 boundary 重建语义状态，不能继承或重新绑定旧 PID、PTY、stream、输出 handle 或内存 registry。后续 Turn 同样不能续接旧 `session_id`。并发 poll/stdin 由 cancellation-safe 的串行 gate 管理，排队 waiter 取消不能毒化后续请求。生命周期、取消和句柄回收由 shared command session contract 管理，宿主不能暴露第二个进程协议。
 

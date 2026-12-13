@@ -49,6 +49,23 @@ export const chatMessageMetadataSchema = z
     }
   });
 
+const planStepSchema = z.strictObject({
+  step: z.string(),
+  status: z.enum(["pending", "in_progress", "completed"]),
+  deliverable: z.enum(["artifact", "image", "video"]).nullish(),
+});
+
+export const updatePlanArgs = z.strictObject({
+  explanation: z.string().nullish(),
+  plan: z.array(planStepSchema),
+});
+
+// A stored terminal step can be cancelled. The model cannot cancel a Turn
+// by submitting that status as the input to update_plan.
+export const planSnapshotSchema = updatePlanArgs.extend({
+  plan: z.array(planStepSchema.extend({ status: planStepSchema.shape.status.or(z.literal("cancelled")) })),
+});
+
 // Projection selects these public fields from terminal tool results. The wire
 // part rejects any additional tool-specific or host-private properties.
 export const publishedWorkspaceFileSchema = z.object({

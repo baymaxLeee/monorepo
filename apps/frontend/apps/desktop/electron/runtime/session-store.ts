@@ -209,8 +209,14 @@ export class DesktopSessionStore {
       );
   }
 
-  snapshot(id: string, view = this.journal.loadProjection(id).view): LocalSessionSnapshot {
+  sessionDetails(id: string, view: SessionView) {
     const host = this.hostSession(id);
+    const title = host.title === "本地会话" ? (view.session.title?.text ?? host.title) : host.title;
+    return { ...host, title };
+  }
+
+  snapshot(id: string, view = this.journal.loadProjection(id).view): LocalSessionSnapshot {
+    const host = this.sessionDetails(id, view);
     const settings = this.journal.settings(id);
     const allTurns = Object.values(view.turns).sort((a, b) => a.introducedAt - b.introducedAt);
     const turns = selectedTurns(view);
@@ -237,7 +243,7 @@ export class DesktopSessionStore {
     return {
       id,
       mode: "local",
-      title: host.title === "本地会话" ? (view.session.title?.text ?? host.title) : host.title,
+      title: host.title,
       workspace: host.workspace,
       providerId: settings.providerId,
       reasoningEffort: (settings.reasoningEffort ?? "none") as LocalSessionSnapshot["reasoningEffort"],
