@@ -541,7 +541,7 @@ it("inserts editable drop paths and recalls the original attachment order from h
   key("后");
   key("\r");
   const line = submit.mock.calls[0]![0];
-  expect(draftParts(line)).toEqual([
+  expect(draftParts(line, snapshot.workspace)).toEqual([
     { type: "text", text: "前 " },
     { type: "file", path: last },
     { type: "text", text: " 后" },
@@ -638,7 +638,7 @@ it("keeps pasted PNG bytes private through edits, blocks early submission, and r
   expect(clipboard.getText).not.toHaveBeenCalled();
   key("\r");
   expect(submit).toHaveBeenCalledTimes(1);
-  const file = draftParts(submit.mock.calls[0]![0]).find((part) => part.type === "file")!;
+  const file = draftParts(submit.mock.calls[0]![0], snapshot.workspace).find((part) => part.type === "file")!;
   expect((await stat(file.path)).mode & 0o777).toBe(0o600);
   expect(await readFile(file.path)).toEqual(bytes);
   ui.close();
