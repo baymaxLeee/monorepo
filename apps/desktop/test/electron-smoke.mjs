@@ -297,6 +297,7 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
   require(resolve(import.meta.dirname, "../dist/main.cjs"));
   try {
     assert.equal(app.getName(), "Comer");
+    assert.match(process.execPath, /\/Comer\.app\/Contents\/MacOS\/Comer$/);
     const profile = join(process.env.COMER_HOME, "desktop");
     assert.equal(app.getPath("userData"), profile);
     assert.equal(app.getPath("sessionData"), profile);

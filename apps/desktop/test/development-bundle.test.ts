@@ -1,0 +1,57 @@
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+
+import { expect, it } from "vitest";
+
+import { createDevelopmentElectronBundle } from "../scripts/development-bundle.mjs";
+
+const execute = promisify(execFile);
+
+it.skipIf(process.platform !== "darwin")("launches development through a Comer macOS application bundle", async () => {
+  const fixture = await mkdtemp(path.join(tmpdir(), "comer-development-bundle-test-"));
+  try {
+    const source = path.join(fixture, "Electron.app");
+    const sourceExecutable = path.join(source, "Contents/MacOS/Electron");
+    await mkdir(path.dirname(sourceExecutable), { recursive: true });
+    await writeFile(sourceExecutable, "fixture executable", { mode: 0o755 });
+    await writeFile(
+      path.join(source, "Contents/Info.plist"),
+      `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDisplayName</key><string>Electron</string>
+  <key>CFBundleExecutable</key><string>Electron</string>
+  <key>CFBundleIdentifier</key><string>com.github.Electron</string>
+  <key>CFBundleName</key><string>Electron</string>
+</dict>
+</plist>`,
+    );
+
+    const executable = await createDevelopmentElectronBundle({
+      electronExecutable: sourceExecutable,
+      productName: "Comer",
+      bundleIdentifier: "com.comer.desktop",
+      cacheDirectory: path.join(fixture, "cache"),
+    });
+
+    expect(executable).toBe(path.join(fixture, "cache/Comer.app/Contents/MacOS/Comer"));
+    expect(await readFile(executable, "utf8")).toBe("fixture executable");
+    const plist = path.join(fixture, "cache/Comer.app/Contents/Info.plist");
+    for (const [key, value] of [
+      ["CFBundleName", "Comer"],
+      ["CFBundleDisplayName", "Comer"],
+      ["CFBundleExecutable", "Comer"],
+      ["CFBundleIdentifier", "com.comer.desktop"],
+    ]) {
+      const result = await execute("/usr/bin/plutil", ["-extract", key, "raw", "-o", "-", plist]);
+      expect(result.stdout.trim()).toBe(value);
+    }
+    expect(await readFile(path.join(source, "Contents/Info.plist"), "utf8")).toContain(">Electron<");
+  } finally {
+    await rm(fixture, { recursive: true, force: true });
+  }
+});
