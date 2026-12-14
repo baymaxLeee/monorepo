@@ -1,4 +1,7 @@
 {
   "extends": "@repo/runtime-local/typescript-config",
-  "include": ["src", "test"]
+  "include": ["src", "test"],
+  "compilerOptions": {
+    "allowImportingTsExtensions": true
+  }
 }

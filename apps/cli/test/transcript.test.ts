@@ -1,25 +1,31 @@
-import { stripVTControlCharacters } from "node:util";
-
 import { expect, it } from "vitest";
 
-import { visibleWidth } from "#tui";
+import { visibleWidth, stripTerminalSequences } from "#tui";
 
-import { approvalDetail } from "../src/interactions";
-import { Transcript } from "../src/transcript";
+import { approvalDetail } from "../src/modes/interactive/interactions.ts";
+import { Transcript } from "../src/modes/interactive/transcript.ts";
 
 it("renders a split Markdown response in place, even around notices and resizes", () => {
   const view = new Transcript(() => {});
-  const read = (width: number) => view.render(width).map(stripVTControlCharacters).join("\n");
+  const read = (width: number) => view.render(width).map(stripTerminalSequences).join("\n");
   view.user("**保留我的原文**");
   view.assistant("## 进度\n\n**处理", "a");
   expect(read(56)).toContain("处理");
   view.notice("追加指令已接纳");
   view.assistant("完成**，请查看 `file.ts`。\n\n```ts\nconst x = 1;", "a");
   const live = read(56);
-  expect(live).toContain("› 你  **保留我的原文**");
+  expect(
+    view
+      .render(56)
+      .join("")
+      .match(/\x1b\]133;A/g),
+  ).toHaveLength(2);
+  expect(live).toContain("保留我的原文");
+  expect(live).not.toContain("**保留");
   expect(live).toContain("处理完成，请查看 file.ts。");
-  expect(live).not.toMatch(/## 进度|\*\*处理|```/);
-  expect(live.match(/● Baymax/g)).toHaveLength(1);
+  expect(live).not.toMatch(/## 进度|\*\*处理/);
+  expect(live).toContain("```ts");
+  expect(live.match(/处理完成/g)).toHaveLength(1);
   view.assistant("\n```\n\n| 任务 | 结果 |\n| --- | --- |\n| 测试 | 通过 |", "a");
   view.finish("a");
   const complete = read(64);
@@ -32,19 +38,19 @@ it("renders a split Markdown response in place, even around notices and resizes"
   view.assistant("下一段", "a");
   view.finish();
   view.assistant("重开的会话", "a");
-  expect(read(64).match(/● Baymax/g)).toHaveLength(3);
-  expect(read(64)).toContain("◇  读取文件");
+  expect(read(64).match(/处理完成|下一段|重开的会话/g)).toHaveLength(3);
+  expect(read(64)).toContain("read ...");
 });
 
-it("uses the same Markdown for history, removes control sequences and keeps user speech literal", () => {
+it("uses the same Markdown for history, removes control sequences and styles inline code in both roles", () => {
   const view = new Transcript(() => {});
   view.user("我说的是 `file.ts`");
   view.assistant("**历史记录**\x1b[2J\u202e\x07");
   const output = view.render(52).join("\n");
   expect(output).not.toContain("\x1b[2J");
   expect(output).not.toContain("\u202e");
-  expect(stripVTControlCharacters(output)).toContain("我说的是 `file.ts`");
-  expect(stripVTControlCharacters(output)).not.toContain("**历史记录**");
+  expect(stripTerminalSequences(output)).toContain("我说的是 file.ts");
+  expect(stripTerminalSequences(output)).not.toContain("**历史记录**");
 });
 
 it("shows the complete approval scope and command without duplicating the reason", () => {
@@ -67,18 +73,18 @@ it("shows the complete approval scope and command without duplicating the reason
   expect(approvalDetail({ path: "other" }, "确认")).toContain("other");
 });
 
-it("renders a finished diagram, reverting to source for narrow panes", () => {
+it("renders a diagram during streaming, reverting to source for narrow panes", () => {
   const view = new Transcript(() => {});
-  const read = (w: number) => view.render(w).map(stripVTControlCharacters).join("\n");
+  const read = (w: number) => view.render(w).map(stripTerminalSequences).join("\n");
   view.assistant("```mermaid\nflowchart LR\nA --> B\n```", "diagram");
-  expect(read(80)).toContain("flowchart");
+  expect(read(80)).toContain("┌");
   view.finish("diagram");
   expect(read(80)).toContain("┌");
   expect(read(80)).not.toContain("flowchart");
   expect(read(14)).toContain("flowchart");
 });
 
-it("renders task names, search hits, plan steps and permission scope instead of generic tool names", () => {
+it("shows host-only tools through the same expandable argument and result renderer", () => {
   const view = new Transcript(() => {});
   const done = (name: string, input: unknown, data: unknown) => {
     view.tool({ type: "tool-input-available", toolCallId: name, toolName: name, input });
@@ -104,19 +110,19 @@ it("renders task names, search hits, plan steps and permission scope instead of 
     { reason: "读取文件", permissions: { file_system: { read: ["/example.txt"] } } },
     { scope: "session", permissions: { file_system: { read: ["/example.txt"] } } },
   );
-  const read = () => view.render(90).map(stripVTControlCharacters).join("\n");
+  const read = () => view.render(90).map(stripTerminalSequences).join("\n");
   const compact = read();
-  expect(compact).toContain("启动子任务  审查");
-  expect(compact).toContain("追加任务  审查");
+  expect(compact).toContain('spawn_agent task_name="审查"');
+  expect(compact).toContain('followup_task target="审查"');
   expect(compact).toContain("继续核对");
-  expect(compact).toMatch(/审查.*运行中/);
-  expect(compact).toContain("等待超时");
-  expect(compact).toContain("搜索网页  查询资料");
-  expect(compact).toMatch(/文档.*example.com/);
-  expect(compact).toContain("✓ 构建");
-  expect(compact).toContain("› 测试");
-  expect(compact).toContain("本会话");
-  expect(compact).not.toContain("task-a");
+  expect(compact).toContain('"status": "working"');
+  expect(compact).toContain('"status": "timeout"');
+  expect(compact).toContain('web_search query="查询资料"');
+  expect(compact).toContain("文档");
+  expect(compact).toContain("example.com");
+  expect(compact).toContain("构建");
+  expect(compact).toContain("测试");
+  expect(compact).toContain('"scope": "session"');
   view.toggleTools();
   expect(read()).toContain("task-a");
   expect(read()).toContain("/example.txt");
@@ -136,7 +142,7 @@ it("previews public arguments and structured output for an unknown tool and keep
     output: { ok: true, status: "completed", data: { source: "\x1b[2Jresult" } },
   });
   const lines = view.render(80);
-  expect(lines[0]).toContain('query="hello"');
+  expect(lines.join("")).toContain('query="hello"');
   expect(lines.join("")).toContain("result");
   expect(lines.join("")).not.toContain("\x1b[2J");
   view.toggleTools();
@@ -145,7 +151,7 @@ it("previews public arguments and structured output for an unknown tool and keep
 
 it("previews the tail by wrapped lines and toggles full tool output", () => {
   const view = new Transcript(() => {});
-  const read = () => view.render(32).map(stripVTControlCharacters).join("\n");
+  const read = () => view.render(32).map(stripTerminalSequences).join("\n");
   view.tool({ type: "tool-input-start", toolCallId: "a", toolName: "bash" });
   view.tool({
     type: "tool-output-available",
@@ -154,14 +160,14 @@ it("previews the tail by wrapped lines and toggles full tool output", () => {
   });
   expect(read()).toContain("TAIL");
   expect(read()).not.toContain("HEAD");
-  expect(read()).toContain("退出码 1");
+  expect(read()).toContain("Command exited with code 1");
   view.toggleTools();
   expect(read()).toContain("HEAD");
   view.toggleTools();
   expect(read()).not.toContain("HEAD");
 });
 
-it("keeps individual tools and reasoning on adjacent lines across step boundaries", () => {
+it("keeps padded tool cards and reasoning in order across step boundaries", () => {
   const view = new Transcript(() => {});
   const call = (id: string) => view.tool({ type: "tool-input-start", toolCallId: id, toolName: id });
   call("first");
@@ -170,18 +176,19 @@ it("keeps individual tools and reasoning on adjacent lines across step boundarie
   view.thinking("解释");
   call("third");
   view.assistant("最终正文");
-  const rows = () => view.render(60).map((row) => stripVTControlCharacters(row).trim());
-  expect(rows().slice(0, 6)).toEqual([
+  const rows = () => view.render(60).map((row) => stripTerminalSequences(row).trim());
+  expect(rows().filter(Boolean)).toEqual([
     expect.stringContaining("first"),
     expect.stringContaining("second"),
-    expect.stringContaining("思考"),
+    expect.stringContaining("解释"),
     expect.stringContaining("third"),
-    "",
-    expect.stringContaining("Baymax"),
+    expect.stringContaining("最终正文"),
   ]);
   view.toggleThinking();
-  expect(rows().slice(0, 5)).toContain("解释");
-  expect(rows()[4]).toContain("third");
+  expect(rows().filter(Boolean).slice(2, 4)).toEqual([
+    expect.stringContaining("Thinking..."),
+    expect.stringContaining("third"),
+  ]);
 });
 
 it("does not allocate a blank row for the output terminator or lose internal blank lines", () => {
@@ -194,15 +201,16 @@ it("does not allocate a blank row for the output terminator or lose internal bla
   });
   view.tool({ type: "tool-input-available", toolName: "wait_agent", toolCallId: "b", input: { timeout_ms: 30000 } });
   view.tool({ type: "tool-output-available", toolCallId: "b", output: { status: "timeout", tasks: [] } });
-  const read = () => view.render(60).map((row) => stripVTControlCharacters(row).trim());
-  expect(read().slice(1, 6)).toEqual(["1", "", "3", "4", "5"]);
-  expect(read()[6]).toContain("等待超时");
-  expect(read()[6]).not.toContain("已完成");
+  const read = () => view.render(60).map((row) => stripTerminalSequences(row).trim());
+  const output = read().indexOf("1");
+  expect(read().slice(output, output + 5)).toEqual(["1", "", "3", "4", "5"]);
+  expect(read()[output + 5]).toBe("");
+  expect(read().filter((row) => row.includes('"timeout"'))).toHaveLength(1);
   view.toggleTools();
-  expect(read()[6]).toContain("等待超时");
+  expect(read().filter((row) => row.includes('"timeout"'))).toHaveLength(1);
 });
 
-it("fits a long command and its state on one line with a single expansion hint", () => {
+it("wraps the command and shows duration and a single visual truncation hint", () => {
   const view = new Transcript(() => {});
   const command = "echo " + "z".repeat(100);
   view.tool({ type: "tool-input-available", toolCallId: "long", toolName: "bash", input: { command } });
@@ -211,16 +219,17 @@ it("fits a long command and its state on one line with a single expansion hint",
     toolCallId: "long",
     output: { status: "completed", data: { output: "a\nb\nc\nd\ne\nf\ng", exit_code: 0, wall_time_seconds: 0.13 } },
   });
-  const lines = view.render(64).map(stripVTControlCharacters);
-  expect(lines[0]).toMatch(/echo.*已完成.*0\.13s/);
-  expect(lines.join("\n").match(/Ctrl\+O/g)).toHaveLength(1);
+  const lines = view.render(64).map(stripTerminalSequences);
+  expect(lines.join("\n")).toContain("Took 0.1s");
+  expect(lines.join("\n").match(/ctrl\+o/g)).toHaveLength(1);
+  expect(lines.join("\n")).toContain("2 earlier lines");
   view.toggleTools();
-  expect(view.render(160).map(stripVTControlCharacters).join("\n")).toContain(command);
+  expect(view.render(160).map(stripTerminalSequences).join("\n")).toContain(command);
 });
 
 it("keeps file lines in order, shows the requested patch and replaces preliminary command output", () => {
   const view = new Transcript(() => {});
-  const read = () => view.render(64).map(stripVTControlCharacters).join("\n");
+  const read = () => view.render(64).map(stripTerminalSequences).join("\n");
   view.tool({
     type: "tool-input-available",
     toolName: "read_file",
@@ -252,11 +261,46 @@ it("keeps file lines in order, shows the requested patch and replaces preliminar
     output: { ok: true, status: "completed", data: { output: "finished", exit_code: 0 } },
   });
   expect(read()).not.toContain("preliminary");
-  expect(read()).toContain("top");
+  expect(read()).not.toContain("top");
   expect(read()).not.toContain("bottom");
   expect(read()).toContain("src/demo.ts");
   view.toggleTools();
+  expect(read()).toContain("top");
   expect(read()).toContain("bottom");
   expect(read()).toContain("+new");
   expect(read().match(/finished/g)).toHaveLength(1);
+});
+
+it("keeps structured public fields next to content and identifies a continued shell call", () => {
+  const transcript = new Transcript(() => {});
+  transcript.tool({
+    type: "tool-input-available",
+    toolCallId: "a",
+    toolName: "fetch",
+    input: { url: "https://example.com" },
+  });
+  transcript.tool({
+    type: "tool-output-available",
+    toolCallId: "a",
+    output: { status: "completed", ok: true, data: { content: "Visible text", source: "manual" } },
+  });
+  transcript.tool({
+    type: "tool-input-available",
+    toolCallId: "b",
+    toolName: "bash",
+    input: { session_id: 42, stdin: "next line" },
+  });
+  transcript.tool({
+    type: "tool-output-available",
+    preliminary: true,
+    toolCallId: "b",
+    output: { status: "running", ok: true, progress: { output: "partial reply" } },
+  });
+  transcript.complete({ status: "cancelled" });
+  const text = transcript.render(100).map(stripTerminalSequences).join("\n");
+  expect(text).toContain("Visible text");
+  expect(text).toContain("manual");
+  expect(text).toContain("session_id=42");
+  expect(text).toContain("partial reply");
+  expect(text).toContain("Cancelled");
 });

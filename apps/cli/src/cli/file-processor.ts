@@ -1,0 +1,113 @@
+import { lstatSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { MAX_FILE_PARTS, referenceAttachment } from "@repo/runtime-local/attachments";
+import type { LocalUserMessagePart } from "@repo/runtime-local/bridge";
+import type { LocalClient } from "@repo/runtime-local/client";
+
+export type DraftPart = { type: "text"; text: string } | { type: "file"; path: string };
+
+// Terminal drops are path strings. Decode Finder quoting without shell expansion.
+const words = /(?:^|(?<=\s))(@?)("(?:[^"\\]|\\.)*"|'[^']*'|(?:\\.|[^\s"'\\])+)(?=\s|$)/gu;
+
+function filePath(raw: string, cwd = process.cwd()) {
+  const word = raw.startsWith("'") ? raw.slice(1, -1) : raw.replace(/^"|"$/g, "").replace(/\\(.)/gu, "$1");
+  if (word.startsWith("file://")) return fileURLToPath(word);
+  if (word.startsWith("~/")) return resolve(homedir(), word.slice(2));
+  if (/^(?:\.{1,2}\/|\/)/u.test(word)) return resolve(cwd, word);
+  return undefined;
+}
+
+// Keep the draft editable and self-contained, including after undo or history recall.
+export function fileToken(path: string, cwd = process.cwd()) {
+  const local = relative(cwd, path);
+  const candidates = [path, local.startsWith("../") ? local : "./" + local];
+  if (path.startsWith(homedir() + "/")) candidates.push("~" + path.slice(homedir().length));
+  const shortest = candidates.reduce((a, b) => (a.length < b.length ? a : b));
+  return "@" + (/[\s"'\\]/u.test(shortest) ? JSON.stringify(shortest) : shortest);
+}
+
+export function imageLabel(number: number) {
+  return "[Image #" + number + "]";
+}
+
+// Mark only a paste made entirely of files. A path mentioned in prose stays literal.
+export function pastedPaths(value: string) {
+  const raw = value.trim();
+  if (!/^["']?(?:\/|~\/|file:\/\/)/u.test(raw)) return;
+  const files: string[] = [];
+  try {
+    if (raw.startsWith("/") && /\s/.test(raw) && lstatSync(raw, { throwIfNoEntry: false })?.isFile()) {
+      files.push(raw);
+    } else {
+      let end = 0;
+      for (const match of raw.matchAll(words)) {
+        if (match[1] || raw.slice(end, match.index).trim()) return;
+        const path = filePath(match[2]!);
+        if (!path || !lstatSync(path, { throwIfNoEntry: false })?.isFile()) return;
+        files.push(path);
+        end = match.index + match[0].length;
+      }
+      if (end !== raw.length) return;
+    }
+  } catch {
+    return;
+  }
+  return files;
+}
+
+function parseDraft(text: string, cwd: string): DraftPart[] {
+  const parts: DraftPart[] = [];
+  let start = 0;
+  for (const match of text.matchAll(words)) {
+    if (!match[1]) continue;
+    const path = filePath(match[2]!, cwd);
+    if (!path) continue;
+    if (match.index > start) parts.push({ type: "text", text: text.slice(start, match.index) });
+    parts.push({ type: "file", path });
+    start = match.index + match[0].length;
+  }
+  if (start < text.length) parts.push({ type: "text", text: text.slice(start) });
+  return parts;
+}
+
+export function validateFiles(count: number) {
+  if (count > MAX_FILE_PARTS) throw new Error("本地消息最多添加 " + MAX_FILE_PARTS + " 个附件");
+}
+
+export function draftParts(text: string, cwd = process.cwd()) {
+  const parts = parseDraft(text, cwd);
+  validateFiles(parts.filter((part) => part.type === "file").length);
+  return parts;
+}
+
+export async function materialize(
+  client: LocalClient,
+  id: string,
+  draft: DraftPart[],
+): Promise<LocalUserMessagePart[]> {
+  const parts: LocalUserMessagePart[] = [];
+  for (const part of draft) {
+    if (part.type === "text") {
+      parts.push(part);
+      continue;
+    }
+    try {
+      parts.push(await referenceAttachment(client, id, part.path));
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      const name = basename(part.path);
+      if (code === "ENOENT" || code === "ENOTDIR")
+        throw new Error("找不到附件「" + name + "」，请检查路径或重新拖入文件。", { cause: error });
+      if (code === "EACCES" || code === "EPERM")
+        throw new Error("无法读取附件「" + name + "」，请检查文件权限。", { cause: error });
+      throw error;
+    }
+  }
+  if (!parts.some((part) => part.type === "text" && part.text.trim())) {
+    parts.push({ type: "text", text: "请阅读并处理我附加的文件。" });
+  }
+  return parts;
+}

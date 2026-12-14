@@ -8,10 +8,13 @@ import { expect, it, vi } from "vitest";
 
 import { stripTerminalSequences, visibleWidth, type NativeClipboard } from "#tui";
 
-import { draftParts } from "../src/composer";
-import { Output } from "../src/output";
-import { selectModel, settings } from "../src/settings";
-import { Terminal } from "../src/terminal";
+import { draftParts } from "../src/cli/file-processor.ts";
+import { sessionTree } from "../src/core/session-manager.ts";
+import { SessionStream, type SessionChunk } from "../src/core/session-stream.ts";
+import { SETTINGS_DEFAULTS } from "../src/core/settings-defaults.ts";
+import { InteractiveMode } from "../src/modes/interactive/interactive-mode.ts";
+import { cycleSetting, selectModel, settings } from "../src/modes/interactive/settings.ts";
+import { theme, setTheme, colorEnabled } from "../src/modes/interactive/theme/theme.ts";
 
 const snapshot: LocalSessionSnapshot = {
   id: "session",
@@ -38,13 +41,14 @@ const snapshot: LocalSessionSnapshot = {
 function display(clipboard?: NativeClipboard) {
   const submit = vi.fn();
   const quit = vi.fn();
-  const ui = new Terminal(submit, quit, () => clipboard, false);
-  const screen = ui["screen"];
+  const ui = new InteractiveMode(submit, quit, () => clipboard, { ...SETTINGS_DEFAULTS, tuiMode: "regular" });
+  const screen = ui["renderer"];
   vi.spyOn(screen, "requestRender").mockImplementation(() => {});
   vi.spyOn(screen.terminal, "write").mockImplementation(() => {});
   vi.spyOn(screen.terminal, "hideCursor").mockImplementation(() => {});
   const respond = vi.fn();
-  const output = new Output(false, { terminal: ui, respond });
+  ui.onResponse = respond;
+  const output = new SessionStream(ui);
   ui.onIdle = () => output.present();
   ui.dismiss();
   const read = (width = 80) => {
@@ -80,10 +84,10 @@ it("keeps consecutive calls distinct and expands all results across live updates
   ];
   output.attach({ sessionSnapshot: snapshot, segment: { id: "live", nextIndex: chunks.length, chunks } });
   const collapsed = read();
-  expect(collapsed.match(/◇  \$/g)).toHaveLength(2);
+  expect(collapsed.match(/\$ /g)).toHaveLength(2);
   expect(collapsed).toContain("git status");
-  expect(collapsed).toContain("执行中");
-  expect(collapsed).toContain("Ctrl+O");
+  expect(collapsed).toContain("1 earlier lines");
+  expect(collapsed).toContain("ctrl+o");
   expect(collapsed).toContain("pwd");
   expect(collapsed).not.toContain("first");
   key("draft");
@@ -93,7 +97,7 @@ it("keeps consecutive calls distinct and expands all results across live updates
   const event = { type: "stream" as const, segmentId: "live", sessionId: snapshot.id };
   output.receive({ ...event, index: chunks.length, chunk: done("b") });
   expect(read().match(/first/g)).toHaveLength(2);
-  expect(read()).toContain("已完成");
+  expect(read()).toContain("Tool output: expanded");
   expect(read().match(/last/g)).toHaveLength(2);
   expect(read(24)).toContain("draft");
   key("\x0f");
@@ -123,21 +127,50 @@ it("keeps consecutive calls distinct and expands all results across live updates
     },
     segment: null,
   });
-  expect(replay.read()).toBe(read());
+  expect(replay.read()).toBe(read().replace(/\n\n Tool output: collapsed/, ""));
 });
 
-it("keeps the permission and effort legible and the composer visible at common split-pane widths", () => {
-  const { output, read } = display();
+it("keeps one blank dock row above the editor and applies live usage before the session settles", () => {
+  const { output, ui, read } = display();
+  const usage = {
+    usedTokens: 37,
+    contextWindow: 100,
+    autoCompactAt: 80,
+    estimated: true,
+    compacted: false,
+    categories: [],
+  };
+  output.attach({
+    sessionSnapshot: { ...snapshot, status: "running", turnId: "r" },
+    segment: { id: "s", chunks: [], nextIndex: 0 },
+  });
+  expect(read()).not.toContain("?/0");
+  output.receive({
+    type: "stream",
+    sessionId: snapshot.id,
+    segmentId: "s",
+    index: 0,
+    chunk: { type: "data-context-usage", transient: true, data: usage },
+  });
+  expect(read()).toContain("37.0%/100 (auto)");
+  ui.chatContainer.assistant("final line");
+  expect(read()).toMatch(/final line\n\n─/);
+  ui.command("/session");
+  expect(read()).toContain("37 / 100 tokens");
+});
+
+it("uses the two-line footer and fits the composer in split panes", () => {
+  const { output, read, key } = display();
   output.state(snapshot);
-  for (const width of [80, 36, 24, 60, 100]) {
+  key("草稿");
+  for (const width of [80, 36, 24, 60, 100, 18, 16, 32]) {
     const view = read(width);
+    expect(view).toContain("草稿");
+    expect(view).toContain("旅行计划");
     expect(view).toContain("请求批准");
-    expect(view).toContain("中等");
-    expect(view).toContain("输入消息");
-    expect(view).toContain("发送");
-    expect(view.slice(view.indexOf("─")).trim().split("\n").length).toBeLessThanOrEqual(7);
+    if (width >= 80) expect(view).toContain(snapshot.providerId + " • medium");
+    expect(view.slice(view.indexOf("─")).trim().split("\n")).toHaveLength(5);
   }
-  for (const width of [18, 16, 32]) expect(read(width)).toContain("就绪");
 });
 
 it("keeps long model names and identifiers available on focus, including after a resize", () => {
@@ -157,7 +190,8 @@ it("keeps long model names and identifiers available on focus, including after a
     undefined,
     choose,
   );
-  expect(read(32)).toContain("默认");
+  expect(read(32)).toContain("default");
+  expect(read()).toMatch(/Enter to select · Escape\/Ctrl\+C to cancel/);
   key("\x1b[B");
   for (const width of [36, 80, 24, 100]) {
     const view = read(width).replace(/\s/g, "");
@@ -221,19 +255,20 @@ it("refreshes a rejected selection without replaying the live transcript or resu
   const segment = { id: "live", nextIndex: chunks.length, chunks };
   output.attach({ sessionSnapshot: active, segment });
   output.present();
-  key("2");
+  key("j");
+  key("j");
   key("\r");
   output.reportError("选择提交失败");
   const revised = { ...permission, subjectRevision: 2, idempotencyKey: "new-key" };
   output.refresh({ ...active, interactionBindings: [revised] });
   output.present();
   expect(read().match(/先检查环境/g)).toHaveLength(1);
-  expect(read().match(/申请权限/g)).toHaveLength(1);
+  expect(read().match(/request_permissions/g)).toHaveLength(1);
   expect(read()).toContain("选择提交失败");
-  expect(read()).toContain("待授权");
+  expect(read()).toContain("等待处理");
   expect(read()).toContain("文件权限申请");
   expect(respond).toHaveBeenCalledTimes(1);
-  key("1");
+  key("j");
   key("\r");
   expect(respond).toHaveBeenLastCalledWith(
     expect.objectContaining({ subjectRevision: 2, idempotencyKey: "new-key", value: { optionId: "accept" } }),
@@ -245,8 +280,8 @@ it("refreshes a rejected selection without replaying the live transcript or resu
     index: 2,
     chunk: { type: "tool-output-available", toolCallId: "call", output: { scope: "turn" } },
   });
-  expect(read().match(/申请权限/g)).toHaveLength(1);
-  expect(read()).toContain("本轮");
+  expect(read().match(/request_permissions/g)).toHaveLength(1);
+  expect(read()).toContain('"scope": "turn"');
 });
 
 it.each([
@@ -262,7 +297,7 @@ it.each([
   output.present();
   key("\r");
   expect(respond).not.toHaveBeenCalled();
-  key(digit);
+  for (let index = 0; index < Number(digit); index++) key("\x1b[B");
   const menu = read();
   key("\r");
   const command = {
@@ -321,14 +356,14 @@ it("shows the full selected explanation and a way back after deferring a questio
   output.present();
   expect(read(36).replace(/\s/g, "")).toContain(description);
   key("\x1b");
-  expect(read(36)).toContain("/respond");
+  expect(read(36)).toContain("等待处理");
   output.present(true);
-  expect(read().split(question)).toHaveLength(2);
+  expect(read()).toContain("选择回答");
   key("\x1b[B");
   key("\r");
   expect(read()).toContain(question);
   key("\x1b");
-  expect(read()).not.toContain(question);
+  expect(read()).not.toContain("输入回答");
   expect(respond).not.toHaveBeenCalled();
 });
 
@@ -356,7 +391,7 @@ it("closes the whole questionnaire if another client settles it after a custom a
     },
   });
   output.present();
-  key("2");
+  key("j");
   key("\r");
   key("杭州");
   key("\r");
@@ -373,34 +408,23 @@ it("closes the whole questionnaire if another client settles it after a custom a
   expect(respond).not.toHaveBeenCalled();
 });
 
-it("edits image drops as single numbered elements and submits only the retained paths in order", async ({
-  onTestFinished,
-}) => {
+it("inserts editable drop paths and recalls the original attachment order from history", async ({ onTestFinished }) => {
   const root = await mkdtemp(join(tmpdir(), "cli-screen-"));
   onTestFinished(() => rm(root, { recursive: true, force: true }));
-  const first = join(root, "测试 A.png");
-  const last = join(root, "B.JPG");
+  const first = join(root, "测试 A.png"),
+    last = join(root, "B.JPG");
   await Promise.all([writeFile(first, "a"), writeFile(last, "b")]);
   const { output, read, key, submit } = display();
   output.state(snapshot);
   const drop = (path: string) => key("\x1b[200~" + path + "\x1b[201~");
   key("前");
   drop(first);
-  expect(read()).toContain("[Image #1]");
-  expect(read()).not.toContain(root);
-  key("\x7f");
-  expect(read()).not.toContain("[Image");
+  expect(read(140)).toContain("测试 A.png");
   key("\x1f");
-  expect(read()).toContain("[Image #1]");
+  expect(read(140)).not.toContain("测试 A.png");
   drop(last);
-  expect(read(28)).toContain("[Image #2]");
-  key("\x1b[D");
-  key("\x7f");
-  expect(read()).not.toContain("[Image #2]");
-  key("\x1b[C");
   key("后");
   key("\r");
-  expect(submit).toHaveBeenCalledTimes(1);
   const line = submit.mock.calls[0]![0];
   expect(draftParts(line)).toEqual([
     { type: "text", text: "前 " },
@@ -408,115 +432,64 @@ it("edits image drops as single numbered elements and submits only the retained 
     { type: "text", text: " 后" },
   ]);
   key("\x1b[A");
-  expect(read()).toContain("[Image #1]");
-  expect(read()).not.toContain(root);
+  expect(read(140)).toContain("B.JPG");
   key("\r");
   expect(submit).toHaveBeenLastCalledWith(line);
   drop("[Image #1]");
   key("\r");
   expect(submit).toHaveBeenLastCalledWith("[Image #1]");
 });
-
 it("pastes only on explicit keys, preferring copied files and keeping plain text inert", async () => {
   const clipboard = {
     getFilePaths: vi.fn(async () => ["/tmp/照片 A.jpg"]),
     getImage: vi.fn(async () => null),
-    getText: vi.fn(async () => "/exit\n"),
+    getText: vi.fn(async () => "/quit\n"),
   };
   const { output, key, read, submit } = display(clipboard);
   output.state(snapshot);
   expect(clipboard.getFilePaths).not.toHaveBeenCalled();
   key("\x16");
-  await vi.waitFor(() => expect(read()).toContain("[Image #1]"));
-  key("\x1b[118;5:2u");
-  key("\x1b[118;5:3u");
-  await setImmediate();
+  await vi.waitFor(() => expect(read()).toContain("照片 A.jpg"));
   expect(clipboard.getFilePaths).toHaveBeenCalledTimes(1);
   expect(clipboard.getImage).not.toHaveBeenCalled();
-  key("\x7f");
+  key("\x15");
   clipboard.getFilePaths.mockResolvedValue([]);
-  key("\x1b[118;9u");
-  await vi.waitFor(() => expect(read()).toContain("/exit"));
+  key("\x16");
+  await vi.waitFor(() => expect(read()).toContain("/quit"));
   expect(submit).not.toHaveBeenCalled();
 });
 
-it("keeps large plain pastes distinct from numbered image elements and preserves an interrupted draft", async () => {
-  const clipboard = { getFilePaths: async () => ["/tmp/图片.png"], getImage: vi.fn(), getText: vi.fn() };
+it("keeps long pasted text and literal markers independent of clipboard paths and restores a failed submission", async () => {
+  const clipboard = { getFilePaths: async () => ["/tmp/图.png"], getImage: vi.fn(), getText: vi.fn() };
   const { ui, output, read, key, submit } = display(clipboard);
   output.state(snapshot);
-  const paragraph = "这是一段粘贴的文字。\n".repeat(12);
+  const paragraph = "段落 [Image #1]\n".repeat(15) + "尾";
   key("\x1b[200~" + paragraph + "\x1b[201~");
   key("\x16");
-  await vi.waitFor(() => expect(read()).toContain("[Image #1]"));
-  expect(read()).toContain("lines]");
+  await vi.waitFor(() => expect(read()).toContain("图.png"));
   key("\r");
   const line = submit.mock.calls[0]![0];
-  expect(line).toContain(paragraph);
-  expect(line).not.toContain("[Image");
-  ui.restore(line, "请重新选择图片");
-  expect(read()).toContain("[Image #1]");
-  expect(read()).not.toContain(".png");
-  key("\x7f");
+  expect(draftParts(line, snapshot.workspace)).toEqual([
+    { type: "text", text: paragraph + " " },
+    { type: "file", path: "/tmp/图.png" },
+  ]);
+  ui.restore(line, "提交失败");
+  expect(read()).toContain("提交失败");
   key("\r");
-  expect(submit).toHaveBeenLastCalledWith(paragraph.trim());
+  expect(submit).toHaveBeenLastCalledWith(line);
 });
-
-it("keeps excess images editable instead of submitting a broken draft or exposing paths", async () => {
-  const files = Array.from({ length: 9 }, (_, i) => "/tmp/编号 " + i + ".png");
-  const { output, key, read, submit } = display({
-    getFilePaths: async () => files,
-    getImage: vi.fn(),
-    getText: vi.fn(),
-  });
-  output.state(snapshot);
-  key("\x16");
-  await vi.waitFor(() => expect(read()).toContain("最多添加 8 个附件"));
+it("keeps an excessive attachment list editable after the host limit rejects it", () => {
+  const { ui, key, submit, read } = display();
+  const line = Array(9).fill("@/tmp/图.png").join(" ");
+  key("\x1b[200~" + line + "\x1b[201~");
   key("\r");
-  expect(submit).not.toHaveBeenCalled();
-  expect(read()).toContain("[Image #9]");
-  expect(read()).not.toContain(".png");
-  key("\x7f");
-  expect(read()).not.toContain("最多添加");
+  expect(() => draftParts(submit.mock.calls[0]![0])).toThrow("最多添加 8 个附件");
+  ui.restore(line, "最多添加 8 个附件");
+  expect(read()).toContain("最多添加 8 个附件");
+  key("\x17");
   key("\r");
-  expect(draftParts(submit.mock.calls[0]![0]).filter((part) => part.type === "file")).toEqual(
-    files.slice(0, 8).map((path) => ({ type: "file", path })),
-  );
+  expect(submit.mock.calls[1]![0].length).toBeLessThan(line.length);
 });
-
-it("cannot resurrect a removed image by pasting a literal marker", async () => {
-  const { output, key, read, submit } = display({
-    getFilePaths: async () => ["/tmp/保密.png"],
-    getImage: vi.fn(),
-    getText: vi.fn(),
-  });
-  output.state(snapshot);
-  key("\x16");
-  await vi.waitFor(() => expect(read()).toContain("[Image #1]"));
-  key("\x15");
-  expect(read()).not.toContain("[Image");
-  key("\x1f");
-  expect(read()).toContain("[Image #1]");
-  key("\x15");
-  key("\x1b[200~说明 [paste #1] [Image #1]\x1b[201~");
-  key("\r");
-  expect(submit).toHaveBeenCalledExactlyOnceWith("说明 [paste #1] [Image #1]");
-});
-
-it("never expands image lookalikes within a plain text paste", async () => {
-  const { output, key, read, submit } = display({
-    getFilePaths: async () => ["/tmp/示例.png"],
-    getImage: vi.fn(),
-    getText: vi.fn(),
-  });
-  output.state(snapshot);
-  const content = "说明 [paste #2]\n".repeat(11);
-  key("\x1b[200~" + content + "\x1b[201~");
-  key("\x16");
-  await vi.waitFor(() => expect(read()).toContain("[Image #1]"));
-  key("\r");
-  expect(submit).toHaveBeenCalledExactlyOnceWith(content + " @/tmp/示例.png");
-});
-
 it("does not present a folded text paste as an image", () => {
   const { output, key, read } = display();
   output.state(snapshot);
@@ -537,15 +510,16 @@ it("keeps pasted PNG bytes private through edits, blocks early submission, and r
   key("说明");
   key("\x16");
   key("\r");
-  expect(read()).toContain("正在粘贴");
+  key("\x1b[13;3u");
+  expect(read()).toContain("说明");
   expect(submit).not.toHaveBeenCalled();
   const bytes = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
     "base64",
   );
   image.resolve(bytes);
-  await vi.waitFor(() => expect(read()).toContain("[Image #1]"));
-  expect(read()).not.toContain(".png");
+  await vi.waitFor(() => expect(read(180)).toContain(".png"));
+  expect(read(180)).not.toContain("iVBORw0KG");
   expect(clipboard.getText).not.toHaveBeenCalled();
   key("\r");
   expect(submit).toHaveBeenCalledTimes(1);
@@ -599,10 +573,33 @@ it("displays image labels in mixed history and supplements without exposing priv
     segment: null,
   });
   expect(read()).toContain("请比较[Image #1]和[Image #2]");
-  expect(read()).toContain("补充  [Image #1]");
+  expect(read()).toMatch(/\[Steering\]\s+\[Image #1\]/);
   expect(read()).not.toContain(".png");
 });
 
+it("queues Alt+Enter only for a live turn and previews the two delivery modes separately", () => {
+  const { output, submit, key, read } = display();
+  output.state(snapshot);
+  key("first");
+  key("\x1b[13;3u");
+  expect(submit).toHaveBeenCalledExactlyOnceWith("first");
+  output.state({ ...snapshot, status: "running", turnId: "turn" });
+  key("second");
+  key("\x1b[13;3u");
+  expect(submit.mock.calls[1]).toEqual(["second", "next-turn"]);
+  expect(read()).not.toContain("second");
+  output.state({
+    ...snapshot,
+    status: "running",
+    turnId: "turn",
+    pendingInputs: [
+      { id: "a", turnId: "turn", mode: "follow-up", state: "accepted", text: "correction" },
+      { id: "b", turnId: "turn", mode: "next-turn", state: "accepted", text: "second" },
+    ],
+  });
+  expect(read()).toContain("Steering: correction");
+  expect(read()).toContain("Follow-up: second");
+});
 it("replaces the pending preview with one delivered supplement and preserves its position on resume", () => {
   const { output, read } = display();
   const parts = [
@@ -637,13 +634,12 @@ it("replaces the pending preview with one delivered supplement and preserves its
     segment: null,
   });
   expect(resumed.read()).toMatch(/出发前[\s\S]*看看这份清单.*出行 清单.md[\s\S]*新的安排/);
-  expect(resumed.read().match(/● Baymax/g)).toHaveLength(2);
+  expect(resumed.read().match(/出发前|新的安排/g)).toHaveLength(2);
 });
 
-it("pages by visible rows, filters names with IDs and maps a result to its original provider", () => {
+it("pages by the selector window, filters names with IDs and maps a result to its original provider", () => {
   const { ui, key, read } = display();
   const choose = vi.fn();
-  Object.defineProperty(ui["screen"].terminal, "rows", { value: 9 });
   selectModel(
     ui,
     Array.from({ length: 15 }, (_, i) => ({
@@ -658,7 +654,7 @@ it("pages by visible rows, filters names with IDs and maps a result to its origi
   );
   expect(read()).toContain("✓ 模型 1");
   key("\x1b[6~");
-  expect(read()).toContain("4/15");
+  expect(read()).toContain("11/15");
   key("ark 模型 12");
   expect(read()).toContain("ark-12");
   expect(read()).not.toContain("ark-11");
@@ -679,7 +675,7 @@ it("protects a draft from Ctrl+D, clears on Ctrl+C and exits only on a second pr
   expect(quit).toHaveBeenCalledTimes(1);
 });
 
-it("uses host usage and copies only assistant source, keeping reasoning collapsed", async () => {
+it("uses host usage and copies only assistant source, even when public reasoning is visible", async () => {
   const setText = vi.fn();
   const { ui, output, key, read } = display({ getImage: async () => null, getText: async () => null, setText });
   output.attach({
@@ -704,92 +700,102 @@ it("uses host usage and copies only assistant source, keeping reasoning collapse
       ],
     },
   });
-  expect(read()).not.toContain("公开思考");
-  key("\x14");
   expect(read()).toContain("公开思考");
+  key("\x14");
+  expect(read()).not.toContain("公开思考");
   key("\x18");
   await setImmediate();
   expect(setText).toHaveBeenCalledExactlyOnceWith("**答案**");
-  expect(read()).toContain("约 42%");
-  ui.command("/context");
+  expect(read()).toContain("42.0%/100 (auto)");
+  ui.command("/session");
+  expect(read()).toContain("Session Info");
   expect(read()).toContain("自动压缩阈值 80");
   expect(read()).toContain("工具定义  10");
 });
 
-it("continues a live Turn clock through a question and replaces it with the recorded duration", () => {
-  vi.useFakeTimers();
-  const { ui, output, read, key } = display();
-  const screen = ui["screen"];
-  vi.spyOn(screen.terminal, "setProgress").mockImplementation(() => {});
-  vi.spyOn(screen.terminal, "setProgramStatus").mockImplementation(() => {});
-  vi.spyOn(screen, "stop").mockImplementation(() => {});
-  ui["started"] = true;
-  try {
-    const startedAt = new Date(Date.now() - 65000).toISOString();
-    const running = { ...snapshot, status: "running" as const, turnId: "turn" };
-    const chunks = [{ type: "start" as const, messageId: "turn", messageMetadata: { startedAt, status: "streaming" } }];
-    output.attach({ sessionSnapshot: running, segment: { id: "live", nextIndex: 1, chunks } });
-    expect(read(36)).toContain("运行中 1:05");
-    vi.advanceTimersByTime(1000);
-    const event = { type: "stream" as const, sessionId: snapshot.id, segmentId: "live" };
-    output.receive({ ...event, index: 1, chunk: { type: "start-step" } });
-    expect(read(36)).toContain("运行中 1:06");
-    output.state({ ...running, status: "waiting" });
-    output.receive({ ...event, index: 2, chunk: { type: "data-interaction-binding", data: permission } });
-    output.present();
-    vi.advanceTimersByTime(2000);
-    expect(read()).toContain("1:08");
-    key("\x1b");
-    expect(read(36)).toContain("等待处理 1:08");
-    output.state(running);
-    expect(read(36)).toContain("运行中 1:08");
-    output.receive({
-      ...event,
-      index: 3,
-      chunk: { type: "finish", messageMetadata: { durationMs: 84000, status: "completed" } },
-    });
-    output.state(snapshot);
-    vi.advanceTimersByTime(3000);
-    expect(read()).toContain("用时 1 分 24 秒");
-    expect(read()).not.toContain("1:08");
-    expect(vi.getTimerCount()).toBe(0);
+it("shows the host duration for cancelled and failed turns and stops unfinished tools", () => {
+  for (const status of ["cancelled", "failed"] as const) {
+    const { read, output } = display();
     output.attach({
-      sessionSnapshot: { ...running, status: "waiting" },
-      segment: { id: "next", nextIndex: 1, chunks },
+      sessionSnapshot: snapshot,
+      segment: {
+        id: "one",
+        nextIndex: 2,
+        chunks: [
+          { type: "tool-input-start", toolName: "bash", toolCallId: "shell" },
+          { type: "finish", messageMetadata: { status, durationMs: 65000 } },
+        ],
+      },
     });
-    expect(read(36)).toContain("等待处理 1:11");
-  } finally {
-    ui.leaveSession();
-    const timers = vi.getTimerCount();
-    vi.useRealTimers();
-    expect(timers).toBe(0);
+    expect(read()).toContain("用时 1 分 5 秒");
+    expect(read()).toContain(status === "failed" ? "Failed" : "Cancelled");
+    expect(read()).not.toContain("执行过程");
   }
 });
-
-it.each(["failed", "cancelled"])("retains recorded duration on %s even with no assistant text", (status) => {
-  const { output, read } = display();
-  const metadata = { status, durationMs: 7000 };
-  output.attach({
-    sessionSnapshot: { ...snapshot, messages: [{ id: "turn", role: "assistant", metadata, parts: [] }] },
-    segment: null,
-  });
-  expect(read().match(/用时 7 秒/g)).toHaveLength(1);
-  expect(read()).not.toContain("执行过程");
+it("restores auto-compaction after a retry and clears transient indicators on segment and session changes", () => {
+  const { output, ui, read } = display();
+  vi.spyOn(ui["renderer"], "stop").mockImplementation(() => {});
+  vi.spyOn(ui["renderer"].terminal, "setProgramStatus").mockImplementation(() => {});
+  ui["isInitialized"] = true;
+  const retry = (state: "retrying" | "recovered" | "failed") =>
+    ui.onChunk({
+      type: "data-model-retry",
+      transient: true,
+      data: { state, reason: "timeout", attempt: 2, maxAttempts: 5 },
+    });
+  const compact = (state: "started" | "completed") =>
+    ui.onChunk({
+      type: "data-context-compaction",
+      transient: true,
+      data: { state, phase: "step" },
+    });
+  try {
+    output.attach({
+      sessionSnapshot: { ...snapshot, status: "running" },
+      segment: { id: "seg", chunks: [], nextIndex: 0 },
+    });
+    compact("started");
+    expect(read()).toContain("Auto-compacting...");
+    retry("retrying");
+    expect(read()).toContain("Retrying (2/5)");
+    retry("recovered");
+    expect(read()).toContain("Auto-compacting...");
+    compact("completed");
+    expect(read()).toContain("Working");
+    retry("retrying");
+    retry("failed");
+    expect(read()).not.toContain("Retrying");
+    compact("started");
+    output.start("next");
+    expect(read()).toContain("Working");
+    retry("retrying");
+    ui.update({ ...snapshot, status: "waiting" });
+    expect(read()).not.toContain("Retrying");
+    ui.update({ ...snapshot, status: "running" });
+    expect(read()).toContain("Working");
+  } finally {
+    ui.leaveSession();
+  }
+  expect(ui["activeStatusIndicator"]).toBeUndefined();
 });
-
 it("reports state transitions without user content and stops the spinner and progress on exit", () => {
-  const { ui, read } = display();
-  const terminal = ui["screen"].terminal;
+  const { ui, read, key } = display();
+  const terminal = ui["renderer"].terminal;
+  ui.command("/settings");
+  key("terminal progress");
+  key("\r");
+  key("\x1b");
   const progress = vi.spyOn(terminal, "setProgress").mockImplementation(() => {});
   const status = vi.spyOn(terminal, "setProgramStatus").mockImplementation(() => {});
-  vi.spyOn(ui["screen"], "stop").mockImplementation(() => {});
-  ui["started"] = true;
+  vi.spyOn(ui["renderer"], "stop").mockImplementation(() => {});
+  ui["isInitialized"] = true;
   try {
     ui.update({ ...snapshot, status: "running" });
     ui.update({ ...snapshot, status: "running" });
-    expect(read(36)).toMatch(/── .*运行中/);
+    expect(read(36)).toMatch(/── .*Working/);
     ui.update({ ...snapshot, status: "waiting" });
-    expect(read(36)).toMatch(/── .*等待处理/);
+    expect(read(36)).not.toContain("Working");
+    expect(read(36)).toContain("等待处理");
     ui.update({ ...snapshot, status: "running" });
   } finally {
     ui["snapshot"] = undefined;
@@ -855,7 +861,7 @@ it("folds the completed turn once across steps and keeps the result and its file
   expect(folded).toContain("清单已完成");
   expect(folded).toContain("路线.md");
   expect(folded).not.toMatch(/查看目录|pwd|下一步/);
-  expect(ui.transcript.lastReply).toBe("清单已完成");
+  expect(ui.chatContainer.lastReply).toBe("清单已完成");
   key("\x0f");
   expect(read()).toContain("pwd");
   expect(read()).toContain("先查看目录");
@@ -863,7 +869,7 @@ it("folds the completed turn once across steps and keeps the result and its file
   expect(read().match(/路线.md/g)).toHaveLength(1);
   key("\x0f");
   expect(read(24)).not.toContain("pwd");
-  expect(read()).toBe(folded);
+  expect(read().replace(/\n\n Tool output: collapsed/, "")).toBe(folded);
 
   const replay = display();
   replay.output.attach({
@@ -892,4 +898,357 @@ it("folds the completed turn once across steps and keeps the result and its file
   expect(replay.read()).toBe(folded);
   replay.key("\x0f");
   expect(replay.read()).toContain("pwd");
+});
+
+it("previews the selected theme on existing turns, cancels a preview, and filters reasoning levels", async () => {
+  const { ui, output, key, read } = display();
+  output.state(snapshot);
+  const original = theme.name;
+  try {
+    setTheme("system");
+    ui.chatContainer.user("保留这份草稿");
+    key("草稿");
+    ui.command("/settings");
+    expect(read()).toContain("→ Show hardware cursor");
+    key("theme");
+    key("\r");
+    key("\x1b[B");
+    expect(read()).toContain("automatic");
+    key("\x1b[B");
+    expect(theme.name).toBe("dark");
+    const dark = ui.chatContainer.render(72).join("");
+    key("\x1b[B");
+    expect(theme.name).toBe("light");
+    expect(ui.chatContainer.render(72).join("") === dark).toBe(!colorEnabled);
+    key("\x1b");
+    expect(theme.name).toBe("system");
+    key("\x1b");
+    expect(read()).toContain("草稿");
+    ui.command("/settings");
+    key("theme");
+    key("\r");
+    key("\x1b[B");
+    key("\x1b[B");
+    key("\r");
+    key("\x1b");
+    expect(theme.name).toBe("dark");
+    const apply = vi.fn();
+    await settings("/thinking", snapshot, ui, async () => [], apply);
+    expect(read()).toContain("Moderate reasoning");
+    expect(read()).toContain("Enter to select");
+    key("maximum");
+    expect(read()).toContain("max");
+    key("\r");
+    expect(apply).toHaveBeenCalledExactlyOnceWith({
+      type: "model",
+      providerId: snapshot.providerId,
+      reasoningEffort: "max",
+    });
+  } finally {
+    setTheme(original);
+  }
+});
+
+it("renders streamed arguments only until canonical input, retaining sources and images on a folded turn", async () => {
+  const { output, read, key } = display();
+  const chunks: SessionChunk[] = [
+    { type: "tool-input-start", toolName: "read_file", toolCallId: "read" },
+    { type: "tool-input-delta", toolCallId: "read", inputTextDelta: '{"path":"scratch' },
+  ];
+  output.attach({ sessionSnapshot: snapshot, segment: { id: "one", chunks, nextIndex: 2 } });
+  await vi.waitFor(() => expect(read()).toContain("scratch"));
+  const event = { type: "stream" as const, segmentId: "one", sessionId: snapshot.id };
+  let index = 2;
+  const push = (chunk: SessionChunk) => output.receive({ ...event, index: index++, chunk });
+  push({ type: "tool-input-available", toolName: "read_file", toolCallId: "read", input: { path: "index.ts" } });
+  expect(read()).not.toContain("scratch");
+  push({
+    type: "tool-output-available",
+    toolCallId: "read",
+    output: { ok: true, status: "completed", data: { content: "const oldValue = 2" } },
+  });
+  const url = { type: "source-url" as const, sourceId: "link", url: "https://example.org", title: "资料" };
+  const doc = {
+    type: "source-document" as const,
+    sourceId: "doc",
+    title: "手册",
+    filename: "guide.pdf",
+    mediaType: "application/pdf",
+  };
+  const png = {
+    type: "file" as const,
+    mediaType: "image/png",
+    url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  };
+  push(url);
+  push(doc);
+  push(png);
+  push({ type: "start-step" });
+  push({ type: "text-delta", id: "last", delta: "说明在这里" });
+  const metadata = { status: "completed", durationMs: 2000 };
+  push({ type: "finish", messageMetadata: metadata });
+  const result = read();
+  expect(result).toContain("说明在这里");
+  expect(result).toContain("资料 · https://example.org");
+  expect(result).toContain("手册 · guide.pdf");
+  expect(result).toContain("[Image #1]");
+  expect(result).not.toContain("base64");
+  expect(result).not.toContain("oldValue");
+  const replay = display();
+  replay.output.attach({
+    sessionSnapshot: {
+      ...snapshot,
+      messages: [
+        {
+          id: "m",
+          role: "assistant",
+          metadata,
+          parts: [
+            {
+              type: "dynamic-tool",
+              toolName: "read_file",
+              toolCallId: "read",
+              state: "output-available",
+              input: { path: "index.ts" },
+              output: { ok: true, status: "completed", data: { content: "const oldValue = 2" } },
+            },
+            url,
+            doc,
+            png,
+            { type: "step-start" },
+            { type: "text", text: "说明在这里" },
+          ],
+        },
+      ],
+    },
+    segment: null,
+  });
+  expect(replay.read()).toBe(result);
+  key("\x0f");
+  expect(read().match(/oldValue/g)).toHaveLength(1);
+});
+
+it("rolls back only the superseded step and its copy target, retaining previous tool output", () => {
+  const { ui, output, read } = display();
+  const chunks: SessionChunk[] = [
+    { type: "start-step" },
+    { type: "tool-input-available", toolName: "bash", toolCallId: "first", input: { command: "pwd" } },
+    {
+      type: "tool-output-available",
+      toolCallId: "first",
+      output: { status: "completed", data: { exit_code: 0, output: "retained" } },
+    },
+    { type: "text-delta", id: "result", delta: "之前的答复" },
+    { type: "text-end", id: "result" },
+    { type: "start-step" },
+    { type: "text-delta", id: "retry", delta: "过时的答复" },
+    { type: "tool-input-start", toolName: "discarded", toolCallId: "second" },
+    { type: "reset-step" },
+  ];
+  output.attach({ sessionSnapshot: snapshot, segment: { id: "two", chunks, nextIndex: 44 } });
+  expect(read()).toContain("retained");
+  expect(read()).not.toMatch(/过时|discarded/);
+  expect(ui.chatContainer.lastReply).toBe("之前的答复");
+  const event = { type: "stream" as const, segmentId: "two", sessionId: snapshot.id };
+  const chunk = { type: "text-delta" as const, id: "retry", delta: "当前答复" };
+  output.receive({ ...event, index: 44, chunk });
+  output.receive({ ...event, index: 44, chunk });
+  expect(read().match(/当前答复/g)).toHaveLength(1);
+  expect(ui.chatContainer.lastReply).toBe("当前答复");
+  expect(() => output.receive({ ...event, index: 46, chunk })).toThrow("不连续");
+});
+
+it.each(["cancelled", "failed"])(
+  "settles outstanding tool cards and leaves the partial answer visible on %s",
+  (status) => {
+    const { output, read } = display();
+    const chunks: SessionChunk[] = [
+      { type: "tool-input-start", toolName: "bash", toolCallId: "pending" },
+      { type: "text-delta", id: "text", delta: "保留部分结果" },
+      { type: "finish", messageMetadata: { status, durationMs: 4000 } },
+    ];
+    output.attach({ sessionSnapshot: snapshot, segment: { id: "last", chunks, nextIndex: chunks.length } });
+    expect(read()).toContain("保留部分结果");
+    expect(read()).toContain("用时 4 秒");
+    expect(read()).not.toMatch(/执行中|执行过程/);
+  },
+);
+
+it("replaces the current projection on reattach and discards the previous branch without losing the draft", () => {
+  const { output, read, key, ui } = display();
+  const question = { role: "user" as const, id: "question", parts: [{ type: "text" as const, text: "原始问题" }] };
+  const current = { ...snapshot, messages: [question] };
+  const chunk = { type: "text-delta" as const, id: "m", delta: "部分回答" };
+  output.attach({ sessionSnapshot: current, segment: { id: "s", chunks: [chunk], nextIndex: 8 } });
+  key("新的草稿");
+  output.attach({
+    sessionSnapshot: current,
+    segment: { id: "s", chunks: [{ ...chunk, delta: "部分回答已更新" }], nextIndex: 10 },
+  });
+  expect(read().match(/部分回答/g)).toHaveLength(1);
+  output.receive({
+    type: "stream",
+    sessionId: snapshot.id,
+    segmentId: "s",
+    index: 10,
+    chunk: { ...chunk, delta: "结束" },
+  });
+  expect(read()).toContain("部分回答已更新结束");
+  output.attach({
+    sessionSnapshot: {
+      ...snapshot,
+      messages: [{ ...question, id: "other", parts: [{ type: "text", text: "切换分支" }] }],
+    },
+    segment: null,
+  });
+  expect(read()).not.toMatch(/原始问题|部分回答/);
+  expect(read()).toContain("切换分支");
+  expect(read()).toContain("新的草稿");
+  expect(ui.chatContainer.lastReply).toBe("");
+});
+
+it("updates settings on existing rows without losing the draft or toggling a folded turn", () => {
+  const { ui, output, key, read } = display();
+  output.state(snapshot);
+  const chat = ui.chatContainer;
+  chat.user("Sent prompt");
+  chat.thinking("private preview");
+  chat.assistant("Answer");
+  chat.complete({ status: "completed", durationMs: 1340 });
+  key("draft");
+  const adjust = (query: string) => {
+    ui.command("/settings");
+    key(query);
+    expect(read().toLowerCase()).toContain(query);
+    key("\r");
+    key("\x1b");
+  };
+  adjust("output padding");
+  expect(stripTerminalSequences(chat.render(80).join("\n"))).toMatch(/^Answer/m);
+  adjust("editor padding");
+  expect(ui["editor"].getPaddingX()).toBe(1);
+  adjust("hide thinking");
+  expect(chat.showThinking).toBe(false);
+  expect(read()).toContain("执行过程");
+  expect(read()).not.toContain("private preview");
+  key("\x0f");
+  expect(read()).toContain("Thinking...");
+  key("\x14");
+  expect(read()).toContain("private preview");
+  expect(read()).toContain("draft");
+  expect(ui["editor"].getText()).toBe("draft");
+});
+
+it("keeps a session model scope for cycling, allows Tab to select from all models and refreshes unavailable IDs", async () => {
+  const { ui, read, key } = display();
+  const items = ["a", "b", "c"].map((id) => ({
+    id,
+    model: "Model " + id,
+    is_enabled: true,
+    provider_kind: "chat",
+    is_default: id === "a",
+  }));
+  ui.showModelsSelector(items);
+  expect(read()).toContain("Model Configuration");
+  key("\x1b[B");
+  key("\r");
+  key("\x1b");
+  expect(ui.getScopedModels(items).map((item) => item.id)).toEqual(["a", "c"]);
+  expect(await cycleSetting("next", { ...snapshot, providerId: "a" }, async () => items, ui)).toEqual({
+    providerId: "c",
+    reasoningEffort: "medium",
+  });
+  const select = vi.fn();
+  selectModel(ui, items, "a", select);
+  expect(read()).toContain("all/scoped");
+  expect(read()).not.toContain("Model b");
+  key("\t");
+  expect(read()).toContain("Model b");
+  key("\x1b[B");
+  key("\r");
+  expect(select).toHaveBeenCalledExactlyOnceWith("b");
+  expect(ui.getScopedModels(items.slice(1))).toEqual([items[2]]);
+});
+
+it("navigates selected and alternate answers using host leaf IDs, with no side effects on cancel or copy", async () => {
+  const setText = vi.fn();
+  const { ui, key, read, submit, output } = display({ setText, getText: async () => null, getImage: async () => null });
+  output.state(snapshot);
+  const tree = sessionTree({
+    messages: [
+      { role: "user", id: "p1", parts: [{ type: "text", text: "First prompt" }] },
+      { role: "assistant", id: "a1", parts: [{ type: "text", text: "First reply" }] },
+      { role: "user", id: "p2", parts: [{ type: "text", text: "Second prompt" }] },
+      { role: "assistant", id: "a2", parts: [{ type: "text", text: "Second reply" }] },
+    ],
+    branches: [
+      {
+        parent_message_id: "p2",
+        selected_message_id: "a2",
+        candidates: [
+          { role: "assistant", message_id: "a2", leaf_message_id: "a2", created_at: "now" },
+          { role: "assistant", message_id: "alternative", leaf_message_id: "alt-leaf", created_at: "earlier" },
+        ],
+      },
+    ],
+  });
+  key("\x1b");
+  key("\x1b");
+  expect(submit).toHaveBeenCalledExactlyOnceWith("/tree");
+  const navigate = vi.fn();
+  ui.showTreeSelector(tree, navigate);
+  expect(read(49)).toContain("Session Tree");
+  key("\x18");
+  await setImmediate();
+  expect(setText).toHaveBeenCalledExactlyOnceWith("Second reply");
+  key("\x15");
+  expect(read()).toContain("First prompt");
+  expect(read()).not.toContain("First reply");
+  key("\x1b");
+  expect(navigate).not.toHaveBeenCalled();
+  ui.showTreeSelector(tree, navigate);
+  key("alternative");
+  key("\r");
+  expect(navigate).toHaveBeenCalledExactlyOnceWith({
+    type: "select",
+    expectedLeaf: "a2",
+    target: "alt-leaf",
+    draft: undefined,
+  });
+  navigate.mockClear();
+  ui.showUserMessageSelector(tree, navigate);
+  expect(read()).toContain("Fork from Message");
+  key("\r");
+  expect(navigate).toHaveBeenCalledExactlyOnceWith({ type: "fork", target: "a1", draft: "Second prompt" });
+  navigate.mockClear();
+  ui.showUserMessageSelector(tree, navigate);
+  key("\x1b[A");
+  key("\r");
+  expect(navigate).toHaveBeenCalledExactlyOnceWith({ type: "new", draft: "First prompt" });
+});
+
+it("uses the same workspace for completions and attachment resolution after resume", async () => {
+  const { ui, output } = display();
+  output.state(snapshot);
+  const provider = ui["createBaseAutocompleteProvider"]();
+  const options = { signal: new AbortController().signal };
+  const hints = await provider.getSuggestions(["/thinking hi"], 0, 12, options);
+  expect(hints?.items[0]?.value).toBe("high");
+  const completed = provider.applyCompletion(
+    ["review @fi"],
+    0,
+    10,
+    { label: "file name.ts", value: '@"file name.ts"' },
+    "@fi",
+  );
+  const text = completed.lines[0]!.trim();
+  expect(text).toBe('review @"./file name.ts"');
+  for (const cwd of [snapshot.workspace, "/tmp/another project"]) {
+    expect(draftParts(text, cwd)).toEqual([
+      { type: "text", text: "review " },
+      { type: "file", path: join(cwd, "file name.ts") },
+    ]);
+  }
+  const absolute = provider.applyCompletion(["@/tm"], 0, 4, { label: "file", value: "@/tmp/file" }, "@/tm");
+  expect(absolute.lines[0]).toBe("@/tmp/file ");
 });

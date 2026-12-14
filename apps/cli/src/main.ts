@@ -1,105 +1,28 @@
 import { EventEmitter, on } from "node:events";
-import { realpath } from "node:fs/promises";
-import { clearLine, createInterface, cursorTo } from "node:readline";
-import { Writable } from "node:stream";
-import { parseArgs } from "node:util";
 
-import { sessionSchema } from "@repo/runtime-local/auth";
-import type { LocalEvent, LocalStream, LocalSessionPage, LocalSessionSnapshot } from "@repo/runtime-local/bridge";
+import type { LocalPendingInput, LocalEvent, LocalStream, LocalSessionSnapshot } from "@repo/runtime-local/bridge";
 import { LocalClient } from "@repo/runtime-local/client";
 import { resolveRuntimeHome } from "@repo/runtime-local/home";
-import { platformUrl } from "@repo/runtime-local/platform-url";
-import { z } from "zod";
 
-import { Output, safeText } from "./output";
-import { Session, type Action } from "./session";
-import { providers, selectModel } from "./settings";
-import type { Terminal } from "./terminal";
+import { help, parseCliArgs } from "./cli/args.ts";
+import { platformLogin } from "./cli/auth-login.ts";
+import { createProcessLoginTerminal } from "./cli/auth-terminal.ts";
+import { selectSession, openSessionSelector } from "./cli/session-picker.ts";
+import { AgentSession } from "./core/agent-session.ts";
+import { safeText } from "./core/messages.ts";
+import { providers } from "./core/model-registry.ts";
+import { listSessions, type SessionDestination } from "./core/session-manager.ts";
+import { SessionStream } from "./core/session-stream.ts";
+import { SETTINGS_DEFAULTS } from "./core/settings-defaults.ts";
+import { handleCommand, type Action } from "./modes/commands.ts";
+import type { InteractiveMode } from "./modes/interactive/interactive-mode.ts";
+import { selectModel } from "./modes/interactive/settings.ts";
+import { PrintMode } from "./modes/print-mode.ts";
 
-const help = [
-  "baymax [chat] [--workspace DIR] [--provider ID] [--fullscreen]",
-  "baymax list",
-  "baymax resume [SESSION] [--fullscreen]",
-  'baymax exec [--session SESSION | --provider ID [--workspace DIR]] "消息"',
-  "baymax stop SESSION --turn TURN",
-  "",
-  "终端会提示输入账号和密码。可指定 --account ACCOUNT 和 --origin URL（默认 http://localhost:3000）。",
-  "脚本使用 --account 和 --password-stdin 从标准输入读取一行密码。--json 输出 JSON Lines。",
-  "新会话默认授权读写启动目录，--workspace DIR 可改选项目。继续会话沿用原项目。",
-  "模型请求会发送到平台。新会话使用审批模式。",
-  "输入 / 查看命令，Tab 补全，Enter 选择。支持 /model、/effort、/permissions、/respond、/steer、/stop、/context、/copy、/hotkeys、/resume、/fullscreen 和 /exit。",
-  "交互模式默认全屏。点击执行过程切换当前轮次，Ctrl+O 切换全部。/fullscreen 切换终端原生滚动。",
-  "按 Ctrl+V 粘贴图片，或拖入文件、输入 @./路径。Ctrl+J 换行，Enter 发送，运行中可追加指令。",
-  "非终端可用 /choose 交互ID 选项ID、/answer 交互ID 文本。",
-].join("\n");
-
-async function run() {
-  const { values, positionals } = parseArgs({
-    allowPositionals: true,
-    options: {
-      account: { type: "string" },
-      origin: { type: "string", default: "http://localhost:3000" },
-      "password-stdin": { type: "boolean" },
-      workspace: { type: "string" },
-      provider: { type: "string" },
-      session: { type: "string" },
-      turn: { type: "string" },
-      fullscreen: { type: "boolean" },
-      json: { type: "boolean" },
-      help: { type: "boolean", short: "h" },
-    },
-  });
-  if (values.help) {
-    console.log(help);
-    return;
-  }
-  if (process.platform !== "darwin") throw new Error("本地执行目前仅支持 macOS");
-  const [command = "chat", ...args] = positionals;
-  const interactive = command === "resume" || command === "chat";
-  const terminal = !!process.stdin.isTTY;
-  const useTui = interactive && !values.json && terminal && !!process.stdout.isTTY;
-  const promptAccount = terminal && !values["password-stdin"] && values.account === undefined;
-  const creating = command === "chat" || (command === "exec" && values.session === undefined);
-  const pickSession = command === "resume" && useTui && args.length === 0;
-  const id = command === "resume" || command === "stop" ? args[0] : values.session;
-  if (
-    (values.fullscreen && !useTui) ||
-    (!values.account && !promptAccount) ||
-    !["chat", "list", "resume", "exec", "stop"].includes(command) ||
-    (command === "exec"
-      ? !args.join(" ").trim()
-      : !pickSession && args.length !== (command === "resume" || command === "stop" ? 1 : 0)) ||
-    (values.session !== undefined && command !== "exec") ||
-    (id !== undefined && !z.uuid().safeParse(id).success) ||
-    (command === "stop" ? !values.turn : values.turn !== undefined) ||
-    (creating
-      ? values.workspace === "" || (!values.provider && !useTui)
-      : values.workspace !== undefined || values.provider !== undefined)
-  )
-    throw new Error(help);
-  const origin = platformUrl(values.origin).origin;
-  const workspace = creating ? await realpath(values.workspace ?? process.cwd()) : null;
-  if (!values["password-stdin"] && !terminal) throw new Error("非交互登录请使用 --password-stdin");
-  let muted = !promptAccount;
-  const writer = new Writable({
-    write(chunk, _encoding, done) {
-      if (!muted) process.stderr.write(chunk);
-      done();
-    },
-  });
-  const lines = createInterface({
-    input: process.stdin,
-    terminal,
-    historySize: 0,
-    crlfDelay: Infinity,
-    output: Object.assign(writer, { columns: process.stderr.columns }),
-  });
-  // Mute immediately on the account newline, even if a paste includes the password.
-  if (promptAccount)
-    lines.once("line", () => {
-      muted = true;
-    });
-  const input = lines[Symbol.asyncIterator]();
+export async function main(argv: string[]) {
+  const options = await parseCliArgs(argv);
+  if (!options) return;
+  const { values, command, args, interactive, terminal, useTui, pickSession, id, origin, workspace } = options;
   const events = new EventEmitter();
   const queue = on(events, "event");
   // Discard late frames from the old socket, including errors after a successful switch.
@@ -112,7 +35,8 @@ async function run() {
       ),
     };
   }
-  const enqueue = (action: Action | { type: "resume"; id: string }) => events.emit("event", { ...action, owner: ui });
+  const enqueue = (action: Action | { type: "navigate"; destination: SessionDestination }) =>
+    events.emit("event", { ...action, owner: ui });
   const exit = new AbortController();
   const quit = () => {
     exit.abort();
@@ -120,76 +44,34 @@ async function run() {
     events.emit("event", { type: "quit" });
   };
   let cancelSelection: (() => void) | undefined;
-  lines.on("SIGINT", quit);
   let client: LocalClient | undefined;
   let timer: NodeJS.Timeout | undefined;
-  const submit = (line: string): void => {
-    enqueue({ type: "input", line, target: output.activeTurn });
+  const submit = (line: string, mode?: LocalPendingInput["mode"]): void => {
+    enqueue({ type: "input", line, target: output.activeTurn, mode });
   };
-  const TerminalView = useTui ? (await import("./terminal")).Terminal : undefined;
-  let ui: Terminal | undefined = TerminalView
-    ? new TerminalView(submit, quit, undefined, values.fullscreen)
+  const Interactive = useTui ? (await import("./modes/interactive/interactive-mode.ts")).InteractiveMode : undefined;
+  const terminalSettings = { ...SETTINGS_DEFAULTS, tuiMode: options.tuiMode };
+  let ui: InteractiveMode | undefined = Interactive
+    ? new Interactive(submit, quit, undefined, terminalSettings)
     : undefined;
-  function createOutput(view?: Terminal): Output {
-    const next = new Output(
-      Boolean(values.json),
-      view ? { terminal: view, respond: (command) => enqueue({ type: "respond", command }) } : undefined,
-    );
+  const printer = !ui ? new PrintMode(Boolean(values.json)) : undefined;
+  function createSessionStream(view?: InteractiveMode): SessionStream {
+    const next = new SessionStream(view ?? printer!);
     if (view) {
+      view.onResponse = (command) => enqueue({ type: "respond", command });
       view.onIdle = () => next.present();
       view.onCycle = (action) => enqueue({ type: "cycle", action });
     }
     return next;
   }
-  let output = createOutput(ui);
+  let output = createSessionStream(ui);
+  const loginTerminal = createProcessLoginTerminal(options, quit);
   try {
-    const cancelled = Promise.withResolvers<never>();
-    const cancelLogin = () => cancelled.reject(new Error("已退出登录"));
-    lines.once("SIGINT", cancelLogin);
     if (terminal && workspace && !ui) process.stderr.write("本地项目 " + safeText(workspace) + "\n");
-    let account = values.account;
-    if (promptAccount) {
-      lines.setPrompt(ui?.accountPrompt ?? "平台账号 ");
-      lines.prompt();
-      const answer = await Promise.race([input.next(), cancelled.promise]);
-      if (answer.done || !answer.value.trim()) throw new Error("请提供账号");
-      account = answer.value.trim();
-      if (ui && process.stderr.isTTY) ui.clearAccount(lines.getPrompt() + answer.value);
-    }
-    if (terminal) process.stderr.write(ui?.passwordPrompt ?? "密码 ");
-    const password = await Promise.race([input.next(), cancelled.promise]);
-    lines.off("SIGINT", cancelLogin);
-    muted = false;
-    if (ui && process.stderr.isTTY) {
-      cursorTo(process.stderr, 0);
-      clearLine(process.stderr, 0);
-    } else if (terminal) process.stderr.write("\n");
-    if (password.done || !password.value) throw new Error("请提供密码");
-    if (ui) {
-      lines.close();
-      ui.start(workspace);
-    }
-    const cookies = new Map<string, string>();
-    async function authenticate(body?: string) {
-      const response = await fetch(origin + "/api/iam-server/" + (body ? "login" : "refresh"), {
-        method: "POST",
-        redirect: "error",
-        signal: AbortSignal.any([exit.signal, AbortSignal.timeout(15_000)]),
-        headers: body ? { "Content-Type": "application/json" } : { Cookie: [...cookies.values()].join("; ") },
-        body,
-      });
-      if (!response.ok) throw new Error("平台登录失败，请检查账号或重新登录");
-      for (const item of response.headers.getSetCookie()) {
-        const pair = item.split(";")[0]!;
-        cookies.set(pair.split("=")[0]!, pair);
-      }
-      const { accessToken, expiresAt } = sessionSchema.parse(await response.json());
-      const remaining = Date.parse(expiresAt) - Date.now();
-      if (remaining <= 0) throw new Error("登录凭据已过期");
-      return { login: { origin, accessToken, expiresAt }, remaining };
-    }
-    const initial = await authenticate(JSON.stringify({ account, password: password.value }));
-    password.value = "";
+    const authenticate = platformLogin(origin, exit.signal);
+    const loginBody = await loginTerminal.credentials();
+    ui?.start(workspace);
+    const initial = await authenticate(loginBody);
     if (exit.signal.aborted) return;
     const first = connect(initial.login);
     let source = first.source;
@@ -224,36 +106,14 @@ async function run() {
     renew(initial.remaining);
     if (exit.signal.aborted) return;
     let sessionId = id;
-    async function* summaries() {
-      let cursor: LocalSessionPage["nextCursor"] = null;
-      do {
-        const page: LocalSessionPage = await connection.call("list", cursor ? { cursor } : {});
-        yield* page.items;
-        cursor = page.nextCursor;
-      } while (cursor && !exit.signal.aborted);
-    }
     if (command === "list") {
-      for await (const item of summaries()) output.summary(item);
+      for await (const item of listSessions(connection, exit.signal)) printer!.summary(item);
       return;
-    }
-    async function sessions(query: string, choose: (id: string) => void, cancel?: () => void) {
-      const items: LocalSessionPage["items"] = [];
-      for await (const item of summaries()) items.push(item);
-      if (!ui || exit.signal.aborted) return;
-      if (!items.length) throw new Error("没有可恢复的本地会话");
-      ui.selectSession({
-        items,
-        query,
-        current: sessionId,
-        get: (id) => connection.call<LocalSessionSnapshot>("get", { id }),
-        choose,
-        cancel,
-      });
     }
     if (pickSession && ui) {
       const choice = Promise.withResolvers<string | undefined>();
       cancelSelection = () => choice.resolve(undefined);
-      await sessions("", choice.resolve, cancelSelection);
+      await selectSession(connection, exit.signal, ui, sessionId, "", choice.resolve, cancelSelection);
       sessionId = await choice.promise;
       cancelSelection = undefined;
       if (!sessionId) return;
@@ -289,13 +149,13 @@ async function run() {
       sessionId = created.id;
     }
     if (!sessionId) throw new Error(help);
-    output.session(sessionId);
-    let session = new Session(connection, sessionId, output, ui, load, enqueue);
+    printer?.session(sessionId);
+    let session = new AgentSession(connection, sessionId, output);
     if (interactive) {
       await session.attach();
       if (!ui)
         void (async () => {
-          for await (const line of input) submit(line);
+          for await (const line of loginTerminal.input) submit(line);
           // EOF follows the queued commands. Only cancellation interrupts a live request.
           events.emit("event", { type: "quit" });
         })().catch(quit);
@@ -306,24 +166,28 @@ async function run() {
     for await (const [item] of queue) {
       const event = item as
         | (LocalEvent & { source?: symbol })
-        | ((Action | { type: "resume"; id: string }) & { owner?: Terminal })
+        | ((Action | { type: "navigate"; destination: SessionDestination }) & { owner?: InteractiveMode })
         | { type: "quit" };
       if ("source" in event && event.source !== source) continue;
       if ("owner" in event && event.owner !== ui) continue;
-      if (event.type === "resume") {
-        if (!ui || !TerminalView) continue;
-        if (event.id === sessionId) {
-          ui.dismiss();
-          output.present();
-          continue;
-        }
+      if (event.type === "navigate") {
+        if (!ui || !Interactive || exit.signal.aborted) continue;
+        const { destination } = event;
         let next: LocalClient | undefined;
         let stream: LocalStream;
+        let nextId: string;
         try {
+          nextId = await session.navigate(destination);
+          if (nextId === sessionId) {
+            ui.dismiss();
+            if ("draft" in destination && destination.draft) ui.setDraft(destination.draft);
+            output.present();
+            continue;
+          }
           const auth = login;
           const candidate = connect(auth);
           next = await candidate.opening;
-          stream = await next.call<LocalStream>("openStream", event.id);
+          stream = await next.call<LocalStream>("openStream", nextId);
           await renewal;
           if (auth !== login) await next.authorize(login);
           if (!next.connected || exit.signal.aborted) throw new Error("本地连接已关闭");
@@ -338,14 +202,14 @@ async function run() {
           output.present();
           continue;
         }
-        const fullscreen = ui.fullscreen;
         ui.leaveSession();
-        ui = new TerminalView(submit, quit, undefined, fullscreen);
+        ui = new Interactive(submit, quit, undefined, terminalSettings);
         ui.start(stream.sessionSnapshot.workspace);
-        output = createOutput(ui);
-        sessionId = event.id;
-        session = new Session(connection, sessionId, output, ui, load, enqueue);
+        output = createSessionStream(ui);
+        sessionId = nextId;
+        session = new AgentSession(connection, sessionId, output);
         output.attach(stream);
+        if ("draft" in destination && destination.draft) ui.setDraft(destination.draft);
         output.present();
         continue;
       }
@@ -361,21 +225,14 @@ async function run() {
         event.type === "model" ||
         event.type === "policy"
       ) {
-        if (event.type === "input" && event.line.trim() === "/exit") break;
+        if (event.type === "input" && event.line.trim() === "/quit") break;
         try {
-          if (ui && event.type === "input" && /^\/resume(?:\s|$)/.test(event.line.trim())) {
-            const view = ui;
-            view.loading("正在加载会话…");
-            try {
-              await sessions(event.line.trim().slice(7).trim(), (id) => {
-                view.loading("正在切换会话…");
-                enqueue({ type: "resume", id });
-              });
-            } catch (error) {
-              view.dismiss();
-              throw error;
-            }
-          } else await session.handle(event);
+          const line = event.type === "input" ? event.line.trim() : "";
+          if (ui && (/^\/resume(?:\s|$)/.test(line) || ["/fork", "/tree", "/new", "/clone"].includes(line))) {
+            await openSessionSelector(line, connection, exit.signal, ui, session, (destination) =>
+              enqueue({ type: "navigate", destination }),
+            );
+          } else await handleCommand(event, session, ui, load, enqueue);
         } catch (error) {
           const message = error instanceof Error ? error.message : "本地请求失败";
           if (event.type === "input" && ui) ui.restore(event.line, message);
@@ -408,12 +265,8 @@ async function run() {
   } finally {
     ui?.close();
     clearTimeout(timer);
-    lines.close();
+    loginTerminal.close();
     await queue.return?.();
     await client?.close();
   }
 }
-void run().catch((error: unknown) => {
-  process.stderr.write(safeText(error instanceof Error ? error.message : "本地命令失败") + "\n");
-  process.exitCode = 1;
-});

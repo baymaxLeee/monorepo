@@ -963,7 +963,11 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       { state: "started", phase: "step" },
       { state: "completed", phase: "step" },
     ]);
-    expect(events.some((event) => event.type === "stream" && event.chunk?.type === "data-context-usage")).toBe(true);
+    const usage = events.flatMap((event) =>
+      event.type === "stream" && event.chunk?.type === "data-context-usage" ? [event.chunk.data] : [],
+    );
+    expect(usage.length).toBeGreaterThan(0);
+    expect(f.runtime.store.snapshot(f.sessionSnapshot.id).contextUsage).toEqual(usage.at(-1));
     const orderedContextEvents = events.reduce<
       Array<{ type: "usage"; usedTokens: number } | { type: "started" | "completed" }>
     >((ordered, event) => {
@@ -2991,14 +2995,18 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const entered = gate();
     const release = gate();
     let calls = 0;
-    const f = await fixture(async () => {
-      if (++calls === 1) {
-        entered.resolve();
-        await release.promise;
-        throw new Error("first provider call failed");
-      }
-      return reply(text());
-    });
+    const events: LocalEvent[] = [];
+    const f = await fixture(
+      async () => {
+        if (++calls === 1) {
+          entered.resolve();
+          await release.promise;
+          throw new Error("first provider call failed");
+        }
+        return reply(text());
+      },
+      { emit: (event) => events.push(event) },
+    );
     const { id } = f.sessionSnapshot;
     const queued = randomUUID();
     await f.runtime.send(id, user("first"), randomUUID());
@@ -3017,6 +3025,11 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     await expect.poll(() => f.runtime.journal.loadProjection(id).view.deliveries[queued]?.outcome).toBe("handled");
     expect(f.runtime.journal.loadProjection(id).view.turns[first]?.outcome).toBe(outcome);
     expect(calls).toBe(2);
+    const announced = events.filter((event) => event.type === "session-changed");
+    expect(announced).toEqual([{ type: "session-changed", sessionId: id }]);
+    const firstEnd = events.findIndex((event) => event.type === "stream" && event.chunk === null);
+    expect(firstEnd).toBeGreaterThanOrEqual(0);
+    expect(events.indexOf(announced[0]!)).toBeGreaterThan(firstEnd);
   });
 
   it("redirects a model before its first reply without waiting for the old provider", async () => {

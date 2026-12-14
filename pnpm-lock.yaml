@@ -352,6 +352,9 @@ catalogs:
     guarded-fetch:
       specifier: 0.3.0
       version: 0.3.0
+    highlight.js:
+      specifier: 10.7.3
+      version: 10.7.3
     hono:
       specifier: ^5.0.0
       version: 5.0.0
@@ -361,9 +364,6 @@ catalogs:
     lovely-mermaid:
       specifier: 0.3.3
       version: 0.3.3
-    lowlight:
-      specifier: 3.3.0
-      version: 3.3.0
     lucide-react:
       specifier: ^0.468.0
       version: 0.468.0
@@ -607,15 +607,18 @@ importers:
       '@repo/runtime-local':
         specifier: workspace:*
         version: link:../../packages/runtime-local
+      ai:
+        specifier: ^7.1.4
+        version: 7.1.4(zod@4.6.5)
       diff:
         specifier: 'catalog:'
         version: 8.0.4
+      highlight.js:
+        specifier: 'catalog:'
+        version: 10.7.3
       lovely-mermaid:
         specifier: 'catalog:'
         version: 0.3.3
-      lowlight:
-        specifier: 'catalog:'
-        version: 3.3.0
       zod:
         specifier: ^4.6.5
         version: 4.6.5
@@ -6976,6 +6979,9 @@ packages:
 
   hastscript@9.0.1:
     resolution: {integrity: sha512-g7df9rMFX/SPi34tyGCyUBREQoKkapwdY/T04Qn9TDWfHhAYt4/I0gMVirzK5wEzeUqIjEB+LXC/ypb7Aqno5w==}
+
+  highlight.js@10.7.3:
+    resolution: {integrity: sha512-tzcUFauisWKNHaRkN4Wjl/ZA07gENAjFl3J/c480dprkGTg5EQstgaNFqBfUqCq54kZRIEcreTsAgF/m2quD7A==}
 
   highlight.js@11.11.1:
     resolution: {integrity: sha512-Xwwo44whKBVCYoliBQwaPvtd/2tYFkRQtXDWj1nackaV2JPXx3L0+Jvd8/qCJ2p+ML0/XVkJ2q+Mr+UVdpJK5w==}
@@ -15325,6 +15331,8 @@ snapshots:
       hast-util-parse-selector: 4.0.0
       property-information: 7.2.0
       space-separated-tokens: 2.0.2
+
+  highlight.js@10.7.3: {}
 
   highlight.js@11.11.1: {}
 

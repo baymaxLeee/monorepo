@@ -34,7 +34,7 @@ import {
 } from "@repo/runtime-core";
 import { type UIMessage, type UIMessageChunk } from "ai";
 
-import type { LocalSessionSnapshot } from "../../contracts/bridge.generated";
+import type { LocalContextUsage, LocalSessionSnapshot } from "../../contracts/bridge.generated";
 import type { InferenceConfig, ReasoningEffort } from "../../contracts/inference.generated";
 import { attachmentDirectory } from "./attachments";
 import { localExecutionEnvironment, localExecutionTools } from "./execution-tools";
@@ -80,6 +80,7 @@ export interface LocalKernelHostInput {
   readonly call: RelayCall;
   readonly signal: AbortSignal;
   emit(chunk: UIMessageChunk, statusKey?: string): void;
+  onContextUsage(usage: LocalContextUsage): void;
   onAttachedWait?(): void;
   waitForModelRetry?(attempt: number, signal: AbortSignal): Promise<void>;
 }
@@ -397,16 +398,14 @@ export class LocalKernelHost implements SessionRuntimeHost {
   }
 
   onUsage(usedTokens: number, compacted: boolean) {
-    const value = {
+    this.#input.onContextUsage({
       contextWindow: this.#config.contextWindow,
       autoCompactAt: resolveContextWindow(this.#config).compactAt,
       usedTokens,
       estimated: true,
       compacted,
-      categories: [{ id: "conversation" as const, tokens: usedTokens }],
-    };
-    this.#input.sessionSnapshot.contextUsage = value;
-    this.#input.emit({ type: "data-context-usage", data: value, transient: true } as UIMessageChunk, "context-usage");
+      categories: [{ id: "conversation", tokens: usedTokens }],
+    });
   }
 
   saveBoundary({ modelRunId, binding }: Parameters<SessionRuntimeHost["saveBoundary"]>[0]) {

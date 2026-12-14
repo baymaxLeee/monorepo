@@ -1,0 +1,72 @@
+import { Loader, type TUI, truncateToWidth } from "#tui";
+
+import { theme } from "../theme/theme.ts";
+import { keyText } from "./keybinding-hints.ts";
+
+export type StatusIndicatorKind = "working" | "retry" | "compaction";
+
+export class StatusIndicator extends Loader {
+  readonly kind: StatusIndicatorKind;
+
+  constructor(
+    kind: StatusIndicatorKind,
+    ui: TUI,
+    spinnerColorFn: (str: string) => string,
+    messageColorFn: (str: string) => string,
+    message: string,
+  ) {
+    super(ui, spinnerColorFn, messageColorFn, message);
+    this.kind = kind;
+  }
+
+  renderInBorder(width: number): string {
+    const line = super.render(width + 2)[1] ?? "";
+    return truncateToWidth(line.startsWith(" ") ? line.slice(1).trimEnd() : line.trimEnd(), width, "");
+  }
+
+  renderSpinnerInBorder(width: number): string {
+    return truncateToWidth(this.getRenderedIndicator(), width, "");
+  }
+
+  dispose(): void {
+    this.stop();
+  }
+}
+
+export class WorkingStatusIndicator extends StatusIndicator {
+  constructor(ui: TUI, message: string, colorFn?: (text: string) => string) {
+    super(
+      "working",
+      ui,
+      colorFn ?? ((text) => theme.fg("accent", text)),
+      colorFn ?? ((text) => theme.fg("muted", text)),
+      message,
+    );
+  }
+}
+
+export class RetryStatusIndicator extends StatusIndicator {
+  constructor(ui: TUI, attempt: number, maxAttempts: number) {
+    super(
+      "retry",
+      ui,
+      (spinner) => theme.fg("warning", spinner),
+      (text) => theme.fg("muted", text),
+      `Retrying (${attempt}/${maxAttempts})... (${keyText("app.interrupt")} to cancel)`,
+    );
+  }
+}
+
+export class CompactionStatusIndicator extends StatusIndicator {
+  constructor(ui: TUI, colorFn?: (text: string) => string) {
+    const cancelHint = `(${keyText("app.interrupt")} to cancel)`;
+    const label = `Auto-compacting... ${cancelHint}`;
+    super(
+      "compaction",
+      ui,
+      colorFn ?? ((spinner) => theme.fg("accent", spinner)),
+      colorFn ?? ((text) => theme.fg("muted", text)),
+      label,
+    );
+  }
+}

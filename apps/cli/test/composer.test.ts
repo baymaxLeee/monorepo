@@ -5,8 +5,8 @@ import { pathToFileURL } from "node:url";
 
 import { expect, it } from "vitest";
 
-import { draftParts, fileToken, pastedPaths } from "../src/composer";
-import { safeText } from "../src/output";
+import { draftParts, fileToken, pastedPaths } from "../src/cli/file-processor.ts";
+import { safeText } from "../src/core/messages.ts";
 
 it("preserves ordered prose around a bracketed path, shell escaped paths and file URLs", async ({ onTestFinished }) => {
   const root = await mkdtemp(join(tmpdir(), "cli-compose-"));
@@ -15,14 +15,19 @@ it("preserves ordered prose around a bracketed path, shell escaped paths and fil
   await writeFile(path, "file");
   const part = { type: "file", path };
   for (const spelling of [path, path.replaceAll(" ", "\\ "), pathToFileURL(path).href]) {
-    const text = "比较 " + pastedPaths(spelling)!.map(fileToken).join(" ") + " 说明";
+    const text =
+      "比较 " +
+      pastedPaths(spelling)!
+        .map((path) => fileToken(path))
+        .join(" ") +
+      " 说明";
     expect(text).toContain("比较 @");
     expect(draftParts(text)).toEqual([{ type: "text", text: "比较 " }, part, { type: "text", text: " 说明" }]);
   }
   const other = join(root, "plain.txt");
   await writeFile(other, "other");
   const drop = pastedPaths("'" + path + "' " + pathToFileURL(other).href)!
-    .map(fileToken)
+    .map((path) => fileToken(path))
     .join(" ");
   expect(draftParts(drop.trim())).toEqual([part, { type: "text", text: " " }, { type: "file", path: other }]);
   expect(() => draftParts(Array(9).fill(drop).join(" "))).toThrow("8");

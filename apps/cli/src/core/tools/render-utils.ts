@@ -1,0 +1,141 @@
+import { homedir } from "node:os";
+import { resolve as resolvePath, sep } from "node:path";
+import { pathToFileURL } from "node:url";
+
+import { type Component, getCapabilities, hyperlink, stripTerminalSequences } from "#tui";
+
+import type { Theme } from "../../modes/interactive/theme/theme.ts";
+import { safeText } from "../messages.ts";
+
+export interface ToolRenderResultOptions {
+  /** Whether the result view is expanded */
+  expanded: boolean;
+  /** Whether this is a partial/streaming result */
+  isPartial: boolean;
+}
+export interface ToolRenderContext {
+  args: unknown;
+  state: Record<string, unknown>;
+  lastComponent: Component | undefined;
+  cwd: string;
+  argsComplete: boolean;
+  isPartial: boolean;
+  expanded: boolean;
+  isError: boolean;
+}
+export interface ToolResult {
+  text: string;
+  isError: boolean;
+  durationMs?: number;
+  fullOutputPath?: string;
+}
+export interface ToolRenderers {
+  renderCall?(args: unknown, theme: Theme, context: ToolRenderContext): Component;
+  renderResult?(
+    result: ToolResult,
+    options: ToolRenderResultOptions,
+    theme: Theme,
+    context: ToolRenderContext,
+  ): Component;
+}
+
+export function clean(value: string) {
+  return safeText(stripTerminalSequences(value)).replace(/\r/g, "");
+}
+export function shortenPath(path: unknown): string {
+  if (typeof path !== "string") return "";
+  const home = homedir();
+  return path === home ? "~" : path.startsWith(home + sep) ? "~" + path.slice(home.length) : path;
+}
+
+export function linkPath(styledText: string, rawPath: string, cwd: string): string {
+  if (!getCapabilities().hyperlinks) return styledText;
+  const absolutePath = resolvePath(cwd, rawPath);
+  return hyperlink(styledText, pathToFileURL(absolutePath).href);
+}
+
+export function str(value: unknown): string | null {
+  if (typeof value === "string") return clean(value);
+  if (value == null) return "";
+  return null;
+}
+
+function parseLineNumber(value: unknown): number | undefined {
+  if (typeof value === "string" && value.trim() !== "") value = Number(value);
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+/** Format finite numbers or numeric strings as a read line range, omitting malformed ranges. */
+export function formatReadLineRange(offset: unknown, limit: unknown): string {
+  // Strict schemas represent omitted optional arguments as null.
+  if (offset == null && limit == null) return "";
+  const start = offset == null ? 1 : parseLineNumber(offset);
+  if (start === undefined) return "";
+  if (limit == null) return `:${start}`;
+  const count = parseLineNumber(limit);
+  if (count === undefined) return "";
+  const end = start + count - 1;
+  return `:${start}${end ? `-${end}` : ""}`;
+}
+
+export function replaceTabs(text: string): string {
+  return text.replace(/\t/g, "   ");
+}
+
+export function normalizeDisplayText(text: string): string {
+  return text.replace(/\r/g, "");
+}
+
+const COLLAPSED_ARGS_CHARS = 100;
+
+/**
+ * Generic tool call header: the title followed by the arguments. Collapsed, they are `key=value`
+ * pairs on the title line, cut to {@link COLLAPSED_ARGS_CHARS}. Expanded, each is a `key: value`
+ * line below the title, with strings shown raw and continuation lines indented.
+ */
+export function formatToolCallWithArgs(title: string, args: unknown, theme: Theme, expanded: boolean): string {
+  const header = theme.fg("toolTitle", theme.bold(clean(title)));
+  if (args == null) return header;
+  const entries =
+    typeof args === "object" && !Array.isArray(args) ? Object.entries(args) : ([["args", args]] as [string, unknown][]);
+  if (entries.length === 0) return header;
+  if (expanded) {
+    const lines = entries.map(([key, value]) => {
+      const text = typeof value === "string" ? value : (JSON.stringify(value, null, 2) ?? String(value));
+      return `  ${clean(key)}: ${replaceTabs(clean(text)).replace(/\r/g, "").split("\n").join("\n    ")}`;
+    });
+    return `${header}\n${theme.fg("muted", lines.join("\n"))}`;
+  }
+  const pairs = entries.map(([key, value]) => `${key}=${JSON.stringify(value) ?? String(value)}`).join(" ");
+  const preview = pairs.length > COLLAPSED_ARGS_CHARS ? `${pairs.slice(0, COLLAPSED_ARGS_CHARS - 3)}...` : pairs;
+  return `${header} ${theme.fg("muted", clean(preview))}`;
+}
+
+/** Duration as `4.2s` below a minute, then `1m 30s` and `2h 3m 4s`. */
+export function formatToolDuration(ms: number): string {
+  const seconds = ms / 1000;
+  if (seconds < 60) return `${seconds.toFixed(1)}s`;
+
+  const totalSeconds = Math.floor(seconds);
+  const minutes = Math.floor(totalSeconds / 60);
+  const remainder = totalSeconds % 60;
+  if (minutes < 60) return `${minutes}m ${remainder}s`;
+
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m ${remainder}s`;
+}
+
+export function invalidArgText(theme: Theme): string {
+  return theme.fg("error", "[invalid arg]");
+}
+
+export function renderToolPath(
+  rawPath: string | null,
+  theme: Theme,
+  cwd: string,
+  options?: { emptyFallback?: string },
+): string {
+  if (rawPath === null) return invalidArgText(theme);
+  const value = rawPath || options?.emptyFallback;
+  if (!value) return theme.fg("toolOutput", "...");
+  return linkPath(theme.fg("accent", shortenPath(value)), value, cwd);
+}

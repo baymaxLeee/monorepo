@@ -13,7 +13,7 @@ catalogMode: strict
 
 catalog:
   diff: 8.0.4
-  lowlight: 3.3.0
+  highlight.js: 10.7.3
   lovely-mermaid: 0.3.3
   "@ai-sdk/code-mode": 2.0.4
   "@ai-sdk/mcp": 2.0.114

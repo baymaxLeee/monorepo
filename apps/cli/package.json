@@ -14,9 +14,10 @@
   "dependencies": {
     "@earendil-works/pi-tui": "catalog:",
     "@repo/runtime-local": "workspace:*",
+    "ai": "catalog:",
     "diff": "catalog:",
+    "highlight.js": "catalog:",
     "lovely-mermaid": "catalog:",
-    "lowlight": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {

@@ -890,6 +890,8 @@ export class LocalSessionManager {
     const next = this.store.snapshot(id, projection.view);
     next.contextUsage = null;
     this.start(next, "delivery", { session, attemptEpoch: attempt.attemptEpoch, capabilities });
+    // The previous stream closed its subscriptions. This delivery has no sending client to open the new segment.
+    this.options.emit({ type: "session-changed", sessionId: id });
   }
 
   private scheduleTask(parentSessionId: string, taskId: string) {
@@ -981,6 +983,16 @@ export class LocalSessionManager {
           call: this.options.call,
           signal,
           emit: (chunk, statusKey) => this.emitStreamChunk(sessionSnapshot.id, chunk, statusKey),
+          onContextUsage: (contextUsage) => {
+            // A concurrent get or a journal projection reads host metadata from the store.
+            this.store.update(sessionSnapshot.id, { contextUsage });
+            sessionSnapshot.contextUsage = contextUsage;
+            this.emitStreamChunk(
+              sessionSnapshot.id,
+              { type: "data-context-usage", data: contextUsage, transient: true },
+              "context-usage",
+            );
+          },
           onAttachedWait: () => {
             Object.assign(sessionSnapshot, this.store.snapshot(sessionSnapshot.id));
             this.save(sessionSnapshot);

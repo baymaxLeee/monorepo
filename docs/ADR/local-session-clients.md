@@ -88,32 +88,43 @@ sequenceDiagram
 ## 实现与范围
 
 - [本地协议](../../schemas/desktop/app-server.ts)拥有连接和命令集合。[页面桥接](../../schemas/desktop/bridge.ts)只暴露受限能力。停止必须携带目标 Turn。订阅建立在请求之前，发送消息返回当前输出段标识。
-- [会话管理器](../../packages/runtime-local/src/runtime/session-manager.ts)先按分区主体提交，再发布状态与消息流。传入活动轮次的补充输入使用目标 Turn。设置和新一轮提交读取宿主当前版本，未提供离线编辑的客户端版本冲突合并。
-- [图形端](../../apps/frontend/apps/chat/src/pages/local/LocalSession.tsx)在其他客户端发起新轮次或切换历史时重读，[传输层](../../apps/frontend/apps/chat/src/pages/local/transport.ts)合并快照和实时流。[侧栏](../../apps/frontend/apps/chat/src/hooks/useLocalHistory.ts)按分区事件刷新，远端删除后离开已删除会话。
+- [会话管理器](../../packages/runtime-local/src/runtime/session-manager.ts)先按分区主体提交，再发布状态与消息流。传入活动轮次的补充输入使用目标 Turn。前一段关闭后，宿主自行领取排队输入并启动新段时，由会话管理器发出一次 `session-changed`。客户端重新调用 `openStream` 取得新段或已完成的历史。设置和新一轮提交读取宿主当前版本，未提供离线编辑的客户端版本冲突合并。
+- [图形端](../../apps/frontend/apps/chat/src/pages/local/LocalSession.tsx)在其他客户端发起新轮次、切换历史或宿主启动排队轮次时重读，[传输层](../../apps/frontend/apps/chat/src/pages/local/transport.ts)合并快照和实时流。[侧栏](../../apps/frontend/apps/chat/src/hooks/useLocalHistory.ts)按分区事件刷新，远端删除后离开已删除会话。
 - [CLI](../../apps/cli/src/main.ts)交互时持续订阅。脚本模式对等待人工处理的任务给出会话标识并退出，终端不执行页面工具和子任务检查器。
 
 ## 交互式终端
 
-[交互式终端](../../apps/cli/src/terminal.ts)直接使用[已声明的终端组件库](../../apps/cli/package.json)。`ProcessTerminal` 负责原始输入、粘贴分帧和窗口尺寸。新建和恢复交互式会话默认进入 `TuiAltScreen`，使用[独立滚动区](../../apps/cli/src/chat-viewport.ts)，搜索、消息跳转和选区只作用于本地视图。`/fullscreen` 在同一个终端上切换渲染器，两种布局共用一份会话投影、编辑器和焦点管理，退出恢复终端。`Editor` 保留输入历史和草稿。输入 `/` 时由 `CombinedAutocompleteProvider` 提供命令名称和用途，补全只作用于命令名。选择模型、回答问题或审批时，把焦点交给 `SelectList` 或 `Input`。[控件](../../apps/cli/src/controls.ts)按终端可见列宽排版选项，窄屏下展开当前项的说明。搜索模型和会话时保留原始标识，按当前窗口大小翻页。模型快捷键和菜单通过同一个 `setModelBinding` 保存配置。问题、审批详情和确认提示随对应控件一起关闭。命令或审批被拒绝后，通过 `get` 刷新会话状态与交互绑定，保留原有输出流与光标。只展示仍在等待的请求，不重放已显示的消息，也不重交选择。返回后恢复同一个编辑器。库随 CLI 构建，仅在交互终端按需加载。脚本输出、Electron 和本地宿主不加载渲染库。
+[入口](../../apps/cli/src/cli.ts)经[参数解析](../../apps/cli/src/cli/args.ts)和[终端登录](../../apps/cli/src/cli/auth-terminal.ts)选择输出模式。[会话命令](../../apps/cli/src/core/agent-session.ts)通过本机客户端调用宿主。[会话流](../../apps/cli/src/core/session-stream.ts)维护段标识、下一帧序号、待处理交互和公开工具输入。初始投影的帧数可以与宿主游标不同，订阅从宿主提供的 nextIndex 继续。忽略旧段和已读帧，发现缺帧时要求重新加入。重新打开仍活跃的段或切换历史分支时，交互界面按新快照替换记录，保留当前草稿。两个模式直接消费相同的 AI SDK 消息与增量。脚本模式只写[标准输出和诊断](../../apps/cli/src/modes/print-mode.ts)。执行、审批、会话存储和恢复归本地宿主。
 
-启动恢复和对话内 `/resume` 复用[会话选择器](../../apps/cli/src/session-selector.ts)。按页读取 `list` 摘要，客户端[匹配与排序](../../apps/cli/src/session-search.ts)。Tab 预览单条会话，Ctrl+F 按需逐个读取 `get` 快照检索正文。缓存仅在选择器存活期间复用，关闭后停止后续读取，忽略迟到结果。流订阅随连接释放，切换时先用同一身份在新连接打开目标流，成功才释放旧连接和旧界面，丢弃旧来源的排队事件。取消、选择当前会话或打开失败均保留原会话。切换本身不发送消息或停止任务。
+[交互模式](../../apps/cli/src/modes/interactive/interactive-mode.ts)通过[渲染器](../../apps/cli/src/modes/interactive/tui-renderer.ts)调用[终端组件库](../../apps/cli/package.json)。库随 CLI 构建，交互终端按需加载。ProcessTerminal 负责原始输入、粘贴分帧和窗口尺寸。默认使用 TuiAltScreen 和[独立滚动区](../../apps/cli/src/modes/interactive/chat-viewport.ts)，输入区固定。搜索、选区和消息跳转只作用于本地视图。用 `--tui-mode regular` 或[设置选择器](../../apps/cli/src/modes/interactive/components/settings-selector.ts)切换到 TuiMainScreen 后，终端接管原生滚动和选字。两个布局共用会话投影、编辑器、终端和焦点。`/settings` 修改本进程的界面选项，切换会话后仍生效。全屏退出时默认把文稿渲染到主屏，也可只留恢复提示。
 
-[终端消息视图](../../apps/cli/src/transcript.ts)按当前输出段内的文本 part ID 复用 Markdown 组件。增量更新当前正文，文本结束或切换输出段时释放活动引用。历史和实时回复共用[轮次视图](../../apps/cli/src/turn-view.ts)。仅成功完成时收起执行过程，保留宿主用时、最终正文和文件。Ctrl+T 单独控制公开思考，即使执行过程收起也能查看。展开后依照 parts 顺序展示正文、工具和已投递的补充。用户原文和审批参数按字面展示。代码按显式语言高亮，完整的顶层 Mermaid 代码块在列宽允许时渲染为字符图。图片用消息内编号标签表示。角色标记和[终端配色](../../apps/cli/src/theme.ts)只影响展示，关闭颜色后保留文字标记。管道与 JSON 输出保留原始文本。
+[编辑器](../../apps/cli/src/modes/interactive/components/custom-editor.ts)继承库的 Editor，保留草稿、历史、撤销和粘贴行为。CombinedAutocompleteProvider 补全命令、模型和推理强度参数及路径。有 `fd` 时可模糊补全附件，选中的相对路径按会话工作区解析。选择模型、搜索推理强度、问答和审批期间，焦点交给相应控件。关闭控件时清除详情并恢复编辑器。[模型范围选择器](../../apps/cli/src/modes/interactive/components/scoped-models-selector.ts)只限定当前会话界面的模型候选和循环顺序。模型快捷键和菜单通过同一个 setModelBinding 保存配置。命令或审批被拒绝后，通过 get 刷新状态和交互绑定，保留原输出流和光标，仍在等待的请求可以重新选择。
 
-[工具视图](../../apps/cli/src/tool-activity.ts)按调用顺序逐项展示。同段内按 toolCallId 原位更新输入、审批状态、暂时结果和最终结果，历史使用相同展示组件。卡片使用 `Box` 和一列水平内边距，按终端深浅主题区分执行中、成功和错误的底色。连续的调用与思考之间不插入空行，步骤边界不增加间距。[工具内容](../../apps/cli/src/tool-renderers.ts)从公开输入和结果提取子任务、搜索、计划、问答和文件授权的摘要。其他工具可显示公开参数和结构化结果。命令取最后五个可见行，其他结果取开头五行，输出末尾的单个换行符不占预览行。Ctrl+O 统一切换全部轮次和工具详情。全屏通过终端组件库的 `MouseRegion` 接收左键单击。点击执行过程标题行的任意位置只切换当前轮次，点击工具结果只切换该项详情。展开长内容时保留标题位置。用 `/fullscreen` 切到 `TuiMainScreen` 后由终端处理原生选字和滚动，不捕获鼠标。折叠、搜索、复制和查看公开思考都不触发执行。文件按扩展名高亮，补丁展示调用输入和增删行数，[单行替换](../../apps/cli/src/diff.ts)标记词级变动，成败以宿主返回为准。审批详情独立完整显示。
+启动恢复和对话内 `/resume` 复用[会话选择器](../../apps/cli/src/modes/interactive/components/session-selector.ts)。按页读取 `list` 摘要，客户端[匹配与排序](../../apps/cli/src/modes/interactive/components/session-selector-search.ts)。Tab 切换当前项目和全部项目。查询非空时逐个读取 `get` 快照检索正文，Ctrl+S 切换排序，Ctrl+P 显隐会话 ID，Ctrl+N 切换仅已命名会话。Ctrl+D 或空查询下的 Ctrl+Backspace 锁定所选 ID 请求删除，当前会话不可选。Esc 取消，Enter 确认后只向宿主提交一次 `remove`，成功后移除该项，失败时保留，关闭选择器后忽略迟到结果。缓存仅在选择器存活期间复用，关闭后停止后续读取，忽略迟到结果。流订阅随连接释放，切换时先用同一身份在新连接打开目标流，成功才释放旧连接和旧界面，丢弃旧来源的排队事件。取消、选择当前会话或打开失败均保留原会话。切换本身不发送消息或停止任务。
 
-输入框边框与终端进度使用宿主会话状态，只向终端报告应用名和状态。运行及等待期间按首帧的 `messageMetadata.startedAt` 刷新轮次计时，审批和问答时移到操作提示。重放沿用已提交的起点，不按步骤或恢复时间重新计时。结束后停止刷新。成功、失败和取消的用时均直接显示 `durationMs`，缺失时省略。用量取自 `contextUsage`，不在客户端计算 token 数。外部编辑期间暂停终端渲染并释放进度指示，继续接收会话事件。编辑成功仅替换草稿，失败保留原稿，结束后清理临时目录。剪贴板写入由显式复制操作触发，默认复制最近的回复正文，全屏有选区时复制选区。
+[会话树](../../apps/cli/src/modes/interactive/components/tree-selector.ts)使用[宿主快照](../../apps/cli/src/core/session-manager.ts)中的消息和候选分支。当前路径显示消息，其他候选显示时间和标识。`/tree` 通过 `changeHistory` 提交当前叶标识和目标回答，成功后重取投影。已变化的历史由宿主拒绝。`/clone` 复制到当前回答，`/fork` 从[用户消息选择器](../../apps/cli/src/modes/interactive/components/user-message-selector.ts)选择一条消息，通过 `forkSession` 复制到前一条回答。选中第一条时与 `/new` 一样，在当前项目新建请求审批的空会话。分叉恢复选中消息的文字草稿，附件要重新选取。导航不提交草稿。
 
-选择这套组件的原因是持续输出期间仍需编辑草稿、切换焦点和保留终端滚动历史。按行读取适合管道和登录，无法单独处理这些操作。客户端维护[会话命令](../../apps/cli/src/session.ts)、[交互回答](../../apps/cli/src/interactions.ts)、[模型与审批设置](../../apps/cli/src/settings.ts)和[附件混排](../../apps/cli/src/composer.ts)。键盘选择、退出菜单、重新打开请求都不会改变持久状态。
+[消息视图](../../apps/cli/src/modes/interactive/transcript.ts)以 part ID 定位正在生成的正文和公开思考。[用户消息](../../apps/cli/src/modes/interactive/components/user-message.ts)和[助手消息](../../apps/cli/src/modes/interactive/components/assistant-message.ts)用 Markdown 组件排版，OSC 133 标记消息区域。按语言高亮代码。Mermaid 默认随生成渲染，可切换为结束后渲染或关闭。保留可见的来源、文档和附件标签，内嵌图像交给终端组件按能力显示。终端能报告背景色时，系统主题据此计算内容和卡片颜色，未报告时使用默认背景及索引色。`/settings` 支持预览和选择内置主题，也可为浅色、深色终端指定不同主题。主题变更只刷新显示。
+
+[轮次视图](../../apps/cli/src/modes/interactive/components/turn-view.ts)供实时流和历史回放共用。步骤重置撤回本步内容及复制目标。成功完成后默认折叠执行过程，保留宿主用时、最后一次步骤或操作边界后的正文、文件和来源。失败和停止保留部分输出，结束未完成卡片的运行状态。Ctrl+O 统一切换轮次和工具详情，Ctrl+T 控制展开和执行中轮次的公开思考。全屏可单击过程标题、工具结果或思考块分别切换。已投递的[补充消息](../../apps/cli/src/modes/interactive/components/custom-message.ts)显示在原位置。过程标题通过终端库的鼠标区域接收单击。支持移动上报时悬停会高亮整行，透明背景用反色。拖动不会切换。展开复用原组件，保留顺序，不重新执行或订阅。全屏在下方空间不足时滚动视口，使标题和步骤可见。
+
+[工具组件](../../apps/cli/src/modes/interactive/components/tool-execution.ts)按 toolCallId 原位更新参数片段、正式输入、审批结果、临时结果和最终结果。文本参数直接预览，JSON 片段合并后用 AI SDK 的 `parsePartialJson` 解析。正式输入、结果和步骤重置使在途解析失效。显示和展开只使用公开数据，不能触发工具执行或重新读取目标文件。
+
+[工具渲染器](../../apps/cli/src/core/tools/renderers/index.ts)分别处理命令、读写文件、补丁和代码执行。命令预览末尾五个屏幕行。读取成功时按需展开正文，写入预览前十行，文件按扩展名高亮。补丁从请求渲染[差异](../../apps/cli/src/modes/interactive/components/diff.ts)。代码执行预览开头十行代码与五行结果。通用渲染器预览参数和结果前十行，展开显示完整公开内容。审批详情由交互控件独立展示。
+
+[底栏](../../apps/cli/src/modes/interactive/components/footer.ts)使用宿主的 `contextUsage`、模型和审批状态。每次模型调用前，宿主先写入会话的最新上下文测量值，再发送临时 `data-context-usage` 事件。终端实时更新用量，重连时读取快照，缺少用量时省略。测量值不写入对话消息。[分支信息](../../apps/cli/src/core/footer-data-provider.ts)来自工作区 Git 元数据，离开会话时关闭文件监听。运行时在输入框边框显示工作指示。自动压缩和模型重试由宿主临时事件驱动，重试恢复后继续显示尚未结束的压缩。流段切换或离开运行状态时移除旧指示。只向终端报告应用名和状态，标签栏进度默认关闭。成功、失败和取消的用时直接显示宿主的 `durationMs`，缺失时省略。外部编辑期间暂停终端渲染并释放进度指示，继续接收会话事件。编辑成功仅替换草稿，失败保留原稿，结束后清理临时目录。全屏默认选中即复制，关闭自动复制后 Ctrl+X 优先复制选区。`/copy` 和无选区时的 Ctrl+X 复制最近的助手正文。
+
+选择这套组件的原因是持续输出期间仍需编辑草稿、切换焦点和保留终端滚动历史。按行读取适合管道和登录，无法单独处理这些操作。客户端维护[交互回答](../../apps/cli/src/modes/interactive/interactions.ts)、[模型与审批设置](../../apps/cli/src/modes/interactive/settings.ts)和[附件混排](../../apps/cli/src/cli/file-processor.ts)。键盘选择、退出菜单、重新打开请求都不会改变持久状态。
 
 | 用户操作 | 客户端读取和提交 | 约束 |
 | --- | --- | --- |
 | 回答问题 | 用 toolCallId 把 `ask_user` 的公开输入与交互绑定关联。按题选择或填写，收齐后一并提交 `data.answers` | 每题恰好一个回答。退出或另一端已回答时丢弃未提交的选项 |
 | 审批 | 分行展示请求、完整命令、目录、权限及附加参数，其他类型保留结构化输入。保留来源 Session、版本及幂等键。命令和网络审批提交所选 optionId。文件授权使用接受选项，本轮沿用默认范围，本会话另带 `data.scope = session`，拒绝使用拒绝选项。菜单与 `/choose` 共用映射 | 默认不选允许。取消菜单不发送决定。页面专属工具仍交给 Desktop |
 | 模型、推理强度与权限 | 从平台授权的 provider 列表选择启用的对话模型。经 `setModelBinding` 或 `setAuthorizationMode` 提交 | 两端以宿主发布的设置为准。完全访问须再次确认，现有调用遵守已冻结的决策 |
-| 从剪贴板粘贴 | 仅消息编辑器收到 Ctrl+V 或终端转发的 ⌘V 时调用[剪贴板组件](../../apps/cli/src/clipboard.ts)，依次查找已复制的文件、图片和正文。位图在进程专用临时目录保存为私有 PNG，供编辑、撤销和调回输入使用，正常退出时清理 | 读取未完成时不能发送。切换焦点或退出后丢弃迟到的结果。终端自行处理的粘贴只按收到的内容解析 |
-| 拖入文件与文字 | 整次粘贴都是文件路径时将其作为选定文件。图片在输入框中显示为可整体删除的 `[Image #1]` 等标签，其他文件显示为可编辑的 `@路径`。附件提示与提交使用同一份解析规则，回车时按原位置构造 text/file parts | 手输图片标签或在普通段落里提及路径都不会附加文件。支持显式 `@路径`。项目内使用宿主确认的相对引用，项目外只导入选定文件。保留文件校验和工具审批 |
-| 运行中按回车 | 将观察到的 Turn ID、唯一 messageId 和完整 parts 作为 `follow-up` 提交 | 宿主判断接纳和消费时机。过期或拒绝不能改成新一轮重发，仅以快照中的已接纳输入显示待投递预览，收到投递事件后转为一条补充消息，未送达时显示原因 |
+| 从剪贴板粘贴 | 消息编辑器收到 Ctrl+V 时调用[剪贴板组件](../../apps/cli/src/utils/clipboard.ts)，依次查找已复制的文件、图片和正文。位图在进程专用临时目录保存为私有 PNG，供编辑、撤销和调回输入使用，切换会话和正常退出时清理。全屏右键粘贴文本 | Ctrl+V 读取未完成时不能发送。切换焦点或退出后丢弃迟到的结果。终端自行处理的粘贴只按收到的内容解析 |
+| 拖入文件与文字 | 整次粘贴都是文件路径时将其作为选定文件。图片和其他文件在草稿中显示为可编辑的 `@路径`，回车时按原位置构造 text/file parts。已发送消息中的图片按顺序编号 | 手输图片标签或在普通段落里提及路径都不会附加文件。项目内使用宿主确认的相对引用，项目外只导入选定文件。保留文件校验和工具审批 |
+| 运行中按 Enter | 将观察到的 Turn ID、唯一 messageId 和完整 parts 作为 `follow-up` 提交，界面显示 `Steering` | 宿主决定接纳和消费时机。仅预览快照中已接纳的输入，投递后转为一条补充消息。未送达时显示原因，拒绝或过期不重发 |
+| 运行中按 Alt+Enter | 以同一身份约束提交 `next-turn`，界面显示 `Follow-up` | 当前轮次完成、失败或取消后，内核领取排队任务。客户端只订阅结果，不再发送。空闲时与 Enter 相同。两种提交都等待剪贴板读取结束 |
 
 ## 双客户端验收
 

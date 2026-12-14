@@ -2,13 +2,15 @@ import { setImmediate } from "node:timers/promises";
 
 import { expect, it, vi, type TestContext } from "vitest";
 
-import { stripTerminalSequences, TuiAltScreen, visibleWidth } from "#tui";
+import { setKeybindings, stripTerminalSequences, TuiAltScreen, visibleWidth } from "#tui";
 
-import { renderDiff } from "../src/diff";
-import { filterAndSortSessions } from "../src/session-search";
-import { SessionSelector, type SessionMenu } from "../src/session-selector";
-import { Terminal } from "../src/terminal";
-import { Transcript } from "../src/transcript";
+import { keybindings } from "../src/core/keybindings.ts";
+import { renderDiff } from "../src/modes/interactive/components/diff.ts";
+import { filterAndSortSessions } from "../src/modes/interactive/components/session-selector-search.ts";
+import { SessionSelectorComponent, type SessionMenu } from "../src/modes/interactive/components/session-selector.ts";
+import { InteractiveMode } from "../src/modes/interactive/interactive-mode.ts";
+import { colorEnabled, setTheme, theme } from "../src/modes/interactive/theme/theme.ts";
+import { Transcript } from "../src/modes/interactive/transcript.ts";
 
 const items = [
   { id: "first", title: "", workspace: "/tmp/alpha beta", updatedAt: "2026-03-01", allMessagesText: "" },
@@ -17,8 +19,12 @@ const items = [
 
 function fullscreenDisplay(onTestFinished: TestContext["onTestFinished"], rows = 16) {
   const setText = vi.fn();
-  const ui = new Terminal(vi.fn(), vi.fn(), () => ({ getImage: async () => null, getText: async () => null, setText }));
-  const screen = ui["screen"];
+  const ui = new InteractiveMode(vi.fn(), vi.fn(), () => ({
+    getImage: async () => null,
+    getText: async () => null,
+    setText,
+  }));
+  const screen = ui["renderer"];
   if (!(screen instanceof TuiAltScreen)) throw new Error("Expected fullscreen layout");
   vi.spyOn(screen.terminal, "columns", "get").mockReturnValue(60);
   vi.spyOn(screen.terminal, "rows", "get").mockReturnValue(rows);
@@ -41,8 +47,8 @@ function fullscreenDisplay(onTestFinished: TestContext["onTestFinished"], rows =
 it("the default screen clicks only the selected turn and Ctrl+O toggles all", ({ onTestFinished }) => {
   const { ui, key } = fullscreenDisplay(onTestFinished, 40);
   for (const id of ["甲", "乙"]) {
-    ui.transcript.user("问题" + id);
-    ui.transcript.history({
+    ui.chatContainer.user("问题" + id);
+    ui.chatContainer.history({
       id,
       role: "assistant",
       metadata: { status: "completed" },
@@ -70,9 +76,106 @@ it("the default screen clicks only the selected turn and Ctrl+O toggles all", ({
   expect(key("0").join("")).toContain("draft0");
 });
 
+function turnList(onTestFinished: TestContext["onTestFinished"], rows = 36) {
+  const frame = fullscreenDisplay(onTestFinished, rows);
+  for (const id of ["first", "last"]) {
+    frame.ui.chatContainer.user("query " + id);
+    frame.ui.chatContainer.history({
+      id,
+      role: "assistant",
+      metadata: { status: "completed" },
+      parts: [
+        { type: "text", text: ("detail " + id + "\n").repeat(35) },
+        { type: "step-start" },
+        { type: "text", text: "reply " + id },
+      ],
+    });
+  }
+  return frame;
+}
+
+it("captures a left press on the folded header across motion reports and buttonless releases", ({ onTestFinished }) => {
+  const { key, setText } = turnList(onTestFinished);
+  const y = key("draft").findIndex((line) => line.includes("点击展开")) + 1;
+  key(`\x1b[<0;17;${y}M`);
+  key(`\x1b[<32;17;${y}M`);
+  const opened = key(`\x1b[<3;17;${y}m`);
+  expect(opened.join("\n")).toContain("detail first");
+  expect(opened.join("\n")).toContain("draft");
+  expect(setText).not.toHaveBeenCalled();
+  key(`\x1b[<0;17;${y}M`);
+  key(`\x1b[<32;24;${y + 1}M`);
+  expect(key(`\x1b[<0;24;${y + 1}m`).join("")).toContain("detail first");
+});
+
+it("highlights only the pointer's disclosure row and clears it on the body and input dock", ({ onTestFinished }) => {
+  const { key, screen } = turnList(onTestFinished);
+  const text = key("draft");
+  const y = text.findIndex((line) => line.includes("点击展开")) + 1;
+  const other = text.findLastIndex((line) => line.includes("点击展开")) + 1;
+  const move = (row: number) => {
+    key(`\x1b[<35;23;${row}M`);
+    return screen.getScreenLines().map((line) => /\x1b\[(?:48;|7m)/.test(line));
+  };
+  expect(y).toBeGreaterThan(0);
+  expect(other).toBeGreaterThan(y);
+  const inverse = vi.spyOn(theme, "inverse");
+  onTestFinished(() => {
+    inverse.mockRestore();
+  });
+  expect(move(y)[y - 1]).toBe(colorEnabled);
+  expect(inverse).toHaveBeenCalledWith(expect.stringContaining("点击展开"));
+  expect(move(other)[y - 1]).toBe(false);
+  expect(move(other)[other - 1]).toBe(colorEnabled);
+  expect(move(other + 2)[other - 1]).toBe(false);
+  expect(move(other)[other - 1]).toBe(colorEnabled);
+  expect(move(text.findIndex((line) => line.includes("draft")) + 1)[other - 1]).toBe(false);
+});
+
+it("drops the themed hover background when the header moves away from the pointer", ({ onTestFinished }) => {
+  const { key, screen } = turnList(onTestFinished, 15);
+  setTheme("dark");
+  onTestFinished(() => {
+    setTheme("system");
+  });
+  screen.invalidate();
+  const y = key("draft").findLastIndex((line) => line.includes("点击展开")) + 1;
+  const background = () =>
+    screen
+      .getScreenLines()
+      .findLast((line) => line.includes("执行过程"))
+      ?.includes(theme.getBgAnsi("selectedBg"));
+  key(`\x1b[<35;45;${y}M`);
+  expect(background()).toBe(colorEnabled);
+  key(`\x1b[<0;45;${y}M`);
+  const expanded = key(`\x1b[<0;45;${y}m`);
+  const next = expanded.findIndex((line) => line.includes("点击收起")) + 1;
+  expect(next).toBeGreaterThan(0);
+  expect(next).toBeLessThan(y);
+  screen.renderNow();
+  expect(background()).toBe(false);
+  key(`\x1b[<35;45;${next}M`);
+  expect(background()).toBe(colorEnabled);
+  key(`\x1b[<64;45;${next}M`);
+  screen.renderNow();
+  expect(background()).toBe(false);
+});
+
+it("reveals the process when a long transcript puts a folded heading just above the dock", ({ onTestFinished }) => {
+  const { key } = turnList(onTestFinished, 15);
+  const y = key("draft").findLastIndex((line) => line.includes("点击展开")) + 1;
+  expect(y).toBeGreaterThan(0);
+  key(`\x1b[<0;11;${y}M`);
+  const open = key(`\x1b[<0;11;${y}m`);
+  expect(open.join("")).toContain("点击收起");
+  expect(open.join("")).toContain("detail last");
+  const next = open.findIndex((line) => line.includes("点击收起")) + 1;
+  key(`\x1b[<0;11;${next}M`);
+  expect(key(`\x1b[<0;11;${next}m`).join("")).toContain("reply last");
+});
 it("clicks one tool result independently of its turn and sibling", ({ onTestFinished }) => {
   const { ui, key } = fullscreenDisplay(onTestFinished, 40);
-  ui.transcript.history({
+  ui.chatContainer.history({
     id: "tools",
     role: "assistant",
     metadata: { status: "completed" },
@@ -91,8 +194,8 @@ it("clicks one tool result independently of its turn and sibling", ({ onTestFini
   const click = (label: string) => {
     const y = frame.findIndex((line) => line.includes(label)) + 1;
     expect(y).toBeGreaterThan(0);
-    key("\x1b[<0;60;" + y + "M");
-    frame = key("\x1b[<0;60;" + y + "m");
+    key("\x1b[<0;6;" + y + "M");
+    frame = key("\x1b[<0;6;" + y + "m");
     return frame.join("\n");
   };
   expect(click("执行过程")).not.toContain("head-A");
@@ -104,9 +207,9 @@ it("clicks one tool result independently of its turn and sibling", ({ onTestFini
 });
 
 it("keeps the clicked heading in place when a long process expands above the dock", ({ onTestFinished }) => {
-  const { ui, screen, key } = fullscreenDisplay(onTestFinished);
-  ui.transcript.user("问题");
-  ui.transcript.history({
+  const { ui, screen, key } = fullscreenDisplay(onTestFinished, 22);
+  ui.chatContainer.user("问题");
+  ui.chatContainer.history({
     id: "long",
     role: "assistant",
     metadata: { status: "completed" },
@@ -128,8 +231,8 @@ it("pages and jumps between messages without moving the draft, and copies only t
 }) => {
   const { ui, screen, key, setText } = fullscreenDisplay(onTestFinished);
   for (let i = 0; i < 10; i++) {
-    ui.transcript.user("question " + i);
-    ui.transcript.history({ id: String(i), role: "assistant", parts: [{ type: "text", text: "answer " + i }] });
+    ui.chatContainer.user("question " + i);
+    ui.chatContainer.history({ id: String(i), role: "assistant", parts: [{ type: "text", text: "answer " + i }] });
   }
   const end = key("draft");
   expect(end.some((line) => line.includes("draft"))).toBe(true);
@@ -139,48 +242,98 @@ it("pages and jumps between messages without moving the draft, and copies only t
   expect(screen.viewportTop).toBeLessThan(bottom);
   expect(page.findIndex((line) => line.includes("draft"))).toBe(end.findIndex((line) => line.includes("draft")));
   const previous = key("\x1b[1;6A");
-  expect(previous[0]).toMatch(/question|Baymax/);
+  const firstMessage = (rows: readonly string[]) =>
+    rows
+      .slice(0, 3)
+      .join("")
+      .match(/(?:question|answer) \d+/)?.[0];
+  expect(firstMessage(previous)).toBeDefined();
   const earlier = key("\x1b[1;6A");
-  expect(earlier[0]).not.toBe(previous[0]);
-  expect(key("\x1b[1;6B")[0]).toBe(previous[0]);
-  key("\x1b[1;5H");
-  key("\x1b[<0;1;1M");
-  key("\x1b[<32;6;1M");
-  key("\x1b[<0;6;1m");
-  expect(setText).not.toHaveBeenCalled();
-  key("\x18");
+  expect(firstMessage(earlier)).toBeDefined();
+  expect(firstMessage(earlier)).not.toBe(firstMessage(previous));
+  expect(firstMessage(key("\x1b[1;6B"))).toBe(firstMessage(previous));
+  const home = key("\x1b[1;5H");
+  const y = home.findIndex((row) => row.includes("Baymax")) + 1;
+  expect(y).toBeGreaterThan(0);
+  key(`\x1b[<0;2;${y}M`);
+  key(`\x1b[<32;7;${y}M`);
+  key(`\x1b[<0;7;${y}m`);
   await setImmediate();
   expect(setText).toHaveBeenCalledExactlyOnceWith("Baymax");
   key("\x1b[1;5F");
   expect(screen.isFollowingOutput).toBe(true);
 });
-function menu(get: SessionMenu["get"], query = "") {
+function menu(get: SessionMenu["get"], query = "", current?: string) {
+  setKeybindings(keybindings);
   const choose = vi.fn(),
     refresh = vi.fn(),
     cancel = vi.fn();
-  const view = new SessionSelector({ items, get, choose, cancel, query }, () => 14, refresh);
+  const remove = vi.fn<SessionMenu["remove"]>();
+  const view = new SessionSelectorComponent({ items, get, choose, cancel, query, current, remove }, "/other", refresh);
   const screen = () => stripTerminalSequences(view.render(48).join("\n"));
-  return { view, choose, refresh, cancel, screen };
+  return { view, choose, refresh, cancel, screen, remove };
 }
+it("confirms only the selected session and keeps a failed removal available", async () => {
+  const { view, screen, remove, choose, cancel } = menu(async () => ({ messages: [] }), "", "first");
+  view.handleInput("\x04");
+  expect(screen()).toContain("Cannot delete");
+  view.handleInput("\x1b[B");
+  view.handleInput("\x04");
+  expect(screen()).toContain("Delete session?");
+  view.handleInput("\x1b");
+  expect(cancel).not.toHaveBeenCalled();
+  expect(remove).not.toHaveBeenCalled();
+  remove.mockRejectedValueOnce(new Error("still active"));
+  view.handleInput("\x04");
+  view.handleInput("\r");
+  await setImmediate();
+  expect(screen()).toContain("still active");
+  expect(screen()).toContain("Alpha beta");
+  const pending = Promise.withResolvers<void>();
+  remove.mockReturnValueOnce(pending.promise);
+  view.handleInput("\x04");
+  view.handleInput("\r");
+  view.handleInput("\x04");
+  view.handleInput("\r");
+  expect(remove.mock.calls).toEqual([["second"], ["second"]]);
+  expect(choose).not.toHaveBeenCalled();
+  pending.resolve();
+  await setImmediate();
+  expect(screen()).not.toContain("Alpha beta");
+  expect(screen()).toContain("Session deleted");
+  view.dispose();
+});
+it("ignores a late delete result after the picker closes", async () => {
+  const { view, refresh, remove } = menu(async () => ({ messages: [] }));
+  const pending = Promise.withResolvers<void>();
+  remove.mockReturnValueOnce(pending.promise);
+  view.handleInput("\x1b[127;5u");
+  expect(remove).not.toHaveBeenCalled();
+  view.handleInput("\r");
+  expect(remove).toHaveBeenCalledExactlyOnceWith("first");
+  view.dispose();
+  refresh.mockClear();
+  pending.resolve();
+  await setImmediate();
+  expect(refresh).not.toHaveBeenCalled();
+});
 it("ranks a title above a path and keeps recent order on demand", () => {
   const ids = (query: string, sort: "recent" | "relevance" = "relevance") =>
     filterAndSortSessions(items, query, sort).map((row) => row.id);
   expect(ids('"alpha   beta"')).toEqual(["second", "first"]);
   expect(ids("alpha", "recent")).toEqual(["first", "second"]);
   expect(ids("re:^alpha")).toEqual(["second"]);
-  const { view, screen, choose } = menu(vi.fn(), "re:[");
-  expect(screen()).toContain("正则表达式无效");
+  const { view, screen, choose } = menu(async () => ({ messages: [] }), "re:[");
+  expect(screen()).toContain("No sessions found");
   view.handleInput("\r");
   expect(choose).not.toHaveBeenCalled();
 });
-it("ignores late previews and stops reading when the selector closes", async () => {
+it("ignores late search results and stops reading when the selector closes", async () => {
   const wait = Promise.withResolvers<{ messages: [] }>();
   const get = vi.fn(() => wait.promise);
   const { view, refresh, cancel } = menu(get);
   expect(get).not.toHaveBeenCalled();
-  view.handleInput("\t");
-  view.handleInput("\x1b");
-  view.handleInput("\x06");
+  view.handleInput("正文");
   expect(get).toHaveBeenCalledTimes(1);
   view.handleInput("\x1b");
   expect(cancel).toHaveBeenCalledOnce();
@@ -191,7 +344,7 @@ it("ignores late previews and stops reading when the selector closes", async () 
   expect(refresh).not.toHaveBeenCalled();
   expect(get).toHaveBeenCalledTimes(1);
 });
-it("keeps the list usable when a preview fails and permits a fresh read", async () => {
+it("keeps the list usable when fetching one session fails and permits a fresh read", async () => {
   const get = vi
     .fn<SessionMenu["get"]>()
     .mockRejectedValueOnce(new Error())
@@ -199,14 +352,15 @@ it("keeps the list usable when a preview fails and permits a fresh read", async 
       messages: [{ role: "user", id: "m", parts: [{ type: "text", text: "旅行计划".repeat(20) }] }],
     });
   const { view, screen, choose } = menu(get);
-  view.handleInput("\t");
+  view.handleInput("旅行计划");
   await setImmediate();
-  expect(screen()).toContain("会话读取失败");
-  view.handleInput("\t");
-  view.handleInput("\x0e");
-  view.handleInput("\t");
+  expect(screen()).toContain("Alpha beta");
+  expect(get).toHaveBeenCalledTimes(2);
+  view.handleInput("\x15");
+  view.handleInput("旅行计划");
   await setImmediate();
-  expect(screen()).toContain("旅行计划");
+  expect(get).toHaveBeenCalledTimes(3);
+  view.handleInput("\x1b[B");
   expect(view.render(16).every((line) => visibleWidth(line) <= 16)).toBe(true);
   view.handleInput("\r");
   expect(choose).toHaveBeenCalledWith("second");
@@ -237,10 +391,12 @@ it("toggles public reasoning independently of completed tool logs", () => {
   });
   const read = () => stripTerminalSequences(transcript.render(60).join("\n"));
   expect(read()).not.toContain("公开思考");
-  transcript.toggleThinking();
-  expect(read()).toContain("公开思考");
-  expect(read()).not.toContain("pwd");
   transcript.toggleTools();
+  expect(read()).toContain("公开思考");
+  transcript.toggleThinking();
+  expect(read()).not.toContain("公开思考");
+  expect(read()).toContain("pwd");
+  transcript.toggleThinking();
   expect(read().match(/公开思考/g)).toHaveLength(1);
   expect(read()).toContain("pwd");
 });
