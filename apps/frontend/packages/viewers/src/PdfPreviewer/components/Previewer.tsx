@@ -2,7 +2,7 @@ import { toast } from "@repo/design-system";
 import { cn } from "@repo/shared";
 import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
 import type { MouseEvent as ReactMouseEvent } from "react";
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
@@ -402,7 +402,7 @@ const PdfPreviewerInner = forwardRef<PdfPreviewerRef, PdfPreviewerProps>((props,
   const intersectionObserverRef = useRef<IntersectionObserver | null>(null);
   const autoScaleRafRef = useRef<number | null>(null);
   const pageElementRefs = useRef<Record<number, HTMLDivElement | null>>({});
-  const highlightLayerRef = useRef<HighlightLayerRef | null>(null);
+  const highlightLayerRefs = useRef<Record<number, HighlightLayerRef | null>>({});
   const [pageProxyMap, setPageProxyMap] = useState<Record<number, unknown>>({});
   const [pdfDocument, setPdfDocument] = useState<LoadedFileLike | null>(null);
 
@@ -426,6 +426,8 @@ const PdfPreviewerInner = forwardRef<PdfPreviewerRef, PdfPreviewerProps>((props,
     regions: PdfSelectionRegion[];
     anchor: { left: number; top: number };
   } | null>(null);
+  const selectionStateRef = useRef<typeof selectionState>(null);
+  const selectionRangeRef = useRef<Range | null>(null);
   const estimatedPageHeight = useMemo(() => {
     if (scale === undefined) return 1000;
     return getPageViewport(pageProxy, { scale, rotation })?.height ?? 1000 * scale;
@@ -448,6 +450,25 @@ const PdfPreviewerInner = forwardRef<PdfPreviewerRef, PdfPreviewerProps>((props,
       observeElementRect(instance, (rect) => callback(rect.width || rect.height ? rect : { width: 800, height: 900 })),
   });
 
+  const measuredLayoutRef = useRef({ scale, rotation, estimatedPageHeight });
+  useLayoutEffect(() => {
+    const previous = measuredLayoutRef.current;
+    if (
+      previous.scale === scale &&
+      previous.rotation === rotation &&
+      previous.estimatedPageHeight === estimatedPageHeight
+    ) {
+      return;
+    }
+    measuredLayoutRef.current = { scale, rotation, estimatedPageHeight };
+    pageVirtualizer.measure();
+    Object.values(pageElementRefs.current).forEach((element) => {
+      if (element) {
+        pageVirtualizer.measureElement(element);
+      }
+    });
+  }, [scale, rotation, estimatedPageHeight]);
+
   const cancelAutoScaleFrame = () => {
     if (autoScaleRafRef.current === null) {
       return;
@@ -460,6 +481,8 @@ const PdfPreviewerInner = forwardRef<PdfPreviewerRef, PdfPreviewerProps>((props,
    * 收起选区状态：仅在当前确实有选区时触发 `onTextSelect(null)`，避免重复回调。
    */
   const resetSelection = () => {
+    selectionRangeRef.current = null;
+    selectionStateRef.current = null;
     setSelectionState((prev) => {
       if (prev === null) {
         return prev;
@@ -490,6 +513,7 @@ const PdfPreviewerInner = forwardRef<PdfPreviewerRef, PdfPreviewerProps>((props,
     pendingScrollHighlightIdRef.current = null;
     initialContinuousScrollDoneRef.current = false;
     pageElementRefs.current = {};
+    highlightLayerRefs.current = {};
     visiblePageMapRef.current = {};
     setLoadStatus(file ? "loading" : "idle");
     setNumPages(0);
@@ -499,7 +523,7 @@ const PdfPreviewerInner = forwardRef<PdfPreviewerRef, PdfPreviewerProps>((props,
     setScale(typeof layout === "number" ? layout : undefined);
     setRotation(0);
     setSidebarType(defaultSidebar);
-    resetSelection();
+    clearSelection();
   }, [file]);
 
   const selectionEnabled = Boolean(renderSelectionToolbar || onTextSelect);
@@ -521,27 +545,48 @@ const PdfPreviewerInner = forwardRef<PdfPreviewerRef, PdfPreviewerProps>((props,
         return;
       }
       const range = selection.getRangeAt(0);
+      const previous = selectionRangeRef.current === range ? selectionStateRef.current : null;
       const startNode = range.startContainer;
       const startEl = startNode.nodeType === Node.ELEMENT_NODE ? (startNode as Element) : startNode.parentElement;
       if (!startEl || !root.contains(startEl)) {
+        if (previous) {
+          return;
+        }
         resetSelection();
         return;
       }
       const text = selection.toString().trim();
       if (!text) {
+        if (previous) {
+          return;
+        }
         resetSelection();
         return;
       }
       const computed = computeSelectionRegions(range, root);
       if (!computed) {
+        if (previous) {
+          return;
+        }
         resetSelection();
         return;
       }
       const next = {
         text,
-        regions: computed.regions,
+        regions: previous
+          ? [
+              ...previous.regions.filter(
+                (region) =>
+                  !computed.regions.some((item) => item.pageIndex === region.pageIndex) &&
+                  !pageElementRefs.current[region.pageIndex + 1],
+              ),
+              ...computed.regions,
+            ]
+          : computed.regions,
         anchor: computed.anchor,
       };
+      selectionRangeRef.current = range;
+      selectionStateRef.current = next;
       setSelectionState(next);
       onTextSelect?.({
         text: next.text,
@@ -563,6 +608,8 @@ const PdfPreviewerInner = forwardRef<PdfPreviewerRef, PdfPreviewerProps>((props,
       const selection = window.getSelection();
       if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
         resetSelection();
+      } else {
+        recompute();
       }
     };
 
@@ -738,23 +785,6 @@ const PdfPreviewerInner = forwardRef<PdfPreviewerRef, PdfPreviewerProps>((props,
     }
     const viewportEl = viewportRef.current;
 
-    const syncCurrentPage = () => {
-      setCurrentPage((prev) => {
-        let nextPage = prev;
-        let maxVisibleHeight = visiblePageMapRef.current[prev] ?? 0;
-
-        for (let pageNumber = 1; pageNumber <= numPages; pageNumber += 1) {
-          const visibleHeight = visiblePageMapRef.current[pageNumber] ?? 0;
-          if (visibleHeight > maxVisibleHeight) {
-            nextPage = pageNumber;
-            maxVisibleHeight = visibleHeight;
-          }
-        }
-
-        return nextPage === prev ? prev : nextPage;
-      });
-    };
-
     const observer = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
@@ -762,9 +792,20 @@ const PdfPreviewerInner = forwardRef<PdfPreviewerRef, PdfPreviewerProps>((props,
           if (!Number.isFinite(pageNumber)) {
             return;
           }
-          visiblePageMapRef.current[pageNumber] = entry.isIntersecting ? entry.intersectionRect.height : 0;
+          const visibleHeight = entry.isIntersecting ? entry.intersectionRect.height : 0;
+          visiblePageMapRef.current[pageNumber] = visibleHeight;
         });
-        syncCurrentPage();
+        setCurrentPage((prev) => {
+          let nextPage = prev;
+          let maxVisibleHeight = visiblePageMapRef.current[prev] ?? 0;
+          Object.entries(visiblePageMapRef.current).forEach(([pageNumber, visibleHeight]) => {
+            if (visibleHeight > maxVisibleHeight) {
+              nextPage = Number(pageNumber);
+              maxVisibleHeight = visibleHeight;
+            }
+          });
+          return nextPage;
+        });
       },
       {
         root: viewportEl,
@@ -773,12 +814,11 @@ const PdfPreviewerInner = forwardRef<PdfPreviewerRef, PdfPreviewerProps>((props,
     );
     intersectionObserverRef.current = observer;
 
-    for (let pageNumber = 1; pageNumber <= numPages; pageNumber += 1) {
-      const element = pageElementRefs.current[pageNumber];
+    Object.values(pageElementRefs.current).forEach((element) => {
       if (element) {
         observer.observe(element);
       }
-    }
+    });
 
     return () => {
       intersectionObserverRef.current = null;
@@ -855,11 +895,11 @@ const PdfPreviewerInner = forwardRef<PdfPreviewerRef, PdfPreviewerProps>((props,
     });
   };
 
-  const handlePageRenderSuccess = (pageProxy: unknown) => {
+  const handlePageRenderSuccess = (pageNumber: number, pageProxy: unknown) => {
     if (pendingScrollHighlightIdRef.current) {
       const id = pendingScrollHighlightIdRef.current;
       window.requestAnimationFrame(() => {
-        const element = highlightLayerRef.current?.getHighlightElement(id) ?? null;
+        const element = highlightLayerRefs.current[pageNumber]?.getHighlightElement(id) ?? null;
         if (element) {
           pendingScrollHighlightIdRef.current = null;
           activateHighlightElement(element);
@@ -1028,7 +1068,10 @@ const PdfPreviewerInner = forwardRef<PdfPreviewerRef, PdfPreviewerProps>((props,
       return;
     }
 
-    const existingElement = highlightLayerRef.current?.getHighlightElement(id);
+    const targetPageNumber = isRegionsHighlight(target) ? target.regions[0]?.pageIndex + 1 : undefined;
+    const existingElement = targetPageNumber
+      ? highlightLayerRefs.current[targetPageNumber]?.getHighlightElement(id)
+      : null;
     if (existingElement) {
       activateHighlightElement(existingElement);
       return;
@@ -1217,10 +1260,12 @@ const PdfPreviewerInner = forwardRef<PdfPreviewerRef, PdfPreviewerProps>((props,
                           loading={null}
                           customTextRenderer={composedCustomTextRenderer}
                           onLoadSuccess={(page) => handlePageLoadSuccess(pageNumber, page)}
-                          onRenderSuccess={handlePageRenderSuccess}
+                          onRenderSuccess={(page) => handlePageRenderSuccess(pageNumber, page)}
                         />
                         <HighlightLayer
-                          ref={pageNumber === currentPage ? highlightLayerRef : undefined}
+                          ref={(layer) => {
+                            highlightLayerRefs.current[pageNumber] = layer;
+                          }}
                           pageNumber={pageNumber}
                           highlights={regionHighlights}
                           onHighlightClick={onHighlightClick ? handleRegionHighlightClick : undefined}

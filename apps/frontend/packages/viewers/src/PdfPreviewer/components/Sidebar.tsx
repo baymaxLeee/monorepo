@@ -129,14 +129,12 @@ const Sidebar = ({
   const [outlineItems, setOutlineItems] = useState<OutlineItem[]>([]);
   const [outlineEmpty, setOutlineEmpty] = useState(false);
 
-  const pageNumbers = useMemo(() => Array.from({ length: Math.max(0, numPages) }, (_, index) => index + 1), [numPages]);
-
   const activeOutlineKey = useMemo(() => getActiveOutlineKey(outlineItems, currentPage), [outlineItems, currentPage]);
   const thumbnailVirtualizer = useVirtualizer({
-    count: sidebarType === "thumbnail" ? pageNumbers.length : 0,
+    count: sidebarType === "thumbnail" ? Math.max(0, numPages) : 0,
     getScrollElement: () => thumbnailListRef.current,
     estimateSize: () => thumbnailWidth * 1.4 + 32,
-    getItemKey: (index) => pageNumbers[index] ?? index,
+    getItemKey: (index) => index + 1,
     gap: 8,
     paddingStart: 8,
     paddingEnd: 8,
@@ -273,8 +271,7 @@ const Sidebar = ({
         >
           <div className="relative w-full" style={{ height: thumbnailVirtualizer.getTotalSize() }}>
             {thumbnailVirtualizer.getVirtualItems().map((item) => {
-              const pageNumber = pageNumbers[item.index];
-              if (!pageNumber) return null;
+              const pageNumber = item.index + 1;
               const isActive = pageNumber === currentPage;
               return (
                 <div

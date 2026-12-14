@@ -190,7 +190,7 @@ export const ChatTranscript = memo(function ChatTranscript({
         role="region"
         aria-label="会话消息"
         tabIndex={0}
-        className="scrollbar-none size-full min-h-0 min-w-0 overflow-y-auto overscroll-contain [overflow-anchor:none] outline-none forced-colors:focus-visible:outline-2 forced-colors:focus-visible:-outline-offset-2"
+        className="scrollbar-none size-full min-h-0 min-w-0 overflow-y-auto overscroll-contain [overflow-anchor:none] outline-none [&::-webkit-scrollbar]:hidden forced-colors:focus-visible:outline-2 forced-colors:focus-visible:-outline-offset-2"
         onClickCapture={(event) => {
           if (!(event.target instanceof Element)) return;
           if (!event.target.closest("button[aria-expanded]:not([aria-haspopup]), details > summary")) return;

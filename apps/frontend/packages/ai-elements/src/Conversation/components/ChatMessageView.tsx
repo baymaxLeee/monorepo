@@ -26,7 +26,7 @@ import {
   ThumbsDownIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { InteractionResponseController } from "../hooks/useInteractionResponseController";
 import type { ChatUIMessage } from "../lib/chat-message";
@@ -137,7 +137,8 @@ export const ChatMessageView = memo(function ChatMessageView({
   const [copied, setCopied] = useState(false);
   const copyResetRef = useRef<number | null>(null);
 
-  const projection = messageViewProjection(message);
+  const project = useMemo(() => createStableMessageViewProjection(), []);
+  const projection = project(message);
   const { imageRefs, sources, files } = projection;
   const { visible, summary, answer } = turnParts(message);
   const [openTurn, setOpenTurn] = useState<string>();
@@ -498,6 +499,23 @@ type MessageViewProjection = {
 };
 
 const messageViewProjectionCache = new WeakMap<ChatUIMessage, MessageViewProjection>();
+
+export function createStableMessageViewProjection() {
+  let previous: MessageViewProjection | undefined;
+  return (message: ChatUIMessage) => {
+    const next = messageViewProjection(message);
+    if (
+      previous &&
+      shallowEqualSnapshotList(previous.files.items, next.files.items) &&
+      shallowEqualSnapshotList(previous.sources, next.sources) &&
+      shallowEqualSnapshotList(previous.imageRefs, next.imageRefs)
+    ) {
+      return previous;
+    }
+    previous = next;
+    return next;
+  };
+}
 
 function messageViewProjection(message: ChatUIMessage): MessageViewProjection {
   const cached = messageViewProjectionCache.get(message);

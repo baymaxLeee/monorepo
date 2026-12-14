@@ -3,7 +3,7 @@ import { ReasoningContent } from "@repo/ai-elements/reasoning-content";
 import { Badge, Spinner } from "@repo/design-system";
 import { isFileUIPart, isReasoningFileUIPart, isToolUIPart } from "ai";
 import { SparklesIcon } from "lucide-react";
-import { lazy, memo, Suspense } from "react";
+import { lazy, memo, Suspense, useCallback } from "react";
 
 import { FileTag } from "../../FileTag";
 import { useChatImageSource } from "../hooks/useChatImageSource";
@@ -94,9 +94,10 @@ export const ChatMessagePart = memo(function ChatMessagePart({
   interactionResponseState,
   interactionController,
 }: ChatMessagePartProps) {
-  function onOpenImage(index: number) {
-    openMessageImage(conversationId, imageRefs, index);
-  }
+  const onOpenImage = useCallback(
+    (index: number) => openMessageImage(conversationId, imageRefs, index),
+    [conversationId, imageRefs],
+  );
 
   if (part.type === "reasoning") {
     const isReasoningStreaming = streaming && part.state === "streaming";

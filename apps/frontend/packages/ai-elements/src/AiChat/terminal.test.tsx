@@ -38,13 +38,56 @@ test("a failed bash call exposes its failure status while details remain collaps
 
 test("a large open terminal mounts only the visible log window and keeps full-output copy", async () => {
   const output = Array.from({ length: 2_000 }, (_, index) => `log ${index + 1}`).join("\n");
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
   const view = render(<Terminal command="long-job" output={output} open />);
   await waitFor(() => {
     const mounted = view.container.querySelectorAll("[data-terminal-line]");
     expect(mounted.length).toBeGreaterThan(0);
     expect(mounted.length).toBeLessThan(100);
   });
-  expect(screen.getByRole("button", { name: "Copy" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(output));
+  expect(view.container.textContent).not.toContain("log 2000");
+});
+
+test("streaming follows the tail only until the reader scrolls back, then resumes at the tail", async () => {
+  const lines = Array.from({ length: 100 }, (_, index) => `log ${index + 1}`);
+  const view = (lineCount: number) => (
+    <Terminal command="stream" output={lines.slice(0, lineCount).join("\n")} isStreaming open />
+  );
+  const rendered = render(view(80));
+  const log = rendered.container.querySelector<HTMLPreElement>('[data-slot="code-block-content"]')!;
+  let scrollHeight = 1_600;
+  Object.defineProperties(log, {
+    clientHeight: { configurable: true, value: 256 },
+    scrollHeight: { configurable: true, get: () => scrollHeight },
+    scrollTo: {
+      configurable: true,
+      value: ({ top }: ScrollToOptions) => {
+        log.scrollTop = top ?? 0;
+        fireEvent.scroll(log);
+      },
+    },
+  });
+  await waitFor(() => expect(log.scrollTop).toBe(1_344));
+  expect(screen.getByText("log 80")).toBeTruthy();
+
+  scrollHeight = 1_620;
+  rendered.rerender(view(81));
+  await waitFor(() => expect(log.scrollTop).toBe(1_364));
+  log.scrollTop = 200;
+  fireEvent.scroll(log);
+  scrollHeight = 1_640;
+  rendered.rerender(view(82));
+  expect(log.scrollTop).toBe(200);
+
+  log.scrollTop = 1_384;
+  fireEvent.scroll(log);
+  scrollHeight = 1_660;
+  rendered.rerender(view(83));
+  await waitFor(() => expect(log.scrollTop).toBe(1_404));
+  expect(screen.getByText("log 83")).toBeTruthy();
 });
 
 test("a bash call opens while running and closes on completion", async () => {

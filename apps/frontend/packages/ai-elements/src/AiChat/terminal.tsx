@@ -42,6 +42,7 @@ export function Terminal({
   const hasError = failed || (exitCode !== undefined && exitCode !== 0);
   const lines = useHighlightedCode(output, "ansi");
   const logRef = useRef<HTMLPreElement>(null);
+  const followTailRef = useRef(true);
   const virtualizer = useVirtualizer({
     count: lines.length,
     getScrollElement: () => logRef.current,
@@ -56,7 +57,9 @@ export function Terminal({
       observeElementRect(instance, (rect) => callback(rect.width || rect.height ? rect : { width: 640, height: 256 })),
   });
   useLayoutEffect(() => {
-    if (open && isStreaming && lines.length) virtualizer.scrollToIndex(lines.length - 1, { align: "end" });
+    if (open && isStreaming && lines.length && followTailRef.current) {
+      virtualizer.scrollToIndex(lines.length - 1, { align: "end" });
+    }
   }, [isStreaming, lines.length, open, virtualizer]);
   const toolState = hasError ? "output-error" : (state ?? (isStreaming ? "input-available" : "output-available"));
   return (
@@ -83,6 +86,10 @@ export function Terminal({
               ref={logRef}
               wrap
               className="max-h-64 group-data-[size=sm]/code-block:px-3 group-data-[size=sm]/code-block:py-3"
+              onScroll={(event) => {
+                const log = event.currentTarget;
+                followTailRef.current = log.scrollHeight - log.scrollTop - log.clientHeight <= 24;
+              }}
             >
               <span className="relative block min-w-0" style={{ height: virtualizer.getTotalSize() }}>
                 {virtualizer.getVirtualItems().map((item) => (

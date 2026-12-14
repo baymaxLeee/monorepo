@@ -139,7 +139,7 @@ test("the first follow-up remains visible when the original assignment failed to
   expect(screen.getByRole("button", { name: /运行中/ })).toBeTruthy();
 });
 
-test("a long expanded child mounts only the rows around the shared conversation viewport", async () => {
+test("a long expanded child keeps every row and its interaction state inside the shared viewport", async () => {
   const childMessages: ChatUIMessage[] = Array.from({ length: 80 }, (_, index) => ({
     id: `child-${index}`,
     role: "assistant",
@@ -158,12 +158,24 @@ test("a long expanded child mounts only the rows around the shared conversation 
       messages: childMessages,
     }),
   );
-  await vi.waitFor(() => {
-    const mounted = view.container.querySelectorAll("[data-child-message-id]");
-    expect(mounted.length).toBeGreaterThan(0);
-    expect(mounted.length).toBeLessThan(childMessages.length);
-  });
-  expect(view.container.querySelector('[data-child-message-id="child-79"]')).toBeNull();
+  expect(screen.getByText("child row 0")).toBeTruthy();
+  const focused = screen.getByText("child row 40");
+  focused.tabIndex = 0;
+  focused.focus();
+  expect(document.activeElement).toBe(focused);
+  await act(async () =>
+    publish?.({
+      ...runningFrame(2),
+      messages: [
+        ...childMessages,
+        { id: "child-80", role: "assistant", parts: [{ type: "text", text: "child row 80" }] },
+      ],
+    }),
+  );
+  expect(view.container.querySelector('[data-slot="delegated-transcript"]')).toBeNull();
+  expect(screen.getByText("child row 80")).toBeTruthy();
+  expect(screen.getByText("child row 40")).toBe(focused);
+  expect(document.activeElement).toBe(focused);
 });
 
 test("a running child receives one parent supplement after reporting and keeps it on replay", async () => {
@@ -273,6 +285,20 @@ test("a cloud disconnect and retry keep the open task and its partial text in pl
   const active = Promise.withResolvers<void>();
   follow.mockReturnValueOnce(active.promise).mockResolvedValueOnce(undefined);
   const messages: ChatUIMessage[] = [{ id: "msg", role: "assistant", parts: [worker] }];
+  const longFrame = {
+    ...runningFrame(2),
+    messages: [
+      ...Array.from(
+        { length: 25 },
+        (_, index): ChatUIMessage => ({
+          id: `progress-${index}`,
+          role: "assistant",
+          parts: [{ type: "text", text: `长任务进度 ${index}` }],
+        }),
+      ),
+      ...runningFrame(2).messages,
+    ],
+  };
   render(
     <AgentTreeProvider conversationId="root">
       <AgentTreeObserver messages={messages} />
@@ -280,7 +306,7 @@ test("a cloud disconnect and retry keep the open task and its partial text in pl
       <ChatPrompt />
     </AgentTreeProvider>,
   );
-  await act(async () => follow.mock.calls[0][1]({ taskId: "one", name: "budget", frame: runningFrame(2) }));
+  await act(async () => follow.mock.calls[0][1]({ taskId: "one", name: "budget", frame: longFrame }));
   const partial = await screen.findByText("预算进度 2");
   await act(async () => active.reject(new Error("连接失败")));
   expect(screen.getByRole("button", { name: "budget · 连接中断" }).getAttribute("aria-expanded")).toBe("true");

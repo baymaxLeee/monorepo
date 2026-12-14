@@ -5,7 +5,7 @@ import { expect, test, vi } from "vitest";
 
 import type { ChatUIMessage } from "../lib/chat-message";
 import { ChatCitedResponse } from "./ChatCitedResponse";
-import { ChatMessageView, type ChatMessageViewProps } from "./ChatMessageView";
+import { ChatMessageView, createStableMessageViewProjection, type ChatMessageViewProps } from "./ChatMessageView";
 
 const renders = vi.hoisted(() => ({ fileTag: vi.fn(), sources: vi.fn(), toolPart: vi.fn() }));
 
@@ -114,6 +114,67 @@ test("text deltas do not update file consumers in completed Markdown blocks", as
   }
 
   expect(renders.fileTag).not.toHaveBeenCalled();
+});
+
+test("text deltas through the production message part keep Markdown file consumers stable", async () => {
+  const onOpenWorkspaceFile = vi.fn();
+  const message = (suffix: string): ChatUIMessage => ({
+    id: "reply",
+    role: "assistant",
+    parts: [{ type: "text", text: `[报告](./report.md)\n\n${suffix}`, state: "streaming" }],
+  });
+  const view = render(
+    <ChatMessageView
+      {...props}
+      message={message("first")}
+      workspaceRoot="/workspace"
+      onOpenWorkspaceFile={onOpenWorkspaceFile}
+    />,
+  );
+  await screen.findByText("报告");
+  renders.fileTag.mockClear();
+
+  for (let index = 0; index < 5; index++) {
+    view.rerender(
+      <ChatMessageView
+        {...props}
+        message={message(`delta ${index}`)}
+        workspaceRoot="/workspace"
+        onOpenWorkspaceFile={onOpenWorkspaceFile}
+      />,
+    );
+  }
+
+  expect(renders.fileTag).not.toHaveBeenCalled();
+});
+
+test("the stable projection reuses equivalent files but invalidates added and changed sources", () => {
+  const project = createStableMessageViewProjection();
+  const message = (parts: ChatUIMessage["parts"]): ChatUIMessage => ({ id: "reply", role: "assistant", parts });
+  const file = {
+    type: "data-file" as const,
+    id: "f".repeat(32),
+    data: {
+      file_id: "f".repeat(32),
+      filename: "report.md",
+      title: "报告",
+      workspace_path: "/workspace/report.md",
+      media_type: "text/markdown",
+      etag: "v1",
+      updated: false,
+    },
+  };
+  const source = {
+    type: "source-url" as const,
+    sourceId: "docs",
+    url: "https://example.com/docs",
+    title: "Docs",
+  };
+  const first = project(message([file]));
+  expect(project(message([structuredClone(file)]))).toBe(first);
+  expect(project(message([structuredClone(file), source]))).not.toBe(first);
+  const withSource = project(message([structuredClone(file), source]));
+  expect(project(message([structuredClone(file), { ...source, title: "Updated" }]))).not.toBe(withSource);
 });
 
 test("assistant content uses the shared message body without an extra layout wrapper", () => {
