@@ -43,10 +43,14 @@ const snapshot: LocalSessionSnapshot = {
 };
 
 // Inspect composed frames, not the terminal's accumulated writes (which include overwritten rows).
-function display(clipboard?: NativeClipboard) {
+function display(clipboard?: NativeClipboard, outputPad = SETTINGS_DEFAULTS.outputPad) {
   const submit = vi.fn();
   const quit = vi.fn();
-  const ui = new InteractiveMode(submit, quit, () => clipboard, { ...SETTINGS_DEFAULTS, tuiMode: "regular" });
+  const ui = new InteractiveMode(submit, quit, () => clipboard, {
+    ...SETTINGS_DEFAULTS,
+    outputPad,
+    tuiMode: "regular",
+  });
   const screen = ui["renderer"];
   vi.spyOn(screen, "requestRender").mockImplementation(() => {});
   vi.spyOn(screen.terminal, "write").mockImplementation(() => {});
@@ -520,6 +524,7 @@ it("closes the whole questionnaire if another client settles it after a custom a
   });
   expect(ui.busy).toBe(false);
   expect(read()).not.toContain("2/2");
+  expect(read()).not.toContain("交互已处理");
   expect(respond).not.toHaveBeenCalled();
 });
 
@@ -957,6 +962,7 @@ it("restores auto-compaction after a retry and clears transient indicators on se
     expect(read()).toContain("Auto-compacting...");
     retry("retrying");
     expect(read()).toContain("Retrying (2/5)");
+    expect(read()).toContain("正在压缩上下文");
     expect(read()).not.toContain("Working");
     retry("recovered");
     expect(read()).toContain("Auto-compacting...");
@@ -1489,4 +1495,93 @@ it("uses the same workspace for completions and attachment resolution after resu
   }
   const absolute = provider.applyCompletion(["@/tm"], 0, 4, { label: "file", value: "@/tmp/file" }, "@/tm");
   expect(absolute.lines[0]).toBe("@/tmp/file ");
+});
+
+it("keeps the quota warning after partial output and restores notice-only history", () => {
+  const { output, read } = display();
+  const notice = { level: "warning", code: "quota", message: "额度不足，请缩短上下文" };
+  output.attach({
+    sessionSnapshot: snapshot,
+    segment: {
+      id: "seg",
+      nextIndex: 2,
+      chunks: [
+        { type: "text-delta", id: "t", delta: "部分结果" },
+        { type: "finish", finishReason: "other", messageMetadata: { status: "failed", notice } },
+      ],
+    },
+  });
+  expect(read()).toMatch(/部分结果[\s\S]*Warning: 额度不足/);
+  output.attach({
+    sessionSnapshot: { ...snapshot, messages: [{ id: "old", role: "assistant", parts: [], metadata: { notice } }] },
+    segment: null,
+  });
+  expect(read().match(/Warning: 额度不足/g)).toHaveLength(1);
+});
+
+it("keeps settings pending beside steering until the matching capture", () => {
+  const { output, ui, read } = display();
+  output.state({
+    ...snapshot,
+    status: "running",
+    turnId: "t",
+    pendingInputs: [{ id: "a", turnId: "t", mode: "follow-up", state: "accepted", text: "纠正" }],
+  });
+  const settings = (effectiveAt: string, settingsRevision: string, reasoningEffort = "high") =>
+    ui.onChunk({
+      type: "data-session-settings",
+      transient: true,
+      data: { providerId: "model", authorizationMode: "full-access", reasoningEffort, settingsRevision, effectiveAt },
+    });
+  settings("next-step", "10");
+  ui.onChunk({ type: "data-context-compaction", transient: true, data: { state: "started", phase: "step" } });
+  ui.onChunk({
+    type: "data-model-retry",
+    transient: true,
+    data: { state: "retrying", attempt: 1, maxAttempts: 5, reason: "timeout" },
+  });
+  expect(read()).toContain("正在压缩上下文");
+  settings("current-step", "9");
+  settings("current-step", "10", "low");
+  expect(read()).toContain("配置已更新，将在下次模型调用时生效");
+  expect(read()).toMatch(/Steering: 纠正[\s\S]*\n\n 配置已更新，将在下次模型调用时生效\n 正在压缩上下文\n/);
+  settings("current-step", "10");
+  settings("next-step", "9");
+  expect(read()).not.toContain("配置已更新");
+  settings("next-step", "11");
+  output.state({ ...snapshot, status: "waiting", turnId: "t" });
+  expect(read()).toContain("配置已更新");
+  expect(read()).not.toContain("正在压缩上下文");
+  ui.onChunk({ type: "finish", messageMetadata: { status: "completed" } });
+  expect(read()).not.toContain("配置已更新");
+});
+
+it("displays a committed error once and keeps standalone host failures visible", () => {
+  const { output, read } = display();
+  const notice = { level: "error", code: "model_connection_failed", message: "连接失败" };
+  const messageMetadata = { status: "failed", notice };
+  const chunks: SessionChunk[] = [
+    { type: "message-metadata", messageMetadata },
+    { type: "error", errorText: notice.message },
+    { type: "finish", messageMetadata, finishReason: "error" },
+  ];
+  output.attach({
+    sessionSnapshot: { ...snapshot, status: "running", turnId: "a" },
+    segment: { id: "one", chunks, nextIndex: 3 },
+  });
+  output.state({ ...snapshot, status: "error", turnId: "a", error: notice.message });
+  const end = { type: "stream" as const, sessionId: snapshot.id, chunk: null };
+  output.receive({ ...end, segmentId: "one", index: 3 });
+  expect(read().match(/连接失败/g)).toHaveLength(1);
+  output.start("two");
+  output.state({ ...snapshot, status: "error", turnId: "b", error: "宿主异常" });
+  output.receive({ ...end, segmentId: "two", index: 0 });
+  expect(read()).toContain("Error: 宿主异常");
+});
+
+it("uses output padding for errors and keeps warnings inset without terminal controls", () => {
+  const { ui, read } = display(undefined, 0);
+  ui.diagnostic({ level: "error", code: "failed", message: "失败\u001b[2J" });
+  ui.diagnostic({ level: "warning", code: "quota", message: "额度不足" });
+  expect(read().split("\n")).toEqual(expect.arrayContaining(["Error: 失败[2J", " Warning: 额度不足"]));
 });

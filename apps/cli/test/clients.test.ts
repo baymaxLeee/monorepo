@@ -83,6 +83,14 @@ it.skipIf(process.platform !== "darwin")(
         ++calls;
         res.setHeader("content-type", "application/x-ndjson");
         const send = (part: unknown) => res.write(JSON.stringify(part) + "\n");
+        if (calls === 4) {
+          send({
+            type: "error",
+            error: { code: "USER_TOKEN_QUOTA_EXCEEDED", message: "额度不足", retryable: false, reason: "quota" },
+          });
+          res.end();
+          return;
+        }
         send({ type: "stream-start", warnings: [] });
         send({ type: "text-start", id: "text" });
         send({ type: "text-delta", id: "text", delta: "开始" });
@@ -253,6 +261,25 @@ it.skipIf(process.platform !== "darwin")(
       expect(pipe.stdout).not.toContain("\x1b");
       expect((await cli("list").done).stdout).toContain("\t" + (await realpath(root)) + "\n");
       expect(calls).toBe(3);
+      const refused = await cli("exec", "--provider", "provider", "quota").done;
+      expect(refused.code).toBe(1);
+      expect(refused.stdout.trim()).toBe("");
+      expect(refused.stderr.match(/Warning: 额度不足/g)).toHaveLength(1);
+      const refusedId = refused.stderr.match(/会话 ([\da-f-]+)/)?.[1];
+      expect(refusedId).toBeDefined();
+      const restored = await cli("resume", refusedId!, "--json").done;
+      expect(
+        restored.stdout
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line)),
+      ).toContainEqual({
+        type: "notice",
+        level: "warning",
+        code: "USER_TOKEN_QUOTA_EXCEEDED",
+        message: "额度不足",
+      });
+      expect(calls).toBe(4);
     } finally {
       release.resolve();
       if (execute.proc.exitCode === null) execute.proc.kill();

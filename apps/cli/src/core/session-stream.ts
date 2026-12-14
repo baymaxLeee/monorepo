@@ -13,6 +13,15 @@ type StreamEvent = Extract<LocalEvent, { type: "stream" }>;
 export type SessionChunk = NonNullable<StreamEvent["chunk"]>;
 export type SessionMessage = LocalStream["sessionSnapshot"]["messages"][number];
 
+export type TurnNotice = { level: "warning" | "error"; message: string; code: string };
+
+function turnNotice(metadata: unknown): TurnNotice | undefined {
+  const notice = (metadata as { notice?: TurnNotice } | undefined)?.notice;
+  if (!notice || (notice.level !== "warning" && notice.level !== "error")) return;
+  const { level, message, code } = notice;
+  return typeof message === "string" && typeof code === "string" ? { level, message, code } : undefined;
+}
+
 // Both modes receive the same native snapshot and stream parts. Only the
 // stream cursor owns ordering and the lifecycle of actionable requests.
 export interface SessionMode {
@@ -28,6 +37,7 @@ export interface SessionMode {
   onAccepted?(): void;
   onUser?(parts: LocalUserMessagePart[]): void;
   notice(message: string): void;
+  diagnostic(notice: TurnNotice): void;
   reportError(message: string): void;
   readonly busy?: boolean;
   dismissInteraction?(id: string): void;
@@ -52,9 +62,8 @@ export class SessionStream {
   get status() {
     return this.snapshot?.status ?? null;
   }
-  get error() {
-    return this.snapshot?.error ?? null;
-  }
+  private hasNotice = false;
+  private streamError?: string;
   constructor(readonly mode: SessionMode) {}
   notice(message: string) {
     this.mode.notice(message);
@@ -78,6 +87,8 @@ export class SessionStream {
     for (const binding of snapshot.interactionBindings) this.binding(binding);
   }
   start(segment: string | null, next = 0) {
+    this.hasNotice = false;
+    this.streamError = undefined;
     this.mode.onSegmentStart?.();
     this.segment = segment;
     this.next = next;
@@ -97,7 +108,11 @@ export class SessionStream {
     this.start(segment?.id ?? null, segment?.nextIndex);
     this.state(snapshot);
     this.mode.onWorkspace?.(snapshot.workspace);
-    for (const message of snapshot.messages.slice(offset)) this.mode.onHistory(message);
+    for (const message of snapshot.messages.slice(offset)) {
+      this.mode.onHistory(message);
+      const notice = message.role === "assistant" && turnNotice(message.metadata);
+      if (notice) this.mode.diagnostic(notice);
+    }
     this.lastMessageId = snapshot.messages.at(-1)?.id ?? null;
     for (const chunk of segment?.chunks ?? []) this.chunk(chunk);
     for (const binding of snapshot.interactionBindings) this.binding(binding);
@@ -110,7 +125,6 @@ export class SessionStream {
       if (this.displayed?.interactionId === id) {
         this.mode.dismissInteraction?.(id);
         this.displayed = undefined;
-        this.notice("交互已处理");
       }
       return;
     }
@@ -167,7 +181,15 @@ export class SessionStream {
       return;
     }
     if (chunk.type === "tool-input-available") this.inputs.set(chunk.toolCallId, chunk.input);
+    // The public diagnosis belongs to finish. A native error can precede it
+    // and the session snapshot can repeat it after settlement.
+    if (chunk.type === "error") this.streamError = chunk.errorText;
     this.mode.onChunk(chunk);
+    if (chunk.type === "finish") {
+      const notice = turnNotice(chunk.messageMetadata);
+      this.hasNotice = !!notice;
+      if (notice) this.mode.diagnostic(notice);
+    }
     if (chunk.type === "tool-input-available" && this.mode.presentInteraction) {
       for (const binding of this.pending.values())
         if (binding.toolCallId === chunk.toolCallId) this.mode.onBinding?.(binding, chunk.input);
@@ -178,9 +200,16 @@ export class SessionStream {
     if (event.index !== this.next) throw new Error("本地消息流不连续，请使用 resume 重新打开会话");
     if (event.chunk === null) {
       if (this.turnId) this.lastMessageId = this.turnId;
+      const status = this.hasNotice || this.streamError ? "error" : this.status;
+      if (!this.hasNotice) {
+        const error = this.streamError ?? this.snapshot?.error;
+        if (status === "cancelled" && error) this.notice(error);
+        else if (error) this.reportError(error);
+        else if (status === "error" || status === "interrupted") this.notice("执行未成功结束，请查看会话");
+      }
       this.start(null);
-      this.mode.onEnd?.(this.status);
-      return true;
+      this.mode.onEnd?.(status);
+      return { status };
     }
     this.next++;
     this.chunk(event.chunk);

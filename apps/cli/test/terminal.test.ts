@@ -351,6 +351,9 @@ sys.exit(child.wait())`,
       const active = await get();
       expect(active.contextUsage?.contextWindow).toBe(100000);
       expect(active.messages[0]?.parts.map((part) => part.type)).toEqual(["text", "file", "text", "file", "text"]);
+      await peer.call("setModelBinding", { id, providerId: "other", reasoningEffort: "medium" });
+      await wait("配置已更新，将在下次模型调用时生效");
+      await peer.call("setModelBinding", { id, providerId: "other", reasoningEffort: "high" });
       enter("附加指令-721");
       await wait("Steering:");
       expect((await get()).turnId).toBe(active.turnId);
@@ -382,6 +385,7 @@ sys.exit(child.wait())`,
       await wait("→ 允许本会话");
       enter();
       await wait("执行完毕");
+      expect(stripVTControlCharacters(screen)).not.toContain("交互已处理");
       await expect.poll(() => stripVTControlCharacters(screen)).toMatch(/用时(?:不到 1 秒| \d+ 秒)/);
       expect((await get()).contextUsage?.contextWindow).toBe(100000);
       expect(prompts[4]).toContain('"scope":"session"');

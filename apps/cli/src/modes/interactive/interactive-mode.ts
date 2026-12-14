@@ -37,7 +37,7 @@ import { KeybindingsManager, type AppKeybinding } from "../../core/keybindings.t
 import { messageText, safeText } from "../../core/messages.ts";
 import type { Provider } from "../../core/model-registry.ts";
 import type { sessionTree, SessionDestination } from "../../core/session-manager.ts";
-import type { SessionMode, SessionMessage, SessionChunk } from "../../core/session-stream.ts";
+import type { TurnNotice, SessionMode, SessionMessage, SessionChunk } from "../../core/session-stream.ts";
 import { SETTINGS_DEFAULTS, type TerminalSettings } from "../../core/settings-defaults.ts";
 import type { SessionView } from "../../core/settings.ts";
 import { efforts, type Cycle } from "../../core/settings.ts";
@@ -110,6 +110,11 @@ class AttachmentAutocompleteProvider extends CombinedAutocompleteProvider {
     return super.applyCompletion(lines, cursorLine, cursorCol, item, prefix);
   }
 }
+type SettingsFrame = Pick<SessionView, "providerId" | "reasoningEffort" | "authorizationMode"> & {
+  settingsRevision: string;
+  effectiveAt: "next-step" | "current-step";
+};
+
 export class InteractiveMode implements SessionMode {
   private renderer: TuiMainScreen | TuiAltScreen;
   private ui: TUI;
@@ -119,6 +124,7 @@ export class InteractiveMode implements SessionMode {
   readonly chatContainer: Transcript;
   private documentContainer: Container;
   private pendingMessagesContainer: Container;
+  private readonly widgetContainerAbove = new Container();
   private statusContainer: Container;
   private editorContainer: Container;
   private editor: CustomEditor;
@@ -129,6 +135,7 @@ export class InteractiveMode implements SessionMode {
   private themeController: InteractiveThemeController;
   private activeStatusIndicator?: StatusIndicator;
   private turnStartedAt?: number;
+  private settingsFrame?: SettingsFrame;
   private compacting = false;
   private retry?: { attempt: number; maxAttempts: number };
   private activeSelectorToken?: object;
@@ -214,13 +221,13 @@ export class InteractiveMode implements SessionMode {
       () => this.footerData?.getGitBranch(),
     );
     // Keep one component tree and remount it when changing renderers.
-    const aboveEditor = new Spacer(1);
+    this.renderWidgetContainer(this.widgetContainerAbove);
     const viewport = createChatViewport({
       document: this.documentContainer,
       onLeaveHeader: this.chatContainer.hoverHeader,
       pendingMessages: this.pendingMessagesContainer,
       status: this.statusContainer,
-      widgetsAbove: aboveEditor,
+      widgetsAbove: this.widgetContainerAbove,
       editor: this.editorContainer,
       footer: this.footer,
       scrollbar: settings.fullscreenScrollbar,
@@ -233,7 +240,7 @@ export class InteractiveMode implements SessionMode {
       this.documentContainer,
       this.pendingMessagesContainer,
       this.statusContainer,
-      aboveEditor,
+      this.widgetContainerAbove,
       this.editorContainer,
       this.footer,
     ]);
@@ -724,9 +731,24 @@ export class InteractiveMode implements SessionMode {
     this.ui.requestRender();
   }
 
+  diagnostic(notice: TurnNotice): void {
+    if (notice.level === "error") this.showError(notice.message);
+    else this.showWarning(notice.message);
+  }
+
   showError(errorMessage: string): void {
     this.chatContainer.addChild(new Spacer(1));
-    this.chatContainer.addChild(new ThemedText(() => theme.fg("error", `Error: ${safeText(errorMessage)}`), 1, 0));
+    this.chatContainer.addChild(
+      new ThemedText(() => theme.fg("error", `Error: ${safeText(errorMessage)}`), this.settings.outputPad, 0),
+    );
+    this.ui.requestRender();
+  }
+
+  showWarning(warningMessage: string): void {
+    this.chatContainer.addChild(new Spacer(1));
+    this.chatContainer.addChild(
+      new ThemedText(() => theme.fg("warning", `Warning: ${safeText(warningMessage)}`), 1, 0),
+    );
     this.ui.requestRender();
   }
 
@@ -1275,7 +1297,7 @@ export class InteractiveMode implements SessionMode {
     this.showError(message);
   }
   onState(snapshot: SessionView, previous?: SessionView) {
-    const { pendingInputs, error, status } = snapshot;
+    const { pendingInputs } = snapshot;
     for (const input of pendingInputs) {
       if (
         input.state === "not_delivered" &&
@@ -1288,10 +1310,6 @@ export class InteractiveMode implements SessionMode {
         );
     }
     this.update(snapshot);
-    if (error && error !== previous?.error) {
-      if (status === "cancelled") this.chatContainer.notice(error);
-      else this.showError(error);
-    }
   }
   resetHistory() {
     this.chatContainer.clear();
@@ -1299,8 +1317,41 @@ export class InteractiveMode implements SessionMode {
   private clearOperationStatus() {
     this.retry = undefined;
     this.compacting = false;
+    this.renderWidgets();
+  }
+  private renderWidgets() {
+    this.renderWidgetContainer(this.widgetContainerAbove);
+    this.ui.requestRender();
+  }
+  private renderWidgetContainer(container: Container) {
+    container.clear();
+    container.addChild(new Spacer(1));
+    const add = (label: string) =>
+      container.addChild(new ThemedText(() => theme.fg("muted", label), this.settings.outputPad, 0));
+    if (this.settingsFrame?.effectiveAt === "next-step") add("配置已更新，将在下次模型调用时生效");
+    // Retry takes over the editor border while compaction is still active.
+    if (this.compacting && this.retry) add("正在压缩上下文");
+  }
+  private updateSettingsFrame(frame: SettingsFrame) {
+    const previous = this.settingsFrame;
+    if (previous) {
+      if (BigInt(frame.settingsRevision) < BigInt(previous.settingsRevision)) return;
+      if (frame.effectiveAt === "next-step" && frame.settingsRevision === previous.settingsRevision) return;
+      if (
+        frame.effectiveAt === "current-step" &&
+        previous.effectiveAt === "next-step" &&
+        (frame.settingsRevision !== previous.settingsRevision ||
+          frame.providerId !== previous.providerId ||
+          frame.reasoningEffort !== previous.reasoningEffort ||
+          frame.authorizationMode !== previous.authorizationMode)
+      )
+        return;
+    }
+    this.settingsFrame = frame;
+    this.renderWidgets();
   }
   onSegmentStart() {
+    this.settingsFrame = undefined;
     this.turnStartedAt = undefined;
     this.clearOperationStatus();
     this.updateStatusIndicator();
@@ -1335,12 +1386,16 @@ export class InteractiveMode implements SessionMode {
           : NaN;
       this.turnStartedAt = Number.isFinite(start) ? start : undefined;
       this.ui.requestRender();
+    } else if (chunk.type === "data-session-settings") {
+      this.updateSettingsFrame(chunk.data as SettingsFrame);
     } else if (chunk.type === "data-model-retry") {
       const data = chunk.data as { state: string; attempt: number; maxAttempts: number };
       this.retry = data.state === "retrying" ? data : undefined;
+      this.renderWidgets();
       this.updateStatusIndicator();
     } else if (chunk.type === "data-context-compaction") {
       this.compacting = (chunk.data as { state: string }).state === "started";
+      this.renderWidgets();
       this.updateStatusIndicator();
     } else if (chunk.type === "data-context-usage" && this.snapshot) {
       const contextUsage = chunk.data as LocalContextUsage;
@@ -1350,6 +1405,8 @@ export class InteractiveMode implements SessionMode {
     else if (chunk.type === "reset-step") this.chatContainer.resetStep();
     else if (chunk.type === "finish") {
       this.turnStartedAt = undefined;
+      this.settingsFrame = undefined;
+      this.clearOperationStatus();
       this.showStatusIndicator();
       this.chatContainer.complete(chunk.messageMetadata);
     } else if (chunk.type === "data-file") this.chatContainer.file(chunk.id, chunk.data);
@@ -1365,8 +1422,11 @@ export class InteractiveMode implements SessionMode {
   }
 
   update(snapshot: SessionView) {
-    if (this.snapshot?.turnId !== snapshot.turnId || (snapshot.status !== "running" && snapshot.status !== "waiting"))
+    if (this.snapshot?.turnId !== snapshot.turnId || (snapshot.status !== "running" && snapshot.status !== "waiting")) {
       this.turnStartedAt = undefined;
+      this.settingsFrame = undefined;
+      this.clearOperationStatus();
+    } else if (snapshot.status === "waiting") this.clearOperationStatus();
     if (!this.snapshot) this.dismiss();
     if (this.workspace !== snapshot.workspace) {
       this.workspace = snapshot.workspace;
@@ -1376,7 +1436,6 @@ export class InteractiveMode implements SessionMode {
       this.footerData = new FooterDataProvider(snapshot.workspace);
       this.footerData.onBranchChange(() => this.ui.requestRender());
     }
-    if (snapshot.status !== "running") this.clearOperationStatus();
     this.snapshot = snapshot;
     this.updateEditorBorderColor();
     if (this.isInitialized && !this.external) this.report(snapshot.status);

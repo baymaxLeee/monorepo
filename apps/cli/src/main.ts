@@ -273,8 +273,9 @@ export async function main(argv: string[]) {
       if (!("sessionId" in event) || event.sessionId !== session.id) continue;
       if (event.type === "session-removed") throw new Error("当前会话已删除");
       if (event.type === "session-changed" && interactive) await session.attach();
-      if (event.type === "stream" && output.receive(event) && !interactive) {
-        if (output.status !== "idle") throw new Error(output.error ?? "执行未成功结束，请查看会话");
+      const end = event.type === "stream" && output.receive(event);
+      if (end && !interactive) {
+        if (end.status !== "idle") process.exitCode = 1;
         break;
       }
       output.present();

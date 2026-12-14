@@ -2,8 +2,9 @@ import type { LocalSessionSummary, LocalInteractionBinding } from "@repo/runtime
 
 import { questions, interactionChoices } from "../core/interactions.ts";
 import { messageText, safeText } from "../core/messages.ts";
-import type { SessionMode, SessionMessage, SessionChunk } from "../core/session-stream.ts";
+import type { TurnNotice, SessionMode, SessionMessage, SessionChunk } from "../core/session-stream.ts";
 import type { SessionView } from "../core/settings.ts";
+import { writeDiagnosticsToStderr } from "./diagnostics-stderr.ts";
 
 export class PrintMode implements SessionMode {
   constructor(readonly json: boolean) {}
@@ -23,6 +24,10 @@ export class PrintMode implements SessionMode {
   notice(message: string) {
     this.print({ type: "notice", message }, message + "\n", true);
   }
+  diagnostic(notice: TurnNotice) {
+    if (this.json) this.print({ type: "notice", ...notice }, "");
+    else writeDiagnosticsToStderr([notice]);
+  }
   reportError(message: string) {
     this.notice(message);
   }
@@ -31,7 +36,7 @@ export class PrintMode implements SessionMode {
     const { turnId, status, error, providerId, reasoningEffort, authorizationMode, pendingInputs } = snapshot;
     this.print(
       { type: "state", turnId, status, error, providerId, reasoningEffort, authorizationMode, pendingInputs },
-      error ? error + "\n" : "",
+      "",
       true,
     );
   }
@@ -61,7 +66,16 @@ export class PrintMode implements SessionMode {
   onChunk(chunk: SessionChunk) {
     if (chunk.type === "tool-input-start") this.print(chunk, "\n工具 " + chunk.toolName + "\n", true);
     else if (chunk.type === "text-delta") this.print(chunk, chunk.delta);
-    else if (chunk.type === "steering-message")
+    else if (chunk.type === "data-context-compaction") {
+      const { state } = chunk.data as { state: string };
+      this.print(chunk, state === "started" ? "正在压缩上下文\n" : "上下文压缩完成\n", true);
+    } else if (chunk.type === "data-session-settings") {
+      const { effectiveAt } = chunk.data as { effectiveAt: string };
+      this.print(chunk, effectiveAt === "next-step" ? "配置已更新，将在下次模型调用时生效\n" : "", true);
+    } else if (chunk.type === "data-model-retry") {
+      const { state, attempt, maxAttempts } = chunk.data as { state: string; attempt: number; maxAttempts: number };
+      this.print(chunk, state === "retrying" ? `正在重试模型请求（${attempt}/${maxAttempts}）\n` : "", true);
+    } else if (chunk.type === "steering-message")
       this.print(
         chunk,
         "\n已投递 · " + chunk.parts.map((part) => (part.type === "text" ? part.text : "[附件]")).join("") + "\n",
