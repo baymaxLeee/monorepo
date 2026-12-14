@@ -94,6 +94,7 @@ const openapi = {
           content: { "application/json": { schema: ref("LocalInferenceStreamRequest") } },
         },
         responses: {
+          "413": { description: "Serialized inference request exceeds the relay byte limit" },
           "200": {
             description: "AI SDK LanguageModelV4StreamPart NDJSON",
             content: { "application/x-ndjson": { schema: { type: "string" } } },

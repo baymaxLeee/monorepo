@@ -5,7 +5,12 @@ import type {
 } from "@ai-sdk/provider";
 import { APICallError, StreamProviderError } from "ai";
 
-import { CommittedModelStreamError, isContextWindowExceeded } from "../../../context/overflow.js";
+import {
+  CommittedModelStreamError,
+  isContextWindowExceeded,
+  isRequestTooLarge,
+  requestTooLarge,
+} from "../../../context/overflow.js";
 
 export const MODEL_STREAM_RETRIES = 5;
 
@@ -159,7 +164,9 @@ export function modelTransportFailure(reason: ModelNetworkFailureReason | null) 
 /** Preserve the SDK retry decision without publishing provider bodies or headers. */
 export function modelProviderFailure(error: unknown) {
   // Committed output prevents replay, but the final diagnosis still describes its cause.
-  if (isContextWindowExceeded(error instanceof CommittedModelStreamError ? error.cause : error)) {
+  const cause = error instanceof CommittedModelStreamError ? error.cause : error;
+  if (isRequestTooLarge(cause)) return requestTooLarge;
+  if (isContextWindowExceeded(cause)) {
     return {
       code: "context_length_exceeded",
       reason: "context",

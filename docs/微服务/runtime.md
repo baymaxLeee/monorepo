@@ -20,6 +20,8 @@ Cloud PostgreSQL 与 Desktop SQLite 以 [`persistence-core.json`](../../schemas/
 
 排查模型请求被拒时，先查看 Turn 的错误码和[消息提示](../ADR/chat-ui-protocol.md)。[额度处理](../../apps/backend/services/runtime/src/application/quota-errors.ts)区分本月用尽、其他请求正在预占、剩余不足和额度不可用。剩余量为拒绝当时的快照。普通 HTTP 429 不能单独证明平台额度不足。模型服务明确拒绝访问时保留 HTTP 状态，避免把权限问题当作断流重试。
 
+遇到 `model_request_too_large` 时，区分本机发送前检查、Runtime 收到的 `/local-inference/stream` 请求以及上游模型的 HTTP 413。按[中继契约](../../schemas/desktop/README.md)核对 UTF-8 字节数，计入内联图片的 Base64、历史工具结果、Chat 注入的模型配置和 JSON 转义。不要记录请求正文或凭据。自动审核失败时从同一 Turn 的 policy-review ModelRun 查看原因，操作保持拒绝。
+
 排查压缩时要区分主模型占用量、自动审核证据和远端压缩请求大小。主采样成功后仍可能因新工具参数和权限范围触发压缩。查看同一 Turn 的 compaction 和 policy-review 记录，必要证据与动作无法一起放入输入窗口时会在审核调用前拒绝。一次压缩可以对应多个 ModelRun。若本地压缩请求超窗，检查同一 ContextChange 下是否有后续的小批次请求。即使各批正常停止，仍须核对完整替换后的输入能否放入安全窗口，单次输出用量包含推理，不能据此判断摘要长度。以 ContextChange 的结算结果确认检查点是否提交。失败时原检查点不变，各次已结算用量独立保留。
 
 切换模型或授权后再次压缩时，先核对 journal 前缀、工作区、工具目录、投影版本和远端绑定。仅采样指令变化时，本地摘要仍可复用，远端检查点需要重新匹配指令。再核对当前模型的窗口和触发压缩的各项预算。切换设置不会将旧权限带入新请求。

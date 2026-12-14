@@ -104,6 +104,7 @@ test("SDK keeps quota notices ready and reports real failures with the same diag
   for (const notice of [
     { level: "warning", code: "USER_TOKEN_QUOTA_EXHAUSTED", message: "本月额度已用完" },
     { level: "error", code: "model_request_rejected", message: "拒绝访问（HTTP 403）" },
+    { level: "error", code: "model_request_too_large", message: "模型请求体过大（HTTP 413）" },
   ]) {
     const view = emptySessionView();
     const chunks: UIMessageChunk[] = [];

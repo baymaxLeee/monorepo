@@ -14,6 +14,7 @@ vi.mock("node:child_process", async (original) => ({
   fork: workers.fork,
 }));
 
+import { inferenceRequestMaxBytes } from "../contracts/inference.generated";
 import { RuntimeHost } from "../src/host-runtime";
 
 class FakeWorker extends EventEmitter {
@@ -459,4 +460,31 @@ it("rejects a single oversized unterminated relay record and closes the upstream
     { type: "inference-part", part: { type: "error" } },
     { type: "inference-end" },
   ]);
+});
+
+it("measures UTF-8 before sending and handles an upstream 413 without exposing its body", async () => {
+  const child = new FakeWorker();
+  workers.fork.mockReturnValue(child);
+  const fetchApi = vi.fn().mockResolvedValue(Response.json({ message: "private" }, { status: 413 }));
+  new RuntimeHost("/app", fetchApi, vi.fn());
+  for (const id of ["oversized", "remote"]) {
+    const body = id === "oversized" ? { text: "界".repeat(Math.ceil(inferenceRequestMaxBytes / 3)) } : {};
+    child.emit("message", { type: "inference", id, body });
+    await vi.waitFor(() => expect(child.messages).toHaveLength(2));
+    expect(child.messages).toMatchObject([
+      {
+        type: "inference-part",
+        id,
+        part: {
+          type: "error",
+          error: { code: "model_request_too_large", retryable: false, message: expect.stringContaining("413") },
+        },
+      },
+      { type: "inference-end", id },
+    ]);
+    expect(JSON.stringify(child.messages)).not.toContain("private");
+    if (id === "oversized") expect(fetchApi).not.toHaveBeenCalled();
+    child.messages.length = 0;
+  }
+  expect(fetchApi).toHaveBeenCalledOnce();
 });

@@ -136,7 +136,9 @@ canonical journal 与 bounded model projection 分离。每次 ModelRun 从权�
 
 主采样前分别估算各类请求的输入，任一达到压缩阈值便尝试压缩允许覆盖的前缀。主模型按可见投影和已确认用量计量。自动审批预估包含审查指令、按来源封装的记录和结构化输出声明。远端压缩计入原始结果、上次替换项、指令和工具声明。触发压缩的估算写入 ContextChange，主模型的可用输出额度和上下文显示只使用主模型占用量。
 
-自动审批在领取 policy-review ModelRun 前再按[完整请求](../../packages/runtime-core/src/tools/guardian/prompt.ts)核算一次，包括新生成的调用、附件、审批原因、冻结动作与权限范围。超过当前模型的安全输入容量时，ContextEngine 只选择最早未结算调用之前的完整历史前缀，保留跨步调用的整体边界。先验证[保留证据](sandbox-execution-modes.md)与动作能一起放入窗口，再沿用主采样的压缩与原子检查点提交路径。审核期间不替换同批工具的签发输入。无可用前缀、必要证据仍超限、压缩失败、取消或证据变化时拒绝本次操作。每次成功的压缩请求独立结算，只有准备成功的审核才会领取审核 ModelRun。
+自动审批在领取 policy-review ModelRun 前再按[完整请求](../../packages/runtime-core/src/tools/guardian/prompt.ts)核算一次，包括新生成的调用、附件、审批原因、冻结动作与权限范围。超过当前模型的安全输入容量时，ContextEngine 只选择最早未结算调用之前的完整历史前缀，保留跨步调用的整体边界。先验证[保留证据](sandbox-execution-modes.md)与动作能一起放入窗口，再沿用主采样的压缩与原子检查点提交路径。审核期间不替换同批工具的签发输入。无可用前缀、必要证据仍超限、压缩失败、取消或证据变化时拒绝本次操作。每次成功的压缩请求独立结算，只有准备成功的审核才会领取审核 ModelRun。审核估算和发送使用同一份[图片筛选规则](sandbox-execution-modes.md)，主模型历史和附件原件不变。
+
+模型输入窗口和传输字节上限独立生效。推理请求体超限或服务返回 HTTP 413 时，按 `model_request_too_large` 报告，禁止原样重试。主采样只有在尚未交付语义输出时才进入[已有的压缩恢复路径](../../packages/runtime-core/src/harness/generation.ts)，重新投影后最多再采样一次。审核调用超限直接拒绝，不重放工具或扩大授权。
 
 [远端压缩](../../packages/runtime-core/src/context/compaction/remote.ts)按完整 journal 区间逐组准备附件，按可用输入窗口分批。后续请求携带上一批的加密替换项和下一批原始消息。每次请求独立领取和结算 ModelRun，所有批次成功并完成最终校验后才安装一次检查点。单个区间装不下、绑定变化、取消或任一批失败都保留原检查点。已结算的用量仍可从 journal 恢复。见 [Responses 传输测试](../../apps/backend/services/runtime/src/infrastructure/provider/provider-model.test.ts)。
 

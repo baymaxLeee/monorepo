@@ -457,6 +457,7 @@ export function turnNotice(turn: TurnRow) {
       return { level: "warning" as const, code: error.code, message: error.message };
     case "model_connection_failed":
     case "model_stream_interrupted":
+    case "model_request_too_large":
     case "model_request_rejected":
     case "context_length_exceeded":
       return failure(error.code, error.message);

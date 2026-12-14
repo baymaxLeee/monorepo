@@ -4,12 +4,13 @@ import { UploadSessionState } from "@backend/inner-api/gen/storage/v1/storage";
 import { generateImagesInputSchema, generateVideoInputSchema, webSearchInputSchema } from "@repo/runtime-core";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { defineHandler, defineMiddleware } from "hono/handler";
+import { defineHandler } from "hono/handler";
 import { z } from "zod";
 
 import { webSearch } from "../../../application/agent/adapters/web-search.js";
 import { runImageMediaTask, runVideoMediaTask } from "../../../application/agent/tasks/media-task.js";
 import { MediaGenerationError, RequestError } from "../../../application/errors.js";
+import { inferenceRequestMaxBytes } from "../../../application/inference/generated/inference.js";
 import { inferenceResponse } from "../../../application/inference/policy.js";
 import { resolveInferenceProvider } from "../../../application/inference/service.js";
 import { workspaceFilename } from "../../../application/workspace-paths.js";
@@ -19,10 +20,7 @@ import { mediaCapabilitiesSchema, providerCapabilitySchema } from "../../../infr
 
 export const localInferenceRoutes = new Hono();
 const regularBodyLimit = bodyLimit({ maxSize: 2 * 1024 * 1024 });
-localInferenceRoutes.use(
-  "*",
-  defineMiddleware((c, next) => regularBodyLimit(c, next)),
-);
+
 const reasoningEffortSchema = z.enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
 const inferenceConfigSchema = z
   .object({ provider: providerCapabilitySchema, reasoningEffort: reasoningEffortSchema })
@@ -36,6 +34,7 @@ const inferenceStreamSchema = z
 
 localInferenceRoutes.post(
   "/config",
+  regularBodyLimit,
   defineHandler({ json: inferenceConfigSchema })(async (c, { json }) => {
     c.header("Cache-Control", "no-store");
     return c.json((await resolveInferenceProvider(json.provider, json.reasoningEffort)).config);
@@ -43,6 +42,7 @@ localInferenceRoutes.post(
 );
 localInferenceRoutes.post(
   "/stream",
+  bodyLimit({ maxSize: inferenceRequestMaxBytes }),
   defineHandler({ json: inferenceStreamSchema })(async (c, { json }) => {
     const relay = await resolveInferenceProvider(json.provider, json.request.reasoningEffort);
     return inferenceResponse(relay, json.request, c.req.raw.signal);
@@ -50,6 +50,7 @@ localInferenceRoutes.post(
 );
 localInferenceRoutes.post(
   "/web-search",
+  regularBodyLimit,
   defineHandler({ json: webSearchInputSchema })(async (c, { json }) => {
     c.header("Cache-Control", "no-store");
     return c.json(await webSearch(json, { abortSignal: c.req.raw.signal }));
@@ -145,6 +146,7 @@ function localReferenceIntent(input: z.infer<typeof localMediaReferencePrepareSc
 
 localInferenceRoutes.post(
   "/media/references",
+  regularBodyLimit,
   defineHandler({ json: localMediaReferencePrepareSchema })(async (c, { json }) => {
     const upload = await storageClient().createUploadSession({
       intentId: localReferenceIntent(json),
@@ -211,6 +213,7 @@ async function resolveLocalReferences(input: z.infer<typeof localMediaRequestSch
 
 localInferenceRoutes.post(
   "/media",
+  regularBodyLimit,
   defineHandler({ json: localMediaRequestSchema })(async (c, { json }) => {
     const { media, request } = json;
     const references = await resolveLocalReferences(request);
@@ -254,6 +257,7 @@ localInferenceRoutes.post(
 
 localInferenceRoutes.post(
   "/media/cancel",
+  regularBodyLimit,
   defineHandler({ json: localMediaCancelRequestSchema })(async (c, { json }) => {
     const task = await cancelTaskByOwner({
       type: json.tool === "generate_images" ? "image-generation" : "video-generation",

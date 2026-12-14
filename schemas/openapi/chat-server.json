@@ -5663,6 +5663,9 @@
               }
             },
             "description": "AI SDK LanguageModelV4StreamPart NDJSON"
+          },
+          "413": {
+            "description": "Serialized inference request exceeds the relay byte limit"
           }
         }
       }

@@ -5,11 +5,15 @@ import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 
-import { classifyModelNetworkFailure, modelTransportFailure } from "@repo/runtime-core";
+import { classifyModelNetworkFailure, modelTransportFailure, requestTooLarge } from "@repo/runtime-core";
 import { z } from "zod";
 
 import type { LocalEvent } from "../contracts/bridge.generated";
-import { inferenceRecordMaxBytes, type InferenceRelayError } from "../contracts/inference.generated";
+import {
+  inferenceRecordMaxBytes,
+  inferenceRequestMaxBytes,
+  type InferenceRelayError,
+} from "../contracts/inference.generated";
 import { remoteMediaRequestSchema } from "./runtime/media-tools";
 
 class IncompleteRelayStreamError extends Error {}
@@ -45,6 +49,7 @@ async function rejectedResponseMessage(response: Response) {
 
 async function rejectedInferenceError(response: Response): Promise<InferenceRelayError> {
   // HTTP errors from the relay precede model output. The Session owns retries.
+  if (response.status === 413) return requestTooLarge;
   if ([502, 503, 504].includes(response.status)) return modelTransportFailure(classifyModelNetworkFailure(response));
   return {
     code: "model_request_rejected",
@@ -340,14 +345,18 @@ export class RuntimeHost {
     this.requests.set(id, { controller: abort });
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     try {
-      const response = await this.fetchApi("/api/chat-server/local-inference/stream", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-        signal: abort.signal,
-      });
-      if (!response.ok) {
-        const error = await rejectedInferenceError(response);
+      const serialized = JSON.stringify(body);
+      const response =
+        Buffer.byteLength(serialized) > inferenceRequestMaxBytes
+          ? null
+          : await this.fetchApi("/api/chat-server/local-inference/stream", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: serialized,
+              signal: abort.signal,
+            });
+      if (!response?.ok) {
+        const error = response ? await rejectedInferenceError(response) : requestTooLarge;
         if (this.child === child) {
           child.send({ type: "inference-part", id, part: { type: "error", error } });
           child.send({ type: "inference-end", id });

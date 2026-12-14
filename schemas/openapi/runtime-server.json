@@ -105,6 +105,9 @@
                 }
               }
             }
+          },
+          "413": {
+            "description": "Serialized inference request exceeds the relay byte limit"
           }
         }
       }

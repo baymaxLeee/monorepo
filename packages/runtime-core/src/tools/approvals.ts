@@ -1,3 +1,4 @@
+import { isRequestTooLarge, requestTooLarge } from "../context/overflow.js";
 import type { ExecApprovalRequirement } from "../exec-policy.js";
 import {
   compileAuthorizationMode,
@@ -35,7 +36,9 @@ export async function reviewAction(
     )
     .catch((error: unknown) => ({
       outcome: "error" as const,
-      reason: `reviewer invocation for ${toolCallId} failed (${error instanceof Error ? error.name : "unknown error"})`,
+      reason: isRequestTooLarge(error)
+        ? `reviewer invocation for ${toolCallId} failed: ${requestTooLarge.message}`
+        : `reviewer invocation for ${toolCallId} failed (${error instanceof Error ? error.name : "unknown error"})`,
     }));
   switch (reviewed.outcome) {
     case "approve":

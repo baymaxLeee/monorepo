@@ -1108,7 +1108,11 @@ test("context compaction restores its ModelRun ordinal and interrupts an orphan 
   assert.equal(view.modelRuns["context-1:model:1"]?.outcome, "completed");
 });
 
-test("typed provider overflow compacts once and retries the same logical ModelRun", async () => {
+for (const code of ["context_length_exceeded", "model_request_too_large"]) {
+  test(`${code} compacts once and retries the same logical ModelRun`, () => recoverFromOverflow(code));
+}
+
+async function recoverFromOverflow(code: string) {
   const session = new StoredRuntimeSession("session", new MemoryJournal());
   await session.transition({ at: "2026-12-02T00:00:00.000Z", commitId: "history" }, () =>
     transition([
@@ -1169,7 +1173,7 @@ test("typed provider overflow compacts once and retries the same logical ModelRu
         },
         async invoke(messages) {
           invocations++;
-          if (invocations === 1) throw { code: "context_length_exceeded" };
+          if (invocations === 1) throw { code };
           assert.match(JSON.stringify(messages), /durable compacted context/);
           return {
             stepNumber: action.type === "resume-model" ? 0 : action.stepNumber,
@@ -1200,7 +1204,7 @@ test("typed provider overflow compacts once and retries the same logical ModelRu
     Object.values(view.contextChanges).some((change) => change.outcome === "completed"),
     true,
   );
-});
+}
 
 test("approval keeps the attached workspace and resumes once on the same physical owner", async () => {
   const journal = new MemoryJournal();

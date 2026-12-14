@@ -2,6 +2,9 @@
 import type { LanguageModelV4CallOptions } from "@ai-sdk/provider";
 import { z } from "zod";
 
+/** Serialized inference envelope including inline attachments (20 MiB before Base64) and JSON overhead. */
+export const inferenceRequestMaxBytes = Math.ceil((20 * 1024 * 1024 * 4) / 3) + 64 * 1024;
+
 /** Maximum UTF-8 bytes in one NDJSON record, including the newline. */
 export const inferenceRecordMaxBytes = 8 * 1024 * 1024;
 
@@ -146,7 +149,7 @@ export const inferenceRelayErrorSchema = z.discriminatedUnion("code", [
     reason: z.literal("protocol"),
   }),
   z.strictObject({
-    code: z.literal("context_length_exceeded"),
+    code: z.enum(["context_length_exceeded", "model_request_too_large"]),
     message: z.string().min(1).max(200),
     retryable: z.literal(false),
     reason: z.literal("context"),

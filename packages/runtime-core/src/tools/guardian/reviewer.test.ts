@@ -8,6 +8,7 @@ import { emptySessionView, foldLine } from "#protocol/session-projection/fold.js
 import { projectSessionModelMessages, sessionModelHistory } from "../../harness/messages.js";
 import { admitAndReceive } from "../../harness/session-machine/transitions.js";
 import { reviewAction } from "../approvals.js";
+import { reviewEvidence } from "./prompt.js";
 import { createModelApprovalReviewer } from "./reviewer.js";
 import { collectTranscript } from "./transcript.js";
 
@@ -299,4 +300,75 @@ test("one reviewer owns one context change and abort removes a waiting review", 
   await results;
   assert.deepEqual(initial, ["a"]);
   assert.deepEqual(calls, ["a", "c"]);
+});
+
+test("a refused oversized review reports its cause without exposing evidence or granting authority", async () => {
+  const result = await reviewAction(
+    "risk-based-approval",
+    {
+      async review() {
+        throw Object.assign(new Error("private request"), { statusCode: 413 });
+      },
+    },
+    "pending",
+    { toolName: "bash", action: {}, authority: {}, policyRevision: "test" },
+    "exec-policy-rule",
+    { type: "needs-approval", reason: "native execution" },
+  );
+  assert.equal(result.type, "denied");
+  assert.match(result.reason ?? "", /pending.*413/);
+  assert.doesNotMatch(result.reason ?? "", /private/);
+});
+
+test("review keeps recent images in source order across tool results and never trims the action", () => {
+  const image = (value: string) => ({
+    type: "file" as const,
+    mediaType: "image/png",
+    data: { type: "data" as const, data: value },
+  });
+  const request = {
+    toolCallId: "pending",
+    category: "exec-policy-rule" as const,
+    reason: "review",
+    action: {
+      toolName: "bash",
+      action: { command: "git add -- file" },
+      authority: { scope: "one" },
+      policyRevision: "policy",
+    },
+  };
+  const parts = reviewEvidence(request, [
+    {
+      author: "user",
+      content: [{ type: "text", text: "Only stage file" }, image("AAAA"), image("BBBB"), image("CCCC"), image("DDDD")],
+    },
+    {
+      author: "tool",
+      content: [
+        {
+          type: "tool-result",
+          toolCallId: "read",
+          toolName: "read_file",
+          output: { type: "content", value: [image("EEEE")] },
+        },
+      ],
+    },
+    { author: "user", content: [{ type: "image", image: new Uint8Array(6 * 1024 * 1024 + 1) }] },
+  ]);
+  assert.deepEqual(
+    parts.filter((p) => p.type === "file"),
+    ["BBBB", "CCCC", "DDDD", "EEEE"].map(image),
+  );
+  const text = JSON.stringify(parts);
+  assert.match(text, /Only stage file/);
+  assert.match(text, /toolCallId.*read.*EEEE/);
+  assert.equal(text.match(/omittedImageBytes/g)?.length, 2);
+  assert.match(JSON.stringify(parts.at(-1)), /git add -- file.*scope.*one/);
+  const recent = image("AAAA");
+  const atLimit = { type: "image" as const, image: new Uint8Array(6 * 1024 * 1024) };
+  const bounded = reviewEvidence(request, [{ author: "user", content: [atLimit, recent] }]);
+  assert.deepEqual(
+    bounded.filter((p) => p.type !== "text"),
+    [recent],
+  );
 });

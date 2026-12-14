@@ -528,3 +528,17 @@ test("relay delegates long history to the shared runtime budget and preserves a 
   assert.equal((parts.at(-1) as { error: { code: string } }).error.code, "context_length_exceeded");
   assert.doesNotMatch(JSON.stringify(parts), /private diagnostics/);
 });
+
+test("provider payload overflow keeps a bounded diagnosis without returning request contents", async () => {
+  const error = new APICallError({
+    message: "private",
+    url: "https://example.test",
+    requestBodyValues: {},
+    statusCode: 413,
+    isRetryable: false,
+  });
+  const f = fixture([], 10_000, undefined, error);
+  const parts = await responseParts(await inferenceResponse(f.provider, request(), new AbortController().signal));
+  assert.equal((parts.at(-1) as { error: { code: string } }).error.code, "model_request_too_large");
+  assert.doesNotMatch(JSON.stringify(parts), /private/);
+});
