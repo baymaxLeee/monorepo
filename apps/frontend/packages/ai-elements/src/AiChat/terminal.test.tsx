@@ -1,4 +1,4 @@
-import { fireEvent, isInaccessible, render, screen } from "@testing-library/react";
+import { fireEvent, isInaccessible, render, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 
 import { ChatTerminalTool } from "../Conversation/components/ChatTerminalTool";
@@ -34,6 +34,17 @@ test("a failed bash call exposes its failure status while details remain collaps
   expect(trigger.getAttribute("aria-expanded")).toBe("false");
   fireEvent.click(trigger);
   expect(isInaccessible(screen.getByText("permission denied"))).toBe(false);
+});
+
+test("a large open terminal mounts only the visible log window and keeps full-output copy", async () => {
+  const output = Array.from({ length: 2_000 }, (_, index) => `log ${index + 1}`).join("\n");
+  const view = render(<Terminal command="long-job" output={output} open />);
+  await waitFor(() => {
+    const mounted = view.container.querySelectorAll("[data-terminal-line]");
+    expect(mounted.length).toBeGreaterThan(0);
+    expect(mounted.length).toBeLessThan(100);
+  });
+  expect(screen.getByRole("button", { name: "Copy" })).toBeTruthy();
 });
 
 test("a bash call opens while running and closes on completion", async () => {

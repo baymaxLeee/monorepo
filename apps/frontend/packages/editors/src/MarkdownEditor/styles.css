@@ -58,6 +58,24 @@
   .markdown-editor-content::-webkit-scrollbar {
     display: none;
   }
+  .artifact-inspector-editor .markdown-editor-content {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+  .artifact-inspector-editor .markdown-editor-content::-webkit-scrollbar {
+    display: block;
+    width: 6px;
+  }
+  .artifact-inspector-editor .markdown-editor-content::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .artifact-inspector-editor .markdown-editor-content::-webkit-scrollbar-thumb {
+    border-radius: 9999px;
+    background-color: var(--border);
+  }
+  .artifact-inspector-editor .markdown-editor-content:hover::-webkit-scrollbar-thumb {
+    background-color: var(--muted-foreground);
+  }
   .markdown-editor-content:focus,
   .markdown-editor-content:focus-visible {
     outline: none;

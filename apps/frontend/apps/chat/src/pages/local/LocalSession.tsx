@@ -1,4 +1,4 @@
-import { Chat, useChat } from "@ai-sdk/react";
+import { Chat } from "@ai-sdk/react";
 import {
   chatDataPartSchemas,
   chatMessageMetadataSchema,
@@ -9,6 +9,7 @@ import {
   ConversationSessionView,
   PageToolSession,
   nextSessionSettingsNotice,
+  type PageToolCall,
   type InteractionPresentationBinding,
   type SubmitInteractionResponse,
   type ClientToolExecutor,
@@ -24,7 +25,6 @@ import type { PromptInputRef, PromptInputValue } from "@repo/ai-elements/prompt-
 import { getLocalInferenceConfig, type GetLocalInferenceConfig200 } from "@repo/api/chat";
 import { getErrorMessage, randomId } from "@repo/shared";
 import type { DesktopBridge, LocalSessionSnapshot } from "@repo/shared/desktop";
-import { getToolName, isToolUIPart } from "ai";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { selectLocalArtifact, useLocalArtifact } from "../../stores/useLocalArtifact";
@@ -34,33 +34,6 @@ import { LocalComposerEndControls, LocalComposerStartControls } from "./LocalCom
 import type { LocalChatSnapshot, LocalChatTransport } from "./transport";
 
 type LocalSettings = Pick<LocalSessionSnapshot, "providerId" | "reasoningEffort" | "authorizationMode">;
-
-function LocalPageResponses({
-  chat,
-  bindings,
-  page,
-  controller,
-  setError,
-}: {
-  chat: Chat<ChatUIMessage>;
-  bindings: readonly InteractionPresentationBinding[];
-  page: PageToolSession;
-  controller: ReturnType<typeof useInteractionResponseController>;
-  setError: (error: string) => void;
-}) {
-  const { messages } = useChat({ chat });
-  useEffect(() => {
-    for (const binding of bindings) {
-      const message = messages.find((entry) => entry.id === binding.assistantMessageId);
-      const part = message?.parts.filter(isToolUIPart).find((part) => part.toolCallId === binding.toolCallId);
-      if (part?.state !== "input-available") continue;
-      void page
-        .respond({ toolName: getToolName(part), toolCallId: part.toolCallId, input: part.input }, binding, controller)
-        .catch((cause) => setError(getErrorMessage(cause)));
-    }
-  }, [bindings, controller, messages, page, setError]);
-  return null;
-}
 
 export function LocalSession({
   bridge,
@@ -131,6 +104,22 @@ export function LocalSession({
     bindings,
     submitInteractionResponse: submitNativeInteraction,
   });
+  const respondToPageTools = useCallback(
+    (calls: readonly PageToolCall[]) => {
+      if (!page) return;
+      for (const call of calls) {
+        const binding = bindings.find(
+          (candidate) =>
+            candidate.status === "open" &&
+            candidate.assistantMessageId === call.assistantMessageId &&
+            candidate.toolCallId === call.toolCallId,
+        );
+        if (!binding) continue;
+        void page.respond(call, binding, interactionController).catch((cause) => setError(getErrorMessage(cause)));
+      }
+    },
+    [bindings, interactionController, page],
+  );
   const [chat] = useState<Chat<ChatUIMessage>>(
     () =>
       new Chat<ChatUIMessage>({
@@ -401,15 +390,6 @@ export function LocalSession({
   const issueMessage = error ?? state.error;
   return (
     <>
-      {page && bindings.some((binding) => binding.status === "open") && (
-        <LocalPageResponses
-          chat={chat}
-          bindings={bindings}
-          page={page}
-          controller={interactionController}
-          setError={setError}
-        />
-      )}
       <ConversationSessionView
         host={{
           kind: "local",
@@ -422,6 +402,7 @@ export function LocalSession({
         headerAction={headerAction}
         title={state.title}
         chat={chat}
+        onPageToolCalls={page ? respondToPageTools : undefined}
         resume
         scrollRef={scrollRef}
         onStatusChange={setStatus}

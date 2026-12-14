@@ -1,5 +1,6 @@
 import { toast } from "@repo/design-system";
 import { cn } from "@repo/shared";
+import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 
@@ -398,6 +399,7 @@ const PdfPreviewerInner = forwardRef<PdfPreviewerRef, PdfPreviewerProps>((props,
   const pendingScrollHighlightIdRef = useRef<string | null>(null);
   const initialContinuousScrollDoneRef = useRef(false);
   const visiblePageMapRef = useRef<Record<number, number>>({});
+  const intersectionObserverRef = useRef<IntersectionObserver | null>(null);
   const autoScaleRafRef = useRef<number | null>(null);
   const pageElementRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const highlightLayerRef = useRef<HighlightLayerRef | null>(null);
@@ -424,6 +426,27 @@ const PdfPreviewerInner = forwardRef<PdfPreviewerRef, PdfPreviewerProps>((props,
     regions: PdfSelectionRegion[];
     anchor: { left: number; top: number };
   } | null>(null);
+  const estimatedPageHeight = useMemo(() => {
+    if (scale === undefined) return 1000;
+    return getPageViewport(pageProxy, { scale, rotation })?.height ?? 1000 * scale;
+  }, [pageProxy, rotation, scale]);
+  const pageVirtualizer = useVirtualizer({
+    count: scale === undefined ? 0 : numPages,
+    getScrollElement: () => viewportRef.current,
+    estimateSize: () => estimatedPageHeight,
+    getItemKey: (index) => index + 1,
+    gap: 16,
+    paddingStart: 16,
+    paddingEnd: 16,
+    overscan: 2,
+    initialRect: { width: 800, height: 900 },
+    measureElement: (element) => {
+      const height = element.getBoundingClientRect().height;
+      return height > 0 ? height : estimatedPageHeight;
+    },
+    observeElementRect: (instance, callback) =>
+      observeElementRect(instance, (rect) => callback(rect.width || rect.height ? rect : { width: 800, height: 900 })),
+  });
 
   const cancelAutoScaleFrame = () => {
     if (autoScaleRafRef.current === null) {
@@ -748,6 +771,7 @@ const PdfPreviewerInner = forwardRef<PdfPreviewerRef, PdfPreviewerProps>((props,
         threshold: Array.from({ length: 21 }, (_, index) => index / 20),
       },
     );
+    intersectionObserverRef.current = observer;
 
     for (let pageNumber = 1; pageNumber <= numPages; pageNumber += 1) {
       const element = pageElementRefs.current[pageNumber];
@@ -757,6 +781,7 @@ const PdfPreviewerInner = forwardRef<PdfPreviewerRef, PdfPreviewerProps>((props,
     }
 
     return () => {
+      intersectionObserverRef.current = null;
       observer.disconnect();
     };
   }, [scale, loadStatus, numPages]);
@@ -770,20 +795,13 @@ const PdfPreviewerInner = forwardRef<PdfPreviewerRef, PdfPreviewerProps>((props,
       return;
     }
     const rafId = window.requestAnimationFrame(() => {
-      const element = pageElementRefs.current[currentPage];
-      if (!element) {
-        return;
-      }
       initialContinuousScrollDoneRef.current = true;
-      element.scrollIntoView?.({
-        behavior: "auto",
-        block: "start",
-      });
+      pageVirtualizer.scrollToIndex(currentPage - 1, { align: "start", behavior: "auto" });
     });
     return () => {
       window.cancelAnimationFrame(rafId);
     };
-  }, [scale, currentPage, loadStatus]);
+  }, [scale, currentPage, loadStatus, pageVirtualizer]);
 
   const handleDocumentLoadSuccess = (pdf: LoadedFileLike) => {
     const loadToken = documentLoadTokenRef.current;
@@ -853,11 +871,8 @@ const PdfPreviewerInner = forwardRef<PdfPreviewerRef, PdfPreviewerProps>((props,
   };
 
   const scrollToPage = (pageNumber: number, behavior: ScrollBehavior = "smooth") => {
-    const element = pageElementRefs.current[pageNumber];
-    if (!element || typeof element.scrollIntoView !== "function") {
-      return false;
-    }
-    element.scrollIntoView({ behavior, block: "start" });
+    if (pageNumber < 1 || pageNumber > numPages) return false;
+    pageVirtualizer.scrollToIndex(pageNumber - 1, { behavior, align: "start" });
     return true;
   };
 
@@ -1101,8 +1116,6 @@ const PdfPreviewerInner = forwardRef<PdfPreviewerRef, PdfPreviewerProps>((props,
     },
   });
 
-  const pageNumbers = useMemo(() => Array.from({ length: numPages }, (_, index) => index + 1), [numPages]);
-
   const stateClass =
     "flex h-full min-h-0 flex-1 items-center justify-center p-6 text-center text-sm text-muted-foreground";
 
@@ -1172,37 +1185,50 @@ const PdfPreviewerInner = forwardRef<PdfPreviewerRef, PdfPreviewerProps>((props,
             className="scrollbar-hide relative min-w-0 flex-1 overflow-auto [&_.react-pdf\\_\\_Page__canvas]:mx-auto [&_.react-pdf\\_\\_Page__canvas]:block"
             ref={viewportRef}
           >
-            <div className="flex flex-col items-center gap-4 py-4">
+            <div className="relative w-full" style={{ height: pageVirtualizer.getTotalSize() }}>
               {scale !== undefined ? (
-                pageNumbers.map((pageNumber) => (
-                  <div
-                    key={pageNumber}
-                    ref={(node) => {
-                      pageElementRefs.current[pageNumber] = node;
-                    }}
-                    className="relative shadow-sm"
-                    data-page-number={pageNumber}
-                    data-testid={`pdf-page-wrapper-${pageNumber}`}
-                    onClick={handleKeywordHighlightClick}
-                  >
-                    <Page
-                      {...safePageProps}
-                      scale={scale}
-                      rotate={rotation}
-                      pageNumber={pageNumber}
-                      loading={null}
-                      customTextRenderer={composedCustomTextRenderer}
-                      onLoadSuccess={(page) => handlePageLoadSuccess(pageNumber, page)}
-                      onRenderSuccess={handlePageRenderSuccess}
-                    />
-                    <HighlightLayer
-                      ref={pageNumber === currentPage ? highlightLayerRef : undefined}
-                      pageNumber={pageNumber}
-                      highlights={regionHighlights}
-                      onHighlightClick={onHighlightClick ? handleRegionHighlightClick : undefined}
-                    />
-                  </div>
-                ))
+                pageVirtualizer.getVirtualItems().map((item) => {
+                  const pageNumber = item.index + 1;
+                  return (
+                    <div
+                      key={item.key}
+                      ref={(node) => {
+                        const previous = pageElementRefs.current[pageNumber];
+                        if (previous && previous !== node) intersectionObserverRef.current?.unobserve(previous);
+                        pageElementRefs.current[pageNumber] = node;
+                        if (node) {
+                          pageVirtualizer.measureElement(node);
+                          intersectionObserverRef.current?.observe(node);
+                        }
+                      }}
+                      className="absolute top-0 left-0 flex w-full justify-center"
+                      data-index={item.index}
+                      data-page-number={pageNumber}
+                      data-testid={`pdf-page-wrapper-${pageNumber}`}
+                      style={{ transform: `translateY(${item.start}px)` }}
+                      onClick={handleKeywordHighlightClick}
+                    >
+                      <div className="relative shadow-sm">
+                        <Page
+                          {...safePageProps}
+                          scale={scale}
+                          rotate={rotation}
+                          pageNumber={pageNumber}
+                          loading={null}
+                          customTextRenderer={composedCustomTextRenderer}
+                          onLoadSuccess={(page) => handlePageLoadSuccess(pageNumber, page)}
+                          onRenderSuccess={handlePageRenderSuccess}
+                        />
+                        <HighlightLayer
+                          ref={pageNumber === currentPage ? highlightLayerRef : undefined}
+                          pageNumber={pageNumber}
+                          highlights={regionHighlights}
+                          onHighlightClick={onHighlightClick ? handleRegionHighlightClick : undefined}
+                        />
+                      </div>
+                    </div>
+                  );
+                })
               ) : (
                 <div className={stateClass}>{loadingText}</div>
               )}

@@ -23,29 +23,44 @@ export type MessageResponseProps = ComponentProps<typeof Streamdown> & {
 const streamdownPlugins = { cjk, code, math, mermaid };
 
 export const MessageResponse = memo(
-  ({ className, translations, citations, rehypePlugins, components, ...props }: MessageResponseProps) => {
+  ({
+    className,
+    translations,
+    citations,
+    rehypePlugins,
+    components,
+    parseMarkdownIntoBlocksFn,
+    ...props
+  }: MessageResponseProps) => {
     const renderers = useMemo(() => ({ table: MessageTable, ...components }), [components]);
     const controls = props.controls;
     const tableOptions = useMemo(() => ({ controls, translations }), [controls, translations]);
     return (
-      <CitationBlocks text={typeof props.children === "string" ? props.children : ""} citations={citations}>
-        <TableOptions.Provider value={tableOptions}>
-          <Streamdown
-            className={cn(
-              styles.response,
-              "type-copy size-full break-words [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_[data-streamdown=table-wrapper]]:border-0 [&_[data-streamdown=table-wrapper]]:bg-transparent [&_[data-streamdown=table-wrapper]]:p-0",
-              className,
-            )}
-            plugins={streamdownPlugins}
-            codeBlockMaxHeight={0}
-            tableMaxHeight={0}
-            {...props}
-            components={renderers}
-            translations={{ ...markdownTranslations, ...translations }}
-            BlockComponent={CitedMarkdownBlock}
-            rehypePlugins={rehypePlugins ?? markdownRehypePlugins}
-          />
-        </TableOptions.Provider>
+      <CitationBlocks
+        text={typeof props.children === "string" ? props.children : ""}
+        citations={citations}
+        parseBlocks={parseMarkdownIntoBlocksFn}
+      >
+        {(projectBlocks) => (
+          <TableOptions.Provider value={tableOptions}>
+            <Streamdown
+              className={cn(
+                styles.response,
+                "type-copy size-full break-words [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_[data-streamdown=table-wrapper]]:border-0 [&_[data-streamdown=table-wrapper]]:bg-transparent [&_[data-streamdown=table-wrapper]]:p-0",
+                className,
+              )}
+              plugins={streamdownPlugins}
+              codeBlockMaxHeight={0}
+              tableMaxHeight={0}
+              {...props}
+              components={renderers}
+              translations={{ ...markdownTranslations, ...translations }}
+              BlockComponent={CitedMarkdownBlock}
+              rehypePlugins={rehypePlugins ?? markdownRehypePlugins}
+              parseMarkdownIntoBlocksFn={projectBlocks}
+            />
+          </TableOptions.Provider>
+        )}
       </CitationBlocks>
     );
   },

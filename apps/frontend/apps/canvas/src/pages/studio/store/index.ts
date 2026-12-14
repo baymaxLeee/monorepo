@@ -135,6 +135,15 @@ function deriveProjection(projection: CanvasProjection, previous: ProjectionStat
         : { node, failure, runtimeState },
     );
   }
+  const assetDetails = new Map(
+    nodes.map((node) => {
+      const previousDetail = previous.assetDetails.get(node.NodeID);
+      return [
+        node.NodeID,
+        previous.nodesById.get(node.NodeID) === node && previousDetail ? previousDetail : assetFromCanvasNode(node),
+      ] as const;
+    }),
+  );
   const storyboardShots = nodes
     .filter((node) => node.Type === canvasnode.CanvasNodeType.VIDEO_GENERATION)
     .sort(
@@ -175,7 +184,7 @@ function deriveProjection(projection: CanvasProjection, previous: ProjectionStat
     generationRuntimeStates,
     nodeSnapshots,
     storyboardShots,
-    assetDetails: new Map(nodes.map((node) => [node.NodeID, assetFromCanvasNode(node)])),
+    assetDetails,
   };
 }
 

@@ -72,8 +72,27 @@ vi.mock(import("streamdown"), async (importOriginal) => {
   return { ...original, parseMarkdownIntoBlocks: vi.fn(original.parseMarkdownIntoBlocks) };
 });
 
-test("uncited text skips citation block indexing", () => {
+test("uncited text uses only Streamdown's block parse", () => {
+  vi.mocked(parseMarkdownIntoBlocks).mockClear();
   render(<MessageResponse citations={[]}>普通正文</MessageResponse>);
   expect(screen.getByText("普通正文")).toBeTruthy();
-  expect(parseMarkdownIntoBlocks).not.toHaveBeenCalled();
+  expect(parseMarkdownIntoBlocks).toHaveBeenCalledTimes(1);
+});
+
+test("cited text reuses Streamdown's block parse for citation placement", () => {
+  vi.mocked(parseMarkdownIntoBlocks).mockClear();
+  render(
+    <MessageResponse
+      citations={[
+        {
+          source: { type: "source", sourceType: "url", id: "doc", url: "https://example.com" },
+          startIndex: 0,
+          endIndex: 5,
+        },
+      ]}
+    >
+      {"First.\n\nSecond."}
+    </MessageResponse>,
+  );
+  expect(parseMarkdownIntoBlocks).toHaveBeenCalledTimes(1);
 });

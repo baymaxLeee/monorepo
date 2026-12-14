@@ -6,8 +6,8 @@ import { useEditorContext } from "../../context";
 import { RewriteActionType } from "../../interface";
 import {
   applyBlocksToSelection,
+  createPartialJsonTextExtractor,
   extractSelectionToBlocks,
-  extractTextFromPartialJson,
   insertBlocksAfterSelection,
   isSelectionSnapshotCurrent,
   parseSSEStream,
@@ -103,6 +103,7 @@ export const useAiPolish = (editor: Editor, onClose: () => void) => {
       }
       setStatus("loading");
 
+      let previewFrame: number | undefined;
       try {
         const stream = await onAiPolish(
           {
@@ -117,19 +118,31 @@ export const useAiPolish = (editor: Editor, onClose: () => void) => {
         }
 
         let accumulated = "";
+        const partial = createPartialJsonTextExtractor();
         for await (const token of parseSSEStream(stream, controller.signal)) {
           if (!isCurrentRequest()) {
             return;
           }
           accumulated += token;
-          const partialText = extractTextFromPartialJson(accumulated);
-          if (partialText) {
-            setHasGeneratedText(true);
-            setText(partialText);
+          partial.append(token);
+          if (previewFrame === undefined) {
+            previewFrame = window.requestAnimationFrame(() => {
+              previewFrame = undefined;
+              if (!isCurrentRequest()) return;
+              const partialText = partial.text();
+              if (partialText) {
+                setHasGeneratedText(true);
+                setText(partialText);
+              }
+            });
           }
         }
         if (!isCurrentRequest()) {
           return;
+        }
+        if (previewFrame !== undefined) {
+          window.cancelAnimationFrame(previewFrame);
+          previewFrame = undefined;
         }
 
         const texts = parseAiPolishResult(accumulated, snapshot.blocks.length);
@@ -149,6 +162,7 @@ export const useAiPolish = (editor: Editor, onClose: () => void) => {
           title: message,
         });
       } finally {
+        if (previewFrame !== undefined) window.cancelAnimationFrame(previewFrame);
         if (requestVersionRef.current === requestVersion) {
           controllerRef.current = undefined;
         }

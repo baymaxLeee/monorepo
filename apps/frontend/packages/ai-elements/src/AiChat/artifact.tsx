@@ -110,5 +110,5 @@ export function ArtifactAction({
 export type ArtifactContentProps = HTMLAttributes<HTMLDivElement>;
 
 export function ArtifactContent({ className, ...props }: ArtifactContentProps) {
-  return <div className={cn("min-w-0 flex-1 scrollbar-hide overflow-auto p-4", className)} {...props} />;
+  return <div className={cn("min-w-0 flex-1 scrollbar-thin overflow-auto p-4", className)} {...props} />;
 }

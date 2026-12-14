@@ -43,6 +43,7 @@ export function ChatScrollPane({ viewportSelector, children }: { viewportSelecto
       {children}
       <div
         ref={thumb}
+        data-slot="chat-scroll-thumb"
         aria-hidden="true"
         className="pointer-events-none absolute top-0 right-px z-10 w-2 touch-none rounded-full opacity-0 transition-opacity duration-150 before:absolute before:inset-y-0 before:right-px before:w-1 before:rounded-full before:bg-foreground/30 data-visible:pointer-events-auto data-visible:opacity-100 data-visible:duration-0 motion-reduce:transition-none"
         onPointerDown={(event) => {

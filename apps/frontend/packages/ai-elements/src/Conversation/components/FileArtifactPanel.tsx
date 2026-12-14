@@ -229,7 +229,7 @@ export function FileArtifactPanel({
               contentType="markdown"
               editable
               onChange={editor.changeDraft}
-              className="h-full w-full"
+              className="artifact-inspector-editor h-full w-full"
             />
           ) : (
             <CodeEditor

@@ -156,6 +156,38 @@ test("Desktop reconnect preserves the last visible child and ignores a stale ini
   }
 });
 
+test("working child body frames publish the latest snapshot once per short render batch", async () => {
+  let receive!: Parameters<LocalBridge["subscribe"]>[0];
+  const bridge = {
+    subscribe: vi.fn((listener: typeof receive) => {
+      receive = listener;
+      return vi.fn();
+    }),
+    openDelegatedTaskStream: vi.fn(async () => ({ subscriptionId: "stream", frame: frame(1) })),
+    closeDelegatedTaskStream: vi.fn(async () => {}),
+  };
+  const tree = new AgentTreeStream({ kind: "local", bridge }, "root");
+  const key = childStreamKey("task");
+  const seen: number[] = [];
+  tree.subscribe(() => {
+    const cursor = tree.getSnapshot().get(key)?.frame?.cursor;
+    if (cursor !== undefined) seen.push(cursor);
+  });
+  try {
+    tree.observe(messages);
+    await vi.waitFor(() => expect(tree.getSnapshot().get(key)?.frame?.cursor).toBe(1));
+    seen.length = 0;
+    for (let cursor = 2; cursor <= 21; cursor++) {
+      receive({ type: "delegated-task-stream", subscriptionId: "stream", frame: frame(cursor) });
+    }
+    expect(tree.getSnapshot().get(key)?.frame?.cursor).toBe(21);
+    expect(seen).toEqual([]);
+    await vi.waitFor(() => expect(seen).toEqual([21]));
+  } finally {
+    tree.dispose();
+  }
+});
+
 test("Desktop child stream closes a subscription when abort wins the open race", async () => {
   let resolveOpen!: (value: LocalStream) => void;
   const bridge = {

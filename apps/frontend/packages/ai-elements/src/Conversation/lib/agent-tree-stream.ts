@@ -22,8 +22,10 @@ export function childStreamKey(taskId: string, parentSessionId?: string) {
 
 /** The root conversation owns observation, independently of mounted/expanded cards. */
 export class AgentTreeStream {
+  private static readonly bodyFrameDelay = 50;
   private readonly listeners = new Set<() => void>();
   private readonly subscriptions = new Map<string, AbortController>();
+  private readonly bodyFrameTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private snapshot: ReadonlyMap<string, ChildStreamSnapshot> = new Map();
   private cloudSubscription?: AbortController;
   private cloudError?: string;
@@ -84,8 +86,33 @@ export class AgentTreeStream {
   private publishFrame(key: string, child: ChildStreamSnapshot, frame: DelegatedTaskStreamFrame) {
     const previous = this.snapshot.get(key)?.frame;
     if (previous && (previous.childSessionId !== frame.childSessionId || previous.cursor >= frame.cursor)) return false;
-    this.publish(key, { ...child, frame });
+    this.snapshot = new Map(this.snapshot).set(key, { ...child, frame });
+    this.observe(frame.messages, frame.childSessionId);
+    const urgent =
+      !previous ||
+      previous.status !== frame.status ||
+      previous.interactionBindings.length > 0 ||
+      frame.interactionBindings.length > 0;
+    if (urgent) {
+      this.flushBodyFrame(key);
+      this.notify();
+    } else if (!this.bodyFrameTimers.has(key)) {
+      this.bodyFrameTimers.set(
+        key,
+        setTimeout(() => {
+          this.bodyFrameTimers.delete(key);
+          if (this.active) this.notify();
+        }, AgentTreeStream.bodyFrameDelay),
+      );
+    }
     return true;
+  }
+
+  private flushBodyFrame(key: string) {
+    const timer = this.bodyFrameTimers.get(key);
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    this.bodyFrameTimers.delete(key);
   }
 
   private followCloud() {
@@ -119,8 +146,8 @@ export class AgentTreeStream {
       child.taskId,
       child.parentSessionId,
       (frame) => {
-        if (stop.signal.aborted || !this.publishFrame(key, child, frame)) return;
-        this.observe(frame.messages, frame.childSessionId);
+        if (stop.signal.aborted) return;
+        this.publishFrame(key, child, frame);
       },
       stop.signal,
     ).catch((cause: unknown) => {
@@ -135,6 +162,7 @@ export class AgentTreeStream {
   }
 
   private publish(key: string, value: ChildStreamSnapshot) {
+    this.flushBodyFrame(key);
     this.snapshot = new Map(this.snapshot).set(key, value);
     this.notify();
   }
@@ -158,6 +186,8 @@ export class AgentTreeStream {
     this.cloudError = undefined;
     this.subscriptions.forEach((stop) => stop.abort());
     this.subscriptions.clear();
+    this.bodyFrameTimers.forEach(clearTimeout);
+    this.bodyFrameTimers.clear();
     this.snapshot = new Map();
   }
 }

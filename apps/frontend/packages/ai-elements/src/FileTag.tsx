@@ -56,7 +56,7 @@ export function FileTag({
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [stem, displayPath, clipped, onOpen]);
+  }, [stem, displayPath]);
   const hint = displayPath !== label || displayLabel !== label || clipped ? displayPath : undefined;
   const actionClass =
     "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:size-11";

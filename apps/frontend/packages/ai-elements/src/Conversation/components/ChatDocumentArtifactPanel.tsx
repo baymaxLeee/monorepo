@@ -294,7 +294,7 @@ export function ChatDocumentArtifactPanel({ onClose }: { onClose?: () => void })
               contentType="markdown"
               editable
               onChange={handleDraftChange}
-              className="h-full w-full"
+              className="artifact-inspector-editor h-full w-full"
             />
           </div>
         ) : artifact ? (

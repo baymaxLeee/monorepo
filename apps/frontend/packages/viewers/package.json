@@ -15,6 +15,7 @@
   "dependencies": {
     "@repo/design-system": "workspace:*",
     "@repo/shared": "workspace:*",
+    "@tanstack/react-virtual": "catalog:",
     "jszip": "3.10.1",
     "lucide-react": "catalog:",
     "pdfjs-dist": "5.4.296",

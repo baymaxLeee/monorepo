@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 
 import { FileTag } from "../../FileTag";
 import type { ChatUIMessage } from "../lib/chat-message";
@@ -48,20 +48,18 @@ export function PublishedFileTag({
 }) {
   const { onOpenImage, onOpenWorkspaceFile, onOpenFile, workspaceRoot } = actions;
   const path = file.workspace_path;
-  const open =
-    file.media_type.startsWith("image/") && onOpenImage
-      ? () => onOpenImage(file.partIndex)
-      : onOpenWorkspaceFile
-        ? () => onOpenWorkspaceFile(path)
-        : onOpenFile
-          ? () => onOpenFile(file.file_id)
-          : undefined;
+  const open = useCallback(() => {
+    if (file.media_type.startsWith("image/") && onOpenImage) onOpenImage(file.partIndex);
+    else if (onOpenWorkspaceFile) onOpenWorkspaceFile(path);
+    else onOpenFile?.(file.file_id);
+  }, [file.file_id, file.media_type, file.partIndex, onOpenFile, onOpenImage, onOpenWorkspaceFile, path]);
+  const canOpen = Boolean((file.media_type.startsWith("image/") && onOpenImage) || onOpenWorkspaceFile || onOpenFile);
   return (
     <ChatFileTag
       filename={file.filename}
       title={label || file.title}
       displayPath={workspaceFileDisplayPath(workspaceRoot, path)}
-      onOpen={open}
+      onOpen={canOpen ? open : undefined}
     />
   );
 }

@@ -1,7 +1,8 @@
 import { Subagent, SubagentContent, SubagentHeader } from "@repo/ai-elements";
 import { Button } from "@repo/design-system";
 import { replaceEqualDeep } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { ChildStreamSnapshot } from "../lib/agent-tree-stream";
 import type { ChatUIMessage } from "../lib/chat-message";
@@ -62,9 +63,48 @@ function ChildTranscript({
 }: TaskIdentity & { assignment?: string }) {
   const selectMessages = useMemo(() => childTranscriptSelector(taskId, assignment), [taskId, assignment]);
   const { messages, childSessionId } = useChildStream(taskId, parentSessionId, selectMessages);
-  return messages.map((message) => (
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [viewport, setViewport] = useState<HTMLElement | null>();
+  const [scrollMargin, setScrollMargin] = useState(0);
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const next = container.closest<HTMLElement>('[data-slot="conversation-virtual-viewport"]');
+    setViewport(next);
+    if (!next) return;
+    const updateMargin = () => {
+      const margin = container.getBoundingClientRect().top - next.getBoundingClientRect().top + next.scrollTop;
+      setScrollMargin((current) => (current === margin ? current : margin));
+    };
+    updateMargin();
+    next.addEventListener("scroll", updateMargin, { passive: true });
+    const observer = globalThis.ResizeObserver ? new ResizeObserver(updateMargin) : undefined;
+    observer?.observe(container);
+    observer?.observe(next);
+    return () => {
+      next.removeEventListener("scroll", updateMargin);
+      observer?.disconnect();
+    };
+  }, []);
+  const shouldWindow = messages.length > 20;
+  const virtualized = shouldWindow && viewport !== null && viewport !== undefined;
+  const virtualizer = useVirtualizer({
+    count: virtualized ? messages.length : 0,
+    getScrollElement: () => viewport ?? null,
+    estimateSize: () => 120,
+    measureElement: (element) => {
+      const height = element.getBoundingClientRect().height;
+      return height > 0 ? height : 120;
+    },
+    getItemKey: (index) => messages[index]?.id ?? index,
+    overscan: 5,
+    scrollMargin,
+    initialRect: { width: 640, height: 800 },
+    observeElementRect: (instance, callback) =>
+      observeElementRect(instance, (rect) => callback(rect.width || rect.height ? rect : { width: 640, height: 800 })),
+  });
+  const renderMessage = (message: ChatUIMessage) => (
     <ChatMessageView
-      key={message.id}
       {...fileHost}
       message={message}
       showHeader={false}
@@ -74,7 +114,39 @@ function ChildTranscript({
       streaming={message.metadata?.status === "streaming"}
       busy={false}
     />
-  ));
+  );
+  return (
+    <div ref={containerRef} className="relative min-w-0" data-slot="delegated-transcript">
+      {shouldWindow && viewport === undefined ? (
+        <div aria-hidden="true" style={{ height: messages.length * 120 }} />
+      ) : virtualized ? (
+        <div style={{ height: Math.max(0, virtualizer.getTotalSize() - scrollMargin) }}>
+          {virtualizer.getVirtualItems().map((item) => {
+            const message = messages[item.index];
+            if (!message) return null;
+            return (
+              <div
+                key={item.key}
+                ref={virtualizer.measureElement}
+                data-index={item.index}
+                data-child-message-id={message.id}
+                className="absolute top-0 left-0 w-full pb-2"
+                style={{ transform: `translateY(${item.start - scrollMargin}px)` }}
+              >
+                {renderMessage(message)}
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        messages.map((message) => (
+          <div key={message.id} data-child-message-id={message.id}>
+            {renderMessage(message)}
+          </div>
+        ))
+      )}
+    </div>
+  );
 }
 
 function ConnectionError({ taskId, parentSessionId }: Pick<TaskIdentity, "taskId" | "parentSessionId">) {

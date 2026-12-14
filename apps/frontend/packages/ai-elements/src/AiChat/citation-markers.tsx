@@ -1,6 +1,6 @@
 import type { Citation } from "ai";
-import { createContext, useContext, useMemo, type ReactNode } from "react";
-import { Block, parseMarkdownIntoBlocks, type BlockProps } from "streamdown";
+import { createContext, useContext, useMemo, useRef, type ReactNode } from "react";
+import { Block, parseMarkdownIntoBlocks, type BlockProps, type StreamdownProps } from "streamdown";
 
 type Marker = { index: number; end: number };
 type CitationBlock = { content: string; start: number; markers: Marker[] };
@@ -10,36 +10,63 @@ export function CitationBlocks({
   text,
   citations,
   children,
+  parseBlocks,
 }: {
   text: string;
   citations?: Citation[];
-  children: ReactNode;
+  children: (parseBlocks?: NonNullable<StreamdownProps["parseMarkdownIntoBlocksFn"]>) => ReactNode;
+  parseBlocks?: StreamdownProps["parseMarkdownIntoBlocksFn"];
 }) {
-  const blocks = useMemo(() => {
-    if (!citations?.length) return [];
-    let offset = 0;
-    return parseMarkdownIntoBlocks(text).map((content) => {
-      const start = offset;
-      offset += content.length;
-      return {
-        content,
-        start,
-        markers: citations.flatMap((citation, index) => {
-          const { startIndex, endIndex } = citation;
-          return startIndex !== undefined &&
-            endIndex !== undefined &&
-            startIndex >= 0 &&
-            endIndex > startIndex &&
-            endIndex <= text.length &&
-            endIndex > start &&
-            endIndex <= offset
-            ? [{ index, end: endIndex - start }]
-            : [];
-        }),
-      };
-    });
-  }, [text, citations]);
-  return <BlocksContext value={blocks}>{children}</BlocksContext>;
+  const cached = useRef<
+    | {
+        text: string;
+        parseBlocks?: StreamdownProps["parseMarkdownIntoBlocksFn"];
+        contents: string[];
+      }
+    | undefined
+  >(undefined);
+  const projection = useMemo(() => {
+    const blocks: CitationBlock[] = [];
+    const project = (contents: string[]) => {
+      let offset = 0;
+      return contents.map((content) => {
+        const start = offset;
+        offset += content.length;
+        return {
+          content,
+          start,
+          markers:
+            citations?.flatMap((citation, index) => {
+              const { startIndex, endIndex } = citation;
+              return startIndex !== undefined &&
+                endIndex !== undefined &&
+                startIndex >= 0 &&
+                endIndex > startIndex &&
+                endIndex <= text.length &&
+                endIndex > start &&
+                endIndex <= offset
+                ? [{ index, end: endIndex - start }]
+                : [];
+            }) ?? [],
+        };
+      });
+    };
+    if (cached.current?.text === text && cached.current.parseBlocks === parseBlocks) {
+      blocks.push(...project(cached.current.contents));
+    }
+    const parse = (value: string) => {
+      const previous = cached.current;
+      const contents =
+        previous?.text === value && previous.parseBlocks === parseBlocks
+          ? previous.contents
+          : (parseBlocks ?? parseMarkdownIntoBlocks)(value);
+      cached.current = { text: value, parseBlocks, contents };
+      blocks.splice(0, blocks.length, ...project(contents));
+      return contents;
+    };
+    return { blocks, parse };
+  }, [text, citations, parseBlocks]);
+  return <BlocksContext value={projection.blocks}>{children(projection.parse)}</BlocksContext>;
 }
 
 type Node = {

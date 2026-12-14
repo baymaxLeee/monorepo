@@ -4,9 +4,17 @@ import { render, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 
 import type { ChatUIMessage } from "../lib/chat-message";
+import { ChatCitedResponse } from "./ChatCitedResponse";
 import { ChatMessageView, type ChatMessageViewProps } from "./ChatMessageView";
 
-const renders = vi.hoisted(() => ({ sources: vi.fn(), toolPart: vi.fn() }));
+const renders = vi.hoisted(() => ({ fileTag: vi.fn(), sources: vi.fn(), toolPart: vi.fn() }));
+
+vi.mock("../../FileTag", () => ({
+  FileTag: ({ title }: { title?: string }) => {
+    renders.fileTag(title);
+    return <span>{title}</span>;
+  },
+}));
 
 vi.mock("@repo/ai-elements", async (original) => {
   const actual = await original<typeof AiElements>();
@@ -76,6 +84,36 @@ test("feedback updates do not rerender a completed source list", async () => {
   view.rerender(<ChatMessageView {...props} message={message} streaming={false} busy={false} rating="down" />);
 
   expect(renders.sources).not.toHaveBeenCalled();
+});
+
+test("text deltas do not update file consumers in completed Markdown blocks", async () => {
+  const onOpenWorkspaceFile = vi.fn();
+  const text = (suffix: string) => `[报告](./report.md)\n\n${suffix}`;
+  const view = render(
+    <ChatCitedResponse
+      streaming
+      text={text("first")}
+      sources={[]}
+      workspaceRoot="/workspace"
+      onOpenWorkspaceFile={onOpenWorkspaceFile}
+    />,
+  );
+  await screen.findByText("报告");
+  renders.fileTag.mockClear();
+
+  for (let index = 0; index < 5; index++) {
+    view.rerender(
+      <ChatCitedResponse
+        streaming
+        text={text(`delta ${index}`)}
+        sources={[]}
+        workspaceRoot="/workspace"
+        onOpenWorkspaceFile={onOpenWorkspaceFile}
+      />,
+    );
+  }
+
+  expect(renders.fileTag).not.toHaveBeenCalled();
 });
 
 test("assistant content uses the shared message body without an extra layout wrapper", () => {

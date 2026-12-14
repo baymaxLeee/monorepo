@@ -133,7 +133,9 @@ test("opening and closing the inspector keeps the conversation mounted and its d
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "draft" } });
   await act(async () => useChatStore.getState().openFilePreview("one", "new.md"));
   await screen.findByText("预览内容");
-  expect(screen.getByRole("complementary", { name: "Artifact 预览" })).toBeTruthy();
+  const inspector = screen.getByRole("complementary", { name: "Artifact 预览" });
+  expect(inspector).toBeTruthy();
+  expect(inspector.querySelector('[data-slot="chat-scroll-thumb"]')).toBeNull();
   expect(renders.content).not.toHaveBeenCalled();
   await act(async () => useChatStore.getState().closeArtifactPreview());
   expect(screen.getByRole<HTMLInputElement>("textbox").value).toBe("draft");

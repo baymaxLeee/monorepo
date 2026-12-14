@@ -1,4 +1,5 @@
 import { cn } from "@repo/shared";
+import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
 import { type MutableRefObject, useEffect, useMemo, useRef, useState } from "react";
 import { Thumbnail } from "react-pdf";
 
@@ -121,7 +122,6 @@ const Sidebar = ({
   pdf,
   thumbnailWidth = width * 0.8,
 }: SidebarProps) => {
-  const thumbnailItemRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const outlineItemRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const thumbnailListRef = useRef<HTMLDivElement | null>(null);
   const outlineListRef = useRef<HTMLDivElement | null>(null);
@@ -132,6 +132,23 @@ const Sidebar = ({
   const pageNumbers = useMemo(() => Array.from({ length: Math.max(0, numPages) }, (_, index) => index + 1), [numPages]);
 
   const activeOutlineKey = useMemo(() => getActiveOutlineKey(outlineItems, currentPage), [outlineItems, currentPage]);
+  const thumbnailVirtualizer = useVirtualizer({
+    count: sidebarType === "thumbnail" ? pageNumbers.length : 0,
+    getScrollElement: () => thumbnailListRef.current,
+    estimateSize: () => thumbnailWidth * 1.4 + 32,
+    getItemKey: (index) => pageNumbers[index] ?? index,
+    gap: 8,
+    paddingStart: 8,
+    paddingEnd: 8,
+    overscan: 3,
+    initialRect: { width, height: 600 },
+    measureElement: (element) => {
+      const height = element.getBoundingClientRect().height;
+      return height > 0 ? height : thumbnailWidth * 1.4 + 32;
+    },
+    observeElementRect: (instance, callback) =>
+      observeElementRect(instance, (rect) => callback(rect.width || rect.height ? rect : { width, height: 600 })),
+  });
 
   const currentPageRef = useRef(currentPage);
   currentPageRef.current = currentPage;
@@ -194,8 +211,8 @@ const Sidebar = ({
     if (sidebarType !== "thumbnail" || !numPages) {
       return;
     }
-    requestSidebarScroll(thumbnailListRef.current, thumbnailItemRefs.current[currentPage]);
-  }, [sidebarType, numPages, currentPage]);
+    thumbnailVirtualizer.scrollToIndex(currentPage - 1, { align: "center" });
+  }, [sidebarType, numPages, currentPage, thumbnailVirtualizer]);
 
   useEffect(() => {
     if (sidebarType !== "outline" || !activeOutlineKey) {
@@ -251,49 +268,53 @@ const Sidebar = ({
       {sidebarType === "thumbnail" ? (
         <div
           ref={thumbnailListRef}
-          className="scrollbar-hide flex h-full flex-col items-center gap-2 overflow-auto p-2"
+          className="scrollbar-hide relative h-full overflow-auto"
           data-testid="pdf-sidebar-thumbnails"
         >
-          {pageNumbers.map((pageNumber) => {
-            const isActive = pageNumber === currentPage;
-            return (
-              <div
-                key={pageNumber}
-                ref={(node) => {
-                  thumbnailItemRefs.current[pageNumber] = node;
-                }}
-                className={cn(
-                  "flex w-full cursor-pointer flex-col items-center gap-1 rounded-md p-1.5 transition-colors hover:bg-accent",
-                  isActive && "bg-accent",
-                )}
-                data-page-number={pageNumber}
-                data-testid={`pdf-thumbnail-item-${pageNumber}`}
-                data-active={isActive ? "true" : undefined}
-              >
+          <div className="relative w-full" style={{ height: thumbnailVirtualizer.getTotalSize() }}>
+            {thumbnailVirtualizer.getVirtualItems().map((item) => {
+              const pageNumber = pageNumbers[item.index];
+              if (!pageNumber) return null;
+              const isActive = pageNumber === currentPage;
+              return (
                 <div
+                  key={item.key}
+                  ref={thumbnailVirtualizer.measureElement}
                   className={cn(
-                    "overflow-hidden rounded-sm border bg-background shadow-sm",
-                    isActive && "border-primary ring-1 ring-primary/40",
+                    "absolute top-0 left-2 flex w-[calc(100%-1rem)] cursor-pointer flex-col items-center gap-1 rounded-md p-1.5 transition-colors hover:bg-accent",
+                    isActive && "bg-accent",
                   )}
+                  data-index={item.index}
+                  data-page-number={pageNumber}
+                  data-testid={`pdf-thumbnail-item-${pageNumber}`}
+                  data-active={isActive ? "true" : undefined}
+                  style={{ transform: `translateY(${item.start}px)` }}
                 >
-                  <Thumbnail
-                    pageNumber={pageNumber}
-                    width={thumbnailWidth}
-                    loading={null}
-                    onItemClick={handleItemClick}
-                    onRenderSuccess={() => {
-                      if (pageNumber === currentPageRef.current) {
-                        requestSidebarScroll(thumbnailListRef.current, thumbnailItemRefs.current[pageNumber]);
-                      }
-                    }}
-                  />
+                  <div
+                    className={cn(
+                      "overflow-hidden rounded-sm border bg-background shadow-sm",
+                      isActive && "border-primary ring-1 ring-primary/40",
+                    )}
+                  >
+                    <Thumbnail
+                      pageNumber={pageNumber}
+                      width={thumbnailWidth}
+                      loading={null}
+                      onItemClick={handleItemClick}
+                      onRenderSuccess={() => {
+                        if (pageNumber === currentPageRef.current) {
+                          thumbnailVirtualizer.scrollToIndex(pageNumber - 1, { align: "center" });
+                        }
+                      }}
+                    />
+                  </div>
+                  <div className={cn("text-xs text-muted-foreground", isActive && "font-medium text-foreground")}>
+                    {pageNumber}
+                  </div>
                 </div>
-                <div className={cn("text-xs text-muted-foreground", isActive && "font-medium text-foreground")}>
-                  {pageNumber}
-                </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
       ) : null}
     </aside>

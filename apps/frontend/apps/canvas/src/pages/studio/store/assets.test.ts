@@ -119,6 +119,72 @@ it("keeps edit drafts local while connected media and reviews follow SSE", () =>
   expect(store.getState().activeAssets[0]?.reviews?.[0]?.Status).toBe(3);
 });
 
+it("keeps unrelated presentation and asset references stable across text deltas", () => {
+  const store = createStudioStore();
+  const initial = projectionFromSnapshot({
+    canvas: {
+      canvas_id: "c",
+      project_id: "p",
+      name: "test",
+      revision: 1,
+      created_at: "",
+      updated_at: "",
+      created_by: "u",
+      default_view: 1,
+      stats: { canvas_node_count: 2, selected_video_duration_millis: 0 },
+    },
+    cursor: 1,
+    nodes: [node("streaming"), node("unrelated")],
+    tasks: [
+      {
+        node_id: "streaming",
+        task_run_id: "task",
+        task_type: 1,
+        status: 2,
+        error_code: "",
+        error_message: "",
+        seedance_task_id: "",
+      },
+    ],
+    texts: [],
+    archives: [],
+    protected_node_ids: [],
+  });
+  store.getState().installProjection(initial);
+  const before = store.getState();
+
+  store.getState().installProjection(
+    applyCanvasPatch(initial, {
+      protocol_version: 3,
+      base_cursor: 1,
+      cursor: 2,
+      occurred_at: "",
+      request_id: "",
+      action: "",
+      operations: [
+        {
+          kind: "text.append",
+          key: "streaming",
+          node_id: "streaming",
+          text_delta: {
+            node_id: "streaming",
+            task_run_id: "task",
+            content: "hello",
+            start_offset: 0,
+            end_offset: 5,
+          },
+        },
+      ],
+    }),
+  );
+  const after = store.getState();
+
+  expect(after.nodesById.get("streaming")).not.toBe(before.nodesById.get("streaming"));
+  expect(after.nodesById.get("unrelated")).toBe(before.nodesById.get("unrelated"));
+  expect(after.assetDetails.get("unrelated")).toBe(before.assetDetails.get("unrelated"));
+  expect(after.nodeSnapshots.get("unrelated")).toBe(before.nodeSnapshots.get("unrelated"));
+});
+
 it("isolates canvas state and continues the mutation queue after a failure", async () => {
   const first = createStudioStore();
   const second = createStudioStore();

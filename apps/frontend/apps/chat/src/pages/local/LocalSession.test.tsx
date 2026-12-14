@@ -4,7 +4,7 @@ import type { PromptInputRef, PromptInputValue } from "@repo/ai-elements/prompt-
 import type { DesktopBridge, LocalEvent, LocalStream, LocalSessionSnapshot } from "@repo/shared/desktop";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render as renderReact, screen, waitFor } from "@testing-library/react";
-import type { ReactElement, ReactNode, Ref } from "react";
+import { type ReactElement, type ReactNode, type Ref, useEffect } from "react";
 import { beforeEach, expect, test, vi } from "vitest";
 
 import { useLocalArtifact } from "../../stores/useLocalArtifact";
@@ -77,6 +77,7 @@ vi.mock("@repo/ai-elements/conversation", async (importOriginal) => ({
     onOpenWorkspaceFile,
     interactionController,
     runActive,
+    onPageToolCalls,
   }: {
     chat: {
       resumeStream(): Promise<void>;
@@ -87,10 +88,46 @@ vi.mock("@repo/ai-elements/conversation", async (importOriginal) => ({
     onOpenWorkspaceFile?: (path: string) => void;
     interactionController?: InteractionController;
     runActive?: boolean;
+    onPageToolCalls?: Parameters<typeof ConversationModule.ConversationSessionView>[0]["onPageToolCalls"];
   }) => {
     sessionViewApi.chat = chat;
     sessionViewApi.runActive = Boolean(runActive);
     sessionViewApi.interactionController = interactionController ?? null;
+    useEffect(() => {
+      const calls = chat.messages.flatMap((message) =>
+        message.role === "assistant"
+          ? message.parts.flatMap((value) => {
+              const part = value as {
+                type?: string;
+                state?: string;
+                providerExecuted?: boolean;
+                toolCallId?: string;
+                toolName?: string;
+                input?: unknown;
+                toolMetadata?: { agent?: { uiKind?: string } };
+              };
+              if (
+                !part.type?.startsWith("tool-") ||
+                part.state !== "input-available" ||
+                part.providerExecuted ||
+                part.toolMetadata?.agent?.uiKind !== "agent-ui" ||
+                !part.toolCallId
+              ) {
+                return [];
+              }
+              return [
+                {
+                  assistantMessageId: message.id,
+                  toolCallId: part.toolCallId,
+                  toolName: part.toolName ?? part.type.slice("tool-".length),
+                  input: part.input,
+                },
+              ];
+            })
+          : [],
+      );
+      onPageToolCalls?.(calls);
+    }, [chat.messages, onPageToolCalls]);
     return (
       <div>
         <button disabled={!onOpenWorkspaceFile} onClick={() => onOpenWorkspaceFile?.("report.md")}>

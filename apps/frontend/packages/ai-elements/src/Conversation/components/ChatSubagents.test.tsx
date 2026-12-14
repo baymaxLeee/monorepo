@@ -139,6 +139,33 @@ test("the first follow-up remains visible when the original assignment failed to
   expect(screen.getByRole("button", { name: /运行中/ })).toBeTruthy();
 });
 
+test("a long expanded child mounts only the rows around the shared conversation viewport", async () => {
+  const childMessages: ChatUIMessage[] = Array.from({ length: 80 }, (_, index) => ({
+    id: `child-${index}`,
+    role: "assistant",
+    parts: [{ type: "text", text: `child row ${index}` }],
+  }));
+  const view = render(
+    <div data-slot="conversation-virtual-viewport" style={{ height: 800, overflowY: "auto" }}>
+      <TestConversation value={{ submitInteractionResponse: vi.fn(async () => {}) }}>
+        <ChatSubagents conversationId="root" part={worker} />
+      </TestConversation>
+    </div>,
+  );
+  await act(async () =>
+    publish?.({
+      ...runningFrame(1),
+      messages: childMessages,
+    }),
+  );
+  await vi.waitFor(() => {
+    const mounted = view.container.querySelectorAll("[data-child-message-id]");
+    expect(mounted.length).toBeGreaterThan(0);
+    expect(mounted.length).toBeLessThan(childMessages.length);
+  });
+  expect(view.container.querySelector('[data-child-message-id="child-79"]')).toBeNull();
+});
+
 test("a running child receives one parent supplement after reporting and keeps it on replay", async () => {
   const follow = vi.mocked(followCloudAgentTree);
   follow.mockResolvedValueOnce(undefined);
@@ -182,7 +209,7 @@ test("a running child receives one parent supplement after reporting and keeps i
     { type: "steering-message", id: "agent-message-parent:water", parts: [{ type: "text", text: "加上饮用水费。" }] },
   ];
   await publishFrame(7, delivered);
-  const note = screen.getByRole("complementary", { name: "主 Agent 补充" });
+  const note = await screen.findByRole("complementary", { name: "主 Agent 补充" });
   expect(within(note).getByText("加上饮用水费。")).toBeTruthy();
   expect(note.closest('[data-slot="message"]')?.getAttribute("data-align")).toBe("start");
   expect(receipt.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -261,7 +288,7 @@ test("a cloud disconnect and retry keep the open task and its partial text in pl
   fireEvent.click(screen.getByRole("button", { name: "重新连接" }));
   expect(screen.getByText("预算进度 2")).toBe(partial);
   await act(async () => follow.mock.calls[1][1]({ taskId: "one", name: "budget", frame: runningFrame(3) }));
-  expect(screen.getByText("预算进度 3")).toBeTruthy();
+  expect(await screen.findByText("预算进度 3")).toBeTruthy();
   expect(screen.queryByRole("alert")).toBeNull();
 });
 

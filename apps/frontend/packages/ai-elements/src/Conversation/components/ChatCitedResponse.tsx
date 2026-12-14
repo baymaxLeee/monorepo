@@ -1,8 +1,9 @@
 import { InlineCitation, Sources, type SourceItem } from "@repo/ai-elements";
 import { MessageResponse } from "@repo/ai-elements/message-response";
 import { isPublicHttpUrl } from "@repo/shared";
+import { replaceEqualDeep } from "@tanstack/react-query";
 import type { Citation } from "ai";
-import { createContext, useContext, type ComponentProps, type ReactNode } from "react";
+import { createContext, useContext, useRef, type ComponentProps, type ReactNode } from "react";
 import { defaultComponents, type ExtraProps } from "streamdown";
 
 import {
@@ -151,6 +152,18 @@ export function ChatCitedResponse({
   onOpenWorkspaceFile,
   workspaceRoot,
 }: Omit<CitationContextValue, "citations"> & { text: string; streaming: boolean; citations?: Citation[] }) {
+  const contextRef = useRef<CitationContextValue | undefined>(undefined);
+  contextRef.current = replaceEqualDeep(contextRef.current, {
+    citations,
+    sources,
+    files,
+    resolveSourceHref,
+    resolveSourceAction,
+    onOpenFile,
+    onOpenImage,
+    onOpenWorkspaceFile,
+    workspaceRoot,
+  });
   const unpositionedCitations = citations.filter(
     (citation) =>
       citation.startIndex === undefined ||
@@ -160,19 +173,7 @@ export function ChatCitedResponse({
       citation.endIndex > text.length,
   );
   return (
-    <CitationContext
-      value={{
-        citations,
-        sources,
-        files,
-        resolveSourceHref,
-        resolveSourceAction,
-        onOpenFile,
-        onOpenImage,
-        onOpenWorkspaceFile,
-        workspaceRoot,
-      }}
-    >
+    <CitationContext value={contextRef.current}>
       <MessageResponse
         isAnimating={streaming}
         components={citationComponents}

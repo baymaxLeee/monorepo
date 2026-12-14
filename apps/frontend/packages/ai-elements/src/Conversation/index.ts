@@ -19,7 +19,7 @@ export {
 } from "./hooks/useInteractionResponseController";
 export { ChatWorkspacePanel } from "./components/ChatWorkspacePanel";
 
-export { ChatStream } from "./components/ChatStream";
+export { ChatStream, type PageToolCall } from "./components/ChatStream";
 export { ChatPrompt } from "./components/ChatPrompt";
 export { ChatComposerControls } from "./components/ChatComposerControls";
 export { ChatRuntimeStatus } from "./components/ChatRuntimeStatus";

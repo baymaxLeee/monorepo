@@ -348,33 +348,112 @@ const parseSSEEvent = (event: string): string | null => {
  * 匹配所有已完成的 "content":"..." 值，以及尾部未闭合的片段。
  */
 export function extractTextFromPartialJson(partial: string): string {
-  const texts: string[] = [];
-
-  const completeRegex = /"content"\s*:\s*"((?:[^"\\]|\\.)*)"/g;
-  let match: RegExpExecArray | null;
-  let lastIndex = 0;
-
-  // biome-ignore lint/suspicious/noAssignInExpressions: RegExp.exec 循环惯用法
-  while ((match = completeRegex.exec(partial)) !== null) {
-    texts.push(unescapeJsonString(match[1]));
-    lastIndex = completeRegex.lastIndex;
-  }
-
-  const tail = partial.slice(lastIndex);
-  const incompleteMatch = tail.match(/"content"\s*:\s*"((?:[^"\\]|\\.)*)$/);
-  if (incompleteMatch) {
-    texts.push(unescapeJsonString(incompleteMatch[1]));
-  }
-
-  return texts.join("\n");
+  const extractor = createPartialJsonTextExtractor();
+  extractor.append(partial);
+  return extractor.text();
 }
 
-function unescapeJsonString(raw: string): string {
-  try {
-    return JSON.parse(`"${raw}"`);
-  } catch {
-    return raw.replace(/\\n/g, "\n").replace(/\\"/g, '"').replace(/\\\\/g, "\\");
-  }
+export type PartialJsonTextExtractor = {
+  append(chunk: string): void;
+  text(): string;
+};
+
+/** Incrementally scans appended JSON and never revisits an already consumed prefix. */
+export function createPartialJsonTextExtractor(): PartialJsonTextExtractor {
+  const completed: string[] = [];
+  let current: string[] = [];
+  let token: string[] = [];
+  let inString = false;
+  let keyCandidate = false;
+  let contentValue = false;
+  let waitingForColon = false;
+  let waitingForValue = false;
+  let escaped = false;
+  let unicode = "";
+  let previousSignificant = "";
+
+  const appendDecoded = (value: string) => {
+    if (contentValue) current.push(value);
+    else if (keyCandidate) token.push(value);
+  };
+
+  return {
+    append(chunk) {
+      for (const character of chunk) {
+        if (inString) {
+          if (unicode) {
+            unicode += character;
+            if (unicode.length === 5) {
+              const point = Number.parseInt(unicode.slice(1), 16);
+              appendDecoded(Number.isNaN(point) ? unicode : String.fromCharCode(point));
+              unicode = "";
+              escaped = false;
+            }
+            continue;
+          }
+          if (escaped) {
+            if (character === "u") unicode = "u";
+            else {
+              appendDecoded(
+                character === "n"
+                  ? "\n"
+                  : character === "r"
+                    ? "\r"
+                    : character === "t"
+                      ? "\t"
+                      : character === "b"
+                        ? "\b"
+                        : character === "f"
+                          ? "\f"
+                          : character,
+              );
+              escaped = false;
+            }
+            continue;
+          }
+          if (character === "\\") {
+            escaped = true;
+            continue;
+          }
+          if (character !== '"') {
+            appendDecoded(character);
+            continue;
+          }
+          inString = false;
+          if (contentValue) {
+            completed.push(current.join(""));
+            current = [];
+            contentValue = false;
+          } else if (keyCandidate && token.join("") === "content") waitingForColon = true;
+          token = [];
+          keyCandidate = false;
+          previousSignificant = '"';
+          continue;
+        }
+
+        if (/\s/.test(character)) continue;
+        if (character === '"') {
+          inString = true;
+          contentValue = waitingForValue;
+          waitingForValue = false;
+          keyCandidate = !contentValue && (previousSignificant === "{" || previousSignificant === ",");
+          token = [];
+          continue;
+        }
+        if (waitingForColon) {
+          waitingForColon = false;
+          waitingForValue = character === ":";
+          previousSignificant = character;
+          continue;
+        }
+        if (waitingForValue) waitingForValue = false;
+        previousSignificant = character;
+      }
+    },
+    text() {
+      return [...completed, ...(contentValue && current.length ? [current.join("")] : [])].join("\n");
+    },
+  };
 }
 
 /**

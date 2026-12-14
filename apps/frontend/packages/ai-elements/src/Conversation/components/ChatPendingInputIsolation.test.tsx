@@ -64,6 +64,57 @@ test("text deltas do not publish another pending-input delivery event", async ()
   await waitFor(() => expect(onPendingInputsDelivered).toHaveBeenCalledTimes(2));
   expect(onPendingInputsDelivered.mock.calls[1]?.[0]).toEqual(new Set(["first", "second"]));
 });
+
+test("the single SDK subscriber projects page calls without republishing them on text deltas", async () => {
+  const onPageToolCalls = vi.fn();
+  const onStatusChange = vi.fn();
+  const content = (input: string, text: string) => {
+    sdk.messages = [
+      {
+        id: "assistant",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-act",
+            toolCallId: "page-call",
+            state: "input-available",
+            input: { value: input },
+            toolMetadata: { agent: { execution: "client", uiKind: "agent-ui" } },
+          },
+          { type: "text", text, state: "streaming" },
+        ],
+      },
+    ] satisfies ChatUIMessage[];
+    return (
+      <ChatStreamContent
+        chat={{} as Chat<ChatUIMessage>}
+        conversationId="conversation"
+        loading={false}
+        branches={[]}
+        onStatusChange={onStatusChange}
+        onPageToolCalls={onPageToolCalls}
+      />
+    );
+  };
+  const view = render(content("first", "start"));
+  await waitFor(() =>
+    expect(onPageToolCalls).toHaveBeenLastCalledWith([
+      {
+        assistantMessageId: "assistant",
+        toolCallId: "page-call",
+        toolName: "act",
+        input: { value: "first" },
+      },
+    ]),
+  );
+  onPageToolCalls.mockClear();
+
+  view.rerender(content("first", "next text"));
+  expect(onPageToolCalls).not.toHaveBeenCalled();
+
+  view.rerender(content("second", "next text"));
+  await waitFor(() => expect(onPageToolCalls).toHaveBeenCalledOnce());
+});
 test("twenty text updates reuse the settled plan and files until their outputs change", () => {
   const readPlan = vi.fn(() => [{ step: "整理清单", status: "in_progress", deliverable: "artifact" }]);
   const readFiles = vi.fn(() => [

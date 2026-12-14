@@ -54,6 +54,10 @@ Streamdown 使用 sanitize + harden，禁止模型 Markdown 图片自动发起�
 
 创建会话分支时，Chat 校验产品权限并映射新会话，Runtime 执行 Session fork。见 [Chat 分支用例](../../apps/backend/services/chat/internal/application/service.go)。UI 组合不创建运行时：Subagent 依赖实际工具 outcome，FileTree 打开受权资源，TestResults 只识别完整 TAP 13 标准输出。
 
+高频内容继续遵守单一订阅、单一滚动 owner 与有界 DOM。每个会话 UI 只有 `ChatStream` 中一个带 SDK throttle 的 `useChat` 订阅者；Local 页面工具调用由它投影给页面执行器，不另挂无节流订阅。展开的 delegated transcript 复用最近的会话滚动 viewport 做窗口化，不创建嵌套滚动区；working 正文 frame 以 50 ms 短批次发布，审批、错误和状态变化即时发布。展开的 Bash 日志在自己的既有滚动区窗口化行 DOM，完整原文仍供复制。右侧 Artifact 检查器不代理内部滚动，预览或编辑器是唯一纵向滚动 owner，只显示其细滚动条。
+
+内容处理避免重复全量扫描。原生 citation marker 复用 Streamdown 同一次 block 切分；Markdown AI 润色按追加 token 维护增量 JSON 游标，预览按 animation frame 合帧，结束时仍以完整协议解析校验。PDF 主页面和缩略图分别使用各自既有滚动 viewport 的虚拟窗口，页面总数只决定虚拟尺寸，不决定 `Page`、高亮层或 `Thumbnail` 的挂载数。Canvas Studio 派生投影对未变化节点复用 presentation、asset detail 和 snapshot 引用，单节点正文追加不得使无关卡片失效。
+
 ## 取舍与验证
 
 独立 remote 构建/部署带来 host 单例和路由契约的协调成本；统一准入、依赖标签、公共 API 与设计原语使 AI 能在有限上下文里确定修改位置。React Compiler、原生 TypeScript checker 和依赖版本以已安装配置为准。
