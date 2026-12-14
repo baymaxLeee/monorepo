@@ -1,4 +1,4 @@
-import { callTurn, taskAssignmentTurn } from "../protocol/session-projection/selectors.js";
+import { callTurn, taskAssignmentTurn, tasks } from "../protocol/session-projection/selectors.js";
 import type { CallRow, ModelRunRow, SessionView, TaskRow } from "../protocol/session-projection/tables.js";
 
 export function callsForTurn(view: Readonly<SessionView>, turnId: string): CallRow[] {
@@ -14,11 +14,8 @@ export function modelRunsForTurn(view: Readonly<SessionView>, turnId: string): M
 }
 
 export function runningTasksForTurn(view: Readonly<SessionView>, turnId: string): TaskRow[] {
-  return Object.values(view.tasks)
-    .filter((task) => {
-      if (task.status !== "running") return false;
-      return taskAssignmentTurn(view, task) === turnId;
-    })
+  return tasks(view, { status: "working" })
+    .filter((task) => taskAssignmentTurn(view, task) === turnId)
     .sort((left, right) => left.introducedAt - right.introducedAt);
 }
 

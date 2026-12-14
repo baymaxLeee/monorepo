@@ -3,7 +3,11 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { toPersistedTurnPluginSnapshot, type ResolvedTurnPluginSnapshot } from "@repo/runtime-core";
+import {
+  toPersistedTurnPluginSnapshot,
+  TurnPreparationRejectedError,
+  type ResolvedTurnPluginSnapshot,
+} from "@repo/runtime-core";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { importLocalPlugin, listLocalPlugins, resolveLocalPlugins } from "../src/runtime/local-plugins";
@@ -40,6 +44,28 @@ async function fixture() {
   );
   return { source, state };
 }
+
+it("distinguishes missing or invalid installed files from a plugin resolver outage", async () => {
+  const { state } = await fixture();
+  const resolve = () => resolveLocalPlugins(state, null, [activation], async () => empty, signal);
+  await expect(resolve()).rejects.toBeInstanceOf(TurnPreparationRejectedError);
+  const root = join(state, "plugins", "writer");
+  await mkdir(root, { recursive: true });
+  await writeFile(join(root, "plugin.json"), "invalid");
+  await expect(resolve()).rejects.toMatchObject({ reason: "已选本地插件缺失或无效" });
+  const unavailable = new Error("resolver offline");
+  await expect(
+    resolveLocalPlugins(
+      state,
+      null,
+      [activation],
+      async () => {
+        throw unavailable;
+      },
+      signal,
+    ),
+  ).rejects.toBe(unavailable);
+});
 
 it("imports a portable package atomically, isolates accounts and pins skill references across resume", async () => {
   const { source, state } = await fixture();

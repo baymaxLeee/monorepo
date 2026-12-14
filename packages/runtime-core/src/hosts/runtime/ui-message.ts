@@ -8,7 +8,13 @@ import {
   APPROVAL_SESSION_OPTION_ID,
 } from "../../protocol/session-events/families/approval.js";
 import type { JsonObject, UserPart } from "../../protocol/session-events/index.js";
-import { callTurn, contentPartTurn, conversation } from "../../protocol/session-projection/selectors.js";
+import {
+  callTurn,
+  contentPartTurn,
+  conversation,
+  isDelegationAssignment,
+  isParentInput,
+} from "../../protocol/session-projection/selectors.js";
 import type {
   CallRow,
   ContentPartRow,
@@ -388,8 +394,11 @@ export function projectSessionUIMessages(
   const messages: RuntimeUIMessage[] = [];
   for (const entry of sessionTranscript(view)) {
     if (entry.type === "history") {
-      messages.push(...importedMessages(entry.delivery, options));
+      // Inherited context is model input, never part of a child transcript.
+      if (!isParentInput(view, entry.delivery)) messages.push(...importedMessages(entry.delivery, options));
     } else if (entry.type === "user") {
+      // The parent tool input owns the opening bubble. Keep actual follow-ups.
+      if (isDelegationAssignment(entry.delivery)) continue;
       messages.push({
         id: entry.delivery.deliveryId,
         role: "user",

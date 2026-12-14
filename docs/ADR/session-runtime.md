@@ -85,6 +85,8 @@ Runtime 从 journal 恢复中断的 Call。Runtime 撤下未返回工具结果�
 
 受理 Turn 时原子写入 Delivery、Turn、physical attempt 和去密 `recoverySnapshot`。首次宿主准备写入 `session_turn_plugin_snapshots`。接管者重取临时凭据，核对上下文来源及完整插件配置。[SessionRecovery](../../packages/runtime-core/src/harness/interrupted-attempt.ts) 统一判定取消、等待、可恢复或拒绝恢复，校验上下文来源和 provider 绑定。仅当缺少完整边界时才允许从受理快照准备宿主。完整边界与当前 Turn 或已提交历史不符时，由持有对应 epoch 的执行者结算失败。`session_turn_recovery_boundaries` 每个 Turn 仅保存当前完整边界，记录来源 attempt、历史位置与摘要、指令、工具目录、工作区、压缩版本和远端绑定。关联的 ModelRun 保留原始设置版本。接管时保留原边界的来源代际和工作区摘要。只有通过校验后提交新的采样或等待边界，才能替换该记录。`ActiveTurn.open` 按原历史位置重放并核验边界。完整边界冻结的 `compactorVersion` 与当前投影版本不符时，[恢复校验](../../packages/runtime-core/src/execution/session/checkpoint.ts)以 `resume_generation_conflict` 拒绝接管。新 Turn 从 journal 构建历史，按[检查点复用条件](agent-runtime.md#contextinstructions-与-compaction)选择本地摘要或远端替换项。跳过不匹配的检查点后，下一次压缩仍按已有 revision 条件写入。凭据、租户身份及派生权限不写入恢复快照。
 
+变更角色指令或工具描述会改变恢复摘要。升级前应让仍需继续的活动和挂起 Turn 在原版本完成，或明确停止后再升级。新版本接管时若指令或工具目录摘要不一致，[恢复校验](../../packages/runtime-core/src/execution/session/checkpoint.ts)以 `resume_generation_conflict` 拒绝继续该代执行。保留已提交历史，后续工作通过新 Turn 发起，不加载旧工具目录。
+
 Call 的稳定身份是 `(turn_id, call_id)`。executor 在进入 host code 前以当前 lease 原子 claim effect，并把 execution attempt 关联到不可变 Call。完整 canonical input digest 负责身份判等，redacted input 只用于观察。completed Call 可跨物理 attempt 返回已持久化结果；tool/input/authority 不一致直接冲突，任何结果未知的 started effect 都不能执行第二次。
 
 Cloud 的 `reconcileSandboxExecutions` 在回收旧工作区后才允许接管。`listPendingSessions` 跳过仍有租约、等待条件未变或仍需清理的会话。定期扫描与普通唤醒共用 `wakeCloudSession`。Desktop 启动恢复也进入原有 Session 调度。云端后台领取和恢复直接启动执行者，只有实际 HTTP 消费者订阅 SSE。[接管者](../../apps/backend/services/runtime/src/application/agent/runs/run.ts)领取后立即注册本代执行控制器。租约检查、临时凭据续签、宿主准备和运行共用同一取消信号。准备失败或取消由领取者结算并释放租约，移交后由运行时负责清理。丢失执行权后禁止写入终态。执行权与资源清理遵守以下约束。
@@ -117,7 +119,11 @@ workspace 是 Session 的持久文件状态，guest 是临时计算资源。物�
 
 Cloud 的 `session_turn_sandbox_executions` 区分进程执行权和环境存续期。父任务退出或失租时，只要会话树内仍有运行中的 assignment 或尚未释放的环境成员，根记录就从 `active` 进入 `detaching`。guest 确认只回收该执行者的进程后进入 `detached`。已派发但尚未使用工具的子会话也能加入原代际。最后一个成员释放且所有 assignment 已结算后，`reconcileSandboxExecutions` 才把根记录推进到 `finalizing`。该记录进入 `released` 前不能给根 Session 分配下一代。失租不会续期旧执行者，也不延长 guest 的硬期限。
 
-`wait_agent` 从当前 journal 位置订阅输入。投递给当前 Turn 的 follow-up 或子任务寄回的消息可以唤醒等待。排到下一轮的用户消息保留在队列中。
+[Turn 准入](../../packages/runtime-core/src/execution/session/program.ts)前，宿主发现模型与所选配置不符、能力请求被明确拒绝、能力快照不符合契约或已选本地插件缺失、无效时，返回 [`TurnPreparationRejectedError`](../../packages/runtime-core/src/execution/session/owner-boot.ts)。仅对父级委派的输入，在读取的 journal 位置未变化时，将本次待启动的父级投递一并写为 `delivery.settled` 失败，只记录可公开的原因，不创建 Turn 或 attempt。位置变化时重新读取，服从已经提交的启动或中断。配置冲突、网络故障和服务暂不可用沿用瞬时故障恢复路径。
+
+[控制器](../../packages/runtime-core/src/agent/control.ts)从子会话最新的委派投递恢复结果。父级尚未得知启动失败时已接收的 `send_message` 随原委派失败，不会单独启动工作。即使在子端落账后崩溃，恢复时也只对仍在运行且最新投递匹配的父任务提交一次空闲状态和失败通知。随后可由 `followup_task` 在同一子会话启动新工作。
+
+`wait_agent` 只订阅本会话的 journal。父 Turn 取消后仍在运行的直接子任务也在观察范围内。等待从发出调用的 ModelRun 起点补读采样期间的完成事件，静默完成也能唤醒等待。已入队的协作消息、发给当前 Turn 的追加输入和等待期间新到的此类消息都能唤醒等待。排到下一轮的用户消息保留在队列中，其他分支释放名额不会唤醒本会话。唤醒、超时或取消均释放订阅与定时器。
 
 清理责任必须持久化，server/controller 重启后仍能完成 finalization、retain 或 fenced destroy。成功路径冻结 workspace、提交 Storage/effect、`retain_scope` 后，attempt 才能以 `retained` 终态释放；保存或 retain 失败保持 `finalizing` 供 reconciler 重试。物理硬期限与容量回收仍有界，达到期限不得伪造保存成功。关闭 Session 拒绝新输入与 Job，取消未完成执行，保留历史和资产；删除是独立操作。[云端分叉](../../apps/backend/services/runtime/src/application/session-fork.ts)锁定源 Session，拒绝进行中的 Turn 和未释放的沙箱执行。历史截至选定回复，分叉导入本身不产生新回复。工作区取创建分支时的[当前文件快照](editable-conversation-files.md#分支引用与回收)。创建 Session、导入历史和登记文件归属在同一事务中完成。[分支历史](../../packages/runtime-core/src/hosts/runtime/history.ts)按日志顺序保留模型步、用户纠偏、工具回执和已合并的 `data-file`。附件引用、工具展示结果、冻结的模型结果和文件标签中的发布身份同步绑定到目标 Session。模型只读取对应的模型回执，文件标签不会再次入模。导入不复制 guest、live Job、审批授权或副作用执行权。
 
@@ -130,6 +136,8 @@ Cloud 的 `session_turn_sandbox_executions` 区分进程执行权和环境存续
 Runtime PostgreSQL 从空库建立 `v1.0.0.0` 基线。`FrozenExecutionPlan` 冻结 action、authority、policy 与 sandbox binding。`Clearance` 从被接受的 Interaction 与绑定派生，running Attempt 签发进程内 `ExecutionPermit`。
 
 云端 PostgreSQL 和桌面 SQLite 使用同一份[持久化契约](../../schemas/runtime/persistence-core.json)。`session_commits` 按 Session 位置追加。正文、Call、Attempt、Effect、Interaction、Response 和授权通过 journal 折叠，不维护独立的可写副本。共享关系表只保存会话与设置、提交、Turn 与 ModelRun、任务和子会话、宿主操作凭据、执行权、恢复边界、上下文检查点和插件快照。UIMessage 与审查记录从相同事实投影。
+
+[委派并发](agent-runtime.md)以 `session_child_sessions` 的 task 边确定根和全部后代，以 `session_tasks` 中运行的 agent 任务计数。子会话尚未物化时父端任务已经占位。检查与任务提交在同一事务内完成。[PostgreSQL](../../apps/backend/services/runtime/src/infrastructure/persistence/session-journal.ts) 写事务显式使用 READ COMMITTED，按根取得事务级 advisory lock 后，在下一条语句读取最新已提交的运行任务。外部事务使用其他隔离级别时拒绝新增占位，避免沿用等待锁之前的快照。[SQLite](../../packages/runtime-local/src/runtime/journal.ts) 复用 `BEGIN IMMEDIATE` 写事务。重放已提交命令不重新占位，回滚不遗留名额，恢复无需重建进程内计数。
 
 [SessionProjectionContext](../../packages/runtime-core/src/hosts/fenced/session-lines.ts) 保留已提交视图与下一位置。宿主按游标补读其他 writer 提交的后缀，首次打开或读取较早位置时从头校验连续性与摘要。追加和重放使用同一行校验与 reducer。事务校验执行权和位置，提交 journal 与查询所需的行后公布视图。发布失败单独报告，消费者从已知位置补读。
 

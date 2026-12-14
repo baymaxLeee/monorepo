@@ -93,7 +93,12 @@ export type { SandboxViolation } from "./tools/runtimes/escalation.js";
 export { SessionRecovery, type RecoveryClaim } from "./harness/interrupted-attempt.js";
 export { AgentTreeController } from "./agent/control.js";
 export { runSessionLoop } from "./execution/session/program.js";
-export { admitTurnOwner, TurnAdmissionError, type TurnSubmission } from "./execution/session/owner-boot.js";
+export {
+  admitTurnOwner,
+  TurnAdmissionError,
+  TurnPreparationRejectedError,
+  type TurnSubmission,
+} from "./execution/session/owner-boot.js";
 export { createSessionRuntime } from "./hosts/fenced/fenced-actor.js";
 export type { SessionRuntimeHost, SessionRuntimeFrozenSettings } from "./execution/session/active-turn.js";
 export type { ContextProjectionBinding } from "./execution/session/checkpoint.js";

@@ -822,6 +822,24 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
     return { type: "committed", projection };
   }
 
+  private countRunningAgents(sessionId: string) {
+    const root = this.db
+      .prepare(`WITH RECURSIVE ancestors(id) AS (
+      SELECT ? UNION SELECT c.session_id FROM session_child_sessions c JOIN ancestors a ON c.id=a.id WHERE c.owner_type='task'
+    ) SELECT id FROM ancestors a WHERE NOT EXISTS (
+      SELECT 1 FROM session_child_sessions c WHERE c.id=a.id AND c.owner_type='task'
+    )`)
+      .get(sessionId);
+    if (!root) throw new Error("Agent tree has no root");
+    const row = this.db
+      .prepare(`WITH RECURSIVE tree(id) AS (
+      SELECT ? UNION SELECT c.id FROM session_child_sessions c JOIN tree ON c.session_id=tree.id WHERE c.owner_type='task'
+    ) SELECT count(*) AS active FROM session_tasks t JOIN tree ON tree.id=t.session_id
+      WHERE t.kind='agent' AND t.status='running'`)
+      .get(root.id)!;
+    return Number(row.active);
+  }
+
   private appendLine(
     sessionId: string,
     expectedPosition: number,
@@ -872,12 +890,16 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
     const context = SessionProjectionContext.open(this, sessionId);
     const incarnation = String(session.incarnation);
     const previous = this.readView(context, incarnation, position);
-    const { view, tables, admissionOwner } = projectSessionCommit(
+    const { view, tables, admissionOwner, agentAdmission } = projectSessionCommit(
       sessionId,
       previous,
       commit.line,
       turnAttempt?.type === "checkpoint" ? turnAttempt.checkpoint : undefined,
     );
+    if (agentAdmission) {
+      // BEGIN IMMEDIATE serializes writers across local clients.
+      agentAdmission(this.countRunningAgents(sessionId));
+    }
     if (admissionOwner) {
       const owner = this.db
         .prepare(

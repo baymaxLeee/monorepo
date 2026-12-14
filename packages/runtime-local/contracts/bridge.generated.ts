@@ -145,8 +145,7 @@ export interface LocalStream {
 export interface DelegatedTaskStreamFrame {
   readonly childSessionId: string;
   readonly cursor: number;
-  readonly status: "working" | "idle" | "ended";
-  readonly latestTurnOutcome?: "completed" | "failed" | "cancelled";
+  readonly status: "working" | "completed" | "failed" | "cancelled" | "ended";
   readonly messages: UIMessage[];
   readonly interactionBindings: LocalInteractionBinding[];
 }

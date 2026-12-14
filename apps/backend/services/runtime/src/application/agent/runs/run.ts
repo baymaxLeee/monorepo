@@ -3,6 +3,7 @@ import {
   chatDataPartSchemas,
   chatMessageMetadataSchema,
   TurnAbortError,
+  TurnPreparationRejectedError,
   RuntimeTurnAttemptOwnershipConflictError,
   SessionUIStream,
   SessionRecovery,
@@ -187,14 +188,15 @@ export async function wakeCloudSession(sessionId: string, toolCatalog: ToolCatal
     const parent = await delegatedParent(sessionId);
     const source = parent?.sessionId ?? sessionId;
     const turnId = (await runtimeSession(source).load()).view.session.latestTurnId;
-    if (!turnId) throw new Error("Queued Turn has no capability source");
+    if (!turnId) throw new TurnPreparationRejectedError("Queued Turn has no capability source");
     const boundary = await latestTurnRecoveryBoundary(source, turnId);
     const renewed = await renewTurnCapabilities(
       await delegationRootSessionId(sessionId),
       selected.providerId,
       boundary.snapshot.execution.pluginActivations,
     );
-    if (!matchesModel(renewed.provider, selected)) throw new Error("Queued provider differs from Session settings");
+    if (!matchesModel(renewed.provider, selected))
+      throw new TurnPreparationRejectedError("Queued provider differs from Session settings");
     return inherited ? { ...renewed, client: inherited.client } : renewed;
   }
 }

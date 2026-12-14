@@ -19,7 +19,6 @@ const taskStates = {
   failed: { status: "failed", statusLabel: "失败" },
   disconnected: { status: "failed", statusLabel: "连接中断" },
   offline: { status: "failed", statusLabel: "连接中断" },
-  idle: { statusLabel: "空闲" },
   ended: { statusLabel: "已结束" },
 } as const;
 
@@ -28,7 +27,6 @@ function taskState(child: ChildStreamSnapshot | undefined, cloudError?: string) 
   if (child?.error || (cloudError && frame?.status === "working")) return "disconnected";
   if (cloudError && !frame) return "offline";
   if (!frame) return "dispatched";
-  if (frame.status === "idle") return frame.latestTurnOutcome ?? "idle";
   if (frame.status === "working" && frame.interactionBindings.some(isExecutionRequest)) return "waiting";
   return frame.status;
 }
@@ -48,13 +46,7 @@ function childTranscriptSelector(taskId: string, assignment?: string) {
   return (child?: ChildStreamSnapshot) => {
     if (child !== last) {
       last = child;
-      const messages = [...opening];
-      let first = true;
-      for (const message of child?.frame?.messages ?? []) {
-        if (message.metadata?.fork) continue;
-        if (!first || message.role !== "user") messages.push(message);
-        first = false;
-      }
+      const messages = [...opening, ...(child?.frame?.messages ?? [])];
       view = replaceEqualDeep(view, { messages, childSessionId: child?.frame?.childSessionId });
     }
     return view;

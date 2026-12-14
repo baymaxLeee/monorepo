@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { TurnPreparationRejectedError } from "@repo/runtime-core";
+
 import { renewTurnCapabilities, resolveStepProvider } from "./step-provider.js";
 
 const capability = {
@@ -66,5 +68,14 @@ test("recovery capability renewal fails closed on ownership denial and provider 
       Response.json({ ...capability, provider: { ...capability.provider, id: "other" } }),
     ),
     /different model provider/,
+  );
+});
+
+test("invalid capability data refuses preparation without including response contents", async () => {
+  await assert.rejects(
+    renewTurnCapabilities("session", "provider", [], undefined, async () =>
+      Response.json({ ...capability, provider: { accessToken: "private-value" } }),
+    ),
+    (error) => error instanceof TurnPreparationRejectedError && !error.reason.includes("private-value"),
   );
 });

@@ -50,13 +50,19 @@ test("root and child roles replace one stable multi-agent section", () => {
 
   assert.match(rootRole?.content ?? "", /primary agent/);
   assert.match(rootRole?.content ?? "", /report results through send_message/);
-  for (const role of [rootRole, childRole]) {
-    assert.match(role?.content ?? "", /if you need a report.*initial assignment.*send_message/i);
-    assert.match(
-      role?.content ?? "",
-      /proactively use spawn_agent whenever.*protect your working context, improve the quality.*or.*finish sooner/i,
-    );
+  for (const plan of [root, child]) {
+    assert.doesNotMatch(plan.sections.map((section) => section.content).join("\n"), /Do not spawn sub-agents unless/i);
   }
+  for (const role of [rootRole, childRole]) {
+    assert.match(role?.content ?? "", /4 available concurrency slots.*including you/i);
+    assert.match(role?.content ?? "", /prefer longer waits/);
+  }
+  assert.match(rootRole?.content ?? "", /if you need a report.*initial assignment.*send_message/i);
+  assert.match(
+    rootRole?.content ?? "",
+    /proactively use spawn_agent whenever.*protect your working context, improve the quality.*or.*finish sooner/i,
+  );
+  assert.doesNotMatch(childRole?.content ?? "", /proactively|delegate before reading|spawn_agent/i);
   assert.match(rootRole?.content ?? "", /delegate before reading.*fork_turns=none/i);
   assert.match(childRole?.content ?? "", /keep raw logs.*in your own context/i);
   assert.match(rootRole?.content ?? "", /expected deliverable/);

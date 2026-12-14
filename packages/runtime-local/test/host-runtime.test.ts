@@ -248,7 +248,14 @@ it.each([
   child.emit("message", { type: "request", id: `request-${method}`, method, payload });
 
   await vi.waitFor(() => expect(child.messages).toHaveLength(1));
-  expect(child.messages).toEqual([{ type: "response", id: `request-${method}`, error: "Workspace access denied" }]);
+  expect(child.messages).toEqual([
+    {
+      type: "response",
+      id: `request-${method}`,
+      error: "Workspace access denied",
+      capabilityStatus: 403,
+    },
+  ]);
 });
 
 it("does not impose the short control-plane timeout on media generation", async () => {

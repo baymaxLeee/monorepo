@@ -138,9 +138,18 @@ test("Desktop reconnect preserves the last visible child and ignores a stale ini
     opened.resolve({ subscriptionId: "second", frame: frame(2) });
     await opened.promise;
     expect(child()?.frame).toBe(first);
-    receive({ type: "delegated-task-stream", subscriptionId: "second", frame: frame(5, "ended") });
+    for (const [cursor, status] of [
+      [5, "failed"],
+      [6, "working"],
+      [7, "completed"],
+    ] as const) {
+      receive({ type: "delegated-task-stream", subscriptionId: "second", frame: frame(cursor, status) });
+      expect(child()?.frame?.status).toBe(status);
+      expect(bridge.closeDelegatedTaskStream).toHaveBeenCalledTimes(1);
+    }
+    receive({ type: "delegated-task-stream", subscriptionId: "second", frame: frame(8, "ended") });
     await vi.waitFor(() => expect(bridge.closeDelegatedTaskStream).toHaveBeenCalledTimes(2));
-    expect(child()?.frame?.cursor).toBe(5);
+    expect(child()?.frame?.cursor).toBe(8);
     expect(off).toHaveBeenCalledTimes(2);
   } finally {
     tree.dispose();

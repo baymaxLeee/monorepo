@@ -259,6 +259,13 @@ test("child model catalogs reject root-only client capabilities", async () => {
   const rootProjection = await catalog.project(emptySessionView());
   const childProjection = await catalog.project(child);
 
+  for (const projection of [rootProjection, childProjection]) {
+    assert.ok(projection.activeTools.includes("spawn_agent"));
+    assert.doesNotMatch(
+      String(projection.tools.spawn_agent.description),
+      /same (?:model )?step|start independent tasks/i,
+    );
+  }
   assert.ok(rootProjection.activeTools.includes("ask_user"));
   for (const name of ["ask_user", "snapshot", "query", "act"]) {
     assert.ok(rootProjection.activeTools.includes(name));

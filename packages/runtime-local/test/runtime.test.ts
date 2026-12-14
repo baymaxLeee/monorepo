@@ -1342,6 +1342,136 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(JSON.stringify(requests[0].options.prompt)).not.toContain("工作区内容已变化");
   });
 
+  it.each(["root", "child"])("shares execution capacity across parallel %s spawn calls", async (level) => {
+    const release = gate();
+    const rootDispatched = gate();
+    const observed = gate();
+    const prompts: string[] = [];
+    const spawn = (names: string[]) =>
+      reply(
+        names.map((name) => ({
+          type: "tool-call" as const,
+          toolCallId: "delegate-" + name,
+          toolName: "spawn_agent",
+          input: JSON.stringify({ task_name: name, message: "assignment-" + name, fork_turns: "none" }),
+        })),
+      );
+    let rootSteps = 0,
+      childSteps = 0;
+    const f = await fixture(async (request) => {
+      const prompt = JSON.stringify(request.options.prompt);
+      if (prompt.includes("root capacity test")) {
+        if (++rootSteps === 1) return spawn(level === "root" ? ["one", "two", "three", "four"] : ["leader", "sibling"]);
+        rootDispatched.resolve();
+        if (level === "root") {
+          prompts.push(prompt);
+          observed.resolve();
+        }
+      } else if (prompt.includes("assignment-leader")) {
+        await rootDispatched.promise;
+        if (++childSteps === 1) return spawn(["three", "four"]);
+        prompts.push(prompt);
+        observed.resolve();
+      }
+      await release.promise;
+      return reply(text());
+    });
+    const id = f.sessionSnapshot.id;
+    await f.runtime.send(id, user("root capacity test"), randomUUID());
+    try {
+      await observed.promise;
+      const root = f.runtime.journal.loadProjection(id).view;
+      const leader = Object.values(root.childSessions).find((child) => child.name === "leader");
+      const owner = level === "root" ? root : f.runtime.journal.loadProjection(leader!.sessionId).view;
+      expect(Object.keys(owner.childSessions)).toHaveLength(level === "root" ? 3 : 1);
+      expect(Object.keys(owner.tasks)).toHaveLength(level === "root" ? 3 : 1);
+      expect(prompts[0]).toContain("agent thread limit reached");
+      expect(prompts[0]).not.toContain("Do not spawn sub-agents unless");
+      expect(prompts[0].includes("Proactively use spawn_agent")).toBe(level === "root");
+    } finally {
+      release.resolve();
+      await done(f.runtime, id);
+    }
+  });
+
+  it.each(["none", "all"])(
+    "reports one refused startup and preserves fork_turns=%s on the first real Turn",
+    async (forkTurns) => {
+      let drifted = false;
+      let spawned = false;
+      let resumed = false;
+      const childPrompts: string[] = [];
+      const f = await fixture(
+        async (request) => {
+          const prompt = JSON.stringify(request.options.prompt);
+          if (!spawned) {
+            spawned = true;
+            drifted = true;
+            return reply([
+              {
+                type: "tool-call",
+                toolCallId: "delegate",
+                toolName: "spawn_agent",
+                input: JSON.stringify({ task_name: "worker", message: "first assignment", fork_turns: forkTurns }),
+              },
+            ]);
+          }
+          if (prompt.includes("You are a child agent")) childPrompts.push(prompt);
+          if (!resumed && prompt.includes("model settings changed before the Local Turn was admitted")) {
+            resumed = true;
+            drifted = false;
+            return reply([
+              {
+                type: "tool-call",
+                toolCallId: "resume",
+                toolName: "followup_task",
+                input: JSON.stringify({ target: "worker", message: "second assignment" }),
+              },
+            ]);
+          }
+          return reply(text());
+        },
+        {
+          config: async (providerId, reasoningEffort) => ({
+            providerId,
+            providerName: "test",
+            reasoningEffort,
+            model: drifted ? "changed" : "test",
+            contextWindow: 100_000,
+            maxOutputTokens: 4000,
+            instructions: "",
+          }),
+        },
+      );
+      const id = f.sessionSnapshot.id;
+      await f.runtime.send(id, user("startup failure"), randomUUID());
+      const root = () => f.runtime.journal.loadProjection(id).view;
+      await expect.poll(() => Object.values(root().tasks)[0]?.status).toBe("idle");
+      await done(f.runtime, id);
+      const view = root();
+      const children = Object.values(view.childSessions);
+      expect(children).toHaveLength(1);
+      expect(Object.values(view.deliveries).filter((row) => row.source && "taskId" in row.source)).toHaveLength(1);
+      expect(Object.values(view.tasks)[0]).toMatchObject({ status: "idle", outcome: "completed" });
+      const child = f.runtime.journal.loadProjection(children[0].sessionId).view;
+      expect(Object.values(child.deliveries).map((row) => row.outcome)).toEqual(["failed", "handled"]);
+      expect(Object.keys(child.turns)).toHaveLength(1);
+      expect(childPrompts).toHaveLength(1);
+      expect(childPrompts[0]).toContain("second assignment");
+      expect(childPrompts[0]).not.toContain("first assignment");
+      expect(childPrompts[0].includes("startup failure")).toBe(forkTurns === "all");
+      const stream = f.runtime.openDelegatedTaskStream(id, Object.values(view.tasks)[0].taskId);
+      expect(stream.frame.status).toBe("completed");
+      expect(JSON.stringify(stream.frame.messages)).not.toContain("startup failure");
+      expect(stream.frame.messages[0]).toMatchObject({
+        role: "user",
+        parts: [{ type: "text", text: "second assignment" }],
+      });
+      f.runtime.closeDelegatedTaskStream(stream.subscriptionId);
+      expect(f.options.reportTaskError).not.toHaveBeenCalled();
+    },
+  );
+
   it.each(["schedule", "subscribe"] as const)("keeps the root stream live on child %s failure", async (operation) => {
     const events: LocalEvent[] = [];
     const childRan = gate();
@@ -1536,6 +1666,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     ).toBe(false);
     const taskId = Object.keys(parentView.tasks)[0]!;
     const stream = f.runtime.openDelegatedTaskStream(f.sessionSnapshot.id, taskId);
+    expect(JSON.stringify(stream.frame.messages)).not.toContain("<agent_assignment");
     expect(stream.frame.messages.flatMap((message) => message.parts.map((part) => part.type))).toContain(
       "tool-apply_patch",
     );

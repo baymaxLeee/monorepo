@@ -72,7 +72,7 @@ export function createAgentToolManifests<CONTEXT extends Record<string, unknown>
       "spawn_agent",
       tool({
         description:
-          'Start one independent delegated task in a durable ChildSession and return immediately after it accepts the request. The child uses the same Runtime Kernel and inherits the parent Host\'s available tools, workspace, configured authorization policy, provider capabilities, plugins and skills. With fork_turns="none" the child receives no surrounding parent conversation, so the assignment must contain everything needed; fork_turns="all" imports the selected parent Turn history. Call this tool multiple times in the same step to start independent work concurrently.',
+          'Start one independent delegated task in a durable ChildSession and return immediately after it accepts the request. The child uses the same Runtime Kernel and inherits the parent Host\'s available tools, workspace, configured authorization policy, provider capabilities, plugins and skills. With fork_turns="none" the child receives no surrounding parent conversation, so the assignment must contain everything needed; fork_turns="all" imports the selected parent Turn history.',
         inputSchema: z.object({
           task_name: z
             .string()
@@ -116,7 +116,6 @@ export function createAgentToolManifests<CONTEXT extends Record<string, unknown>
         summary: "Start one durable child task without waiting for its result.",
         parallelizable: true,
         constraints: [
-          "Start independent tasks with separate calls in the same model step.",
           "Treat the child as a complete peer agent, not a research-only worker.",
           "If you need a result, ask the child to report it to you with send_message in the initial assignment.",
         ],

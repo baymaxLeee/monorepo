@@ -44,12 +44,31 @@ test("an admitted child can be observed at cursor zero before its storage exists
   });
 });
 
-test("child frames project the latest settled Turn outcome without a ModelRun", () => {
+test("child frames follow the latest assignment even if it fails before creating a Turn", () => {
   const child = emptySessionView();
-  Object.assign(child.session, { status: "open", latestTurnId: "turn" });
+  Object.assign(child.session, {
+    status: "open",
+    parent: { sessionId: "parent", callId: "spawn" },
+    latestTurnId: "turn",
+  });
+  const assignment = {
+    deliveryId: "initial",
+    principal: { type: "agent", id: "parent" },
+    source: { channel: "delegation" },
+    status: "settled",
+    turnId: "turn",
+    introducedAt: 0,
+    introducedIndex: 1,
+    parts: [{ kind: "text", text: "private assignment instructions" }],
+    history: [
+      { id: "question", role: "user", parts: [{ type: "text", text: "parent's question" }] },
+      { id: "answer", role: "assistant", parts: [{ type: "text", text: "parent's answer" }] },
+    ],
+  };
+  Object.assign(child.deliveries, { initial: assignment });
   const turn = {
     turnId: "turn",
-    cause: { policy: "test" },
+    cause: { deliveryId: "initial" },
     follows: null,
     introducedAt: 1,
     introducedIndex: 0,
@@ -60,14 +79,36 @@ test("child frames project the latest settled Turn outcome without a ModelRun", 
   for (const outcome of ["completed", "failed", "cancelled"] as const) {
     Object.assign(child.turns, { turn: { ...turn, status: "settled", outcome } });
     const frame = project();
-    assert.equal(frame.status, "idle");
-    assert.equal(frame.latestTurnOutcome, outcome);
+    assert.equal(frame.status, outcome);
+    assert.deepEqual(
+      frame.messages.map((message) => message.id),
+      ["turn"],
+    );
   }
 
-  Object.assign(child.session, { latestTurnId: "next" });
-  Object.assign(child.turns, { next: { ...turn, turnId: "next", follows: "turn", status: "running" } });
+  const followup = {
+    ...assignment,
+    deliveryId: "followup",
+    status: "admitted",
+    turnId: undefined,
+    introducedAt: 3,
+    source: { agentMessage: { sender: "parent", taskName: "worker", taskId: "task", callId: "resume" } },
+  };
+  Object.assign(child.deliveries, { followup });
   assert.equal(project().status, "working");
-  assert.equal(project().latestTurnOutcome, undefined);
+  Object.assign(followup, { status: "settled", outcome: "failed" });
+  assert.equal(project().status, "failed");
+
+  Object.assign(child.deliveries, {
+    next: { ...followup, deliveryId: "next", introducedAt: 4, turnId: "next", status: "consumed", outcome: undefined },
+  });
+  Object.assign(child.session, { latestTurnId: "next" });
+  Object.assign(child.turns, {
+    next: { ...turn, turnId: "next", cause: { deliveryId: "next" }, follows: "turn", status: "running" },
+  });
+  assert.equal(project().status, "working");
+  Object.assign(child.session, { status: "ended" });
+  assert.equal(project().status, "ended");
 });
 
 test("child frames keep sibling-local Interaction identity and official UIMessage parts", () => {

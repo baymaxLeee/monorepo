@@ -8,6 +8,7 @@ import {
   ActiveStreamProjection,
   SessionUIStream,
   runSessionLoop,
+  TurnPreparationRejectedError,
   admitTurnOwner,
   type TurnSubmission,
   type TurnRecovery,
@@ -255,7 +256,7 @@ export class LocalSessionManager {
     ]);
     assertLocalProviderConfig(settings.providerId, config);
     if (settings.model !== config.model) {
-      throw new Error("model settings changed before the Local Turn was admitted");
+      throw new TurnPreparationRejectedError("model settings changed before the Local Turn was admitted");
     }
     return {
       settings,

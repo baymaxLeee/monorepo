@@ -7,6 +7,7 @@ import {
   assertPluginId,
   discoverInstalledMcpServer,
   resolveTurnPluginSnapshot,
+  TurnPreparationRejectedError,
   type AgentPluginManifest,
   type McpConnectionGrant,
   type PersistedTurnPluginSnapshot,
@@ -215,6 +216,24 @@ async function readContributions(root: string, manifest: Awaited<ReturnType<type
   return { skills, bodies, servers };
 }
 
+async function readInstalledFiles(directory: string, activation: PluginActivation) {
+  const id = activation.pluginId;
+  try {
+    assertPluginId(id);
+    if (!id.endsWith("@local") || Object.keys(activation.bindings ?? {}).length) throw new Error("本地插件选择无效");
+    const root = await resource(await realpath(join(directory, "plugins")), id.slice(0, -"@local".length));
+    const manifest = await readManifest(root!);
+    if (id !== `${manifest.name}@local`) throw new Error("本地插件身份不匹配");
+    return { manifest, ...(await readContributions(root!, manifest)) };
+  } catch (error) {
+    // Only the installed package is validated here. Leave I/O outages and
+    // remote MCP discovery failures to the host's recovery path.
+    const { syscall, code } = error as NodeJS.ErrnoException;
+    if (syscall && code !== "ENOENT" && code !== "ENOTDIR") throw error;
+    throw new TurnPreparationRejectedError("已选本地插件缺失或无效");
+  }
+}
+
 async function readInstalledPlugin(
   directory: string,
   activation: PluginActivation,
@@ -222,13 +241,7 @@ async function readInstalledPlugin(
   frozen?: AgentPluginManifest,
 ) {
   const id = activation.pluginId;
-  assertPluginId(id);
-  if (!id.endsWith("@local") || Object.keys(activation.bindings ?? {}).length) throw new Error("本地插件选择无效");
-  const plugins = join(directory, "plugins");
-  const root = await resource(await realpath(plugins), id.slice(0, -"@local".length));
-  const manifest = await readManifest(root!);
-  if (id !== `${manifest.name}@local`) throw new Error("本地插件身份不匹配");
-  const { skills, bodies, servers } = await readContributions(root!, manifest);
+  const { manifest, skills, bodies, servers } = await readInstalledFiles(directory, activation);
   if (
     frozen &&
     (frozen.mcpServers.length !== Object.keys(servers).length ||
@@ -274,14 +287,15 @@ export async function resolveLocalPlugins(
       : activations.filter((p) => p.origin === "local").map((p) => p.pluginId),
   );
   const bodies = new Map<string, SkillSourceEntry>();
-  if (new Set(activations.map((p) => p.pluginId)).size !== activations.length) throw new Error("重复的插件标识");
+  if (new Set(activations.map((p) => p.pluginId)).size !== activations.length)
+    throw new TurnPreparationRejectedError("重复的插件标识");
   const snapshot = await resolveTurnPluginSnapshot(frozen, activations, async (selection) => {
     const platform = await resolvePlatform(
       selection.filter((p) => !localIds.has(p.pluginId)),
       signal,
     );
     if (platform.plugins.some((p) => p.manifest.source === "local" || localIds.has(p.manifest.id)))
-      throw new Error("平台与本地插件来源冲突");
+      throw new TurnPreparationRejectedError("平台与本地插件来源冲突");
     const plugins = [...platform.plugins];
     const connectionGrants = [...platform.connectionGrants];
     for (const p of selection.filter((p) => localIds.has(p.pluginId))) {

@@ -6,14 +6,14 @@ import {
   type RuntimeUIMessage,
   type SessionUIMessageProjectionOptions,
 } from "../hosts/runtime/ui-message.js";
-import type { TurnOutcome } from "../protocol/session-events/families/turn.js";
+import type { TaskOutcome } from "../protocol/session-events/families/task.js";
 import type { SessionView } from "../protocol/session-projection/tables.js";
+import { assignmentCompletion, latestAssignmentInput } from "./completion.js";
 
 export interface DelegatedTaskStreamFrame {
   readonly childSessionId: string;
   readonly cursor: number;
-  readonly status: "working" | "idle" | "ended";
-  readonly latestTurnOutcome?: TurnOutcome;
+  readonly status: "working" | TaskOutcome | "ended";
   readonly messages: RuntimeUIMessage[];
   readonly interactionBindings: RuntimeInteractionPresentationBinding[];
 }
@@ -35,19 +35,13 @@ export function projectDelegatedTaskStreamFrame(
 ): DelegatedTaskStreamFrame {
   if (!child || child.view.session.status === "new")
     return { childSessionId, cursor: child?.position ?? 0, status: "working", messages: [], interactionBindings: [] };
-  const { latestTurnId } = child.view.session;
-  const latestTurn = latestTurnId ? child.view.turns[latestTurnId] : undefined;
+  const { view } = child;
+  const completion = assignmentCompletion(view, latestAssignmentInput(view));
   return {
     childSessionId,
     cursor: child.position,
-    status:
-      child.view.session.status === "ended"
-        ? "ended"
-        : !latestTurnId || Object.values(child.view.turns).some((turn) => turn.status === "running")
-          ? "working"
-          : "idle",
-    ...(latestTurn?.outcome && { latestTurnOutcome: latestTurn.outcome }),
-    messages: projectSessionUIMessages(child.view, options),
-    interactionBindings: projectSessionInteractionBindings(childSessionId, child.view),
+    status: view.session.status === "ended" ? "ended" : (completion?.outcome ?? "working"),
+    messages: projectSessionUIMessages(view, options),
+    interactionBindings: projectSessionInteractionBindings(childSessionId, view),
   };
 }

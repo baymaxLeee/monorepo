@@ -191,11 +191,13 @@ export class RuntimeHost {
                 : Promise.reject(new Error("未知本地运行时请求"));
         void request
           .then(async (response) => {
-            if (!response.ok) throw new Error(await rejectedResponseMessage(response));
-            return response.json();
-          })
-          .then((result) => {
-            if (this.child === child) child.send({ type: "response", id, result });
+            const payload = response.ok
+              ? { result: await response.json() }
+              : {
+                  error: await rejectedResponseMessage(response),
+                  ...((method === "config" || method === "plugins") && { capabilityStatus: response.status }),
+                };
+            if (this.child === child) child.send({ type: "response", id, ...payload });
           })
           .catch((error: unknown) => {
             if (this.child === child)

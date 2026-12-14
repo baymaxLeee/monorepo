@@ -59,7 +59,7 @@ import { compilePermissionProfile } from "../policy/permissions.js";
 import { openSessionCommitPublisher } from "../session-events/session-publisher.js";
 import { completedSettlement, executeCalls } from "../tool-port/call-executor.js";
 import { ActiveTurn } from "./active-turn.js";
-import { admitTurnOwner, type PhysicalOwner } from "./owner-boot.js";
+import { admitTurnOwner, TurnPreparationRejectedError, type PhysicalOwner } from "./owner-boot.js";
 import { runSessionLoop } from "./program.js";
 import { StoredRuntimeSession } from "./session.js";
 import type { SessionHostPorts } from "./turn-step-types.js";
@@ -882,6 +882,92 @@ test("driver stops after completing its Turn and leaves an ordinary queued deliv
   assert.equal(next?.projection.view.deliveries.other?.turnId, next?.attempt.turnId);
 });
 
+test("a refused preparation cannot overtake a concurrent child boot or withdraw a user input", async () => {
+  const journal = new MemoryJournal();
+  const session = new StoredRuntimeSession("child", journal);
+  await session.transition({ at: new Date().toISOString(), commitId: "queued" }, () =>
+    transition([
+      fact("session.started", { parent: { sessionId: "parent", callId: "spawn" } }),
+      fact("delivery.admitted", {
+        deliveryId: "assignment",
+        principal: { type: "agent", id: "parent" },
+        source: { channel: "delegation" },
+      }),
+      fact("delivery.admitted", {
+        deliveryId: "user",
+        principal: { type: "user", id: "user" },
+        source: { channel: "chat" },
+      }),
+    ]),
+  );
+  const refused = new TurnPreparationRejectedError("provider changed");
+  await assert.rejects(
+    serveQueue(session, () => {
+      throw new Error("transport unavailable");
+    }),
+    /transport unavailable/,
+  );
+  assert.equal((await session.load()).view.deliveries.assignment.status, "admitted");
+  const loser = await serveQueue(session, async () => {
+    const winner = await serveQueue(new StoredRuntimeSession("child", journal), () => ({ settingsRevision: 1 }));
+    assert.ok(winner);
+    throw refused;
+  });
+  assert.equal(loser, null);
+  const { view } = await session.load();
+  const turnId = view.session.latestTurnId!;
+  assert.equal(view.deliveries.assignment.turnId, turnId);
+  assert.equal(view.deliveries.assignment.status, "consumed");
+  await session.transition({ at: new Date().toISOString(), commitId: "complete" }, (current) =>
+    completeTurn(current, turnId),
+  );
+  await assert.rejects(
+    serveQueue(session, () => {
+      throw refused;
+    }),
+    refused,
+  );
+  assert.equal((await session.load()).view.deliveries.user.status, "admitted");
+});
+
+test("a rejected child start settles only its pending parent input and survives a restart", async () => {
+  const journal = new MemoryJournal();
+  const session = new StoredRuntimeSession("child", journal);
+  await session.transition({ at: new Date().toISOString(), commitId: "queued" }, () =>
+    transition([
+      fact("session.started", { parent: { sessionId: "parent", callId: "spawn" } }),
+      fact("delivery.admitted", {
+        deliveryId: "assignment",
+        principal: { type: "agent", id: "parent" },
+        source: { channel: "delegation" },
+      }),
+      fact("delivery.admitted", {
+        deliveryId: "mail",
+        principal: { type: "agent", id: "parent" },
+        source: { agentMessage: { sender: "parent", taskName: "worker", taskId: "task", callId: "send" } },
+      }),
+      fact("delivery.admitted", {
+        deliveryId: "report",
+        source: { taskId: "subtask", callId: "child" },
+      }),
+    ]),
+  );
+  const reject = () => {
+    throw TurnPreparationRejectedError.forCapabilityResponse(403, "private server message");
+  };
+  assert.equal(await serveQueue(session, reject), null);
+  const recovered = new StoredRuntimeSession("child", journal);
+  assert.equal(await serveQueue(recovered, () => assert.fail("refused work must not boot again")), null);
+  const { view } = await recovered.load();
+  assert.deepEqual(view.turns, {});
+  for (const id of ["assignment", "mail"]) {
+    assert.equal(view.deliveries[id].outcome, "failed");
+    assert.match(view.deliveries[id].reason!, /403/);
+  }
+  assert.equal(view.deliveries.report.status, "admitted");
+  assert.doesNotMatch(JSON.stringify(view), /private server message/);
+});
+
 const compactionSampleUsage = {
   inputTokens: 100,
   outputTokens: 20,
@@ -1324,7 +1410,12 @@ test("length truncation rejects every local and client Call before admission and
           type: "tool-call",
           toolName,
           toolCallId: `${toolName}-${stepNumber}`,
-          input: toolName === "bash" ? { command: "echo hel" } : {},
+          input:
+            toolName === "bash"
+              ? { command: "echo hel" }
+              : toolName === "spawn_agent"
+                ? { task_name: "review", message: "check the" }
+                : {},
         })),
       ],
     } as ModelStepEvent;
@@ -1338,6 +1429,8 @@ test("length truncation rejects every local and client Call before admission and
       assert.equal(call.modelOutput?.type, "error-text");
       assert.match(call.modelOutput.value, /output token limit/);
     }
+    assert.deepEqual(Object.keys(view.tasks), []);
+    assert.deepEqual(Object.keys(view.childSessions), []);
     assert.deepEqual(Object.keys(view.interactions), []);
     assert.deepEqual(Object.keys(view.attempts), []);
     assert.deepEqual(Object.keys(view.effects), []);

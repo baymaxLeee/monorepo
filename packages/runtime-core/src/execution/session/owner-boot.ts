@@ -1,3 +1,4 @@
+import { fact, transition } from "../../harness/session-machine/commit.js";
 import {
   admitAndReceive,
   receive,
@@ -6,7 +7,13 @@ import {
 } from "../../harness/session-machine/transitions.js";
 import type { RuntimeTurnAttemptRecord } from "../../hosts/fenced/storage.js";
 import { canonicalDigest } from "../../protocol/canonical.js";
-import { activeTurn } from "../../protocol/session-projection/selectors.js";
+import {
+  activeTurn,
+  canStartTurn,
+  isDelegationAssignment,
+  isParentInput,
+  queue,
+} from "../../protocol/session-projection/selectors.js";
 import { nextTurnDelivery } from "./next-input.js";
 import type { StoredRuntimeSession } from "./session.js";
 
@@ -29,6 +36,24 @@ export class TurnAdmissionError extends Error {
     readonly currentRevision: number,
   ) {
     super(message);
+  }
+}
+
+/** An explicit refusal of the selected capabilities. Only the public reason may enter the journal. */
+export class TurnPreparationRejectedError extends Error {
+  constructor(
+    message: string,
+    readonly reason = message,
+  ) {
+    super(message);
+  }
+
+  static forCapabilityResponse(status: number, message: string): Error {
+    // Configuration conflicts (409) and transport failures can be retried by the existing owner.
+    if (status === 400 || status === 401 || status === 403 || status === 404) {
+      return new TurnPreparationRejectedError(message, `Turn capability request rejected (HTTP ${status})`);
+    }
+    return new Error(message);
   }
 }
 
@@ -150,12 +175,18 @@ export async function bootQueuedOwner(
     (view) => {
       const current = nextTurnDelivery(view);
       if (current?.deliveryId !== delivery.deliveryId) return { replayOf: delivery.deliveryId };
+      // The frozen prefix belongs to the child. Its first actual Turn may
+      // consume a follow-up if the initial assignment never started.
+      const history =
+        view.session.turnCount === 0 && isParentInput(view, current)
+          ? Object.values(view.deliveries).find(isDelegationAssignment)?.history
+          : current.history;
       return receive(view, {
         turnId,
         deliveries: [
           {
             deliveryId: current.deliveryId,
-            history: current.history,
+            history,
             parts: current.parts ?? [],
           },
         ],
@@ -165,4 +196,22 @@ export async function bootQueuedOwner(
   return claim.type === "committed"
     ? { attempt: { ...attempt, historyRevision: claim.projection.position - 1 }, projection: claim.projection }
     : null;
+}
+
+/** Only the observed queue can fail preparation. A concurrent boot or
+ * interrupt wins if it committed first. Settle pending supplements with
+ * their assignment so that none can boot on its own after recovery. */
+export function rejectQueuedAssignment(
+  session: StoredRuntimeSession,
+  deliveryId: string,
+  position: number,
+  reason: string,
+) {
+  return session.transition({ at: new Date().toISOString(), commitId: `${deliveryId}:start-failed` }, (current) => {
+    if (current.position !== position) return { replayOf: deliveryId };
+    const inputs = queue(current).filter((row) => canStartTurn(row) && isParentInput(current, row));
+    return transition(
+      inputs.map(({ deliveryId }) => fact("delivery.settled", { deliveryId, outcome: "failed", reason })),
+    );
+  });
 }

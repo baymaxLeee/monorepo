@@ -1,8 +1,13 @@
-import { activeTurn } from "#protocol/session-projection/selectors.js";
+import { activeTurn, isParentInput } from "#protocol/session-projection/selectors.js";
 import type { SessionView } from "#protocol/session-projection/tables.js";
 
 import { nextTurnDelivery } from "./next-input.js";
-import { bootQueuedOwner, type PhysicalOwner } from "./owner-boot.js";
+import {
+  bootQueuedOwner,
+  rejectQueuedAssignment,
+  TurnPreparationRejectedError,
+  type PhysicalOwner,
+} from "./owner-boot.js";
 import type { StoredRuntimeSession } from "./session.js";
 
 /** Admission hands control to the physical owner. On release the loop
@@ -25,7 +30,15 @@ export async function runSessionLoop<T>(
     }
     const delivery = nextTurnDelivery(view);
     if (!delivery) return null;
-    const { physical, prepared } = await ports.prepare(view);
+    let preparation: { physical: PhysicalOwner; prepared: T };
+    try {
+      preparation = await ports.prepare(view);
+    } catch (error) {
+      if (!(error instanceof TurnPreparationRejectedError) || !isParentInput(view, delivery)) throw error;
+      await rejectQueuedAssignment(session, delivery.deliveryId, view.position, error.reason);
+      continue;
+    }
+    const { physical, prepared } = preparation;
     const started = await bootQueuedOwner(session, physical, delivery, view.position);
     if (started) return { ...started, prepared };
     // The queue head changed before admission. Re-read before deciding

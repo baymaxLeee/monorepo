@@ -87,17 +87,6 @@ function runningFrame(cursor: number): DelegatedTaskStreamFrame {
     interactionBindings: [],
     messages: [
       {
-        id: "history",
-        role: "user",
-        metadata: { fork: { conversationId: "root", messageId: "old" } },
-        parts: [{ type: "text", text: "父会话的历史" }],
-      },
-      {
-        id: "assignment",
-        role: "user",
-        parts: [{ type: "text", text: "<agent_assignment>内部派发指令</agent_assignment>" }],
-      },
-      {
         id: "reply",
         role: "assistant",
         metadata: { status: "streaming" },
@@ -115,15 +104,13 @@ function parentBubble(text: string) {
   return message;
 }
 
-test("the child starts with one visible parent bubble, without imported history or framework instructions", async () => {
+test("the child starts with one visible parent bubble that stays stable across snapshots", async () => {
   render(
     <TestConversation value={{ submitInteractionResponse: vi.fn(async () => {}) }}>
       <ChatSubagents conversationId="root" part={worker} />
     </TestConversation>,
   );
   await act(async () => publish?.(runningFrame(1)));
-  expect(screen.queryByText(/agent_assignment/)).toBeNull();
-  expect(screen.queryByText("父会话的历史")).toBeNull();
   expect(screen.getByText("预算进度 1")).toBeTruthy();
   const assignment = parentBubble(worker.input.message);
   expect(screen.queryByRole("button", { name: /任务说明/ })).toBeNull();
@@ -131,6 +118,25 @@ test("the child starts with one visible parent bubble, without imported history 
   expect(parentBubble(worker.input.message)).toBe(assignment);
   const card = screen.getByRole("button", { name: /budget.*运行中/ });
   expect(card.getAttribute("aria-expanded")).toBe("true");
+});
+
+test("the first follow-up remains visible when the original assignment failed to start", async () => {
+  render(
+    <TestConversation value={{ submitInteractionResponse: vi.fn(async () => {}) }}>
+      <ChatSubagents conversationId="root" part={worker} />
+    </TestConversation>,
+  );
+  await act(async () => publish?.({ ...runningFrame(1), status: "failed", messages: [] }));
+  expect(screen.getByRole("button", { name: /失败/ })).toBeTruthy();
+  await act(async () =>
+    publish?.({
+      ...runningFrame(2),
+      messages: [{ id: "followup", role: "user", parts: [{ type: "text", text: "恢复后继续" }] }],
+    }),
+  );
+  parentBubble(worker.input.message);
+  parentBubble("恢复后继续");
+  expect(screen.getByRole("button", { name: /运行中/ })).toBeTruthy();
 });
 
 test("a running child receives one parent supplement after reporting and keeps it on replay", async () => {
@@ -148,8 +154,7 @@ test("a running child receives one parent supplement after reporting and keeps i
     const frame: DelegatedTaskStreamFrame = {
       childSessionId: "session",
       cursor,
-      status: completed ? "idle" : "working",
-      latestTurnOutcome: completed ? "completed" : undefined,
+      status: completed ? "completed" : "working",
       interactionBindings: [],
       messages: [
         { id: "reply", role: "assistant", metadata: { status: completed ? "completed" : "streaming" }, parts },
@@ -229,7 +234,7 @@ test("text frames leave the composer, sibling and folded task idle and reopening
   expect(screen.queryByText("预算进度 21")).toBeNull();
   fireEvent.click(card);
   expect(screen.getByText("预算进度 21")).toBeTruthy();
-  await act(async () => stream.publish({ ...runningFrame(22), status: "idle", latestTurnOutcome: "completed" }));
+  await act(async () => stream.publish({ ...runningFrame(22), status: "completed" }));
   expect(screen.getByRole("button", { name: /budget.*已完成/ }).getAttribute("aria-expanded")).toBe("true");
   expect(screen.getByText("预算进度 22")).toBeTruthy();
   expect(streamCalls).toHaveLength(2);
@@ -578,8 +583,7 @@ test.each([
   ["completed", "已完成"],
   ["failed", "失败"],
   ["cancelled", "已取消"],
-  [undefined, "空闲"],
-] as const)("an idle child with outcome %s displays %s", async (latestTurnOutcome, label) => {
+] as const)("a child with status %s displays %s and accepts another assignment", async (status, label) => {
   render(
     <TestConversation value={{ submitInteractionResponse: vi.fn(async () => {}) }}>
       <ChatSubagents
@@ -596,8 +600,7 @@ test.each([
   );
   const frame = {
     ...approvalFrame("child"),
-    status: "idle" as const,
-    latestTurnOutcome,
+    status,
     messages: [],
     interactionBindings: [],
   };
@@ -629,8 +632,7 @@ test("the same Subagent card continues with child reasoning and text across Turn
     publish?.({
       childSessionId: "child",
       cursor: 4,
-      status: "idle",
-      latestTurnOutcome: "completed",
+      status: "completed",
       interactionBindings: [],
       messages: [
         {

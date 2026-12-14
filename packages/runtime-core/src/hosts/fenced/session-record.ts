@@ -1,3 +1,4 @@
+import { ensureExecutionCapacity } from "../../agent/capacity.js";
 import { nextTurnDelivery } from "../../execution/session/next-input.js";
 import { assertSessionLine } from "../../harness/session-machine/lines.js";
 import { canonicalDigest, freezeJson } from "../../protocol/canonical.js";
@@ -191,7 +192,11 @@ export function projectSessionCommit(
     session_turn_plugin_snapshots: [],
   };
 
+  let additionalAgents = 0;
   for (const row of Object.values(changed.tasks)) {
+    if (row.kind === "agent") {
+      additionalAgents += Number(row.status === "running") - Number(previous.tasks[row.taskId]?.status === "running");
+    }
     tables.session_tasks.push({
       id: row.taskId,
       session_id: sessionId,
@@ -250,6 +255,9 @@ export function projectSessionCommit(
   return {
     view: freezeJson(view),
     tables: tablesChanged,
+    // The host reads the committed tree under its writer lock before publishing this delta.
+    agentAdmission:
+      additionalAgents > 0 ? (running: number) => ensureExecutionCapacity(running, additionalAgents) : undefined,
     admissionOwner: admissionTurnId ? admissionOwner(sessionId, admissionTurnId, attempt?.turnAttemptEpoch) : undefined,
   };
 }

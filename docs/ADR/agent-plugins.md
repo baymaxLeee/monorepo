@@ -46,7 +46,7 @@ Admin 随发行包提供 `knowledge@platform` 与 `canvas@platform` 两个系统
 
 桌面端通过原生目录选择器导入单个插件包。[本机导入器](../../packages/runtime-local/src/runtime/local-plugins.ts) 只读取包根的 Agent Plugins 1.0.0 `plugin.json`。Skill 正文位于 `skills/<name>/SKILL.md`，可附带 `references/` 文本。可选的 `mcp.json` 通过同版本的 `mcpServers` 声明 `streamable-http` 服务。两个清单均需指定相应的 `$schema`。导入时只校验本地文件，全部通过后才把副本发布到当前身份的安装目录。命令 Hooks、Apps 和 stdio MCP 不受支持。
 
-新会话可以独立勾选个人插件和可在本机运行的平台插件。云端请求只携带平台选择。用户选中插件后，本机宿主才获取工具清单。外部工具按未知副作用处理，插件目录和 MCP headers 只供本机宿主读取。
+新会话可以独立勾选个人插件和可在本机运行的平台插件。云端请求只携带平台选择。用户选中插件后，本机宿主才获取工具清单。委派启动前发现已选个人插件缺失或清单无效时，按[启动拒绝](session-runtime.md#sandbox-边界)结算本次委派。读取文件的临时故障、平台解析服务暂不可用和远程 MCP 发现失败走宿主恢复路径。外部工具按未知副作用处理，插件目录和 MCP headers 只供本机宿主读取。
 
 ## Turn resolve 与执行生命周期
 

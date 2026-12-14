@@ -6,6 +6,7 @@ import {
   buildAgentToolRouter,
   buildInstructionPlan,
   prepareTurnInstructions,
+  TurnPreparationRejectedError,
   type TurnInstructionSnapshot,
   canonicalDigest,
   compilePermissionProfile,
@@ -94,7 +95,7 @@ export interface LocalPreparedCapabilities {
 
 export function assertLocalProviderConfig(providerId: string, config: InferenceConfig): void {
   if (!providerId.trim() || !config.providerId.trim() || config.providerId !== providerId || !config.model.trim()) {
-    throw new Error("Local provider capability does not match the selected model binding");
+    throw new TurnPreparationRejectedError("Local provider capability does not match the selected model binding");
   }
 }
 

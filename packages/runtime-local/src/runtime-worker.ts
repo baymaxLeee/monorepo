@@ -4,7 +4,9 @@ import { mkdirSync, realpathSync } from "node:fs";
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import {
   classifyModelNetworkFailure,
+  TurnPreparationRejectedError,
   type ResolvedTurnPluginSnapshot,
+  validateResolvedSnapshot,
   webSearchOutputSchema,
 } from "@repo/runtime-core";
 import { z } from "zod";
@@ -80,10 +82,22 @@ async function dispatch(method: string, payload: unknown) {
     release = holdRuntimeDirectory(settings.directory);
     runtime = new LocalSessionManager({
       ...settings,
-      config: async (providerId, reasoningEffort, signal) =>
-        inferenceConfigSchema.parse(await request("config", { providerId, reasoningEffort }, signal)),
-      resolvePlugins: async (activations, signal) =>
-        (await request("plugins", { activations }, signal)) as ResolvedTurnPluginSnapshot,
+      config: async (providerId, reasoningEffort, signal) => {
+        const config = inferenceConfigSchema.safeParse(
+          await request("config", { providerId, reasoningEffort }, signal),
+        );
+        if (!config.success) throw new TurnPreparationRejectedError("本地推理配置无效");
+        return config.data;
+      },
+      resolvePlugins: async (activations, signal) => {
+        const snapshot = (await request("plugins", { activations }, signal)) as ResolvedTurnPluginSnapshot;
+        try {
+          validateResolvedSnapshot(snapshot);
+        } catch {
+          throw new TurnPreparationRejectedError("平台插件配置无效");
+        }
+        return snapshot;
+      },
       webSearch: async (input, signal) => webSearchOutputSchema.parse(await request("web-search", input, signal)),
       media: async (input, signal) => remoteMediaResultSchema.parse(await request("media", input, signal)),
       call: async (body, signal) => {
@@ -296,7 +310,9 @@ process.on("message", (data: Record<string, unknown>) => {
   if (data.type === "response") {
     const callback = pending.get(String(data.id));
     pending.delete(String(data.id));
-    if (data.error) callback?.reject(new Error(String(data.error)));
+    if (typeof data.capabilityStatus === "number")
+      callback?.reject(TurnPreparationRejectedError.forCapabilityResponse(data.capabilityStatus, String(data.error)));
+    else if (data.error) callback?.reject(new Error(String(data.error)));
     else callback?.resolve(data.result);
   } else if (data.type === "inference-part") {
     streams.get(String(data.id))?.enqueue(data.part as LanguageModelV4StreamPart);

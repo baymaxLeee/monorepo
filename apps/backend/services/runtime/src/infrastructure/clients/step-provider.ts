@@ -1,4 +1,8 @@
-import { validateResolvedSnapshot, type ResolvedTurnPluginSnapshot } from "@repo/runtime-core";
+import {
+  TurnPreparationRejectedError,
+  validateResolvedSnapshot,
+  type ResolvedTurnPluginSnapshot,
+} from "@repo/runtime-core";
 import { z } from "zod";
 
 import type { RuntimeProviderCapability, TurnCapabilities } from "../../application/agent/runs/capabilities.js";
@@ -123,10 +127,17 @@ export async function renewTurnCapabilities(
       }),
     },
   );
-  if (!response.ok) throw new Error(`Turn capability authorization failed (HTTP ${response.status})`);
-  const capabilities = renewedTurnCapabilitiesSchema.parse(await response.json());
+  if (!response.ok)
+    throw TurnPreparationRejectedError.forCapabilityResponse(
+      response.status,
+      `Turn capability authorization failed (HTTP ${response.status})`,
+    );
+  const parsed = renewedTurnCapabilitiesSchema.safeParse(await response.json());
+  if (!parsed.success)
+    throw new TurnPreparationRejectedError("Turn capability authorization returned an invalid snapshot");
+  const capabilities = parsed.data;
   if (capabilities.provider.id !== providerId || (capabilities.provider.providerKind ?? "chat") !== "chat") {
-    throw new Error("Turn capability authorization returned a different model provider");
+    throw new TurnPreparationRejectedError("Turn capability authorization returned a different model provider");
   }
   return capabilities;
 }

@@ -48,6 +48,19 @@ export function isTaskMessage(source: DeliveryRow["source"]): boolean {
   return source !== undefined && "taskId" in source;
 }
 
+export function isDelegationAssignment(row: DeliveryRow | undefined) {
+  return (
+    row?.principal?.type === "agent" &&
+    row.source !== undefined &&
+    "channel" in row.source &&
+    row.source.channel === "delegation"
+  );
+}
+
+export function isParentInput(view: SessionView, row: DeliveryRow) {
+  return row.principal?.type === "agent" && row.principal.id === view.session.parent?.sessionId;
+}
+
 export function isAgentMessageSource(
   source: DeliveryRow["source"],
 ): source is Extract<NonNullable<DeliveryRow["source"]>, { readonly agentMessage: unknown }> {

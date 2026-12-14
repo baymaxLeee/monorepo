@@ -7,6 +7,7 @@ import {
   AgentTreeController,
   SessionCommands,
   canonicalDigest,
+  projectDelegatedTaskStreamFrame,
   runSessionLoop,
   settleOwnedTurn,
   emptySessionView,
@@ -29,9 +30,12 @@ import {
   type AgentTreeHost,
 } from "@repo/runtime-core/testing";
 
+import { renewTurnCapabilities } from "../../../infrastructure/clients/step-provider.js";
 import { closeSql, getSql } from "../../../infrastructure/persistence/index.js";
 import { PostgresRuntimeSessionJournal } from "../../../infrastructure/persistence/session-journal.js";
+import { findStoredChild, openDelegatedSession, runtimeSession } from "../../session-runtime.js";
 import { delegatedTreeStream } from "./delegation.js";
+import { bootCloudTurn } from "./physical.js";
 import { reconcileDelegatedTasks } from "./run.js";
 
 class MemoryStore implements RuntimeSessionStore<SessionView> {
@@ -241,19 +245,6 @@ async function fixture(
           owner: { modelRunId: "model" },
         },
       },
-      {
-        type: "call.requested",
-        data: {
-          callId: "spawn-call-4",
-          capability: { kind: "tool", name: "spawn_agent" },
-          catalogRevision: "catalog",
-          executionOwner: "runtime",
-          input: { task_name: "worker-4", message: "research four", fork_turns: "none" },
-          inputDigest: canonicalDigest({ task_name: "worker-4", message: "research four", fork_turns: "none" }),
-          ordinal: 6,
-          owner: { modelRunId: "model" },
-        },
-      },
       { type: "model.settled", data: { modelRunId: "model", outcome: "completed" } },
     ]),
   );
@@ -317,49 +308,214 @@ test("delegation replay has one Task and child Delivery without a physical dispa
   assert.equal(view.childSessions[first.childSessionId]?.deliveries?.length, 1);
 });
 
-test("independent spawn calls admit more than three child tasks without a shared protocol cap", async () => {
-  const session = await fixture();
-  const kicked: string[] = [];
-  const port = testAgentTools(
-    { sessionId: "parent", turnId: "turn", attemptEpoch: 1 },
-    { kick: ({ taskId }) => kicked.push(taskId) },
-    session,
-    async () => {},
-  );
-  const receipts = await Promise.all([
-    port.spawn({
-      callId: "spawn-call",
-      taskName: "worker",
-      message: "research",
-      forkTurns: "none",
-      context: { runId: "turn", sessionId: "parent" },
-    }),
-    port.spawn({
-      callId: "spawn-call-2",
-      taskName: "worker-2",
-      message: "research two",
-      forkTurns: "none",
-      context: { runId: "turn", sessionId: "parent" },
-    }),
-    port.spawn({
-      callId: "spawn-call-3",
-      taskName: "worker-3",
-      message: "research three",
-      forkTurns: "none",
-      context: { runId: "turn", sessionId: "parent" },
-    }),
-    port.spawn({
-      callId: "spawn-call-4",
-      taskName: "worker-4",
-      message: "research four",
-      forkTurns: "none",
-      context: { runId: "turn", sessionId: "parent" },
-    }),
-  ]);
-  assert.equal(new Set(receipts.map((receipt) => receipt.taskId)).size, 4);
-  assert.equal(kicked.length, 4);
-  assert.equal(Object.values((await session.load()).view.tasks).filter((task) => task.status === "running").length, 4);
-});
+test(
+  "Postgres siblings compete for the last execution slot and idle tasks release it",
+  {
+    skip: process.env.RUNTIME_POSTGRES_INTEGRATION !== "1",
+    timeout: 8000,
+  },
+  async () => {
+    const journal = new PostgresRuntimeSessionJournal();
+    // Use a fresh test pool so every competing connection inherits the same non-default isolation.
+    await closeSql();
+    getSql().options.connection.default_transaction_isolation = "repeatable read";
+    const ids = [randomUUID(), randomUUID(), randomUUID()];
+    const at = new Date().toISOString();
+    try {
+      const [defaults] = await getSql()`SHOW transaction_isolation`;
+      assert.equal(defaults.transaction_isolation, "repeatable read");
+      const [root, left, right] = await Promise.all(
+        ids.map(async (sessionId) => {
+          await journal.createSession({
+            sessionId,
+            settings: {
+              providerId: "provider",
+              model: "model",
+              reasoningEffort: "high",
+              authorizationMode: "ask-for-approval",
+            },
+          });
+          return fixture("none", new StoredRuntimeSession(sessionId, journal));
+        }),
+      );
+      const spawn = (session: StoredRuntimeSession, id: string, callId = "spawn-call") =>
+        session.transition({ at, commitId: id }, (view) =>
+          SessionCommands.startTask(view, {
+            callId,
+            taskId: id,
+            name: id,
+            kind: "agent",
+            child: { sessionId: id, deliveryId: id, name: id },
+          }),
+        );
+      await spawn(root, left.sessionId);
+      await spawn(root, right.sessionId, "spawn-call-2");
+      const attempts = await Promise.allSettled([spawn(left, randomUUID()), spawn(right, randomUUID())]);
+      assert.equal(attempts.filter((r) => r.status === "fulfilled").length, 1);
+      assert.match(String(attempts.find((r) => r.status === "rejected")?.reason), /agent thread limit reached/);
+      const [winner, loser] = attempts[0].status === "fulfilled" ? [left, right] : [right, left];
+      const taskId = Object.keys((await winner.load()).view.tasks)[0];
+      assert.equal(Object.keys((await loser.load()).view.childSessions).length, 0);
+      const finish = (
+        session: StoredRuntimeSession,
+        taskId: string,
+        result: Parameters<typeof SessionCommands.completeTaskAssignment>[1]["result"],
+      ) =>
+        session.transition({ at, commitId: randomUUID() }, (view) =>
+          SessionCommands.completeTaskAssignment(view, {
+            taskId,
+            deliveryId: randomUUID(),
+            result,
+          }),
+        );
+      // Capacity is shared, but activity in another branch does not belong to the waiter.
+      const controller = new AgentTreeController({
+        open: () => assert.fail("wait must not open a different Session"),
+        parentOf: async () => null,
+        openChild: async () => assert.fail(),
+        findChild: async () => null,
+        readForkHistory: async () => [],
+        wake: async () => assert.fail(),
+        cancelTurn: async () => assert.fail(),
+      });
+      try {
+        const port = controller.tools({ sessionId: loser.sessionId, turnId: "turn", attemptEpoch: 1 }, loser);
+        const waiting = port.wait({ callId: "wait", timeoutMs: 200, context: {} });
+        await finish(winner, taskId, { outcome: "completed" });
+        const result = await waiting;
+        assert.equal(result.status, "timeout");
+        assert.deepEqual(result.tasks, []);
+      } finally {
+        await controller.close();
+      }
+      const otherId = randomUUID();
+      await spawn(loser, otherId);
+      const resume = () =>
+        winner.transition({ at, commitId: randomUUID() }, (view) =>
+          SessionCommands.startTaskCall(view, {
+            callId: "followup-call",
+            taskId,
+            childDelivery: { sessionId: taskId, deliveryId: randomUUID() },
+            receipt: { taskId, status: "triggered" },
+          }),
+        );
+      await assert.rejects(resume(), /agent thread limit reached/);
+      await finish(loser, otherId, { outcome: "cancelled", reason: "interrupted" });
+      await resume();
+      assert.equal((await winner.load()).view.tasks[taskId].status, "running");
+      await finish(winner, taskId, {
+        outcome: "failed",
+        error: { code: "model_connection_failed", message: "provider unavailable" },
+      });
+      await spawn(root, randomUUID(), "spawn-call-3");
+      assert.equal(Object.keys((await root.load()).view.childSessions).length, 3);
+    } finally {
+      await getSql()`DELETE FROM sessions WHERE id IN ${getSql()(ids)}`;
+      await closeSql();
+    }
+  },
+);
+
+test(
+  "Postgres recovers a refused child startup with late mail and publishes one failure",
+  {
+    skip: process.env.RUNTIME_POSTGRES_INTEGRATION !== "1",
+  },
+  async () => {
+    const parentId = randomUUID();
+    const childId = randomUUID();
+    const journal = new PostgresRuntimeSessionJournal();
+    const controller = () =>
+      new AgentTreeController({
+        open: runtimeSession,
+        parentOf: async () => null,
+        openChild: openDelegatedSession,
+        findChild: findStoredChild,
+        readForkHistory: async () => [],
+        cancelTurn: async () => assert.fail(),
+        wake: async () => assert.fail("the refused assignment must not launch"),
+      });
+    const first = controller();
+    const recovered = controller();
+    try {
+      await journal.createSession({
+        sessionId: parentId,
+        settings: {
+          providerId: "provider",
+          model: "model",
+          reasoningEffort: "high",
+          authorizationMode: "ask-for-approval",
+        },
+      });
+      const parent = await fixture("none", runtimeSession(parentId));
+      const at = new Date().toISOString();
+      await parent.transition({ at, commitId: "start" }, (view) =>
+        SessionCommands.startTask(view, {
+          callId: "spawn-call",
+          taskId: "task",
+          name: "worker",
+          kind: "agent",
+          child: { sessionId: childId, deliveryId: "initial", name: "worker" },
+        }),
+      );
+      // Lose the original controller after physical delivery, before parent settlement.
+      await first.reconcile(parentId, "task", async () => {});
+      await first.close();
+      const attempt = (status: number) =>
+        bootCloudTurn(
+          childId,
+          async () => {
+            await renewTurnCapabilities(
+              parentId,
+              "provider",
+              [],
+              undefined,
+              async () => new Response(null, { status }),
+            );
+            assert.fail("the test provider did not authorize a Turn");
+          },
+          async () => assert.fail(),
+        );
+      for (const status of [409, 503]) {
+        await assert.rejects(attempt(status), /authorization failed/);
+        assert.equal((await runtimeSession(childId).load()).view.deliveries.initial.status, "admitted");
+      }
+      assert.equal(await attempt(403), null);
+      const stale = await readAgentWork(parentId, "task", parent);
+      assert.ok(stale);
+      await parent.transition({ at, commitId: "send" }, (view) =>
+        SessionCommands.startTaskCall(view, {
+          callId: "send-call",
+          taskId: "task",
+          childDelivery: { sessionId: childId, deliveryId: "late" },
+          receipt: { taskId: "task", status: "queued" },
+        }),
+      );
+      assert.equal(await publishAgentCompletion(stale, { outcome: "completed" }, parent), false);
+      await recovered.reconcile(parentId, "task");
+      await recovered.reconcile(parentId, "task");
+      const projection = await runtimeSession(childId).load();
+      const child = projection.view;
+      assert.equal(Object.keys(child.turns).length, 0);
+      assert.equal(child.deliveries.initial.outcome, "failed");
+      assert.equal(child.deliveries.late.outcome, "failed");
+      const frame = projectDelegatedTaskStreamFrame(childId, projection);
+      assert.equal(frame.status, "failed");
+      const { view } = await parent.load();
+      assert.equal(view.tasks.task.status, "idle");
+      assert.equal(view.tasks.task.error?.code, "DELEGATED_CHILD_START_FAILED");
+      assert.equal(view.calls["spawn-call"].outcome, "completed");
+      const reports = Object.values(view.deliveries).filter((row) => row.source && "taskId" in row.source);
+      assert.equal(reports.length, 1);
+      assert.match(JSON.stringify(reports[0].parts), /403/);
+    } finally {
+      await first.close();
+      await recovered.close();
+      await getSql()`DELETE FROM sessions WHERE id IN (${parentId},${childId})`;
+      await closeSql();
+    }
+  },
+);
 
 test("repeated schedules serialize reconciliation and drain work that arrived in flight", async () => {
   let running = 0;
@@ -1186,6 +1342,43 @@ test("wait_agent sees completion during its model request while another child is
   assert.deepEqual(result.tasks.map((task) => task.status).sort(), ["idle", "working"]);
 });
 
+test("wait_agent wakes on silent completion from a cancelled parent Turn without replaying stale activity", async () => {
+  const session = await fixture();
+  const tools = (turnId: string) =>
+    testAgentTools({ sessionId: "parent", turnId, attemptEpoch: 1 }, { kick() {} }, session, async () => {});
+  const port = tools("turn");
+  const work = [];
+  for (const [key, word] of [
+    ["", ""],
+    ["-2", " two"],
+    ["-3", " three"],
+  ]) {
+    const receipt = await port.spawn({
+      callId: "spawn-call" + key,
+      taskName: "worker" + key,
+      message: "research" + word,
+      forkTurns: "none",
+      context: {},
+    });
+    const task = await readAgentWork("parent", receipt.taskId, session);
+    assert.ok(task);
+    work.push(task);
+  }
+  await settleOwnedTurn(session, { turnId: "turn", attemptEpoch: 1 }, { status: "cancelled", reason: "user" });
+  await session.transition({ at: new Date().toISOString(), commitId: "next" }, () =>
+    transition([{ type: "turn.started", data: { turnId: "next", cause: { policy: "test" }, follows: "turn" } }]),
+  );
+  const args = { callId: "wait", timeoutMs: 100, context: {} };
+  const next = tools("next");
+  const waiting = next.wait(args);
+  await nextTick();
+  await publishAgentCompletion(work[0], { outcome: "completed" }, session);
+  const result = await waiting;
+  assert.equal(result.status, "activity");
+  assert.deepEqual(result.tasks.map((t) => t.status).sort(), ["idle", "working", "working"]);
+  assert.equal((await next.wait({ ...args, timeoutMs: 10 })).status, "timeout");
+});
+
 test("wait_agent observes persisted activity and otherwise reaches its timeout", async () => {
   const session = await fixture();
   const port = testAgentTools(
@@ -1308,6 +1501,20 @@ test("interrupt_agent enters the persisted Task Call before invoking child clean
   const work = await readAgentWork("parent", receipt.taskId, session);
   assert.equal(work?.deliveries.at(-1)?.callId, "interrupt-call");
   assert.equal(work?.deliveries.at(-1)?.mode, "interrupt");
+  const child = new StoredRuntimeSession(receipt.childSessionId, new MemoryStore());
+  await reconcileAgent(session, receipt.taskId, {
+    openChild: async () => child,
+    findChild: async () => child,
+    readForkHistory: async () => [],
+    cancelTurn: async () => assert.fail("there is no active Turn to cancel"),
+    wake: async () => assert.fail("interrupted work must not launch"),
+  });
+  const projection = await child.load();
+  assert.equal(projection.view.session.turnCount, 0);
+  assert.equal(projectDelegatedTaskStreamFrame(child.sessionId, projection).status, "cancelled");
+  const { view } = await session.load();
+  assert.equal(view.tasks[receipt.taskId].status, "idle");
+  assert.equal(view.tasks[receipt.taskId].outcome, "cancelled");
 });
 
 test("recovery dispatches from the parent journal and parent Turn cancellation preserves the child actor", async () => {

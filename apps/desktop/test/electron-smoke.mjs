@@ -492,8 +492,9 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
         const question = parent.interactionBindings.find(
           (binding) => binding.toolCallId === "root-question" && binding.status === "open",
         );
-        if (question && !questionOwner && childFrame.status === "idle") {
+        if (question && !questionOwner && childFrame.status === "completed") {
           assert.equal(question.sourceSessionId, sessionSnapshot.id);
+          assert.doesNotMatch(JSON.stringify(childFrame.messages), /<agent_assignment/);
           assert.equal(childFrame.interactionBindings.filter((binding) => binding.status === "open").length, 0);
           firstChildTurn = childFrame.messages.find((message) =>
             message.parts.some((part) => part.toolCallId === "child-question"),
@@ -515,6 +516,7 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
         }
         if (
           answeredRule &&
+          childFrame.status === "completed" &&
           childFrame.messages.some((message) =>
             message.parts.some((part) => part.type === "text" && part.text === "done"),
           ) &&
@@ -531,6 +533,7 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
       true,
     );
     assert.equal(answeredRule, true, "real renderer IPC must answer the source child approval");
+    assert.equal(childFrame.status, "completed");
     assert.equal(parentReusedRule, true, "parent must receive the child's explicit report");
     const completed = await execute(`desktop.getSession(${parentId})`);
     assert.equal(completed.status, "idle");

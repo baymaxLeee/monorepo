@@ -203,7 +203,7 @@ Chat 按 `toolMetadata.agent.source` 识别 MCP，在同一工具行展示 runni
 
 应用 ToolOutcome 承载业务数据和 `partial`、`blocked`、`failed` 等结果，`toModelOutput` 控制给模型的表示。对于 `partial`，Call 保持失败终态，流、重连和历史用非 preliminary 的 `output-available` 同时保留可用结果与失败原因。不能用 ToolOutcome 吞掉 Abort、审批拒绝或原生输入错误，也不能把 SDK `toolSearch` 的原生协议结果套入业务 envelope。
 
-委派工具共享 `uiKind: subagent`。`spawn_agent` 的 terminal tool output 返回 taskId、childSessionId 与 durable acceptance 状态。Subagent 卡片通过 root 授权的会话树订阅读取各 ChildSession 的独立游标，复用主消息 renderer，持续展示多个 child Turn 的 text、reasoning、tools 和 source-owned Interaction。卡片使用最新 child Turn 的 journal outcome 展示完成、失败或取消。列表和等待操作中的任务状态只代表工具返回时的快照。
+委派工具共享 `uiKind: subagent`。`spawn_agent` 的 terminal tool output 返回 taskId、childSessionId 与 durable acceptance 状态。Subagent 卡片通过 root 授权的会话树订阅读取各 ChildSession 的独立游标，复用主消息 renderer，持续展示多个 child Turn 的 text、reasoning、tools 和 source-owned Interaction。卡片按[本次委派的结果](../../packages/runtime-core/src/agent/completion.ts)展示完成、失败或取消。[流帧](../../schemas/streaming/chat-uimessage-stream.md)只用一个状态字段。启动前失败也有结果，后续委派入账后回到运行中。只有子会话结束才关闭其订阅。首条任务气泡由 `spawn_agent` 输入提供，[消息投影](../../packages/runtime-core/src/hosts/runtime/ui-message.ts)按投递来源排除继承的父会话历史与框架生成的初始委派，保留所有实际追问，即使第一条可见消息就是追问。列表和等待操作中的任务状态只代表工具返回时的快照。
 
 [会话树](../../apps/frontend/packages/ai-elements/src/Conversation/lib/agent-tree-stream.ts)由根会话持有。Cloud 的共享连接失败统一在输入区提供重连，Desktop 的独立订阅失败在对应卡片提供重连。两端在重连期间保留最后一帧，只接受同一子会话游标更大的快照。[子任务卡片](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatDelegatedTask.tsx)折叠时只订阅展示状态，展开后读取最新子会话内容。主会话的审批区按来源绑定和待审批操作更新，卡片折叠或移出虚拟窗口均不影响审批。
 

@@ -145,7 +145,7 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
   // share a transaction without publishing uncommitted views to live readers.
   constructor(private readonly transaction?: postgres.TransactionSql) {}
 
-  private transact<T>(run: (sql: postgres.TransactionSql) => Promise<T>, options = "") {
+  private transact<T>(run: (sql: postgres.TransactionSql) => Promise<T>, options = "isolation level read committed") {
     return this.transaction ? run(this.transaction) : getSql().begin(options, run);
   }
 
@@ -444,6 +444,26 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
     };
   }
 
+  private async agentRoot(sql: postgres.TransactionSql, sessionId: string) {
+    const [root] = await sql<{ id: string; isolation: string }[]>`WITH RECURSIVE ancestors(id) AS (
+      SELECT ${sessionId}::text UNION SELECT c.session_id FROM session_child_sessions c JOIN ancestors a ON c.id=a.id WHERE c.owner_type='task'
+    ) SELECT id,current_setting('transaction_isolation') AS isolation FROM ancestors a WHERE NOT EXISTS (
+      SELECT 1 FROM session_child_sessions c WHERE c.id=a.id AND c.owner_type='task'
+    )`;
+    if (!root) throw new Error("Agent tree has no root");
+    if (this.transaction && root.isolation !== "read committed")
+      throw new Error("Agent admission requires a READ COMMITTED transaction");
+    return root.id;
+  }
+
+  private async countRunningAgents(sql: postgres.TransactionSql, root: string) {
+    const [row] = await sql<{ active: number }[]>`WITH RECURSIVE tree(id) AS (
+      SELECT ${root}::text UNION SELECT c.id FROM session_child_sessions c JOIN tree ON c.session_id=tree.id WHERE c.owner_type='task'
+    ) SELECT count(*)::int AS active FROM session_tasks t JOIN tree ON tree.id=t.session_id
+      WHERE t.kind='agent' AND t.status='running'`;
+    return row.active;
+  }
+
   private async appendLine(
     sql: postgres.TransactionSql,
     sessionId: string,
@@ -541,12 +561,18 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
     }
 
     const previous = await readView(sql, context, session.incarnation, position);
-    const { view, tables, admissionOwner } = projectSessionCommit(
+    const { view, tables, admissionOwner, agentAdmission } = projectSessionCommit(
       sessionId,
       previous,
       commit.line,
       turnAttempt?.type === "checkpoint" ? turnAttempt.checkpoint : undefined,
     );
+    if (agentAdmission) {
+      const root = await this.agentRoot(sql, sessionId);
+      // Lock before counting so the next READ COMMITTED statement sees the winner.
+      await sql`SELECT pg_advisory_xact_lock(hashtextextended(${root}, 0))`;
+      agentAdmission(await this.countRunningAgents(sql, root));
+    }
     if (admissionOwner) {
       const { turnId } = admissionOwner;
       const [lease] = await sql<
