@@ -46,6 +46,8 @@ func document() map[string]any {
 	add("get", "/account-availability", "checkAccountAvailability", nil, ref("AccountAvailability"), "200", query("account", true, stringSchema()))
 	add("post", "/register", "register", ref("RegisterInput"), ref("AuthSession"), "201")
 	add("post", "/login", "login", ref("LoginInput"), ref("AuthSession"), "200")
+	add("post", "/session/native", "authorizeNative", ref("NativeAuthorization"), ref("NativeGrant"), "200")
+	add("post", "/login/native", "exchangeNative", ref("NativeExchange"), ref("AuthSession"), "200")
 	add("post", "/refresh", "refreshSession", nil, ref("AuthSession"), "200")
 	add("post", "/logout", "logout", nil, ref("HealthStatus"), "200")
 	add("get", "/me", "fetchMe", nil, ref("AuthUser"), "200")
@@ -92,6 +94,9 @@ func schemas() map[string]any {
 		"AccountAvailability": object([]string{"account", "available"}, map[string]any{
 			"account": stringSchema(), "available": map[string]any{"type": "boolean"},
 		}),
+		"NativeAuthorization": object([]string{"userId", "workspaceId", "code_challenge", "client_id", "redirect_uri"}, map[string]any{"userId": stringSchema(), "workspaceId": stringSchema(), "code_challenge": stringSchema(), "client_id": enum("baymax"), "redirect_uri": stringSchema()}),
+		"NativeGrant":         object([]string{"code"}, map[string]any{"code": stringSchema()}),
+		"NativeExchange":      object([]string{"code", "code_verifier", "redirect_uri", "client_id", "grant_type"}, map[string]any{"code": stringSchema(), "code_verifier": stringSchema(), "client_id": enum("baymax"), "grant_type": enum("authorization_code"), "redirect_uri": stringSchema()}),
 		"LoginInput": object([]string{"account", "password"}, map[string]any{
 			"account": stringSchema(), "password": stringSchema(),
 		}),

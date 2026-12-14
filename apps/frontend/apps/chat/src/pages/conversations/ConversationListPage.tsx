@@ -89,7 +89,7 @@ export function ConversationListPage() {
           const parts = await localPromptMessageParts(value, (file) => bridge.referenceFile(sessionSnapshot.id, file));
           await bridge.send(sessionSnapshot.id, localUIMessageParts(parts), randomId());
         } catch (cause) {
-          await bridge.removeSession(sessionSnapshot.id).catch(() => {});
+          await bridge.discardEmpty(sessionSnapshot.id).catch(() => {});
           throw cause;
         }
         void navigate(`/platform/chat/local/${sessionSnapshot.id}`);

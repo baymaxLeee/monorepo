@@ -5,14 +5,15 @@ import { platformUrl } from "@repo/runtime-local/platform-url";
 import { z } from "zod";
 export const help = [
   "baymax [chat] [--workspace DIR] [--provider ID] [--tui-mode fullscreen|regular]",
+  "baymax login | logout",
   "baymax list",
   "baymax resume [SESSION] [--tui-mode fullscreen|regular]",
   'baymax exec [--session SESSION | --provider ID [--workspace DIR]] "消息"',
   "baymax stop SESSION --turn TURN",
   "",
-  "终端会提示输入账号和密码。可指定 --account ACCOUNT 和 --origin URL（默认 http://localhost:3000）。",
+  "首次使用在本机浏览器授权，与同一平台的桌面应用共用登录，后续自动续期。可指定 --origin URL（默认 http://localhost:3000）。",
   "脚本使用 --account 和 --password-stdin 从标准输入读取一行密码。--json 输出 JSON Lines。",
-  "新会话默认授权读写启动目录，--workspace DIR 可改选项目。继续会话沿用原项目。",
+  "首次发送时默认授权读写启动目录，--workspace DIR 可改选项目。继续会话沿用原项目。",
   "模型请求会发送到平台。新会话使用审批模式。",
   "输入 / 查看命令，Tab 补全，Enter 选择。支持 /settings、/model、/scoped-models、/thinking、/permissions、/respond、/steer、/stop、/session、/copy、/hotkeys、/reload、/resume、/new、/fork、/clone、/tree 和 /quit。",
   "交互式新会话自动使用默认对话模型和中等推理强度，输入 /model 或 /thinking 可以调整。",
@@ -47,15 +48,18 @@ export async function parseCliArgs(argv: string[]) {
   const interactive = command === "resume" || command === "chat";
   const terminal = !!process.stdin.isTTY;
   const useTui = interactive && !values.json && terminal && !!process.stdout.isTTY;
-  const promptAccount = terminal && !values["password-stdin"] && values.account === undefined;
+
   const creating = command === "chat" || (command === "exec" && values.session === undefined);
   const pickSession = command === "resume" && useTui && args.length === 0;
   const id = command === "resume" || command === "stop" ? args[0] : values.session;
   if (
     (values["tui-mode"] !== undefined &&
       (!useTui || (values["tui-mode"] !== "fullscreen" && values["tui-mode"] !== "regular"))) ||
-    (!values.account && !promptAccount) ||
-    !["chat", "list", "resume", "exec", "stop"].includes(command) ||
+    (values.account !== undefined && !values.account.trim()) ||
+    (values["password-stdin"] && !values.account) ||
+    (values.account && !terminal && !values["password-stdin"]) ||
+    ((command === "login" || command === "logout") && values.account !== undefined) ||
+    !["login", "logout", "chat", "list", "resume", "exec", "stop"].includes(command) ||
     (command === "exec"
       ? !args.join(" ").trim()
       : !pickSession && args.length !== (command === "resume" || command === "stop" ? 1 : 0)) ||
@@ -69,7 +73,6 @@ export async function parseCliArgs(argv: string[]) {
     throw new Error(help);
   const origin = platformUrl(values.origin).origin;
   const workspace = creating ? await realpath(values.workspace ?? process.cwd()) : null;
-  if (!values["password-stdin"] && !terminal) throw new Error("非交互登录请使用 --password-stdin");
 
   return {
     values,
@@ -79,7 +82,6 @@ export async function parseCliArgs(argv: string[]) {
     interactive,
     terminal,
     useTui,
-    promptAccount,
     pickSession,
     id,
     origin,

@@ -1,5 +1,5 @@
 import { SidebarProvider } from "@repo/design-system";
-import type { DesktopBridge } from "@repo/shared/desktop";
+import { desktopBridgeVersion } from "@repo/shared/desktop";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -15,7 +15,6 @@ vi.mock("../hooks/useConversationHistory", () => ({
 }));
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-const desktopBridgeVersion: DesktopBridge["version"] = 16;
 
 afterEach(() => {
   queryClient.clear();

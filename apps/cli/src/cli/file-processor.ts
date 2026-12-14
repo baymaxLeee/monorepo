@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { basename, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { MAX_FILE_PARTS, referenceAttachment } from "@repo/runtime-local/attachments";
+import { MAX_FILE_PARTS, prepareAttachment } from "@repo/runtime-local/attachments";
 import type { LocalUserMessagePart } from "@repo/runtime-local/bridge";
 import type { LocalClient } from "@repo/runtime-local/client";
 
@@ -83,31 +83,36 @@ export function draftParts(text: string, cwd = process.cwd()) {
   return parts;
 }
 
-export async function materialize(
-  client: LocalClient,
-  id: string,
-  draft: DraftPart[],
-): Promise<LocalUserMessagePart[]> {
-  const parts: LocalUserMessagePart[] = [];
-  for (const part of draft) {
-    if (part.type === "text") {
-      parts.push(part);
-      continue;
-    }
-    try {
-      parts.push(await referenceAttachment(client, id, part.path));
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      const name = basename(part.path);
-      if (code === "ENOENT" || code === "ENOTDIR")
-        throw new Error("找不到附件「" + name + "」，请检查路径或重新拖入文件。", { cause: error });
-      if (code === "EACCES" || code === "EPERM")
-        throw new Error("无法读取附件「" + name + "」，请检查文件权限。", { cause: error });
-      throw error;
-    }
+async function fileOperation<T>(path: string, operation: Promise<T>) {
+  try {
+    return await operation;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    const name = basename(path);
+    if (code === "ENOENT" || code === "ENOTDIR")
+      throw new Error("找不到附件「" + name + "」，请检查路径或重新拖入文件。", { cause: error });
+    if (code === "EACCES" || code === "EPERM")
+      throw new Error("无法读取附件「" + name + "」，请检查文件权限。", { cause: error });
+    throw error;
   }
-  if (!parts.some((part) => part.type === "text" && part.text.trim())) {
-    parts.push({ type: "text", text: "请阅读并处理我附加的文件。" });
-  }
-  return parts;
+}
+
+// Validate all selections before opening a session. The host must still
+// authorize each reference before any file bytes can be imported.
+export async function prepareDraft(draft: DraftPart[]) {
+  const prepared = await Promise.all(
+    draft.map(async (part) => {
+      if (part.type === "text") return part;
+      const upload = await fileOperation(part.path, prepareAttachment(part.path));
+      return (client: LocalClient, id: string) => fileOperation(part.path, upload(client, id));
+    }),
+  );
+  return async (client: LocalClient, id: string) => {
+    const parts: LocalUserMessagePart[] = [];
+    for (const part of prepared) parts.push(typeof part === "function" ? await part(client, id) : part);
+    if (!parts.some((part) => part.type === "text" && part.text.trim())) {
+      parts.push({ type: "text", text: "请阅读并处理我附加的文件。" });
+    }
+    return parts;
+  };
 }

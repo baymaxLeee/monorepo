@@ -2,9 +2,11 @@ import "./process-output";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { LocalAuth } from "@repo/runtime-local/auth";
+import { LocalAuth, scheduleRefresh, TransientAuthError } from "@repo/runtime-local/auth";
+import type { DesktopRefreshResult } from "@repo/runtime-local/bridge";
 import { LocalClient } from "@repo/runtime-local/client";
 import { resolveRuntimeHome } from "@repo/runtime-local/home";
+import { nativeLogin, WorkspaceDenied } from "@repo/runtime-local/native-login";
 import { type PackagedPlatform, platformLaunch, platformUrl } from "@repo/runtime-local/platform-url";
 import type { LocalMethod } from "@repo/runtime-local/protocol";
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, shell } from "electron";
@@ -26,8 +28,6 @@ const unpackedDirectory = directory.replace(/([/\\])app\.asar([/\\])/, "$1app.as
 let window: BrowserWindow | null = null,
   runtime: LocalClient | null = null,
   quitting = false;
-let authReady: Promise<unknown> = Promise.resolve();
-let signedIn = false;
 
 async function start() {
   const packaged = await readFile(join(directory, "platform.json"), "utf8")
@@ -74,60 +74,82 @@ async function start() {
     app.quit();
     return;
   }
-  let refreshTimer: NodeJS.Timeout | undefined;
-  const auth: LocalAuth = new LocalAuth(
-    url.origin,
-    async (scope, credentials) => {
-      signedIn = false;
-      clearTimeout(refreshTimer);
-      if (scope && credentials && process.platform === "darwin") {
-        const login = { origin: url.origin, ...credentials };
-        if (runtime?.connected && auth.identity() === scope) {
-          await runtime.authorize(login);
-        } else {
-          previews.clear();
-          await runtime?.close();
-          runtime = await LocalClient.open(
-            unpackedDirectory,
-            runtimeHome,
-            login,
-            (event) => {
-              if (event.type === "runtime-error" && !runtime?.connected) {
-                signedIn = false;
-                clearTimeout(refreshTimer);
-                authReady = auth.clear().catch(() => undefined);
-              }
-              if (event.type === "session-removed") previews.revokeSession(event.sessionId);
-              if (window && !window.isDestroyed() && isRendererUrl(window.webContents.getURL()))
-                window.webContents.send("desktop:event", event);
-            },
-            { expectedScope: scope, profile: app.getPath("userData") },
-          );
-        }
-        signedIn = true;
-        const remaining = Date.parse(credentials.expiresAt) - Date.now();
-        if (remaining > 0 && remaining <= 2 ** 31 - 1) {
-          refreshTimer = setTimeout(
-            () => {
-              if (!runtime?.connected || auth.identity() !== scope || quitting) return;
-              const refresh = auth.refresh();
-              authReady = refresh;
-              void refresh.catch(() => {
-                if (authReady === refresh) authReady = auth.clear().catch(() => undefined);
-              });
-            },
-            Math.max(remaining - 30_000, remaining / 2),
-          );
-          refreshTimer.unref();
-        }
+  const lifetime = new AbortController();
+  const native = nativeLogin(url.origin, lifetime.signal);
+  let pendingLogin: AbortController | undefined;
+  app.once("before-quit", () => lifetime.abort());
+  let authReady = Promise.resolve();
+  let cancelRefresh: (() => void) | undefined;
+  const auth: LocalAuth = new LocalAuth(url.origin, async (scope, credentials) => {
+    if (scope && credentials && process.platform === "darwin") {
+      const login = { origin: url.origin, ...credentials };
+      if (runtime?.connected && auth.identity() === scope) {
+        await runtime.authorize(login);
       } else {
         previews.clear();
         await runtime?.close();
-        runtime = null;
+        runtime = await LocalClient.open(
+          unpackedDirectory,
+          runtimeHome,
+          login,
+          (event) => {
+            if (event.type === "runtime-error" && !runtime?.connected) {
+              cancelRefresh?.();
+              authReady = auth.clear().catch(() => undefined);
+            }
+            if (event.type === "session-removed") previews.revokeSession(event.sessionId);
+            if (window && !window.isDestroyed() && isRendererUrl(window.webContents.getURL()))
+              window.webContents.send("desktop:event", event);
+          },
+          { expectedScope: scope, profile: app.getPath("userData") },
+        );
       }
-    },
-    net.fetch.bind(net),
-  );
+    } else {
+      previews.clear();
+      await runtime?.close();
+      runtime = null;
+    }
+  });
+
+  // The caller receives the operation's error. Unrelated IPC waits only
+  // for its effects to settle, then checks the current authenticated scope.
+  function update<T>(operation: Promise<T>) {
+    cancelRefresh?.();
+    const settled = operation
+      .then(
+        () => undefined,
+        async (error) => {
+          if (authReady !== settled) return;
+          if (
+            (error instanceof TransientAuthError || error instanceof WorkspaceDenied) &&
+            auth.valid() &&
+            runtime?.connected
+          )
+            return;
+          await auth.clear().catch(() => undefined);
+        },
+      )
+      .then(() => {
+        if (authReady !== settled || !auth.valid() || !runtime?.connected || quitting) return;
+        cancelRefresh = scheduleRefresh(auth.expiresAt, () => {
+          if (authReady === settled && !quitting) void refresh();
+        });
+      });
+    authReady = settled;
+    return operation;
+  }
+
+  async function refresh(rejectedToken?: string): Promise<DesktopRefreshResult> {
+    if (rejectedToken) auth.reject(rejectedToken);
+    try {
+      const session = await update(
+        auth.refresh((rejected) => native.authenticate(undefined, rejected ?? rejectedToken)),
+      );
+      return { status: "ok", session };
+    } catch (error) {
+      return { status: error instanceof TransientAuthError ? "transient" : "signed-out" };
+    }
+  }
   const id = z.string().uuid();
   const file = z.strictObject({ id, path: z.string().max(4096) });
   ipcMain.handle("desktop:invoke", async (event, method: unknown, payload: unknown) => {
@@ -140,28 +162,48 @@ async function start() {
       throw new Error("拒绝非 Platform 主页面的本地调用");
     if (method === "info")
       return { platform: process.platform, localAvailable: process.platform === "darwin", origin: url.origin };
-    if (method === "bindSession") {
-      const p = z
-        .strictObject({ accessToken: z.string().min(1).max(16_384), expiresAt: z.iso.datetime({ offset: true }) })
-        .parse(payload);
-      authReady = auth.bind(p.accessToken, p.expiresAt);
-      return authReady;
+    if (method === "login") {
+      pendingLogin?.abort();
+      const controller = new AbortController();
+      pendingLogin = controller;
+      try {
+        return await update(
+          auth.refresh(
+            () => native.authenticate((link) => shell.openExternal(link), undefined, controller.signal),
+            true,
+          ),
+        );
+      } finally {
+        if (pendingLogin === controller) pendingLogin = undefined;
+      }
+    }
+    if (method === "cancelLogin") {
+      pendingLogin?.abort();
+      return;
+    }
+    if (method === "logout") {
+      pendingLogin?.abort();
+      cancelRefresh?.();
+      const clear = auth.clear();
+      authReady = clear.catch(() => undefined);
+      await Promise.all([clear, native.logout()]);
+      return;
+    }
+    if (method === "switchWorkspace") {
+      const workspaceId = z.string().trim().min(1).parse(payload);
+      return update(auth.refresh(() => native.switchWorkspace(workspaceId), true));
     }
     if (method === "refreshSession") {
-      authReady = auth.refresh();
-      return authReady;
-    }
-    if (method === "clearSession") {
-      authReady = auth.clear();
-      return authReady;
+      const rejectedToken = z.string().min(1).max(16384).optional().parse(payload);
+      return refresh(rejectedToken);
     }
     await authReady;
-    if (!signedIn) throw new Error("请先登录并选择组织工作区");
+    if (!auth.valid()) throw new Error("请先登录并选择组织工作区");
     if (process.platform !== "darwin") throw new Error("本地模式目前仅支持 macOS");
     const scope = auth.identity();
     const assertScope = async () => {
       await authReady;
-      if (!signedIn || auth.identity() !== scope) throw new Error("登录身份已改变，请重试");
+      if (!auth.valid() || auth.identity() !== scope) throw new Error("登录身份已改变，请重试");
     };
     const scopedCall = async <T = unknown>(operation: LocalMethod, input?: unknown): Promise<T> => {
       await assertScope();
@@ -174,6 +216,7 @@ async function start() {
       case "projects":
       case "listLocalPlugins":
       case "create":
+      case "discardEmpty":
       case "callAppTool":
       case "cancelAppCall":
       case "workspaceFilePath":
@@ -306,7 +349,11 @@ async function start() {
         event.preventDefault();
     });
     window.once("ready-to-show", () => window?.show());
+    window.webContents.on("did-start-navigation", (_event, _url, inPlace, mainFrame) => {
+      if (mainFrame && !inPlace) pendingLogin?.abort();
+    });
     window.on("closed", () => {
+      pendingLogin?.abort();
       window = null;
     });
     void window.loadURL(rendererUrl).catch(async () => {

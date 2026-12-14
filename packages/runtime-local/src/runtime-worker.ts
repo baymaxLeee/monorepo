@@ -272,6 +272,8 @@ async function dispatch(method: string, payload: unknown) {
       await runtime.stop(id, "user-cancelled", expectedTurnId);
       return null;
     }
+    case "discardEmpty":
+      return runtime.discardEmpty(idSchema.parse(payload));
     case "remove":
       await runtime.remove(idSchema.parse(payload));
       return null;

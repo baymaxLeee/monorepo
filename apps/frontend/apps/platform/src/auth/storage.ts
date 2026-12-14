@@ -3,6 +3,7 @@ import type { AuthSession, AuthUser } from "@repo/api/iam";
 type StoredAuthSession = AuthSession;
 type StoredAuthUser = AuthUser;
 interface SessionState {
+  rejectedToken?: string;
   accessToken: string | null;
   expiresAt: string | null;
   currentUserStorage: string | null;
@@ -24,6 +25,8 @@ const USER_KEY = "platform.user";
 
 export function syncSessionFromStorage(): void {
   purgeLegacyTokenKeys();
+  // A cached user from another tab cannot replace the owner of an in-memory token.
+  if (sessionState.accessToken) return;
   const storedUser = readStorage(USER_KEY);
   if (storedUser === sessionState.currentUserStorage) {
     return;
@@ -32,19 +35,33 @@ export function syncSessionFromStorage(): void {
   sessionState.currentUser = parseJSON<StoredAuthUser>(storedUser);
 }
 
+export function rejectToken(token: string) {
+  if (token === sessionState.accessToken) sessionState.rejectedToken = token;
+}
+
+export function getRejectedToken() {
+  return sessionState.rejectedToken;
+}
+
 export function getToken(): string | null {
-  return sessionState.accessToken;
+  return isAccessTokenValid(0) ? sessionState.accessToken : null;
 }
 
 export function getCurrentUser<T extends StoredAuthUser = StoredAuthUser>(): T | null {
   return sessionState.currentUser as T | null;
 }
 
-export function isAccessTokenValid(): boolean {
-  if (!sessionState.accessToken || !sessionState.expiresAt) {
+export function currentSession(): AuthSession | null {
+  const accessToken = getToken();
+  const { expiresAt, currentUser: user } = sessionState;
+  return accessToken && expiresAt && user ? { accessToken, expiresAt, user } : null;
+}
+
+export function isAccessTokenValid(margin = 30_000): boolean {
+  if (sessionState.rejectedToken || !sessionState.accessToken || !sessionState.expiresAt) {
     return false;
   }
-  return new Date(sessionState.expiresAt).getTime() > Date.now() + 30_000;
+  return Date.parse(sessionState.expiresAt) > Date.now() + margin;
 }
 
 const SESSION_EVENT = "api:session";
@@ -65,6 +82,7 @@ export function onSessionChange(handler: (user: StoredAuthUser | null) => void):
 }
 
 export function commitSession<T extends StoredAuthSession>(session: T): T {
+  sessionState.rejectedToken = undefined;
   sessionState.accessToken = session.accessToken;
   sessionState.expiresAt = session.expiresAt;
   sessionState.currentUser = session.user;
@@ -75,6 +93,7 @@ export function commitSession<T extends StoredAuthSession>(session: T): T {
 }
 
 export function clearSession(): void {
+  sessionState.rejectedToken = undefined;
   sessionState.accessToken = null;
   sessionState.expiresAt = null;
   sessionState.currentUser = null;

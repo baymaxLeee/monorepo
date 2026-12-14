@@ -28,16 +28,41 @@ Runtime 只校验 workload caller、Session/Turn 关联及 capability 的 audien
 attempt binding；它的 API、数据库、恢复 envelope 和 plugin context 不接收或持久化产品身份，也不承担
 上层租户隔离。Chat 到 Runtime 的 HTTP adapter 不转发任何 `X-Auth-*`。
 
-浏览器认证生命周期统一由 Platform 的 `src/auth/` 拥有：登录、注册、刷新、
-退出、workspace 切换和桌面凭据绑定均在这里完成；access token 与刷新中的
-Promise 只保存在 Platform 模块内存。页面不得直接调用生成 IAM 登录/退出/切换
-操作而绕过会话提交或清理。普通身份查询仍使用生成客户端。
+[Platform](../../apps/frontend/apps/platform/src/auth/session.ts) 统一提交页面登录、注册、刷新、退出及工作区切换。Web 访问令牌和刷新任务只保存在模块内存，浏览器管理 HttpOnly 刷新 Cookie。Desktop 通过受限桥接请求原生主进程完成登录、续期、切换和退出，页面只接收短期访问令牌和用户信息。页面不得直接调用生成 IAM 登录、退出或切换操作绕过会话提交和清理。普通身份查询仍使用生成客户端。
 
 `@repo/shared/platform` 只保存 Platform 注册的鉴权能力入口，不保存凭据、刷新任务或
 IAM 请求实现。按应用打包的 `@repo/api` 通过该入口获取请求凭证和请求刷新，
 Chat 用户菜单也通过它请求退出与切换 workspace，避免跨应用源码依赖。
 不得通过 localStorage/sessionStorage 持久化 token 来弥补模块隔离。
 回归测试见 [Platform session tests](../../apps/frontend/apps/platform/src/auth/session.test.ts)。
+
+### 原生客户端浏览器授权
+
+Desktop 和 CLI 共用[登录回调](../../packages/runtime-local/src/browser-login.ts)和[凭据管理器](../../packages/runtime-local/src/native-login.ts)。本机登录有效时直接恢复。首次授权使用系统浏览器，Web 复用当前登录或完成登录和团队选择。授权页只允许顶层 Web 窗口，用户先核对账号和团队并明确允许本机两个客户端登录。
+
+```mermaid
+sequenceDiagram
+    participant N as Desktop 或 CLI
+    participant B as 系统浏览器
+    participant I as IAM
+    N->>N: 条件写入待登录代次，释放提交锁
+    N->>N: 生成 state 和 PKCE 校验值，监听随机回环端口
+    N->>B: 打开 /oauth/authorize，携带 S256 挑战和回调地址
+    B->>I: 确认后 POST /session/native，带浏览器身份和挑战
+    I-->>B: 一分钟有效的一次性授权码
+    B->>N: GET /auth/callback，携带 state 和授权码或拒绝标记
+    N->>I: POST /login/native，带授权码、原始校验值和回调地址
+    I-->>N: 短期访问令牌、用户和独立的刷新 Cookie
+    N->>N: 在提交锁内核对待登录代次，一致才原子保存登录
+```
+
+- [授权页](../../apps/frontend/apps/platform/src/pages/native-login.tsx)限定客户端 `baymax`、响应类型 `code`、挑战方法 `S256` 和精确的 `http://127.0.0.1:<port>/auth/callback`。客户端独立生成 32 字节随机 state 和 64 字节随机校验值。回调校验 Host、路径和 state，拒绝重复参数，错误请求不消耗回调。成功、拒绝、取消或五分钟超时后关闭监听。访问令牌、刷新凭据和校验值不进入 URL。
+- [IAM](../../apps/backend/services/iam/internal/application/auth.go) 核对 Bearer、有效的浏览器刷新会话和页面展示的账号与团队。发码和兑换均在事务中检查成员资格。授权码摘要绑定挑战和回调地址，以独立前缀隔离于刷新令牌摘要。复用刷新表的行锁、过期检查和单次轮换事务。授权不轮换 Web Cookie，原生客户端不读取浏览器或 Electron Cookie。
+- 同一 macOS 用户、运行目录及平台 origin 共用 `auth/<origin 的 SHA-256 摘要>/session.json`。私有目录权限为 `0700`，文件权限为 `0600`。文件含访问令牌、过期时间、用户、刷新 Cookie 和登录代次，同一系统用户可读取。读取时拒绝符号链接、多重硬链接、权限过宽及非本人文件。写入同目录私有临时文件，刷盘后原子替换。显式账号脚本只在进程内登录。
+- [凭据存储](../../packages/runtime-local/src/credential-store.ts)只在读取、核对快照和提交时持有跨进程提交锁。等待浏览器、兑换授权码、轮换和撤销都在锁外。待登录记录只含平台地址、代次和待登录标记。取消或失败只删除本次标记。退出或后续登录已替换快照时，迟到响应不能写回或删除现有登录。
+- 临近过期或访问令牌收到 401 时，续期与切换工作区共用单独的跨进程轮换锁。取得锁后重读，优先复用另一进程轮换的令牌。登录代次、账号、租户或工作区变化时旧进程停止续期。切换成功产生新代次，目标工作区无效或成员资格被拒时，仍可用原工作区。切换请求明确因访问令牌无效被拦截时，保留刷新凭据，续期后重试一次。身份核验和模型列表读取允许恢复后再试一次，消息、命令和工具不重放。
+- 网络中断、超时、HTTP 408、429 和 5xx 保留本机凭据。主动续期失败时，CLI 和 Desktop 只在原访问令牌未过期且未被拒绝时继续使用，并在有效期内再次尝试。刷新返回 401 时按快照删除失效凭据。成员资格失效时停止使用原身份。服务端已轮换但新凭据未保存时可能需要重新授权。
+- Desktop 或 CLI 显式退出先在提交锁内删除本机登录，再用读到的刷新 Cookie 请求 IAM 撤销。内容损坏时仍校验文件权限并允许删除，无法提取 Cookie 时不发撤销请求。平台撤销失败由 CLI 报错或 Desktop 页面提示。其他进程已签发的短期访问令牌可用至到期。关闭程序保留登录，Web 单独退出，三端均不因退出删除会话历史。
 
 ## Provider、Quota 与 Skill
 

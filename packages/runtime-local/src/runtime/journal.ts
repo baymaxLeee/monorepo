@@ -42,6 +42,8 @@ import {
   type TurnRecovery,
 } from "@repo/runtime-core";
 
+import type { HostSession } from "./session-store";
+
 const SCHEMA_VERSION = 11;
 const APPLICATION_ID = 0x52545632;
 const DATABASE_NAME = "local.sqlite";
@@ -234,8 +236,57 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
       COMMIT;`);
   }
 
-  createSession(input: CreateRuntimeSessionInput, initializeLocalSession?: () => void): void {
+  // Adapted under Apache-2.0 (see NOTICE). Keep creation pending until
+  // the first accepted delivery. Never hold an SQL transaction across I/O.
+  private readonly deferred = new Map<
+    string,
+    {
+      input: CreateRuntimeSessionInput;
+      initialize: () => void;
+      host: HostSession;
+    }
+  >();
+
+  deferSession(input: CreateRuntimeSessionInput, host: HostSession, initialize: () => void) {
+    this.deferred.set(input.sessionId, { input, host, initialize });
+  }
+
+  draft(id: string) {
+    return this.deferred.get(id)?.host;
+  }
+
+  draftIds() {
+    return [...this.deferred.keys()];
+  }
+
+  discardEmpty(id: string) {
+    return this.deferred.delete(id);
+  }
+
+  private insertSession(input: CreateRuntimeSessionInput, initializeLocalSession?: () => void) {
     const at = input.createdAt ?? new Date().toISOString();
+    // A fresh physical row identity distinguishes a recreated Session even
+    // when an importer supplies the same product id and creation timestamp.
+    this.db
+      .prepare(`INSERT INTO sessions
+          (rowid,id,status,next_commit_position,current_settings_revision,selected_turn_id,created_at,updated_at,ended_at)
+          VALUES(random(),?,'new',0,1,NULL,?,?,NULL)`)
+      .run(input.sessionId, at, at);
+    this.db
+      .prepare(`INSERT INTO session_settings
+          (session_id,revision,provider_id,model,reasoning_effort,authorization_mode,created_at) VALUES(?,1,?,?,?,?,?)`)
+      .run(
+        input.sessionId,
+        input.settings.providerId,
+        input.settings.model,
+        input.settings.reasoningEffort ?? null,
+        input.settings.authorizationMode,
+        at,
+      );
+    initializeLocalSession?.();
+  }
+
+  createSession(input: CreateRuntimeSessionInput, initializeLocalSession?: () => void): void {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const existing = this.db
@@ -260,25 +311,7 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
         this.db.exec("COMMIT");
         return;
       }
-      // A fresh physical row identity distinguishes a recreated Session even
-      // when an importer supplies the same product id and creation timestamp.
-      this.db
-        .prepare(`INSERT INTO sessions
-          (rowid,id,status,next_commit_position,current_settings_revision,selected_turn_id,created_at,updated_at,ended_at)
-          VALUES(random(),?,'new',0,1,NULL,?,?,NULL)`)
-        .run(input.sessionId, at, at);
-      this.db
-        .prepare(`INSERT INTO session_settings
-          (session_id,revision,provider_id,model,reasoning_effort,authorization_mode,created_at) VALUES(?,1,?,?,?,?,?)`)
-        .run(
-          input.sessionId,
-          input.settings.providerId,
-          input.settings.model,
-          input.settings.reasoningEffort ?? null,
-          input.settings.authorizationMode,
-          at,
-        );
-      initializeLocalSession?.();
+      this.insertSession(input, initializeLocalSession);
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");
@@ -331,6 +364,11 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
     settings: RuntimeSessionSettings,
     at = new Date().toISOString(),
   ): number {
+    const draft = this.deferred.get(sessionId);
+    if (draft) {
+      draft.input = { ...draft.input, settings };
+      return 1;
+    }
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const current = this.db.prepare("SELECT current_settings_revision FROM sessions WHERE id=?").get(sessionId);
@@ -756,7 +794,12 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
     const delivery = turnAttempt?.type === "write" ? turnAttempt.delivery : undefined;
     this.db.exec("BEGIN IMMEDIATE");
     let source, mailbox;
+    const draft = this.deferred.get(sessionId);
     try {
+      if (draft) {
+        if (turnAttempt?.type !== "start") throw new Error("尚无已提交的消息");
+        this.insertSession(draft.input, draft.initialize);
+      }
       source = this.appendLine(sessionId, expectedPosition, submitted, turnAttempt);
       if (delivery) {
         mailbox = this.appendLine(delivery.sessionId, delivery.expectedPosition, delivery.commit);
@@ -768,6 +811,7 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
       this.db.exec("ROLLBACK");
       throw error;
     }
+    if (draft) this.deferred.delete(sessionId);
     if (source.type === "already-committed") return { type: source.type, projection: this.loadProjection(sessionId) };
     const projection = source.publish();
     if (mailbox && delivery) {
@@ -946,6 +990,8 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
   }
 
   settings(id: string, revision?: number): RuntimeSessionSettings & { revision: number } {
+    const draft = this.deferred.get(id);
+    if (draft && (revision === undefined || revision === 1)) return { ...draft.input.settings, revision: 1 };
     const row =
       revision === undefined
         ? this.db
@@ -969,6 +1015,14 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
 
   loadProjection(sessionId: string, beforePosition?: number): RuntimeSessionRead<SessionView> {
     const context = SessionProjectionContext.open(this, sessionId);
+    if (this.deferred.has(sessionId)) {
+      return {
+        sessionId,
+        position: 0,
+        currentSettingsRevision: 1,
+        view: context.prefix(sessionId, 0, beforePosition ?? 0),
+      };
+    }
     const read = () => {
       const session = this.db
         .prepare(

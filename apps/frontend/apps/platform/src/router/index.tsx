@@ -10,6 +10,7 @@ import {
   canDiscoverPlatformRoutes,
   createAppAccessMiddleware,
   guestOnlyMiddleware,
+  nativeLoginMiddleware,
   pendingAccessMiddleware,
   platformAccessMiddleware,
   selectWorkspaceAccessMiddleware,
@@ -120,6 +121,11 @@ export const routes: RouteObject[] = [
       {
         path: "404",
         lazy: () => import("../pages/404"),
+      },
+      {
+        path: "oauth/authorize",
+        middleware: [nativeLoginMiddleware],
+        lazy: () => import("../pages/native-login"),
       },
       {
         path: "login",

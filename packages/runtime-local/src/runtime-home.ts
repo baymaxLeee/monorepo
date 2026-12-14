@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync, realpathSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, normalize, parse, resolve } from "node:path";
 
@@ -11,6 +11,15 @@ export function resolveRuntimeHome(environment: NodeJS.ProcessEnv = process.env,
   const directory = normalize(resolve(candidate));
   if (directory === parse(directory).root) throw new Error(`${RUNTIME_HOME_ENV} 不能指向文件系统根目录`);
   return directory;
+}
+
+export function ensureRuntimeHome(home: string) {
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  const directory = realpathSync(home);
+  const stat = lstatSync(directory, { bigint: true });
+  if (!stat.isDirectory() || Number(stat.uid) !== process.getuid?.() || (stat.mode & 0o022n) !== 0n)
+    throw new Error("运行目录必须属于当前用户且不可由其他用户写入");
+  return { directory, stat };
 }
 
 export function scopedSessionDirectory(runtimeHome: string, scope: string): string {

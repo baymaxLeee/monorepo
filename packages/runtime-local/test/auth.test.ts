@@ -5,6 +5,7 @@ import { LocalAuth } from "../src/auth";
 import { platformLaunch, platformUrl } from "../src/platform-url";
 const user = { id: "user", activeWorkspace: { tenantId: "tenant", workspaceId: "workspace", status: "active" } };
 const expires = "2099-01-01T00:00:00Z";
+const load = async () => (await fetch()).json();
 beforeEach(() => {
   fetch.mockReset();
   vi.stubGlobal("fetch", fetch);
@@ -22,8 +23,8 @@ it("refresh is single-flight and logout fences a late refresh result", async () 
       deliver = resolve;
     }),
   );
-  const first = auth.refresh(),
-    second = auth.refresh();
+  const first = auth.refresh(load),
+    second = auth.refresh(load);
   const outcome = Promise.allSettled([first, second]);
   await auth.clear();
   deliver(Response.json({ accessToken: "new", expiresAt: expires, user }));
@@ -40,7 +41,7 @@ it("unapproved accounts keep Web auth but receive no local scope", async () => {
   fetch.mockResolvedValueOnce(
     Response.json({ accessToken: "new", expiresAt: expires, user: { id: "u", activeWorkspace: null } }),
   );
-  expect((await auth.refresh()).accessToken).toBe("new");
+  expect((await auth.refresh(load)).accessToken).toBe("new");
   expect(change).not.toHaveBeenCalled();
   await expect(
     auth.fetch("/api/chat-server/local-inference/config?provider_id=provider&reasoning_effort=medium"),
@@ -60,7 +61,7 @@ it("returns a rejected model response after refreshing an expired bearer", async
     .mockResolvedValueOnce(rejected);
 
   await auth.bind("expired", "2000-01-01T00:00:00Z");
-  await auth.refresh();
+  await auth.refresh(load);
   const response = await auth.fetch("/api/chat-server/local-inference/stream", { method: "POST" });
 
   expect(response).toBe(rejected);

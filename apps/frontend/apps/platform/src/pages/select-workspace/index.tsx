@@ -9,7 +9,7 @@ import { useShallow } from "zustand/react/shallow";
 import { logout, switchActiveWorkspace } from "../../auth/session";
 import { activeMemberships } from "../../onboarding";
 
-function SelectWorkspacePage() {
+function SelectWorkspacePage({ stayOnPage = false }: { stayOnPage?: boolean }) {
   const navigate = useNavigate();
   const { user, setUser } = usePlatformStore(useShallow((state) => ({ user: state.user, setUser: state.setUser })));
   const [switching, setSwitching] = useState<string | null>(null);
@@ -26,7 +26,7 @@ function SelectWorkspacePage() {
       // Persist the rescoped identity before the reload so the shell boots
       // cleanly bound to the chosen workspace.
       setUser(session.user);
-      window.location.assign("/platform/chat");
+      if (!stayOnPage) window.location.assign("/platform/chat");
     } catch {
       setSwitching(null);
     }

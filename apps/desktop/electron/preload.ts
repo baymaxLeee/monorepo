@@ -1,4 +1,4 @@
-import type { DesktopBridge, LocalEvent } from "@repo/runtime-local/bridge";
+import { desktopBridgeVersion, type DesktopBridge, type LocalEvent } from "@repo/runtime-local/bridge";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 
 const expected = process.argv.find((value) => value.startsWith("--desktop-origin="))?.slice("--desktop-origin=".length);
@@ -7,11 +7,14 @@ if (process.isMainFrame && expected && location.origin === decodeURIComponent(ex
   const call = <T>(method: string, payload?: unknown): Promise<T> =>
     ipcRenderer.invoke("desktop:invoke", method, payload);
   const bridge: DesktopBridge = {
-    version: 16,
+    version: desktopBridgeVersion,
     info: () => call("info"),
-    bindSession: (accessToken, expiresAt) => call("bindSession", { accessToken, expiresAt }),
-    clearSession: () => call("clearSession"),
-    refreshSession: () => call("refreshSession"),
+    login: () => call("login"),
+    cancelLogin: () => call("cancelLogin"),
+    logout: () => call("logout"),
+    switchWorkspace: (workspaceId) => call("switchWorkspace", workspaceId),
+    discardEmpty: (id) => call("discardEmpty", id),
+    refreshSession: (rejectedToken) => call("refreshSession", rejectedToken),
     importLocalPlugin: () => call("importLocalPlugin"),
     listLocalPlugins: () => call("listLocalPlugins"),
     listSessions: (query = {}) => call("list", query),

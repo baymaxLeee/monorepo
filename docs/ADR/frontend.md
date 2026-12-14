@@ -12,11 +12,13 @@ Platform 是 Web 与 Electron 共用的渲染入口、RouterProvider 和身份/�
 
 前端通用资源由 `@repo/shared` 发布。根入口只包含浏览器安全的运行时工具。[`/typescript-config`](../../apps/frontend/packages/shared/typescript-config.json) 为[浏览器构建](../../apps/frontend/packages/shared/config/rspack.mjs)定义 ES2024 基线。`/rspack` 与 `/mf-shared` 仅供 Node 构建配置使用。Desktop、CLI 和本机服务共用[独立的 Node 类型配置](../../packages/runtime-local/typescript-config.json)与[构建脚本](../../packages/runtime-local/scripts/build.mjs)，编译目标也是 ES2024。仅浏览器启用 DOM 类型。[编译探针](../../scripts/typescript-environments.test.mjs)同时验证原生数组方法、分组、Promise 以及环境隔离。
 
-`@repo/shared/platform` 是 Platform 提供的联邦单例，集中导出 Zustand 平台状态、事件总线和鉴权能力注册。凭据只由 Platform 持有。各 remote 禁用本地副本。`@repo/shared/desktop` 只检查原生桥接版本并导出类型，无共享实例。Node 客户端与 App Server 在浏览器 workspace 之外构建。
+`@repo/shared/platform` 是 Platform 提供的联邦单例，集中导出 Zustand 平台状态、事件总线和鉴权能力注册。Web 访问令牌由 Platform 保存在内存，Desktop 的原生登录和刷新凭据由主进程与 CLI [共用管理](identity-and-configuration.md#原生客户端浏览器授权)。各 remote 禁用本地副本。`@repo/shared/desktop` 只检查原生桥接版本并导出类型，无共享实例。Node 客户端与 App Server 在浏览器 workspace 之外构建。
 
 Host 提供 React、Router 与需要跨 MFE 身份一致的运行时单例。remote 不打包这些依赖的 fallback。Platform 唯一挂载的 Toaster 和各 remote 的 `toast` 共用[通知管理器](../../apps/frontend/packages/design-system/src/utils/toast-manager.ts)。编辑器运行时由 remote 按需提供，具体共享方式由同一份构建配置决定。UI/API 能力包保持普通 workspace 依赖，按需 tree-shake。重型编辑器/预览/终端通过子路径懒加载。共享清单以 [mf-shared](../../apps/frontend/packages/shared/config/mf-shared.mjs) 为准。
 
-普通 API 经 `@repo/api` 的 axios 单例执行认证、refresh/retry 和错误通知；流式请求经 authFetch。根 `just sync` 从各服务 OpenAPI 直接生成 `packages/api/src/<service>-server.ts`（每服务一个文件，包含 operation、interface 和 enum）以及根入口，不经过模板或手写 facade。应用从 `@repo/api/<service>` 消费生成 API；只有认证刷新、SSE、blob、redirect/signed URL 等 OpenAPI 客户端不能替代的传输行为保留显式运行时代码。业务层不重复全局错误 toast。UI primitives 不反向依赖 API 或 runtime，业务 orchestration 放 feature/app。
+普通 API 经 `@repo/api` 的 axios 单例执行认证、刷新和错误通知，流式请求经 authFetch。两者收到 401 都把请求实际使用的令牌交给 [Platform](../../apps/frontend/apps/platform/src/auth/session.ts)，取得不同的令牌才重试一次。Web 和 [Desktop 桥接](../../schemas/desktop/bridge.ts)均区分临时故障与登录失效。临时故障只允许复用当前页面内仍有效且未被拒绝的令牌及其对应用户。退出时由 Platform 统一清理页面身份，撤销请求失败通过全局通知报告一次。
+
+根 `just sync` 从各服务 OpenAPI 直接生成 `packages/api/src/<service>-server.ts`（每服务一个文件，包含 operation、interface 和 enum）以及根入口，不经过模板或手写 facade。应用从 `@repo/api/<service>` 消费生成 API；只有认证刷新、SSE、blob、redirect/signed URL 等 OpenAPI 客户端不能替代的传输行为保留显式运行时代码。业务层不重复全局错误 toast。UI primitives 不反向依赖 API 或 runtime，业务 orchestration 放 feature/app。
 
 Platform 持有唯一 `QueryClient`，各 MFE 以本域共置的 TanStack Query options 直接调用生成客户端；Query Cache 是普通 HTTP 服务器状态在浏览器中的唯一投影。查询 key 覆盖资源和全部可变参数，query function 向生成客户端传递取消信号；创建、更新和删除通过 mutation 更新或失效同一 key。页面不得再把查询结果镜像到 `useState`、Zustand 或另一套分页/轮询缓存。表单草稿、选择和浮层仍是本地 UI 状态；Chat 流、Canvas 正式图、上传队列、文件编辑冲突与认证 session 继续由各自生命周期 owner 管理，不进入普通 Query Cache。
 

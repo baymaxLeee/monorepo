@@ -6,6 +6,8 @@ import (
 	"encoding/base32"
 	"errors"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -89,7 +91,64 @@ func (s *AuthService) Login(ctx context.Context, req contracts.AuthRequest, meta
 	return s.IssueSession(ctx, user, meta)
 }
 
+var proofPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
+var verifierPattern = regexp.MustCompile(`^[A-Za-z0-9._~-]{43,128}$`)
+var loopbackPattern = regexp.MustCompile(`^http://127\.0\.0\.1:([1-9][0-9]{3,4})/auth/callback$`)
+
+func validRedirect(uri string) bool {
+	match := loopbackPattern.FindStringSubmatch(uri)
+	if match == nil {
+		return false
+	}
+	port, err := strconv.Atoi(match[1])
+	return err == nil && port >= 1024 && port <= 65535
+}
+
+// The prefix is outside the refresh digest alphabet. A grant cannot be
+// redeemed as a cookie, even with knowledge of both code and challenge.
+const nativeGrantPrefix = ":"
+
+func IsNativeGrantHash(hash string) bool {
+	return strings.HasPrefix(hash, nativeGrantPrefix)
+}
+
+func (s *AuthService) grantHash(code, challenge, redirectURI string) string {
+	return nativeGrantPrefix + s.security.DigestToken(code+"."+challenge+"."+redirectURI)
+}
+
+func (s *AuthService) AuthorizeNative(ctx context.Context, userID, workspaceID, cookie, challenge, redirectURI string, meta RequestMeta) (string, error) {
+	if !validRedirect(redirectURI) || !proofPattern.MatchString(challenge) || userID == "" || workspaceID == "" || cookie == "" {
+		return "", ErrInvalidCredentials
+	}
+	code, _, err := s.security.NewOpaqueToken()
+	if err != nil {
+		return "", err
+	}
+	now := time.Now().UTC()
+	grant := RefreshToken{
+		ID: NewID(), UserID: userID, ActiveWorkspaceID: &workspaceID,
+		TokenHash: s.grantHash(code, challenge, redirectURI), CreatedAt: now, ExpiresAt: now.Add(time.Minute),
+		UserAgent: meta.UserAgent, IPAddress: meta.IPAddress,
+	}
+	if err = s.store.CreateNativeGrant(ctx, s.security.DigestToken(cookie), grant); err != nil {
+		return "", err
+	}
+	return code, nil
+}
+
+func (s *AuthService) ExchangeNative(ctx context.Context, code, verifier, redirectURI string, meta RequestMeta) (contracts.AuthResponse, string, time.Time, error) {
+	if !proofPattern.MatchString(code) || !verifierPattern.MatchString(verifier) || !validRedirect(redirectURI) {
+		return contracts.AuthResponse{}, "", time.Time{}, ErrInvalidCredentials
+	}
+	challenge := s.security.CodeChallenge(verifier)
+	return s.rotate(ctx, s.grantHash(code, challenge, redirectURI), meta)
+}
+
 func (s *AuthService) Refresh(ctx context.Context, refreshToken string, meta RequestMeta) (contracts.AuthResponse, string, time.Time, error) {
+	return s.rotate(ctx, s.security.DigestToken(refreshToken), meta)
+}
+
+func (s *AuthService) rotate(ctx context.Context, hash string, meta RequestMeta) (contracts.AuthResponse, string, time.Time, error) {
 	plain, digest, err := s.security.NewOpaqueToken()
 	if err != nil {
 		return contracts.AuthResponse{}, "", time.Time{}, err
@@ -103,7 +162,10 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken string, meta Req
 		ExpiresAt: expiresAt,
 		CreatedAt: time.Now().UTC(),
 	}
-	user, activeWorkspaceID, err := s.store.RotateRefreshToken(ctx, s.security.DigestToken(refreshToken), next)
+	user, activeWorkspaceID, err := s.store.RotateRefreshToken(ctx, hash, next)
+	if err != nil && !errors.Is(err, ErrStoreNotFound) {
+		return contracts.AuthResponse{}, "", time.Time{}, err
+	}
 	if err != nil {
 		return contracts.AuthResponse{}, "", time.Time{}, ErrInvalidRefreshToken
 	}

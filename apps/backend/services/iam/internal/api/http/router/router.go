@@ -67,6 +67,8 @@ func New(deps Dependencies) http.Handler {
 	// Auth + session
 	r.POST("/register", rt.register)
 	r.POST("/login", rt.login)
+	r.POST("/session/native", rt.authorizeNative)
+	r.POST("/login/native", rt.exchangeNative)
 	r.POST("/refresh", rt.refresh)
 	r.POST("/logout", rt.logout)
 	r.GET("/me", rt.me)
@@ -172,6 +174,66 @@ func (rt *Router) login(c *gin.Context) {
 	writeJSON(w, http.StatusOK, response)
 }
 
+func (rt *Router) authorizeNative(c *gin.Context) {
+	w, r := c.Writer, c.Request
+	claims, ok := rt.claimsFromRequest(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Challenge   string `json:"code_challenge"`
+		ClientID    string `json:"client_id"`
+		RedirectURI string `json:"redirect_uri"`
+		UserID      string `json:"userId"`
+		WorkspaceID string `json:"workspaceId"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	cookie, err := r.Cookie(rt.cfg.RefreshCookieName)
+	if err != nil || req.ClientID != "baymax" || claims.Subject != req.UserID || claims.WorkspaceID != req.WorkspaceID {
+		writeProblem(w, 403, "session_mismatch", "check your current workspace")
+		return
+	}
+	code, err := rt.auth.AuthorizeNative(r.Context(), claims.Subject, claims.WorkspaceID, cookie.Value, req.Challenge, req.RedirectURI, application.RequestMetaFromHTTP(r))
+	if err != nil {
+		writeProblem(w, 403, "authorization_failed", "could not authorize native client")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, map[string]string{"code": code})
+}
+
+func (rt *Router) exchangeNative(c *gin.Context) {
+	w, r := c.Writer, c.Request
+	if c.ContentType() != "application/json" {
+		writeProblem(w, http.StatusBadRequest, "invalid_request", "expected JSON")
+		return
+	}
+	var req struct {
+		Code        string `json:"code"`
+		Verifier    string `json:"code_verifier"`
+		ClientID    string `json:"client_id"`
+		RedirectURI string `json:"redirect_uri"`
+		GrantType   string `json:"grant_type"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if req.ClientID != "baymax" || req.GrantType != "authorization_code" {
+		writeProblem(w, 400, "invalid_request", "invalid client or grant type")
+		return
+	}
+	response, token, expires, err := rt.auth.ExchangeNative(r.Context(), req.Code, req.Verifier, req.RedirectURI, application.RequestMetaFromHTTP(r))
+	if err != nil {
+		writeProblem(w, 401, "invalid_grant", "invalid or expired grant")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	rt.setRefreshCookie(w, token, expires)
+	writeJSON(w, 200, response)
+}
+
 func (rt *Router) refresh(c *gin.Context) {
 	w, r := c.Writer, c.Request
 	cookie, err := r.Cookie(rt.cfg.RefreshCookieName)
@@ -180,6 +242,10 @@ func (rt *Router) refresh(c *gin.Context) {
 		return
 	}
 	response, refreshToken, refreshExpiresAt, err := rt.auth.Refresh(r.Context(), cookie.Value, application.RequestMetaFromHTTP(r))
+	if err != nil && !errors.Is(err, application.ErrInvalidRefreshToken) {
+		writeProblem(w, http.StatusInternalServerError, "refresh_failed", "could not refresh session")
+		return
+	}
 	if err != nil {
 		writeProblem(w, http.StatusUnauthorized, "invalid_refresh_token", "refresh token is invalid")
 		return

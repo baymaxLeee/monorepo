@@ -1,17 +1,15 @@
 import { constants } from "node:buffer";
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, realpathSync } from "node:fs";
+import { lstatSync, mkdirSync } from "node:fs";
 import type { Socket } from "node:net";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
+import { ensureRuntimeHome } from "./runtime-home";
+
 export function endpoint(home: string) {
   if (process.platform !== "darwin") throw new Error("本地执行目前仅支持 macOS");
-  mkdirSync(home, { recursive: true, mode: 0o700 });
-  const directory = realpathSync(home);
-  const stat = lstatSync(directory, { bigint: true });
-  if (!stat.isDirectory() || Number(stat.uid) !== process.getuid?.() || (stat.mode & 0o022n) !== 0n)
-    throw new Error("运行目录必须属于当前用户且不可由其他用户写入");
+  const { directory, stat } = ensureRuntimeHome(home);
   const key = createHash("sha256").update(`${stat.dev}:${stat.ino}`).digest("hex").slice(0, 32);
   const control = join("/private/tmp", `monorepo-agent-${process.getuid?.()}-${key}`);
   mkdirSync(control, { mode: 0o700, recursive: true });

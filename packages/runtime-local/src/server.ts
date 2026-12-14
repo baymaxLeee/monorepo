@@ -5,9 +5,14 @@ import { join } from "node:path";
 
 import { z } from "zod";
 
-import { localRequest, localInitialize, type LocalMethod } from "../contracts/app-server.generated";
+import {
+  localRequest,
+  localInitialize,
+  type LocalAuthFailure,
+  type LocalMethod,
+} from "../contracts/app-server.generated";
 import type { LocalEvent } from "../contracts/bridge.generated";
-import { LocalAuth } from "./auth";
+import { AccessTokenRejected, LocalAuth, TransientAuthError } from "./auth";
 import { RuntimeHost } from "./host-runtime";
 import { platformUrl } from "./platform-url";
 import { holdRuntimeDirectory, scopedSessionDirectory } from "./runtime-home";
@@ -73,6 +78,7 @@ class Connection {
   partition?: Partition;
   readonly grants = new WorkspaceGrants();
   readonly sessions = new Set<string>();
+  private readonly drafts = new Set<string>();
   readonly delegated = new Set<string>();
   private expiry?: NodeJS.Timeout;
   private closed = false;
@@ -88,6 +94,7 @@ class Connection {
     this.partition = undefined;
     partition.clients.delete(this);
     if (partition.clients.size) {
+      for (const id of this.drafts) void partition.runtime.call("discardEmpty", id).catch(() => {});
       for (const id of this.delegated) void partition.runtime.call("closeDelegatedTaskStream", id).catch(() => {});
       return;
     }
@@ -114,7 +121,12 @@ class Connection {
       const input = localInitialize.parse(params);
       const origin = platformUrl(input.origin, true).origin;
       const auth = new LocalAuth(origin, async () => {});
-      await auth.bind(input.accessToken, input.expiresAt);
+      try {
+        await auth.bind(input.accessToken, input.expiresAt);
+      } catch (error) {
+        if (error instanceof AccessTokenRejected) this.auth?.reject(input.accessToken);
+        throw error;
+      }
       const scope = auth.identity();
       if (!auth.valid() || !scope) throw new Error("请先登录并选择有效工作区");
       if (this.closed) throw new Error("本地连接已关闭");
@@ -160,7 +172,10 @@ class Connection {
         const canonical = realpathSync(workspace);
         if (!this.grants.authorize(canonical, await host.call<string[]>("projects")))
           throw new Error("项目未获得授权，请重新选择");
-        return host.call(method, { ...(params as object), workspace: canonical });
+        const draft = await host.call<{ id: string }>(method, { ...(params as object), workspace: canonical });
+        if (this.closed) await host.call("discardEmpty", draft.id);
+        else this.drafts.add(draft.id);
+        return draft;
       }
       case "importAttachment": {
         const file = z.strictObject({ id: z.uuid(), filename: z.string(), bytes: z.base64() }).parse(params);
@@ -178,9 +193,20 @@ class Connection {
       case "closeDelegatedTaskStream":
         if (!this.delegated.delete(z.uuid().parse(params))) return null;
         return host.call(method, params);
+      case "discardEmpty": {
+        const id = z.uuid().parse(params);
+        if (!this.drafts.has(id)) return false;
+        const discarded = await host.call<boolean>(method, id);
+        if (discarded) {
+          this.sessions.delete(id);
+          this.drafts.delete(id);
+        }
+        return discarded;
+      }
       case "remove": {
         const sessionId = z.uuid().parse(params);
         await host.call(method, sessionId);
+        this.drafts.delete(sessionId);
         for (const client of partition.clients) client.sessions.delete(sessionId);
         partition.publish({ type: "session-removed", sessionId }, this);
         return null;
@@ -190,6 +216,7 @@ class Connection {
         const { id } = z.object({ id: z.uuid() }).parse(params);
         this.sessions.add(id);
         const response = await host.call(method, params);
+        this.drafts.delete(id);
         partition.publish({ type: "session-changed", sessionId: id }, this);
         return response;
       }
@@ -245,8 +272,15 @@ function start() {
         .then(
           (result) => writeFrame(socket, { id, result: result ?? null }),
           (error: unknown) => {
+            const authFailure: LocalAuthFailure | undefined =
+              error instanceof AccessTokenRejected
+                ? "rejected"
+                : error instanceof TransientAuthError
+                  ? "transient"
+                  : undefined;
             writeFrame(socket, {
               id,
+              authFailure,
               error:
                 error instanceof z.ZodError
                   ? "本地请求无效或版本不兼容"
@@ -254,7 +288,7 @@ function start() {
                     ? error.message
                     : "本地请求失败",
             });
-            if (method === "initialize" || method === "authorize") socket.end();
+            if (method === "initialize" || (method === "authorize" && !authFailure)) socket.end();
           },
         )
         .finally(() => pending.delete(id));

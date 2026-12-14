@@ -1,6 +1,7 @@
 import { EventEmitter, on } from "node:events";
 
-import type { LocalPendingInput, LocalEvent, LocalStream, LocalSessionSnapshot } from "@repo/runtime-local/bridge";
+import { scheduleRefresh, TransientAuthError, withAccessRecovery } from "@repo/runtime-local/auth";
+import type { LocalPendingInput, LocalEvent, LocalStream } from "@repo/runtime-local/bridge";
 import { LocalClient } from "@repo/runtime-local/client";
 import { resolveRuntimeHome } from "@repo/runtime-local/home";
 
@@ -24,16 +25,6 @@ export async function main(argv: string[]) {
   const { values, command, args, interactive, terminal, useTui, pickSession, id, origin, workspace } = options;
   const events = new EventEmitter();
   const queue = on(events, "event");
-  // Discard late frames from the old socket, including errors after a successful switch.
-  function connect(login: Parameters<typeof LocalClient.open>[2]) {
-    const source = Symbol();
-    return {
-      source,
-      opening: LocalClient.open(__dirname, resolveRuntimeHome(), login, (event) =>
-        events.emit("event", { ...event, source }),
-      ),
-    };
-  }
   const enqueue = (action: Action | { type: "navigate"; destination: SessionDestination }) =>
     events.emit("event", { ...action, owner: ui });
   const exit = new AbortController();
@@ -44,7 +35,8 @@ export async function main(argv: string[]) {
   };
   let cancelSelection: (() => void) | undefined;
   let client: LocalClient | undefined;
-  let timer: NodeJS.Timeout | undefined;
+  let renewal: Promise<unknown> | undefined;
+  let cancelRefresh: (() => void) | undefined;
   const submit = (line: string, mode?: LocalPendingInput["mode"]): void => {
     enqueue({ type: "input", line, target: output.activeTurn, mode });
   };
@@ -67,62 +59,102 @@ export async function main(argv: string[]) {
   const loginTerminal = createProcessLoginTerminal(options, quit);
   try {
     if (terminal && workspace && !ui) process.stderr.write("本地项目 " + safeText(workspace) + "\n");
-    const authenticate = platformLogin(origin, exit.signal);
+    const { authenticate, logout } = platformLogin(origin, exit.signal);
+    if (command === "logout") return await logout();
     const loginBody = await loginTerminal.credentials();
+    const initial = await authenticate(terminal || command === "login", loginBody);
+    if (command === "login") {
+      process.stderr.write("已登录 " + origin + "\n");
+      return;
+    }
     ui?.start(workspace);
     if (command === "chat") ui?.playWelcome();
-    const initial = await authenticate(loginBody);
+
     if (exit.signal.aborted) return;
-    const first = connect(initial.login);
-    let source = first.source;
-    client = await first.opening;
-    let renewal: Promise<void> | undefined;
-    let connection = client;
-    let login = initial.login;
-    const load = () => providers(origin, login.accessToken, exit.signal);
-    function renew(remaining: number) {
-      if (remaining > 2 ** 31 - 1) {
-        timer = setTimeout(() => renew(remaining - (2 ** 31 - 1)), 2 ** 31 - 1);
-        timer.unref();
-        return;
-      }
-      timer = setTimeout(
-        () => {
-          renewal = authenticate()
-            .then(async (next) => {
-              if (!connection.connected) return;
-              await connection.authorize(next.login);
-              login = next.login;
-              if (connection.connected) renew(next.remaining);
-            })
-            .catch(() => {
-              events.emit("event", { type: "runtime-error", message: "登录已过期，请重新登录并恢复会话" });
-            });
-        },
-        Math.max(remaining - 30_000, remaining / 2),
-      );
-      timer.unref();
+    let source: symbol | undefined;
+    let login = initial;
+    async function refresh(rejectedToken?: string) {
+      cancelRefresh?.();
+      const next = await authenticate(false, undefined, rejectedToken);
+      if (client && next.accessToken !== login.accessToken) await client.authorize(next);
+      login = next;
+      if (!exit.signal.aborted) renew();
+      return login;
     }
-    renew(initial.remaining);
+    async function recover({ accessToken: rejectedToken }: typeof login) {
+      await renewal;
+      if (login.accessToken !== rejectedToken) return login;
+      return refresh(rejectedToken);
+    }
+    // Discard late frames from the old socket when switching conversations.
+    async function connect() {
+      const source = Symbol();
+      return withAccessRecovery(
+        login,
+        async (auth) => ({
+          source,
+          auth,
+          opened: await LocalClient.open(__dirname, resolveRuntimeHome(), auth, (event) =>
+            events.emit("event", { ...event, source }),
+          ),
+        }),
+        recover,
+      );
+    }
+    // Commands are serialized. A blank composer needs neither a socket nor a worker.
+    async function connection() {
+      if (client) return client;
+      const { auth, opened, source: nextSource } = await connect();
+      try {
+        await renewal;
+        exit.signal.throwIfAborted();
+        if (auth !== login) await opened.authorize(login);
+        source = nextSource;
+        client = opened;
+        return opened;
+      } catch (error) {
+        await opened.close().catch(() => {});
+        throw error;
+      }
+    }
+    const load = () =>
+      withAccessRecovery(login, (current) => providers(origin, current.accessToken, exit.signal), recover);
+    function renew() {
+      cancelRefresh = scheduleRefresh(Date.parse(login.expiresAt), () => {
+        renewal = refresh().catch((error: unknown) => {
+          if (exit.signal.aborted) return;
+          if (error instanceof TransientAuthError && Date.parse(login.expiresAt) > Date.now()) {
+            renew();
+            return;
+          }
+          events.emit("event", {
+            type: "runtime-error",
+            message: error instanceof Error ? error.message : "登录续期失败，请重新登录并恢复会话",
+          });
+        });
+      });
+    }
+    renew();
     if (exit.signal.aborted) return;
     let sessionId = id;
     if (command === "list") {
-      for await (const item of listSessions(connection, exit.signal)) printer!.summary(item);
+      for await (const item of listSessions(await connection(), exit.signal)) printer!.summary(item);
       return;
     }
     if (pickSession && ui) {
       const choice = Promise.withResolvers<string | undefined>();
       cancelSelection = () => choice.resolve(undefined);
-      await selectSession(connection, exit.signal, ui, sessionId, "", choice.resolve, cancelSelection);
+      await selectSession(await connection(), exit.signal, ui, sessionId, "", choice.resolve, cancelSelection);
       sessionId = await choice.promise;
       cancelSelection = undefined;
       if (!sessionId) return;
       ui.loading("正在恢复会话…");
     }
     if (command === "stop") {
-      await client.call("stop", { id, expectedTurnId: values.turn });
+      await (await connection()).call("stop", { id, expectedTurnId: values.turn });
       return;
     }
+    let session = new AgentSession(connection, sessionId, output);
     if (workspace) {
       let providerId = values.provider;
       if (!providerId && ui) {
@@ -132,26 +164,14 @@ export async function main(argv: string[]) {
         ui.models = available;
         providerId = (available.find((model) => model.is_default) ?? available[0]!).id;
       }
-      ui?.loading("正在打开项目…");
-      await client.call("grantWorkspace", workspace);
-      if (exit.signal.aborted) return;
-      const created = await client.call<LocalSessionSnapshot>("create", {
-        workspace,
-        providerId,
-        reasoningEffort: "medium",
-        authorizationMode: "ask-for-approval",
-        pluginActivations: [],
-      });
-      sessionId = created.id;
-    }
-    if (!sessionId) throw new Error(help);
-    printer?.session(sessionId);
-    let session = new AgentSession(connection, sessionId, output);
+      session.prepare({ workspace, providerId: providerId!, reasoningEffort: "medium" });
+    } else if (!sessionId) throw new Error(help);
+    if (sessionId) printer?.session(sessionId);
     if (interactive) {
-      await session.attach();
+      if (sessionId) await session.attach();
       if (!ui)
         void (async () => {
-          for await (const line of loginTerminal.input) submit(line);
+          for await (const line of loginTerminal.input!) submit(line);
           // EOF follows the queued commands. Only cancellation interrupts a live request.
           events.emit("event", { type: "quit" });
         })().catch(quit);
@@ -170,27 +190,31 @@ export async function main(argv: string[]) {
         if (!ui || !Interactive || exit.signal.aborted) continue;
         const { destination } = event;
         let next: LocalClient | undefined;
-        let stream: LocalStream;
-        let nextId: string;
+        let stream: LocalStream | undefined;
+        let nextId: string | undefined;
+        const previousView = output.snapshot!;
         try {
-          nextId = await session.navigate(destination);
-          if (nextId === sessionId) {
-            ui.dismiss();
-            if ("draft" in destination && destination.draft) ui.setDraft(destination.draft);
-            output.present();
-            continue;
+          if (destination.type !== "new") {
+            nextId = await session.navigate(destination);
+            if (nextId === session.id) {
+              ui.dismiss();
+              if ("draft" in destination && destination.draft) ui.setDraft(destination.draft);
+              output.present();
+              continue;
+            }
           }
-          const auth = login;
-          const candidate = connect(auth);
-          next = await candidate.opening;
-          stream = await next.call<LocalStream>("openStream", nextId);
-          await renewal;
-          if (auth !== login) await next.authorize(login);
-          if (!next.connected || exit.signal.aborted) throw new Error("本地连接已关闭");
-          const previous = connection;
-          connection = client = next;
-          source = candidate.source;
-          await previous.close().catch(() => output.notice("旧会话连接已断开"));
+          if (nextId || session.id) {
+            const candidate = await connect();
+            next = candidate.opened;
+            if (nextId) stream = await next.call<LocalStream>("openStream", nextId);
+            await renewal;
+            if (candidate.auth !== login) await next.authorize(login);
+            if (!next.connected || exit.signal.aborted) throw new Error("本地连接已关闭");
+            const previous = client;
+            client = next;
+            source = candidate.source;
+            await previous?.close().catch(() => output.notice("旧会话连接已断开"));
+          }
         } catch (error) {
           await next?.close().catch(() => {});
           ui.dismiss();
@@ -200,11 +224,11 @@ export async function main(argv: string[]) {
         }
         ui.leaveSession();
         ui = new Interactive(submit, quit, undefined, terminalSettings);
-        ui.start(stream.sessionSnapshot.workspace);
+        ui.start(stream?.sessionSnapshot.workspace ?? previousView.workspace);
         output = createSessionStream(ui);
-        sessionId = nextId;
-        session = new AgentSession(connection, sessionId, output);
-        output.attach(stream);
+        session = new AgentSession(connection, nextId, output);
+        if (stream) output.attach(stream);
+        else session.prepare(previousView);
         if ("draft" in destination && destination.draft) ui.setDraft(destination.draft);
         output.present();
         continue;
@@ -239,7 +263,7 @@ export async function main(argv: string[]) {
         output.present();
         continue;
       }
-      if (event.type === "session-updated" && event.sessionSnapshot.id === sessionId) {
+      if (event.type === "session-updated" && event.sessionSnapshot.id === session.id) {
         output.state(event.sessionSnapshot);
         if (!interactive && event.sessionSnapshot.status === "waiting") {
           output.notice("需要交互，请使用 resume 继续此会话");
@@ -247,7 +271,7 @@ export async function main(argv: string[]) {
           break;
         }
       }
-      if (!("sessionId" in event) || event.sessionId !== sessionId) continue;
+      if (!("sessionId" in event) || event.sessionId !== session.id) continue;
       if (event.type === "session-removed") throw new Error("当前会话已删除");
       if (event.type === "session-changed" && interactive) await session.attach();
       if (event.type === "stream" && output.receive(event) && !interactive) {
@@ -260,7 +284,8 @@ export async function main(argv: string[]) {
     if (!exit.signal.aborted || error !== exit.signal.reason) throw error;
   } finally {
     ui?.close();
-    clearTimeout(timer);
+    await renewal;
+    cancelRefresh?.();
     loginTerminal.close();
     await queue.return?.();
     await client?.close();

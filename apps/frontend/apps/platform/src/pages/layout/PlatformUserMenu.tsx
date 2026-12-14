@@ -12,12 +12,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@repo/design-system";
-import { clearUser as clearObservabilityUser } from "@repo/observability";
 import { getPlatformAuth, type PlatformMembership, usePlatformStore } from "@repo/shared/platform";
 import { BrainIcon, CheckIcon, LogOutIcon, UserIcon } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useNavigate } from "react-router-dom";
-import { useShallow } from "zustand/react/shallow";
 
 function getUserInitials(name: string) {
   return name.trim().slice(0, 1).toUpperCase() || "U";
@@ -30,16 +28,10 @@ function activeMemberships(memberships: PlatformMembership[] | undefined): Platf
 export function PlatformUserMenu() {
   const navigate = useNavigate();
   const { theme, resolvedTheme, setTheme } = useTheme();
-  const { user, setUser } = usePlatformStore(useShallow((state) => ({ user: state.user, setUser: state.setUser })));
+  const user = usePlatformStore((state) => state.user);
   if (!user) return null;
 
   const workspaces = activeMemberships(user.memberships);
-
-  async function handleLogout() {
-    await getPlatformAuth()!.logout();
-    setUser(null);
-    clearObservabilityUser();
-  }
 
   async function handleSwitchWorkspace(workspaceId: string) {
     if (workspaceId === user?.activeWorkspace?.workspaceId) return;
@@ -116,7 +108,7 @@ export function PlatformUserMenu() {
           </>
         ) : null}
         <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={() => void handleLogout()}>
+        <DropdownMenuItem onClick={() => void getPlatformAuth()!.logout()}>
           <LogOutIcon aria-hidden="true" />
           退出
         </DropdownMenuItem>

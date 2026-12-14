@@ -1,3 +1,4 @@
+import { AccessTokenRejected } from "@repo/runtime-local/auth";
 import { z } from "zod";
 
 const providerSchema = z.object({
@@ -13,6 +14,7 @@ export async function providers(origin: string, token: string, signal: AbortSign
     signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
     headers: { Authorization: "Bearer " + token },
   });
+  if (response.status === 401) throw new AccessTokenRejected();
   if (!response.ok) throw new Error("无法加载当前工作区的模型");
   const items = z
     .array(providerSchema)

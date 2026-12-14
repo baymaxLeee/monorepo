@@ -1,4 +1,6 @@
+import { ApiError } from "@repo/api";
 import {
+  authorizeNative,
   type AuthSession,
   type AuthUser,
   login as loginRequest,
@@ -11,14 +13,17 @@ import {
   type RegisterInput,
 } from "@repo/api/iam";
 import { getDesktopBridge } from "@repo/shared/desktop";
-import { registerPlatformAuth } from "@repo/shared/platform";
+import { emit, Events, registerPlatformAuth } from "@repo/shared/platform";
 
 import {
   clearSession,
   commitSession,
+  currentSession,
   getCurrentUser,
+  getRejectedToken,
   getToken,
   isAccessTokenValid,
+  rejectToken,
   onSessionChange as onTransportSessionChange,
   syncSessionFromStorage,
 } from "./storage";
@@ -30,7 +35,6 @@ export function onSessionChange(handler: (user: AuthUser | null) => void): () =>
 
 interface SessionCoordinator {
   epoch: number;
-  desktopMutation: Promise<void>;
   refreshPromise: Promise<AuthSession | null> | null;
 }
 
@@ -38,7 +42,6 @@ const SESSION_COORDINATOR = Symbol.for("@repo/platform/session-coordinator");
 const sharedGlobal = globalThis as typeof globalThis & { [SESSION_COORDINATOR]?: SessionCoordinator };
 const coordinator = (sharedGlobal[SESSION_COORDINATOR] ??= {
   epoch: 0,
-  desktopMutation: Promise.resolve(),
   refreshPromise: null,
 });
 
@@ -51,31 +54,16 @@ function staleSessionOperation(): DOMException {
   return new DOMException("Session operation was superseded", "AbortError");
 }
 
-function syncDesktopSession(epoch: number, session: AuthSession | null): Promise<void> {
-  coordinator.desktopMutation = coordinator.desktopMutation.then(async () => {
-    if (epoch !== coordinator.epoch) return;
-    const desktop = getDesktopBridge();
-    if (!desktop) return;
-    try {
-      if (session) {
-        await desktop.bindSession(session.accessToken, session.expiresAt);
-      } else {
-        await desktop.clearSession();
-      }
-    } catch {
-      // The native host retains its failed binding result and rejects local
-      // operations. Web authentication remains usable for cloud conversations.
-    }
-  });
-  return coordinator.desktopMutation;
+function commitCurrentSession(epoch: number, session: AuthSession): AuthSession {
+  if (epoch !== coordinator.epoch) throw staleSessionOperation();
+  return commitSession(session);
 }
 
-async function commitCurrentSession(epoch: number, session: AuthSession): Promise<AuthSession> {
-  if (epoch !== coordinator.epoch) throw staleSessionOperation();
-  commitSession(session);
-  await syncDesktopSession(epoch, session);
-  if (epoch !== coordinator.epoch) throw staleSessionOperation();
-  return session;
+export async function loginNative(): Promise<AuthSession> {
+  const desktop = getDesktopBridge();
+  if (!desktop) throw new Error("请从桌面应用发起登录");
+  const epoch = beginSessionOperation();
+  return commitCurrentSession(epoch, (await desktop.login()) as AuthSession);
 }
 
 export async function register(input: RegisterInput): Promise<AuthSession> {
@@ -90,34 +78,48 @@ export async function login(input: LoginInput): Promise<AuthSession> {
 
 export async function logout(): Promise<void> {
   const epoch = beginSessionOperation();
+  const desktop = getDesktopBridge();
   try {
-    await logoutRequest();
+    if (desktop) await desktop.logout();
+    else await logoutRequest({ skipErrorNotify: true });
+  } catch {
+    emit(Events.ApiError, "未能确认平台撤销成功，请检查登录状态。");
   } finally {
     if (epoch === coordinator.epoch) {
       clearSession();
-      await syncDesktopSession(epoch, null);
     }
   }
 }
 
-export async function refreshSession(): Promise<AuthSession | null> {
+export async function refreshSession(rejectedToken?: string): Promise<AuthSession | null> {
+  if (rejectedToken) rejectToken(rejectedToken);
   if (coordinator.refreshPromise) return coordinator.refreshPromise;
   const epoch = beginSessionOperation();
   coordinator.refreshPromise = (async () => {
     const desktop = getDesktopBridge();
-    // Native refresh remains the owner when running in the desktop host.
+    const cached = () => (epoch === coordinator.epoch ? currentSession() : null);
     try {
-      const session = desktop
-        ? ((await desktop.refreshSession()) as AuthSession)
-        : await refreshSessionRequest({ skipErrorNotify: true });
-      return await commitCurrentSession(epoch, session);
-    } catch {
-      if (epoch === coordinator.epoch) {
-        clearSession();
-        await syncDesktopSession(epoch, null);
+      let session: AuthSession | undefined;
+      if (desktop) {
+        const result = await desktop.refreshSession(getRejectedToken());
+        if (result.status === "transient") return cached();
+        if (result.status === "ok") session = result.session as AuthSession;
+      } else {
+        session = await refreshSessionRequest({ skipErrorNotify: true });
       }
-      return null;
+      if (session) {
+        if (session.accessToken === getRejectedToken()) return null;
+        return commitCurrentSession(epoch, session);
+      }
+    } catch (error) {
+      if (
+        error instanceof ApiError &&
+        (!error.status || error.status === 408 || error.status === 429 || error.status >= 500)
+      )
+        return cached();
     }
+    if (epoch === coordinator.epoch) clearSession();
+    return null;
   })().finally(() => {
     coordinator.refreshPromise = null;
   });
@@ -129,7 +131,10 @@ export async function refreshSession(): Promise<AuthSession | null> {
 export async function switchActiveWorkspace({ workspaceId }: { workspaceId: string }): Promise<AuthSession> {
   const expectedUserId = getCurrentUser<AuthUser>()?.id;
   const epoch = beginSessionOperation();
-  const session = await switchActiveWorkspaceRequest({ workspaceId });
+  const desktop = getDesktopBridge();
+  const session = desktop
+    ? ((await desktop.switchWorkspace(workspaceId)) as AuthSession)
+    : await switchActiveWorkspaceRequest({ workspaceId });
   if (
     (expectedUserId !== undefined && session.user.id !== expectedUserId) ||
     session.user.activeWorkspace?.workspaceId !== workspaceId
@@ -137,6 +142,17 @@ export async function switchActiveWorkspace({ workspaceId }: { workspaceId: stri
     throw new Error("工作区切换响应与当前会话不匹配");
   }
   return commitCurrentSession(epoch, session);
+}
+
+export async function authorizeClient(userId: string, workspaceId: string, challenge: string, redirect: string) {
+  const { code } = await authorizeNative({
+    userId,
+    workspaceId,
+    client_id: "baymax",
+    code_challenge: challenge,
+    redirect_uri: redirect,
+  });
+  return code;
 }
 
 export async function bootstrapSession(): Promise<AuthUser | null> {
@@ -153,7 +169,10 @@ export async function bootstrapSession(): Promise<AuthUser | null> {
 registerPlatformAuth({
   getAccessToken: getToken,
   isAccessTokenValid,
-  refreshAccessToken: async () => Boolean(await refreshSession()),
+  refreshAccessToken: async (rejectedToken) => {
+    const session = await refreshSession(rejectedToken);
+    return !!session && session.accessToken !== rejectedToken;
+  },
   logout,
   switchWorkspace: async (workspaceId) => {
     await switchActiveWorkspace({ workspaceId });

@@ -11,6 +11,7 @@
     "./home": "./src/runtime-home.ts",
     "./platform-url": "./src/platform-url.ts",
     "./auth": "./src/auth.ts",
+    "./native-login": "./src/native-login.ts",
     "./bridge": "./contracts/bridge.generated.ts",
     "./protocol": "./contracts/app-server.generated.ts"
   },

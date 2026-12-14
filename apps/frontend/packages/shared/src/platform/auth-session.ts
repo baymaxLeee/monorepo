@@ -2,7 +2,7 @@
 export interface PlatformAuth {
   getAccessToken(): string | null;
   isAccessTokenValid(): boolean;
-  refreshAccessToken(): Promise<boolean>;
+  refreshAccessToken(rejectedToken?: string): Promise<boolean>;
   logout(): Promise<void>;
   switchWorkspace(workspaceId: string): Promise<void>;
 }

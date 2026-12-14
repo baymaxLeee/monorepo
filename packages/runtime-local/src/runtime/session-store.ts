@@ -22,7 +22,7 @@ import type {
 } from "../../contracts/bridge.generated";
 import type { LocalJournal } from "./journal.js";
 
-interface HostSession {
+export interface HostSession {
   id: string;
   title: string;
   workspace: string;
@@ -163,22 +163,33 @@ export class LocalSessionStore {
       WHERE NOT EXISTS (SELECT 1 FROM session_child_sessions c WHERE c.id=h.session_id)`);
   }
 
+  defer(input: HostSession & { settings: CreateRuntimeSessionInput["settings"] }) {
+    const { settings, ...draft } = input;
+    this.journal.deferSession({ sessionId: draft.id, settings, createdAt: draft.updatedAt }, draft, () =>
+      this.insert(draft),
+    );
+  }
+
   create(input: HostSession & { settings: CreateRuntimeSessionInput["settings"] }): void {
-    this.journal.createSession({ sessionId: input.id, settings: input.settings, createdAt: input.updatedAt }, () => {
-      this.host
-        .prepare(`INSERT INTO host_sessions
+    this.journal.createSession({ sessionId: input.id, settings: input.settings, createdAt: input.updatedAt }, () =>
+      this.insert(input),
+    );
+  }
+
+  private insert(input: HostSession) {
+    this.host
+      .prepare(`INSERT INTO host_sessions
       (session_id,title,workspace,plugin_activations_json,client_capabilities_json,context_usage_json,updated_at)
       VALUES(?,?,?,?,?,?,?)`)
-        .run(
-          input.id,
-          input.title,
-          input.workspace,
-          JSON.stringify(input.pluginActivations),
-          input.clientCapabilities ? JSON.stringify(input.clientCapabilities) : null,
-          input.contextUsage ? JSON.stringify(input.contextUsage) : null,
-          input.updatedAt,
-        );
-    });
+      .run(
+        input.id,
+        input.title,
+        input.workspace,
+        JSON.stringify(input.pluginActivations),
+        input.clientCapabilities ? JSON.stringify(input.clientCapabilities) : null,
+        input.contextUsage ? JSON.stringify(input.contextUsage) : null,
+        input.updatedAt,
+      );
   }
 
   has(id: string): boolean {
@@ -186,6 +197,11 @@ export class LocalSessionStore {
   }
 
   update(id: string, patch: Partial<Omit<HostSession, "id">>): void {
+    const draft = this.journal.draft(id);
+    if (draft) {
+      Object.assign(draft, patch);
+      return;
+    }
     const current = this.hostSession(id);
     const next = { ...current, ...patch, id };
     this.host
@@ -314,6 +330,8 @@ export class LocalSessionStore {
   }
 
   private hostSession(id: string): HostSession {
+    const draft = this.journal.draft(id);
+    if (draft) return draft;
     const row = this.host.prepare("SELECT * FROM host_sessions WHERE session_id=?").get(id);
     if (!row) throw new Error("本地会话不存在");
     return {

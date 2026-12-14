@@ -25,7 +25,9 @@ const states = {
   error: "执行失败",
 } satisfies Record<LocalSessionState["status"], string>;
 
-export function statusLabels(state: LocalSessionState) {
+export type SessionView = Omit<LocalSessionState, "id" | "updatedAt"> & { id?: string; updatedAt?: string };
+
+export function statusLabels(state: SessionView) {
   const policy = policies.find(({ id }) => id === state.authorizationMode)!;
   return {
     state: states[state.status],

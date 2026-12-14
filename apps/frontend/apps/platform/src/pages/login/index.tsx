@@ -14,12 +14,14 @@ import {
   toast,
 } from "@repo/design-system";
 import { setUser as setObservabilityUser } from "@repo/observability";
+import { getDesktopBridge } from "@repo/shared/desktop";
 import { usePlatformStore } from "@repo/shared/platform";
+import { useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { Link, useNavigate } from "react-router-dom";
 import { z } from "zod";
 
-import { login } from "../../auth/session";
+import { login, loginNative } from "../../auth/session";
 import { landingPath } from "../../onboarding";
 
 const loginSchema = z.object({
@@ -29,7 +31,7 @@ const loginSchema = z.object({
 
 type LoginValues = z.infer<typeof loginSchema>;
 
-function LoginPage() {
+function WebLogin({ stayOnPage = false }: { stayOnPage?: boolean }) {
   const navigate = useNavigate();
   const setUser = usePlatformStore((state) => state.setUser);
   const form = useForm<LoginValues>({
@@ -46,7 +48,7 @@ function LoginPage() {
         username: session.user.displayName,
       });
       toast.add({ type: "success", title: "登录成功" });
-      navigate(landingPath(session.user), { replace: true });
+      if (!stayOnPage) navigate(landingPath(session.user), { replace: true });
     } catch {}
   }
 
@@ -93,7 +95,12 @@ function LoginPage() {
               </Button>
               <div className="text-center text-sm text-muted-foreground">
                 没有账号？
-                <Link to="/register" className="ml-1 font-medium text-foreground underline-offset-4 hover:underline">
+                <Link
+                  to="/register"
+                  target={stayOnPage ? "_blank" : undefined}
+                  rel="noopener noreferrer"
+                  className="ml-1 font-medium text-foreground underline-offset-4 hover:underline"
+                >
                   创建账号
                 </Link>
               </div>
@@ -105,4 +112,51 @@ function LoginPage() {
   );
 }
 
-export { LoginPage as Component };
+function DesktopLogin() {
+  const navigate = useNavigate();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState(false);
+  async function signIn() {
+    setPending(true);
+    setError(false);
+    try {
+      const { user } = await loginNative();
+      setObservabilityUser({ userId: user.id, username: user.displayName });
+      navigate(landingPath(user), { replace: true });
+    } catch {
+      setError(true);
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <main className="flex min-h-svh items-center justify-center bg-muted/40 p-4">
+      <Card className="w-full max-w-md">
+        <CardHeader>
+          <CardTitle>登录 Baymax</CardTitle>
+          <CardDescription>在浏览器中确认账号和团队后，桌面应用和 CLI 将共用本机登录。</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              未完成登录，请重新尝试。
+            </p>
+          )}
+          {pending ? (
+            <Button variant="outline" className="w-full" onClick={() => void getDesktopBridge()?.cancelLogin()}>
+              取消登录
+            </Button>
+          ) : (
+            <Button className="w-full" onClick={signIn}>
+              使用浏览器登录
+            </Button>
+          )}
+        </CardContent>
+      </Card>
+    </main>
+  );
+}
+
+export function Component(props: { stayOnPage?: boolean }) {
+  return getDesktopBridge() ? <DesktopLogin /> : <WebLogin {...props} />;
+}

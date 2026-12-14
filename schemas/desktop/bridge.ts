@@ -217,14 +217,21 @@ export interface LocalSessionCommands {
   stop(id: string, expectedTurnId: string): Promise<void>;
 }
 
+export const desktopBridgeVersion = 18;
+
+export type DesktopRefreshResult = { status: "ok"; session: unknown } | { status: "transient" | "signed-out" };
+
 // Only these capabilities cross preload. No arbitrary channel, path grant,
 // process spawn, fetch URL or provider credential is exposed to page code.
 export interface DesktopBridge extends LocalSessionCommands {
-  readonly version: 16;
+  readonly version: typeof desktopBridgeVersion;
   info(): Promise<{ platform: string; localAvailable: boolean; origin: string }>;
-  bindSession(accessToken: string, expiresAt: string): Promise<void>;
-  clearSession(): Promise<void>;
-  refreshSession(): Promise<unknown>;
+  login(): Promise<unknown>;
+  cancelLogin(): Promise<void>;
+  logout(): Promise<void>;
+  switchWorkspace(workspaceId: string): Promise<unknown>;
+  discardEmpty(id: string): Promise<boolean>;
+  refreshSession(rejectedToken?: string): Promise<DesktopRefreshResult>;
   listLocalPlugins(): Promise<InstalledLocalPlugin[]>;
   importLocalPlugin(): Promise<InstalledLocalPlugin | null>;
   listSessions(query?: SessionListQuery): Promise<LocalSessionPage>;

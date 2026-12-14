@@ -1,4 +1,5 @@
 import type { AuthSession } from "@repo/api/iam";
+import { desktopBridgeVersion } from "@repo/shared/desktop";
 import { afterEach, expect, it, vi } from "vitest";
 
 // Federation bundles API clients per app while sharing the runtime binding.
@@ -59,7 +60,10 @@ it("commits login in Platform and authenticates separately bundled generated cli
   expect(authorization).toBe("Bearer host-token");
   expect(app.adapter).toHaveBeenCalledTimes(1);
   expect(localStorage.getItem("platform.access_token")).toBeNull();
+  expect(localStorage.getItem("platform.user")).toBe(JSON.stringify(session.user));
+  expect(localStorage.getItem("platform.access_token")).toBeNull();
   await runtime.getPlatformAuth()!.logout();
+  expect(localStorage.getItem("platform.user")).toBeNull();
   expect(runtime.getPlatformAuth()!.getAccessToken()).toBeNull();
 });
 
@@ -69,10 +73,65 @@ it("coalesces host and remote refresh and clears credentials on refresh rejectio
   expect(result).toEqual([session, true]);
   expect(app.adapter).toHaveBeenCalledTimes(1);
   app.api.apiHttp.defaults.adapter = async () => {
-    throw new Error("rejected");
+    throw Object.assign(new Error("rejected"), {
+      isAxiosError: true,
+      response: { status: 401 },
+      config: { url: "/api/iam-server/refresh" },
+    });
   };
   expect(await app.auth.refreshSession()).toBeNull();
   expect(runtime.getPlatformAuth()!.getAccessToken()).toBeNull();
+});
+
+it.each([undefined, 503])("only reuses an unexpired Web grant on a transient %s failure", async (status) => {
+  const app = await host();
+  await app.auth.login({ account: "user", password: "password" });
+  app.api.apiHttp.defaults.adapter = async (config) => {
+    throw Object.assign(new Error("offline"), { isAxiosError: true, config, response: status && { status } });
+  };
+  const auth = runtime.getPlatformAuth()!;
+  expect(await auth.refreshAccessToken()).toBe(true);
+  expect(auth.getAccessToken()).toBe(session.accessToken);
+  expect(await auth.refreshAccessToken(session.accessToken)).toBe(false);
+  expect(auth.getAccessToken()).toBeNull();
+  expect(await auth.refreshAccessToken()).toBe(false);
+  expect(auth.getAccessToken()).toBeNull();
+});
+
+it("does not combine a cached access token with another tab's user", async () => {
+  const app = await host();
+  await app.auth.login({ account: "user", password: "password" });
+  localStorage.setItem("platform.user", JSON.stringify({ ...session.user, id: "other" }));
+  expect((await app.auth.bootstrapSession())?.id).toBe(session.user.id);
+});
+
+it("retains usable credentials on temporary outages, never replays a rejected token and reports failed revocation", async () => {
+  const app = await host();
+  const desktop = {
+    version: desktopBridgeVersion,
+    login: vi.fn().mockResolvedValue(session),
+    refreshSession: vi.fn().mockResolvedValue({ status: "transient" }),
+    logout: vi.fn().mockRejectedValue(new Error("revocation failed")),
+  };
+  vi.stubGlobal("desktop", desktop);
+  await app.auth.loginNative();
+  const auth = runtime.getPlatformAuth()!;
+  expect(await auth.refreshAccessToken()).toBe(true);
+  expect(auth.getAccessToken()).toBe(session.accessToken);
+  expect(await auth.refreshAccessToken(session.accessToken)).toBe(false);
+  expect(auth.getAccessToken()).toBeNull();
+  expect(await auth.refreshAccessToken()).toBe(false);
+  expect(desktop.refreshSession).toHaveBeenLastCalledWith(session.accessToken);
+  const notice = vi.fn();
+  const off = runtime.on(runtime.Events.ApiError, notice);
+  try {
+    await auth.logout();
+    expect(notice).toHaveBeenCalledOnce();
+    expect(notice.mock.calls[0]?.[0]).toContain("撤销");
+    expect(auth.getAccessToken()).toBeNull();
+  } finally {
+    off();
+  }
 });
 
 it("commits registration and workspace rotation through Platform actions", async () => {
@@ -105,11 +164,18 @@ it("commits registration and workspace rotation through Platform actions", async
 it("clears host credentials even when the logout request fails", async () => {
   const app = await host();
   await app.auth.login({ account: "user", password: "password" });
-  app.api.apiHttp.defaults.adapter = async () => {
-    throw new Error("offline");
+  app.api.apiHttp.defaults.adapter = async (config) => {
+    throw Object.assign(new Error("offline"), { isAxiosError: true, config });
   };
-  await expect(runtime.getPlatformAuth()!.logout()).rejects.toThrow("offline");
-  expect(runtime.getPlatformAuth()!.getAccessToken()).toBeNull();
+  const notice = vi.fn();
+  const off = runtime.on(runtime.Events.ApiError, notice);
+  try {
+    await runtime.getPlatformAuth()!.logout();
+    expect(notice).toHaveBeenCalledOnce();
+    expect(runtime.getPlatformAuth()!.getAccessToken()).toBeNull();
+  } finally {
+    off();
+  }
 });
 
 it("does not let an in-flight refresh restore a logged-out session", async () => {
@@ -206,4 +272,35 @@ it("refreshes generated-only clients and streaming requests through Platform", a
   );
   expect((await remote.authFetch("/api/chat-server/stream")).status).toBe(200);
   expect(tokens).toEqual(["Bearer host-token", "Bearer refreshed-token"]);
+});
+
+it("uses the native host for restoration, sign-in, rejected tokens, workspace rotation and sign-out", async () => {
+  const app = await host();
+  const desktop = {
+    version: desktopBridgeVersion,
+    login: vi.fn().mockResolvedValue(session),
+    refreshSession: vi
+      .fn()
+      .mockResolvedValueOnce({ status: "signed-out" })
+      .mockResolvedValue({ status: "ok", session }),
+    switchWorkspace: vi
+      .fn()
+      .mockResolvedValue({ ...session, user: { ...session.user, activeWorkspace: { workspaceId: "team" } } }),
+    logout: vi.fn(),
+  };
+  vi.stubGlobal("desktop", desktop);
+  await expect(app.auth.bootstrapSession()).resolves.toBeNull();
+  await app.auth.loginNative();
+  expect(runtime.getPlatformAuth()!.getAccessToken()).toBe("host-token");
+  await runtime.getPlatformAuth()!.refreshAccessToken("host-token");
+  expect(desktop.refreshSession).toHaveBeenLastCalledWith("host-token");
+  clearHost?.();
+  await expect(app.auth.bootstrapSession()).resolves.toEqual(session.user);
+  expect(desktop.refreshSession).toHaveBeenLastCalledWith(undefined);
+  await runtime.getPlatformAuth()!.switchWorkspace("team");
+  expect(desktop.switchWorkspace).toHaveBeenCalledWith("team");
+  await app.auth.logout();
+  expect(desktop.logout).toHaveBeenCalledOnce();
+  expect(app.adapter).not.toHaveBeenCalled();
+  expect(runtime.getPlatformAuth()!.getAccessToken()).toBeNull();
 });

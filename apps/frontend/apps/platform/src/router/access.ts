@@ -1,4 +1,5 @@
 import { type AuthUser } from "@repo/api/iam";
+import { getDesktopBridge } from "@repo/shared/desktop";
 import { usePlatformStore } from "@repo/shared/platform";
 import { createContext, type MiddlewareFunction, redirect } from "react-router-dom";
 
@@ -46,7 +47,12 @@ function authenticated(redirectTo: (user: AuthUser) => string | null): Middlewar
   };
 }
 
+export const nativeLoginMiddleware: MiddlewareFunction = async ({ request }) => {
+  await resolveSession(request.signal);
+};
+
 export const guestOnlyMiddleware: MiddlewareFunction = async ({ request, context }) => {
+  if (getDesktopBridge() && new URL(request.url).pathname === "/register") throw redirect("/login");
   const user = await resolveSession(request.signal);
   context.set(platformUserContext, user);
   if (user) {

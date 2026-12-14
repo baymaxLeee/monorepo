@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile, readFile, realpath, symlink } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -19,6 +20,7 @@ it.skipIf(process.platform !== "darwin")(
     const home = join(root, "home");
     const workspace = join(root, "项目 with spaces");
     await mkdir(workspace);
+    await symlink("/usr/bin/true", join(root, "open"));
     await symlink(join(bundle, "baymax"), join(root, "baymax"));
     const inner = join(workspace, "业务 note.md"),
       outside = join(root, "外部资料.md"),
@@ -46,19 +48,38 @@ it.skipIf(process.platform !== "darwin")(
       toolName,
       input: JSON.stringify(input),
     });
+    let challenge = "",
+      redirect = "";
+    let rotations = 0,
+      rejectAccess = false;
     const server = createServer(async (req, res) => {
       const url = new URL(req.url!, "http://localhost");
       const json = (data: unknown) => res.end(JSON.stringify(data));
-      if (url.pathname === "/api/iam-server/login") {
+      if (url.pathname === "/api/iam-server/login/native") {
         let body = "";
         for await (const chunk of req) body += chunk;
-        const { account, password } = JSON.parse(body);
-        if (account !== "user" || password !== "private-pass") return res.writeHead(401).end();
+        const { code, code_verifier: verifier, client_id, grant_type, redirect_uri } = JSON.parse(body);
+        expect({ client_id, grant_type, redirect_uri }).toEqual({
+          client_id: "baymax",
+          grant_type: "authorization_code",
+          redirect_uri: redirect,
+        });
+        expect(verifier).toHaveLength(86);
+        if (code !== "a".repeat(43) || createHash("sha256").update(verifier).digest("base64url") !== challenge)
+          return res.writeHead(401).end();
+        res.setHeader("Set-Cookie", "refresh_token=private-pass0; HttpOnly");
         return json({ user, accessToken: "test", expiresAt });
+      }
+      if (url.pathname === "/api/iam-server/refresh") {
+        if (req.headers.cookie !== "refresh_token=private-pass" + rotations) return res.writeHead(401).end();
+        res.setHeader("Set-Cookie", "refresh_token=private-pass" + ++rotations + "; HttpOnly");
+        return json({ user, accessToken: "renewed", expiresAt });
       }
       if (url.pathname === "/api/iam-server/me") return json(user);
       if (url.pathname === "/api/ai-gateway-server/providers") {
-        if (req.headers.authorization !== "Bearer test") return res.writeHead(403).end();
+        if (rejectAccess && req.headers.authorization === "Bearer test") return res.writeHead(401).end();
+        if (req.headers.authorization !== (rejectAccess ? "Bearer renewed" : "Bearer test"))
+          return res.writeHead(403).end();
         listRequests++;
         return json(
           modelIds.map((id) => ({
@@ -228,13 +249,19 @@ sys.exit(child.wait())`,
     };
     let peer: LocalClient | undefined;
     try {
-      await wait("平台账号");
-      enter("user");
-      await wait("密码");
-      expect(screen).toContain("不显示");
-      expect(screen).not.toMatch(/Infinity|NaN/);
-      enter("private-pass");
+      await wait("/oauth/authorize?");
+      const params = new URL(screen.match(/http:\/\/[^\s]+\/oauth\/authorize\?[^\s]+/)![0]).searchParams;
+      challenge = params.get("code_challenge")!;
+      redirect = params.get("redirect_uri")!;
+      expect(params.get("code_challenge_method")).toBe("S256");
+      expect(params.get("response_type")).toBe("code");
+      expect(params.get("state")).toHaveLength(43);
+      expect(redirect).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/auth\/callback$/);
+      const callback = redirect + "?code=" + "a".repeat(43) + "&state=";
+      expect((await fetch(callback + "wrong")).status).toBe(400);
+      expect((await fetch(callback + params.get("state"))).ok).toBe(true);
       await wait("Model base • medium");
+      await expect(realpath(join(home, "sessions"))).rejects.toMatchObject({ code: "ENOENT" });
       expect(listRequests).toBe(1);
       expect(screen).not.toContain("Only showing models from configured providers");
       expect(stripVTControlCharacters(screen)).toContain("HELLO I AM");
@@ -284,16 +311,9 @@ sys.exit(child.wait())`,
       await wait("审批模式");
       enter("j");
       await wait("帮我批准");
+      await expect(realpath(join(home, "sessions"))).rejects.toMatchObject({ code: "ENOENT" });
       peer = await LocalClient.open(bundle, home, { origin, accessToken: "peer", expiresAt }, () => {});
-      const { items } = await peer.call<LocalSessionPage>("list", {});
-      const id = items[0]!.id;
-      const get = () => peer!.call<LocalSessionSnapshot>("get", { id });
-      expect(await get()).toMatchObject({
-        workspace: await realpath(workspace),
-        authorizationMode: "risk-based-approval",
-        providerId: "other",
-        reasoningEffort: "high",
-      });
+      expect((await peer.call<LocalSessionPage>("list", {})).items).toHaveLength(0);
       enter("/permissions ask-for-approval");
       await wait("请求批准");
       const drop = (text: string) => "\x1b[200~" + text + "\x1b[201~";
@@ -319,6 +339,15 @@ sys.exit(child.wait())`,
       expect(screen).toContain("看一下 [附件 业务 note.md] 再看 [附件 外部资料.md] 最后总结");
       expect(screen).toContain("\x1b[1m正在检查文件");
       expect(prompts).toHaveLength(1);
+      const { items } = await peer.call<LocalSessionPage>("list", {});
+      const id = items[0]!.id;
+      const get = () => peer!.call<LocalSessionSnapshot>("get", { id });
+      expect(await get()).toMatchObject({
+        workspace: await realpath(workspace),
+        authorizationMode: "ask-for-approval",
+        providerId: "other",
+        reasoningEffort: "high",
+      });
       const active = await get();
       expect(active.contextUsage?.contextWindow).toBe(100000);
       expect(active.messages[0]?.parts.map((part) => part.type)).toEqual(["text", "file", "text", "file", "text"]);
@@ -371,10 +400,6 @@ sys.exit(child.wait())`,
       screen = "";
       offset = 0;
       record();
-      await wait("平台账号");
-      enter("user");
-      await wait("密码");
-      enter("private-pass");
       await wait("re:<pattern>");
       expect(screen).not.toContain("HELLO I AM");
       expect(screen).toContain("\x1b[?1049h");
@@ -419,14 +444,11 @@ sys.exit(child.wait())`,
       terminal.stdin.write("\x1b");
       await wait("保留模型草稿");
       terminal.stdin.write("\x15");
-      const createSession = async () =>
-        peer!.call<LocalSessionSnapshot>("create", {
-          workspace: await realpath(workspace),
-          providerId: "base",
-          reasoningEffort: "medium",
-          authorizationMode: "ask-for-approval",
-          pluginActivations: [],
-        });
+      const createSession = async () => {
+        const copy = await peer!.call<string>("forkSession", { id, target: active.turnId });
+        await peer!.call("setModelBinding", { id: copy, providerId: "base", reasoningEffort: "medium" });
+        return { id: copy };
+      };
       const disposable = await createSession();
       enter("/resume " + disposable.id);
       await wait("re:<pattern>");
@@ -457,7 +479,7 @@ sys.exit(child.wait())`,
       terminal.stdin.write("\x1b[Z");
       await wait("• high");
       expect(await peer.call("get", { id: other.id })).toMatchObject({ providerId: "other", reasoningEffort: "high" });
-      enter("/resume 执行完毕");
+      enter("/resume " + id);
       await wait("re:<pattern>");
       terminal.stdin.write("\x10");
       await wait(id.slice(-8));
@@ -506,28 +528,23 @@ sys.exit(child.wait())`,
         screen = "";
         offset = 0;
         record();
-        await wait("平台账号");
-        enter("user");
-        await wait("密码");
-        enter("private-pass");
         await wait(explicit ? "base • medium" : "Model other • medium");
         expect(listRequests).toBe(requests + 1);
         expect(screen).not.toContain("Only showing models from configured providers");
         enter("/quit");
         expect((await exited)[0]).toBe(0);
       }
+      expect(rotations).toBe(0);
+      rejectAccess = true;
       modelIds = ["disabled", "image"];
       terminal = openTerminal();
       const failed = once(terminal, "close");
       screen = "";
       offset = 0;
       record();
-      await wait("平台账号");
-      enter("user");
-      await wait("密码");
-      enter("private-pass");
       await wait("当前工作区没有已启用的对话模型");
       expect((await failed)[0]).toBe(1);
+      expect(rotations).toBe(1);
       expect(screen).not.toContain("正在打开项目");
       expect(await readFile(join(workspace, "approved.txt"), "utf8")).toBe("x");
     } finally {

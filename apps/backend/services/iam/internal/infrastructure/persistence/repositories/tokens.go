@@ -9,6 +9,38 @@ import (
 	"github.com/example/monorepo/iam/internal/infrastructure/persistence/sqlc"
 )
 
+func (s *Store) requireActiveMember(ctx context.Context, userID string, workspaceID *string) error {
+	if workspaceID == nil {
+		return ErrNotFound
+	}
+	member, err := s.q.LockMember(ctx, sqlc.LockMemberParams{WorkspaceID: *workspaceID, UserID: userID})
+	if err != nil {
+		return missing(err)
+	}
+	if member.Status != "active" {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// Grant a separate session only from the current, matching browser session.
+func (s *Store) CreateNativeGrant(ctx context.Context, hash string, grant application.RefreshToken) error {
+	return s.inTx(ctx, func(tx *Store) error {
+		session, err := tx.q.LockToken(ctx, hash)
+		if err != nil {
+			return missing(err)
+		}
+		if session.RevokedAt != nil || !session.ExpiresAt.After(time.Now()) || session.UserID != grant.UserID ||
+			grant.ActiveWorkspaceID == nil || session.ActiveWorkspaceID == nil || *session.ActiveWorkspaceID != *grant.ActiveWorkspaceID {
+			return application.ErrInvalidRefreshToken
+		}
+		if err := tx.requireActiveMember(ctx, grant.UserID, grant.ActiveWorkspaceID); err != nil {
+			return err
+		}
+		return tx.CreateRefreshToken(ctx, grant)
+	})
+}
+
 func (s *Store) CreateRefreshToken(ctx context.Context, v application.RefreshToken) error {
 	return s.q.CreateRefreshToken(ctx, sqlc.CreateRefreshTokenParams{
 		ID:                v.ID,
@@ -48,7 +80,12 @@ func (s *Store) rotate(ctx context.Context, hash string, next application.Refres
 		if target != nil {
 			workspace = target
 		}
-		if workspace != nil {
+		if application.IsNativeGrantHash(hash) {
+			// A grant is valid only for the exact membership the user approved.
+			if err := tx.requireActiveMember(ctx, old.UserID, workspace); err != nil {
+				return err
+			}
+		} else if workspace != nil {
 			_, status, err := tx.MemberRoleStatus(ctx, *workspace, old.UserID)
 			if err != nil && !errors.Is(err, ErrNotFound) {
 				return err

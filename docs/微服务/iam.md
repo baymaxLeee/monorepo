@@ -8,6 +8,8 @@ refresh token、会话与用户偏好；Gateway 负责公共请求验证，业�
 切换也由 IAM 提供。完整路由以
 [router](../../apps/backend/services/iam/internal/api/http/router/router.go) 为准。
 
+Desktop 与 CLI 共用[原生客户端浏览器授权](../ADR/identity-and-configuration.md#原生客户端浏览器授权)。Web 确认账号和团队后从受保护的 `POST /session/native` 取得一次性授权码。客户端通过公开的 `POST /login/native` 提交 PKCE 校验值和原回调地址，兑换独立于 Web 的本机登录。续期、切换工作区和退出沿用 IAM 原有端点。
+
 Gateway 清除客户端伪造身份头，向下游传递已验证的 tenant、user、workspace 和
 roles；不能把 user ID 或任意业务参数作为完整授权。workspace 切换更新会话范围，
 服务访问仍需按资源 scope 检查。

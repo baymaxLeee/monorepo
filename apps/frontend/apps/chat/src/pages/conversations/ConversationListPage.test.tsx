@@ -32,7 +32,7 @@ const mocks = vi.hoisted(() => ({
   local: vi.fn(),
   list: vi.fn(),
   info: vi.fn(),
-  remove: vi.fn(),
+  discardEmpty: vi.fn(),
   selectWorkspace: vi.fn(),
   send: vi.fn(),
   navigate: vi.fn(),
@@ -50,7 +50,7 @@ vi.mock("@repo/shared/desktop", () => {
     createSession: mocks.local,
     info: mocks.info,
     listProjects: mocks.list,
-    removeSession: mocks.remove,
+    discardEmpty: mocks.discardEmpty,
     selectWorkspace: mocks.selectWorkspace,
     send: mocks.send,
   };
@@ -146,7 +146,7 @@ beforeEach(() => {
   mocks.info.mockResolvedValue({ platform: "darwin", localAvailable: true, origin: "app://platform" });
   mocks.selectWorkspace.mockResolvedValue("/projects/new-project");
   mocks.send.mockResolvedValue(undefined);
-  mocks.remove.mockResolvedValue(undefined);
+  mocks.discardEmpty.mockResolvedValue(true);
   mocks.upload.mockResolvedValue({ id: "upload", filename: "brief.md", mime_type: "text/markdown" });
   mocks.providers.mockResolvedValue([
     {
@@ -348,7 +348,7 @@ test("Desktop starts in the selected project after switching to this computer", 
   expect(mocks.create).not.toHaveBeenCalled();
 });
 
-test("Desktop removes a newly created local sessionSnapshot when its first message is rejected", async () => {
+test("Desktop discards only a pending local draft when its first message is rejected", async () => {
   mocks.desktop = true;
   mocks.send.mockRejectedValue(new Error("本地运行时不可用"));
   render(
@@ -361,7 +361,7 @@ test("Desktop removes a newly created local sessionSnapshot when its first messa
   await waitFor(() => expect(screen.getByRole("button", { name: "选择项目" }).textContent).toContain("monorepo"));
   fireEvent.click(screen.getByText("发送测试"));
 
-  await waitFor(() => expect(mocks.remove).toHaveBeenCalledWith("local"));
+  await waitFor(() => expect(mocks.discardEmpty).toHaveBeenCalledWith("local"));
   expect(screen.getByRole("alert").textContent).toContain("本地运行时不可用");
   expect(mocks.navigate).not.toHaveBeenCalled();
 });

@@ -17,5 +17,6 @@ type Security interface {
 	VerifyPassword(string, string) bool
 	NewOpaqueToken() (string, string, error)
 	DigestToken(string) string
+	CodeChallenge(string) string
 	SignAccessToken(string, TokenClaims) (string, error)
 }

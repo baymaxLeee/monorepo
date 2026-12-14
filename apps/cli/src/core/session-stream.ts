@@ -3,11 +3,11 @@ import type {
   LocalUserMessagePart,
   LocalInteractionBinding,
   LocalInteractionResponseCommand,
-  LocalSessionState,
   LocalStream,
 } from "@repo/runtime-local/bridge";
 
 import { answerCommand, answerQuestions, interactionChoices } from "./interactions.ts";
+import type { SessionView } from "./settings.ts";
 
 type StreamEvent = Extract<LocalEvent, { type: "stream" }>;
 export type SessionChunk = NonNullable<StreamEvent["chunk"]>;
@@ -16,14 +16,15 @@ export type SessionMessage = LocalStream["sessionSnapshot"]["messages"][number];
 // Both modes receive the same native snapshot and stream parts. Only the
 // stream cursor owns ordering and the lifecycle of actionable requests.
 export interface SessionMode {
-  onState(snapshot: LocalSessionState, previous?: LocalSessionState): void;
+  session?(id: string): void;
+  onState(snapshot: SessionView, previous?: SessionView): void;
   onHistory(message: SessionMessage): void;
   resetHistory?(): void;
   onChunk(chunk: SessionChunk): void;
   onBinding?(binding: LocalInteractionBinding, input: unknown): void;
   onWorkspace?(workspace: string | null): void;
   onSegmentStart?(): void;
-  onEnd?(status: LocalSessionState["status"] | null): void;
+  onEnd?(status: SessionView["status"] | null): void;
   onAccepted?(): void;
   onUser?(parts: LocalUserMessagePart[]): void;
   notice(message: string): void;
@@ -41,7 +42,7 @@ export class SessionStream {
   private readonly inputs = new Map<string, unknown>();
   private readonly stepCalls = new Set<string>();
   private displayed?: LocalInteractionBinding;
-  snapshot?: LocalSessionState;
+  snapshot?: SessionView;
   get turnId() {
     return this.snapshot?.turnId ?? null;
   }
@@ -61,7 +62,7 @@ export class SessionStream {
   reportError(message: string) {
     this.mode.reportError(message);
   }
-  state(snapshot: LocalSessionState) {
+  state(snapshot: SessionView) {
     const previous = this.snapshot;
     this.snapshot = snapshot;
     this.mode.onState(snapshot, previous);

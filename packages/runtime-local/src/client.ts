@@ -4,8 +4,14 @@ import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { localProtocol, type LocalInitialize, type LocalMethod } from "../contracts/app-server.generated";
+import {
+  localProtocol,
+  type LocalAuthFailure,
+  type LocalInitialize,
+  type LocalMethod,
+} from "../contracts/app-server.generated";
 import type { LocalEvent } from "../contracts/bridge.generated";
+import { AccessTokenRejected, TransientAuthError } from "./auth";
 import { endpoint, readFrames, writeFrame } from "./socket";
 
 function dial(path: string): Promise<Socket> {
@@ -67,13 +73,21 @@ export class LocalClient {
       if (!this.closing) this.emit({ type: "runtime-error", message: error.message });
     });
     readFrames(socket, (value) => {
-      const frame = value as { id?: string; result?: unknown; error?: string; event?: LocalEvent };
+      const frame = value as {
+        id?: string;
+        result?: unknown;
+        error?: string;
+        authFailure?: LocalAuthFailure;
+        event?: LocalEvent;
+      };
       if (frame.event) {
         if (!this.closing) this.emit(frame.event);
       } else if (frame.id) {
         const request = this.pending.get(frame.id);
         this.pending.delete(frame.id);
-        if (frame.error) request?.reject(new Error(frame.error));
+        if (frame.authFailure === "rejected") request?.reject(new AccessTokenRejected());
+        else if (frame.authFailure === "transient") request?.reject(new TransientAuthError());
+        else if (frame.error) request?.reject(new Error(frame.error));
         else request?.resolve(frame.result);
       }
     });

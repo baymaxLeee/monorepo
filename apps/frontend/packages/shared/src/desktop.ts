@@ -1,4 +1,5 @@
-import type { DesktopBridge } from "./generated/desktop";
+import { desktopBridgeVersion, type DesktopBridge } from "./generated/desktop";
+export { desktopBridgeVersion };
 export type {
   DesktopBridge,
   InstalledLocalPlugin,
@@ -15,5 +16,5 @@ export type {
 
 export function getDesktopBridge(): DesktopBridge | null {
   const bridge = (globalThis as typeof globalThis & { desktop?: DesktopBridge }).desktop;
-  return bridge?.version === 16 ? bridge : null;
+  return bridge?.version === desktopBridgeVersion ? bridge : null;
 }

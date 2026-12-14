@@ -1,10 +1,9 @@
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
-import type { LocalSessionState } from "@repo/runtime-local/bridge";
-
 import { type Component, truncateToWidth, visibleWidth } from "#tui";
 
 import { safeText } from "../../../core/messages.ts";
+import type { SessionView } from "../../../core/settings.ts";
 import { statusLabels } from "../../../core/settings.ts";
 import { theme } from "../theme/theme.ts";
 /**
@@ -53,7 +52,7 @@ const categoryNames = {
   memory: "记忆",
   conversation: "对话",
 };
-export function contextLabel({ contextUsage: u }: LocalSessionState) {
+export function contextLabel({ contextUsage: u }: SessionView) {
   if (!u || u.contextWindow <= 0) return "尚无上下文统计";
   const ratio = u.usedTokens / u.contextWindow;
   const label = "上下文 " + (u.estimated ? "约 " : "") + Math.round(100 * ratio) + "%";
@@ -71,7 +70,7 @@ export function contextLabel({ contextUsage: u }: LocalSessionState) {
 
 export class FooterComponent implements Component {
   constructor(
-    private readonly status: () => LocalSessionState | undefined,
+    private readonly status: () => SessionView | undefined,
     private readonly modelName: (id: string) => string,
     private readonly getGitBranch: () => string | null | undefined,
   ) {}

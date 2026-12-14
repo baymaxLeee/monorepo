@@ -1,8 +1,9 @@
-import type { LocalSessionState, LocalSessionSummary, LocalInteractionBinding } from "@repo/runtime-local/bridge";
+import type { LocalSessionSummary, LocalInteractionBinding } from "@repo/runtime-local/bridge";
 
 import { questions, interactionChoices } from "../core/interactions.ts";
 import { messageText, safeText } from "../core/messages.ts";
 import type { SessionMode, SessionMessage, SessionChunk } from "../core/session-stream.ts";
+import type { SessionView } from "../core/settings.ts";
 
 export class PrintMode implements SessionMode {
   constructor(readonly json: boolean) {}
@@ -25,7 +26,8 @@ export class PrintMode implements SessionMode {
   reportError(message: string) {
     this.notice(message);
   }
-  onState(snapshot: LocalSessionState) {
+  onState(snapshot: SessionView) {
+    if (!snapshot.id) return;
     const { turnId, status, error, providerId, reasoningEffort, authorizationMode, pendingInputs } = snapshot;
     this.print(
       { type: "state", turnId, status, error, providerId, reasoningEffort, authorizationMode, pendingInputs },
@@ -66,7 +68,7 @@ export class PrintMode implements SessionMode {
         true,
       );
   }
-  onEnd(status: LocalSessionState["status"] | null) {
+  onEnd(status: SessionView["status"] | null) {
     this.print({ type: "end", status }, "\n");
   }
 }

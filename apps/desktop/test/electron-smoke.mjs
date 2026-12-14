@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { app, BrowserWindow, dialog } from "electron";
+import { app, BrowserWindow, dialog, shell } from "electron";
 
 async function run() {
   app.setActivationPolicy("prohibited");
@@ -56,20 +56,51 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
     sandbox_permissions: "require_escalated",
     prefix_rule: ["touch", "approved-rule.txt"],
   };
-  const server = createServer((request, response) => {
+  let rejectToken = false;
+  let offline = false;
+  let grant,
+    exchanges = 0,
+    revocations = 0;
+  const server = createServer(async (request, response) => {
     if (request.url === "/") {
       response.setHeader("Content-Type", "text/html");
       response.end("<!doctype html><title>Desktop smoke fixture</title><h1>Local execution integration</h1>");
       return;
     }
     response.setHeader("Content-Type", "application/json");
-    if (request.url === "/api/iam-server/test-login") {
-      response.setHeader("Set-Cookie", "refresh_token=fixture-refresh; HttpOnly; Path=/; SameSite=Lax");
+    if (request.url === "/api/iam-server/session/active-workspace") return response.writeHead(403).end("{}");
+    if (request.url === "/api/iam-server/logout") {
+      assert.equal(request.headers.cookie, "refresh_token=rotated");
+      revocations++;
       response.end("{}");
       return;
     }
-    if (request.url === "/api/iam-server/refresh" || request.url === "/api/iam-server/login") {
-      if (request.url.endsWith("/refresh")) assert.match(request.headers.cookie ?? "", /refresh_token=fixture-refresh/);
+    if (request.url === "/api/iam-server/refresh") {
+      assert.equal(request.headers.cookie, "refresh_token=fixture-refresh");
+      response.setHeader("Set-Cookie", "refresh_token=rotated; HttpOnly; Path=/api/iam-server");
+      response.end(
+        JSON.stringify({
+          accessToken: "renewed-token",
+          expiresAt: "2099-01-01T00:00:00Z",
+          user: { id: "smoke-user", activeWorkspace: { tenantId: "test", workspaceId: "workspace", status: "active" } },
+        }),
+      );
+      return;
+    }
+    if (request.url === "/api/iam-server/login/native") {
+      let body = "";
+      for await (const chunk of request) body += chunk;
+      const exchange = JSON.parse(body);
+      assert.equal(exchange.code, "a".repeat(43));
+      assert.equal(exchange.redirect_uri, grant.get("redirect_uri"));
+      assert.equal(exchange.client_id, "baymax");
+      assert.equal(exchange.grant_type, "authorization_code");
+      assert.equal(
+        createHash("sha256").update(exchange.code_verifier).digest("base64url"),
+        grant.get("code_challenge"),
+      );
+      exchanges++;
+      response.setHeader("Set-Cookie", "refresh_token=fixture-refresh; HttpOnly; Path=/api/iam-server; SameSite=Lax");
       response.end(
         JSON.stringify({
           accessToken: "fixture-token",
@@ -80,6 +111,8 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
       return;
     }
     if (request.url === "/api/iam-server/me") {
+      if (offline) return response.writeHead(503).end();
+      if (rejectToken && request.headers.authorization !== "Bearer renewed-token") return response.writeHead(401).end();
       response.end(
         JSON.stringify({
           id: "smoke-user",
@@ -248,6 +281,18 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
     if (message.type === "error") throw new Error(message.detail ?? message.message);
     return { response: 1, checkboxChecked: false };
   };
+  shell.openExternal = async (href) => {
+    const url = new URL(href);
+    assert.equal(url.origin, "http://127.0.0.1:" + port);
+    assert.equal(url.pathname, "/oauth/authorize");
+    grant = url.searchParams;
+    assert.equal(grant.get("code_challenge_method"), "S256");
+    const callback = new URL(grant.get("redirect_uri"));
+    assert.equal(callback.hostname, "127.0.0.1");
+    assert.equal(callback.pathname, "/auth/callback");
+    callback.search = new URLSearchParams({ state: grant.get("state"), code: "a".repeat(43) }).toString();
+    assert.ok((await fetch(callback)).ok);
+  };
   const require = createRequire(import.meta.url);
   require(resolve(import.meta.dirname, "../dist/main.cjs"));
   try {
@@ -266,9 +311,19 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
     }
     assert.equal((await execute("desktop.info()")).localAvailable, true);
     assert.equal(await execute("typeof require"), "undefined");
-    await execute('desktop.bindSession("fixture-token", "2099-01-01T00:00:00Z")');
-    await execute('fetch("/api/iam-server/test-login", { method: "POST", credentials: "include" })');
-    assert.equal((await execute("desktop.refreshSession()")).accessToken, "fixture-token");
+    assert.equal(await execute("typeof desktop.login"), "function");
+    assert.equal((await execute("desktop.refreshSession()")).status, "signed-out");
+    const login = await execute("desktop.login()");
+    assert.equal(login.accessToken, "fixture-token");
+    await assert.rejects(execute('desktop.switchWorkspace("forbidden")'));
+    assert.deepEqual((await execute("desktop.listSessions()")).items, []);
+    offline = true;
+    assert.equal((await execute("desktop.refreshSession()")).status, "transient");
+    assert.deepEqual((await execute("desktop.listSessions()")).items, []);
+    offline = false;
+    assert.equal(JSON.stringify(login).includes("fixture-refresh"), false);
+    assert.deepEqual(await window.webContents.session.cookies.get({ name: "refresh_token" }), []);
+    assert.equal((await execute("desktop.refreshSession()")).session.accessToken, "fixture-token");
     await assert.rejects(
       execute(`desktop.createSession(${JSON.stringify(workspace)}, "provider", "medium", "ask-for-approval", [])`),
     );
@@ -281,6 +336,7 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
       `desktop.createSession(${JSON.stringify(workspace)}, "provider", "medium", "ask-for-approval", [{pluginId: "style@local", origin: "local"}])`,
     );
     assert.equal(sessionSnapshot.mode, "local");
+    assert.deepEqual((await execute("desktop.listSessions()")).items, []);
     const projectFile = join(sessionSnapshot.workspace, "原件.txt");
     await writeFile(projectFile, "workspace original");
     const externalFile = join(directory, "原件.txt");
@@ -340,23 +396,10 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
     assert.equal(feedback.turn_id, state.turnId);
     const parentId = JSON.stringify(sessionSnapshot.id);
     const agent = process.argv.find((arg) => arg.startsWith("--cli=")).slice(6);
-    const terminal = spawn(
-      agent,
-      [
-        "resume",
-        sessionSnapshot.id,
-        "--json",
-        "--origin",
-        "http://127.0.0.1:" + port,
-        "--account",
-        "user",
-        "--password-stdin",
-      ],
-      {
-        env: { MONOREPO_AGENT_HOME: process.env.MONOREPO_AGENT_HOME, PATH: "/usr/bin:/bin" },
-        timeout: 15_000,
-      },
-    );
+    const terminal = spawn(agent, ["resume", sessionSnapshot.id, "--json", "--origin", "http://127.0.0.1:" + port], {
+      env: { MONOREPO_AGENT_HOME: process.env.MONOREPO_AGENT_HOME, PATH: "/usr/bin:/bin" },
+      timeout: 15_000,
+    });
     const exited = once(terminal, "close");
     let out = "",
       err = "";
@@ -379,7 +422,6 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
       throw new Error("CLI did not receive the expected event " + out + " " + err);
     };
     try {
-      terminal.stdin.write("testing\n");
       const previous = await waitFor((event) => event.type === "history" && event.role === "assistant");
       reviewNext = true;
       await execute("desktop.send(" + parentId + ', [{type:"text",text:"confirm"}], "' + randomUUID() + '")');
@@ -504,7 +546,12 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
       );
     }
     assert.deepEqual(await execute("Array.from(new Set(window.sessionEvents.filter(Boolean)))"), [sessionSnapshot.id]);
-    await execute("desktop.clearSession()");
+    rejectToken = true;
+    assert.equal((await execute("desktop.refreshSession()")).session.accessToken, "renewed-token");
+    assert.equal(exchanges, 1);
+    await execute("desktop.logout()");
+    assert.equal(revocations, 1);
+    assert.equal((await execute("desktop.refreshSession()")).status, "signed-out");
     await assert.rejects(execute("desktop.listSessions()"));
     process.stdout.write("ELECTRON_LOCAL_E2E_PASS\n");
   } catch (error) {

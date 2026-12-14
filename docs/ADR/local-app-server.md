@@ -38,8 +38,8 @@ flowchart TB
 
 | 入口 | 负责的事 | 禁止跨过的边界 |
 | --- | --- | --- |
-| [桌面主进程](../../apps/desktop/electron/main.ts)、[preload](../../apps/desktop/electron/preload.ts) | 校验页面来源，管理窗口、Cookie、原生选择和确认、预览句柄 | 页面拿不到通用 RPC、文件句柄、执行器或平台密钥 |
-| [终端](../../apps/cli/src/main.ts) | 参数、登录、目录确认、会话选择、输出、交互和退出码 | 无需 Electron、浏览器凭据、用户自行安装的 Node 或另一个产品的源码 |
+| [桌面主进程](../../apps/desktop/electron/main.ts)、[preload](../../apps/desktop/electron/preload.ts) | 校验页面来源，管理窗口、原生登录、目录选择和确认、预览句柄 | 页面拿不到通用 RPC、文件句柄、执行器或平台密钥 |
+| [终端](../../apps/cli/src/main.ts) | 参数、登录、目录确认、会话选择、输出、交互和退出码 | 无需 Electron、读取浏览器 Cookie、用户自行安装的 Node 或另一个产品的源码 |
 | [客户端库](../../packages/runtime-local/src/client.ts) | 发现、冷启动、握手、请求关联、事件与断开 | 不直接打开 SQLite，不在连接失败时内嵌内核执行 |
 | [App Server](../../packages/runtime-local/src/server.ts) | 连接和身份分区，管理目录授权、插件、订阅、请求分发与会话失效通知 | 客户端不能指定数据库路径、切换到未授权分区或直接控制 worker 生命周期 |
 | [分区宿主](../../packages/runtime-local/src/host-runtime.ts) | worker 拉起和替换、模型流转发、媒体任务和远程取消 | 平台端点由服务固定。App Server 只编排已获权的本机请求，IAM、Admin、Chat 的鉴权与计费权留在平台 |
@@ -56,14 +56,14 @@ flowchart TB
 4. 握手后按身份复用分区。worker 在打开 SQLite 和扫描恢复任务前还要取得分区目录锁。App Server 崩溃、旧 worker 正在关闭的窗口内，新进程不能同时取得该分区执行权。
 5. 同分区初始化共享一项进行中的操作。关闭期间的新连接等上一个 worker 释放资源。开发重置入口也要先取得运行目录锁。进程异常退出由操作系统释放锁，端点遗留本身不授予接管权。
 
-采用 [Node 本地 IPC](https://nodejs.org/api/net.html#ipc-support) 和 [Darwin open 的独占锁语义](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/open.2.html)。部署范围是支持文件锁和 [SQLite WAL](https://www.sqlite.org/wal.html) 的本地文件系统。没有 TCP 监听、跨机器共享目录或无锁运行模式。
+采用 [Node 本地 IPC](https://nodejs.org/api/net.html#ipc-support) 和 [Darwin open 的独占锁语义](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/open.2.html)。部署范围是支持文件锁和 [SQLite WAL](https://www.sqlite.org/wal.html) 的本地文件系统。App Server 不监听 TCP，不支持跨机器共享目录或无锁运行。Desktop 与 CLI 浏览器授权期间临时监听本机回环地址，见[身份与配置](identity-and-configuration.md)。
 
 ## 认证、授权与转发
 
 - 同一操作系统用户是本机受信边界。套接字目录权限隔离其他用户，不能隔离故意冒充客户端的同 UID 原生程序。渲染页面只能调用 preload 暴露的特定能力。工具进程按[执行模式](sandbox-execution-modes.md)限制访问。
-- 每条连接独立提供平台根地址和短期凭据。服务通过 [IAM 身份核验](../../packages/runtime-local/src/auth.ts)读取用户和 active workspace，用 origin、用户、租户、平台工作区的有序组合计算分区标识。该标识也是本地用户操作的稳定主体。两端用不同 token 登录同一个身份仍可响应同一个 Interaction。
-- 续期不能在原连接上更换分区。登录失效后停止该端请求和事件投递。另一端仍有有效凭据时，可以继续为同一分区的执行请求平台能力。令牌和刷新 Cookie 不写进 journal，不通过启动参数传递。
-- Desktop 通过原生选择器授权项目。CLI 新建会话时授权启动目录或 `--workspace` 指定的目录，按实际路径提交，不向上查找仓库根目录。待使用授权只属于发起连接。创建时宿主复核实际路径。加入已有会话沿用分区内的项目记录，不为启动目录发放新授权。个人插件通过原生选择器授权导入。模型、文件和工具权限分别校验，目录授权不会替代工具审批。
+- CLI 空启动和修改草稿不连接宿主。显式请求历史或发送消息时按需连接。两端共用[原生登录](identity-and-configuration.md#原生客户端浏览器授权)，每条连接独立提供平台根地址和短期凭据。服务通过 [IAM 身份核验](../../packages/runtime-local/src/auth.ts)读取用户和 active workspace，用 origin、用户、租户、平台工作区的有序组合计算分区标识。该标识也是本地用户操作的稳定主体。两端用不同 token 登录同一个身份仍可响应同一个 Interaction。
+- [本地协议](../../schemas/desktop/app-server.ts)区分临时核验失败与访问令牌被拒。首次握手失败即关闭连接。续期核验遇到临时故障时，原连接可使用仍然有效的凭据。收到 401 立即停用对应令牌，允许在该连接上重新核验同一分区的新令牌。续期不能在原连接上更换分区。登录失效后停止该端请求和事件投递。另一端仍有有效凭据时，可以继续为同一分区的执行请求平台能力。令牌和刷新 Cookie 不写进 journal，不通过启动参数传递。
+- Desktop 通过原生选择器授权项目。CLI 首次发送新会话消息时授权启动目录或 `--workspace` 指定的目录，按实际路径提交，不向上查找仓库根目录。待使用授权只属于发起连接。创建时宿主复核实际路径。加入已有会话沿用分区内的项目记录，不为启动目录发放新授权。个人插件通过原生选择器授权导入。模型、文件和工具权限分别校验，目录授权不会替代工具审批。
 - Chat 保留云端会话 API 和受限推理中继。模型请求可能包含用户授权的本机上下文。平台中继不会创建云端会话。应用端不保存 provider 密钥。
 
 ## 持久化基线
@@ -72,9 +72,10 @@ flowchart TB
 
 | 事实 | 权威写入点 | 失败边界 |
 | --- | --- | --- |
+| 新建交互会话 | 发送准备阶段仅在内存保存标识、项目和设置，首条消息被接纳时与首个 Turn 在同一事务中写入 | 提交失败整笔回滚。主动丢弃和断开连接只清理尚未提交的草稿与私有附件 |
 | Session、设置、Turn、Call、Interaction、attempt、恢复凭据 | [LocalJournal](../../packages/runtime-local/src/runtime/journal.ts) 按[共享持久化契约](../../schemas/runtime/persistence-core.json)提交 | 提交前失败回滚，重开按 journal 恢复 |
 | 项目路径、插件选择、标题和展示信息 | [LocalSessionStore](../../packages/runtime-local/src/runtime/session-store.ts) 使用同一个 SQLite 连接 | 创建与首版设置在同一事务。子会话只经父任务投影可见 |
-| 附件与工作目录文件 | [附件目录](../../packages/runtime-local/src/runtime/attachments.ts)及原项目 | 删除先终结执行和提交会话树删除，清完私有附件再删元数据。遗留元数据在下次启动触发清理，项目本身保留 |
+| 附件与工作目录文件 | [附件目录](../../packages/runtime-local/src/runtime/attachments.ts)及原项目 | 删除先终结执行和提交会话树删除，清完私有附件再删元数据。下次启动清理遗留元数据以及首条消息提交前崩溃留下的私有附件目录，保留已提交会话附件及项目本身 |
 
 单个客户端只消费状态。每次取得物理执行权才调用一次 `createSessionRuntime`。内存里的工作区、进程、订阅句柄随这次执行管理，不能从 SQLite 还原操作系统句柄。
 

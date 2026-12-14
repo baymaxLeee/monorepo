@@ -31,7 +31,7 @@ export async function selectSession(
 
 export async function openSessionSelector(
   line: string,
-  connection: LocalClient,
+  connection: () => Promise<LocalClient>,
   signal: AbortSignal,
   ui: InteractiveMode,
   session: AgentSession,
@@ -45,7 +45,7 @@ export async function openSessionSelector(
   ui.loading("正在加载会话…");
   try {
     if (line.startsWith("/resume")) {
-      await selectSession(connection, signal, ui, session.output.snapshot?.id, line.slice(7).trim(), (id) =>
+      await selectSession(await connection(), signal, ui, session.output.snapshot?.id, line.slice(7).trim(), (id) =>
         navigate({ type: "resume", id }),
       );
       return;

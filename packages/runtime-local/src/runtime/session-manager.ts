@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { cp, realpath, rm, stat } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -43,6 +43,7 @@ import {
   type Principal,
 } from "@repo/runtime-core";
 import type { UIMessageChunk } from "ai";
+import { z } from "zod";
 
 import type {
   LocalSessionCommands,
@@ -201,7 +202,18 @@ export class LocalSessionManager {
     );
     this.plugins = options.pluginLoader ?? new PluginManager();
     const entries = this.store.sessionEntries();
-    this.startupCleanup = this.cleanDeletedSessions(entries.filter((entry) => entry.deleted).map((entry) => entry.id));
+    const deleted = entries.filter((entry) => entry.deleted).map((entry) => entry.id);
+    // A crash before the first commit can leave private attachments without
+    // either session row. Inspect only generated session directories at startup.
+    const attachments = join(this.options.directory, "attachments");
+    if (lstatSync(attachments, { throwIfNoEntry: false })?.isDirectory()) {
+      const known = new Set(entries.map(({ id }) => id));
+      for (const entry of readdirSync(attachments, { withFileTypes: true })) {
+        if (entry.isDirectory() && !known.has(entry.name) && z.uuid().safeParse(entry.name).success)
+          deleted.push(entry.name);
+      }
+    }
+    this.startupCleanup = this.cleanDeletedSessions(deleted);
     for (const { id, deleted } of entries) {
       if (deleted) continue;
       queueMicrotask(() => {
@@ -459,8 +471,7 @@ export class LocalSessionManager {
       branches: [],
       historyCursor: null,
     };
-    await this.workspaces.open(sessionSnapshot.workspace);
-    this.store.create({
+    this.store.defer({
       settings: { providerId, model: config.model, reasoningEffort, authorizationMode },
       id: sessionSnapshot.id,
       title: sessionSnapshot.title,
@@ -469,7 +480,6 @@ export class LocalSessionManager {
       contextUsage: null,
       updatedAt: sessionSnapshot.updatedAt,
     });
-    this.publishSession(sessionSnapshot);
     return sessionSnapshot;
   }
   async file(id: string, operation: Record<string, unknown>) {
@@ -631,6 +641,7 @@ export class LocalSessionManager {
   ) {
     return this.admit(id, async () => {
       const current = this.get(id);
+      await this.workspaces.open(current.workspace);
       if (current.status === "waiting") throw new Error("请先处理等待中的工具，或停止当前轮次");
       const session = new StoredRuntimeSession(id, this.journal);
       return this.submit(session, current, clientCapabilities, {
@@ -750,6 +761,7 @@ export class LocalSessionManager {
   }
   async setAuthorizationMode(id: string, authorizationMode: LocalAuthorizationMode) {
     const sessionSnapshot = this.get(id);
+    if (this.admissions.has(id) && this.journal.draft(id)) throw new Error("正在提交首条消息");
     const current = this.journal.settings(id);
     if (current.authorizationMode === authorizationMode) return;
     const revision = this.journal.appendSettings(id, current.revision, { ...current, authorizationMode });
@@ -772,6 +784,7 @@ export class LocalSessionManager {
       reasoningEffort,
       authorizationMode: current.authorizationMode,
     };
+    if (this.admissions.has(id) && this.journal.draft(id)) throw new Error("正在提交首条消息");
     const revision = this.journal.appendSettings(id, current.revision, settings);
     this.save(updated);
     Object.assign(sessionSnapshot, updated);
@@ -1112,7 +1125,15 @@ export class LocalSessionManager {
       this.appCalls.delete(requestId);
     }
   }
+  async discardEmpty(id: string) {
+    await this.admissions.get(id)?.catch(() => {});
+    if (this.admissions.has(id) || !this.journal.discardEmpty(id)) return false;
+    await rm(attachmentDirectory(this.options.directory, id), { recursive: true, force: true });
+    return true;
+  }
+
   async remove(id: string) {
+    if (await this.discardEmpty(id)) return;
     for (const call of this.appCalls.values()) if (call.id === id) call.controller.abort();
     const { workspace } = this.metadata(id);
     await finalizeSessionTree(new StoredRuntimeSession(id, this.journal), this.cleanupHost(), "session-deleted");
@@ -1137,6 +1158,7 @@ export class LocalSessionManager {
     for (const controller of this.delegatedStreams.values()) controller.abort();
     this.delegatedStreams.clear();
     await Promise.allSettled(this.admissions.values());
+    await Promise.allSettled(this.journal.draftIds().map((id) => this.discardEmpty(id)));
     for (const call of this.appCalls.values()) call.controller.abort();
     await Promise.all([...this.active.keys()].map((id) => this.stop(id, "host-shutdown")));
     await this.agentTree.close();

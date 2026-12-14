@@ -274,12 +274,34 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const { runtime, sessionSnapshot } = await fixture(async () => reply(text()), {
       emit: (event) => events.push(event),
     });
+    await runtime.send(sessionSnapshot.id, user("first"), randomUUID());
+    await done(runtime, sessionSnapshot.id);
     events.length = 0;
     await runtime.setAuthorizationMode(sessionSnapshot.id, "risk-based-approval");
     await runtime.setAuthorizationMode(sessionSnapshot.id, "risk-based-approval");
     expect(events.filter((event) => event.type === "session-updated")).toMatchObject([
       { sessionSnapshot: { id: sessionSnapshot.id, authorizationMode: "risk-based-approval" } },
     ]);
+  });
+
+  it("discards only untouched sessions and protects concurrent first input", async () => {
+    const {
+      runtime,
+      sessionSnapshot: { id, workspace },
+    } = await fixture(async () => reply(text()));
+    const empty = await runtime.create(workspace, "provider", "medium", "ask-for-approval", []);
+    const stagedFile = await runtime.importAttachment(empty.id, "draft.txt", Buffer.from("test"));
+    expect(await runtime.discardEmpty(empty.id)).toBe(true);
+    expect(existsSync(stagedFile)).toBe(false);
+    expect(runtime.store.has(empty.id)).toBe(false);
+    expect(runtime.store.list().items).toHaveLength(0);
+    expect(runtime.journal.db.prepare("SELECT id FROM sessions").all()).toEqual([]);
+    const first = runtime.send(id, user("first"), randomUUID());
+    expect(await runtime.discardEmpty(id)).toBe(false);
+    await first;
+    await done(runtime, id);
+    expect(await runtime.discardEmpty(id)).toBe(false);
+    expect(runtime.get(id).messages[0]?.role).toBe("user");
   });
 
   it("rolls back the journal when local metadata cannot be created", async () => {
@@ -289,10 +311,13 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const before = sessions.all();
     db.exec(`CREATE TEMP TRIGGER fail_metadata BEFORE INSERT ON host_sessions
       BEGIN SELECT RAISE(ABORT, 'metadata unavailable'); END;`);
-    await expect(
-      runtime.create(sessionSnapshot.workspace, "provider", "medium", "ask-for-approval", []),
-    ).rejects.toThrow("metadata unavailable");
+    await expect(runtime.send(sessionSnapshot.id, user("first"), randomUUID())).rejects.toThrow("metadata unavailable");
     expect(sessions.all()).toEqual(before);
+    db.exec("DROP TRIGGER fail_metadata");
+    await runtime.send(sessionSnapshot.id, user("retry"), randomUUID());
+    await done(runtime, sessionSnapshot.id);
+    expect(sessions.all()).toHaveLength(1);
+    expect(runtime.get(sessionSnapshot.id).messages[0]?.parts).toEqual(user("retry"));
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   });
 
@@ -300,16 +325,27 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const f = await fixture(async () => reply(text()));
     const id = f.sessionSnapshot.id;
     const live = await f.runtime.create(f.sessionSnapshot.workspace, "provider", "medium", "ask-for-approval", []);
+    await f.runtime.send(id, user("delete"), randomUUID());
+    await done(f.runtime, id);
+    await f.runtime.send(live.id, user("keep"), randomUUID());
+    await done(f.runtime, live.id);
     const attachments = join(f.options.directory, "attachments", id);
     await mkdir(attachments, { recursive: true });
     await writeFile(join(attachments, "file"), "partial deletion");
     f.runtime.journal.deleteSessionTree(id);
     runtimes.splice(runtimes.indexOf(f.runtime), 1);
+    const saved = await f.runtime.importAttachment(live.id, "keep.txt", Buffer.from("keep"));
     await f.runtime.close();
 
+    // A worker may die between staging an attachment and admitting the first message.
+    const orphan = join(f.options.directory, "attachments", randomUUID());
+    await mkdir(orphan);
+    await writeFile(join(orphan, "uncommitted.txt"), "draft");
     const reopened = new LocalSessionManager(f.options);
     runtimes.push(reopened);
     await expect.poll(() => reopened.store.has(id)).toBe(false);
+    await expect.poll(() => existsSync(orphan)).toBe(false);
+    expect(await readFile(saved, "utf8")).toBe("keep");
     expect(reopened.get(live.id).id).toBe(live.id);
     await expect(readFile(join(attachments, "file"))).rejects.toMatchObject({ code: "ENOENT" });
   });
@@ -2071,6 +2107,9 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
           : text(),
       );
     });
+    await f.runtime.send(f.sessionSnapshot.id, user("open workspace"), randomUUID());
+    await done(f.runtime, f.sessionSnapshot.id);
+    requests.length = 0;
     let notified = false;
     f.options.emit = (event) => {
       if (event.type === "files") notified = true;

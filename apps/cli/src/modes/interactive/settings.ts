@@ -1,12 +1,13 @@
-import type { LocalAuthorizationMode, LocalReasoningEffort, LocalSessionState } from "@repo/runtime-local/bridge";
+import type { LocalAuthorizationMode, LocalReasoningEffort } from "@repo/runtime-local/bridge";
 
 import type { Provider } from "../../core/model-registry.ts";
+import type { SessionView } from "../../core/settings.ts";
 import { efforts, policies, type Cycle, type Setting } from "../../core/settings.ts";
 import type { InteractiveMode } from "./interactive-mode.ts";
 
 export async function cycleSetting(
   action: Cycle,
-  state: LocalSessionState,
+  state: SessionView,
   load: () => Promise<Provider[]>,
   ui: InteractiveMode,
 ) {
@@ -24,7 +25,7 @@ export async function cycleSetting(
 
 export async function settings(
   line: string,
-  state: LocalSessionState,
+  state: SessionView,
   ui: InteractiveMode | undefined,
   load: () => Promise<Provider[]>,
   apply: (change: Setting) => void,

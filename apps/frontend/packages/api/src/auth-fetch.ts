@@ -29,9 +29,11 @@ export async function authFetch(input: RequestInfo | URL, init?: RequestInit): P
   if (!getPlatformAuth()?.isAccessTokenValid()) {
     await getPlatformAuth()?.refreshAccessToken();
   }
-  let response = await fetch(input, withAuth(init));
+  const initial = withAuth(init);
+  let response = await fetch(input, initial);
   if (response.status === 401) {
-    const refreshed = await getPlatformAuth()?.refreshAccessToken();
+    const rejected = new Headers(initial.headers).get("Authorization")?.match(/^Bearer (.+)$/i)?.[1];
+    const refreshed = await getPlatformAuth()?.refreshAccessToken(rejected);
     if (refreshed) {
       response = await fetch(input, withAuth(init));
     }

@@ -66,7 +66,9 @@ apiHttp.interceptors.response.use(
 
     if (canRefresh && config) {
       config.__retried = true;
-      const refreshed = await getPlatformAuth()?.refreshAccessToken();
+      const authorization = config.headers?.Authorization;
+      const rejected = typeof authorization === "string" ? authorization.match(/^Bearer (.+)$/i)?.[1] : undefined;
+      const refreshed = await getPlatformAuth()?.refreshAccessToken(rejected);
       if (refreshed) {
         return apiHttp(config);
       }

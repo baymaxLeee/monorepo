@@ -25,6 +25,7 @@ type Store interface {
 	UserByAccount(context.Context, string) (User, string, error)
 	UserExistsByAccount(context.Context, string) (bool, error)
 	UserByID(context.Context, string) (User, error)
+	CreateNativeGrant(context.Context, string, RefreshToken) error
 	CreateRefreshToken(context.Context, RefreshToken) error
 	RotateRefreshToken(context.Context, string, RefreshToken) (User, *string, error)
 	RotateRefreshTokenToWorkspace(context.Context, string, RefreshToken, string, string) (User, error)

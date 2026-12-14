@@ -1,5 +1,4 @@
 import type {
-  LocalSessionState,
   LocalPendingInput,
   LocalContextUsage,
   LocalReasoningEffort,
@@ -41,6 +40,7 @@ import type { Provider } from "../../core/model-registry.ts";
 import type { sessionTree, SessionDestination } from "../../core/session-manager.ts";
 import type { SessionMode, SessionMessage, SessionChunk } from "../../core/session-stream.ts";
 import { SETTINGS_DEFAULTS, type TerminalSettings } from "../../core/settings-defaults.ts";
+import type { SessionView } from "../../core/settings.ts";
 import { efforts, type Cycle } from "../../core/settings.ts";
 import { BUILTIN_SLASH_COMMANDS } from "../../core/slash-commands.ts";
 import { Clipboard } from "../../utils/clipboard.ts";
@@ -149,8 +149,8 @@ export class InteractiveMode implements SessionMode {
     () => this.settings.showTerminalProgress,
   );
   private workspace = process.cwd();
-  private snapshot?: LocalSessionState;
-  private pending: LocalSessionState["pendingInputs"] = [];
+  private snapshot?: SessionView;
+  private pending: SessionView["pendingInputs"] = [];
   interaction?: string;
   onIdle?: () => void;
   onCycle?: (action: Cycle) => void;
@@ -470,7 +470,7 @@ export class InteractiveMode implements SessionMode {
     }
   }
 
-  private report(status?: LocalSessionState["status"]) {
+  private report(status?: SessionView["status"]) {
     if (!this.programStatus.report(status)) return;
     if (status === "running") this.updateStatusIndicator();
     else this.showStatusIndicator(undefined);
@@ -1137,11 +1137,11 @@ export class InteractiveMode implements SessionMode {
       return { component: selector, focus: selector };
     });
   }
-  private handleSessionCommand(stats: LocalSessionState): void {
+  private handleSessionCommand(stats: SessionView): void {
     const model = this.modelName(stats.providerId);
     const renderInfo = (): string => {
       let info = `${theme.bold("Session Info")}\n\n`;
-      info += `${theme.fg("dim", "ID:")} ${safeText(stats.id)}\n`;
+      info += `${theme.fg("dim", "ID:")} ${safeText(stats.id ?? "首条消息发送后生成")}\n`;
       info += `${theme.fg("dim", "Workspace:")} ${safeText(stats.workspace)}\n`;
       info += `${theme.fg("dim", "Model:")} ${safeText(model)} • ${stats.reasoningEffort}\n\n`;
       info += `${theme.bold("Context")}\n${safeText(contextLabel(stats))}`;
@@ -1282,7 +1282,7 @@ export class InteractiveMode implements SessionMode {
   reportError(message: string) {
     this.showError(message);
   }
-  onState(snapshot: LocalSessionState, previous?: LocalSessionState) {
+  onState(snapshot: SessionView, previous?: SessionView) {
     const { pendingInputs, error, status } = snapshot;
     for (const input of pendingInputs) {
       if (
@@ -1372,7 +1372,7 @@ export class InteractiveMode implements SessionMode {
     else if (chunk.type === "steering-message") this.delivered(chunk.id, messageText(chunk.parts));
   }
 
-  update(snapshot: LocalSessionState) {
+  update(snapshot: SessionView) {
     if (this.snapshot?.turnId !== snapshot.turnId || (snapshot.status !== "running" && snapshot.status !== "waiting"))
       this.turnStartedAt = undefined;
     if (!this.snapshot) this.dismiss();
@@ -1424,7 +1424,7 @@ export class InteractiveMode implements SessionMode {
     this.statusContainer.clear();
     this.editorContainer.addChild(new Spacer(1));
     if (!this.external) this.stopInteractiveTui();
-    if (this.snapshot)
+    if (this.snapshot?.id)
       process.stderr.write(theme.fg("dim", "继续对话  ") + "baymax resume " + safeText(this.snapshot.id) + "\n");
   };
 }

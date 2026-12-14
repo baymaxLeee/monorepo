@@ -92,6 +92,45 @@ export interface LoginInput {
   password: string;
 }
 
+export type NativeAuthorizationClientId =
+  (typeof NativeAuthorizationClientId)[keyof typeof NativeAuthorizationClientId];
+
+export const NativeAuthorizationClientId = {
+  baymax: "baymax",
+} as const;
+
+export interface NativeAuthorization {
+  client_id: NativeAuthorizationClientId;
+  code_challenge: string;
+  redirect_uri: string;
+  userId: string;
+  workspaceId: string;
+}
+
+export type NativeExchangeClientId = (typeof NativeExchangeClientId)[keyof typeof NativeExchangeClientId];
+
+export const NativeExchangeClientId = {
+  baymax: "baymax",
+} as const;
+
+export type NativeExchangeGrantType = (typeof NativeExchangeGrantType)[keyof typeof NativeExchangeGrantType];
+
+export const NativeExchangeGrantType = {
+  authorization_code: "authorization_code",
+} as const;
+
+export interface NativeExchange {
+  client_id: NativeExchangeClientId;
+  code: string;
+  code_verifier: string;
+  grant_type: NativeExchangeGrantType;
+  redirect_uri: string;
+}
+
+export interface NativeGrant {
+  code: string;
+}
+
 export interface PlatformRole {
   createdAt: string;
   description: string;
@@ -254,6 +293,21 @@ export const login = (loginInput: LoginInput, options?: SecondParameter<typeof a
   );
 };
 
+export const exchangeNative = (
+  nativeExchange: NativeExchange,
+  options?: SecondParameter<typeof apiMutator<AuthSession>>,
+) => {
+  return apiMutator<AuthSession>(
+    {
+      url: `/api/iam-server/login/native`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: nativeExchange,
+    },
+    options,
+  );
+};
+
 export const logout = (options?: SecondParameter<typeof apiMutator<HealthStatus>>) => {
   return apiMutator<HealthStatus>({ url: `/api/iam-server/logout`, method: "POST" }, options);
 };
@@ -304,6 +358,21 @@ export const switchActiveWorkspace = (
       method: "POST",
       headers: { "Content-Type": "application/json" },
       data: switchWorkspaceInput,
+    },
+    options,
+  );
+};
+
+export const authorizeNative = (
+  nativeAuthorization: NativeAuthorization,
+  options?: SecondParameter<typeof apiMutator<NativeGrant>>,
+) => {
+  return apiMutator<NativeGrant>(
+    {
+      url: `/api/iam-server/session/native`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: nativeAuthorization,
     },
     options,
   );
@@ -471,6 +540,7 @@ export type CheckAccountAvailabilityResult = NonNullable<Awaited<ReturnType<type
 export type IamHealthzResult = NonNullable<Awaited<ReturnType<typeof iamHealthz>>>;
 export type IamLivezResult = NonNullable<Awaited<ReturnType<typeof iamLivez>>>;
 export type LoginResult = NonNullable<Awaited<ReturnType<typeof login>>>;
+export type ExchangeNativeResult = NonNullable<Awaited<ReturnType<typeof exchangeNative>>>;
 export type LogoutResult = NonNullable<Awaited<ReturnType<typeof logout>>>;
 export type FetchMeResult = NonNullable<Awaited<ReturnType<typeof fetchMe>>>;
 export type FetchMembershipsResult = NonNullable<Awaited<ReturnType<typeof fetchMemberships>>>;
@@ -480,6 +550,7 @@ export type RefreshSessionResult = NonNullable<Awaited<ReturnType<typeof refresh
 export type RegisterResult = NonNullable<Awaited<ReturnType<typeof register>>>;
 export type ListPlatformRolesResult = NonNullable<Awaited<ReturnType<typeof listPlatformRoles>>>;
 export type SwitchActiveWorkspaceResult = NonNullable<Awaited<ReturnType<typeof switchActiveWorkspace>>>;
+export type AuthorizeNativeResult = NonNullable<Awaited<ReturnType<typeof authorizeNative>>>;
 export type ListTenantsResult = NonNullable<Awaited<ReturnType<typeof listTenants>>>;
 export type CreateTenantResult = NonNullable<Awaited<ReturnType<typeof createTenant>>>;
 export type ListPlatformUsersResult = NonNullable<Awaited<ReturnType<typeof listPlatformUsers>>>;

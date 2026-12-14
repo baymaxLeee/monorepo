@@ -34,11 +34,14 @@ it.skipIf(process.platform !== "darwin")(
     const target = endpoint(home);
     await symlink(home, alias);
     const bundle = join(import.meta.dirname, "../dist");
+    let rejected = false;
     const iam = createServer((req, res) => {
       if (req.url !== "/api/iam-server/me") {
         res.writeHead(404).end();
         return;
       }
+      if (rejected && req.headers.authorization === "Bearer test") return void res.writeHead(401).end();
+      if (req.headers.authorization === "Bearer offline") return void res.writeHead(503).end();
       res.end(
         JSON.stringify({
           id: req.headers.authorization === "Bearer other" ? "other" : "user",
@@ -70,7 +73,8 @@ it.skipIf(process.platform !== "darwin")(
       await exited;
       await expect.poll(() => first.connected).toBe(false);
       await expect(first.call("list", {})).rejects.toThrow("已关闭");
-      expect(events).toContain("runtime-error");
+      // A socket stops accepting writes before its close event is dispatched.
+      await expect.poll(() => [...events]).toEqual(["runtime-error"]);
       const directory = join(home, "sessions", readdirSync(join(home, "sessions"))[0]!);
       await expect
         .poll(
@@ -86,6 +90,14 @@ it.skipIf(process.platform !== "darwin")(
         )
         .toBe(true);
       const [desktop, cli] = await Promise.all([connect(home), connect(alias)]);
+      await expect(cli.authorize({ ...login, accessToken: "offline" })).rejects.toThrow();
+      await expect(cli.call("list", {})).resolves.toMatchObject({ items: [] });
+      rejected = true;
+      await expect(cli.authorize(login)).rejects.toThrow("拒绝");
+      await expect(cli.call("list", {})).rejects.toThrow("登录");
+      await cli.authorize({ ...login, accessToken: "renewed" });
+      await expect(cli.call("list", {})).resolves.toMatchObject({ items: [] });
+      rejected = false;
       await expect(cli.authorize({ ...login, accessToken: "other" })).rejects.toThrow("不可切换身份");
       await expect(desktop.call("list", {})).resolves.toMatchObject({ items: [] });
       await expect(

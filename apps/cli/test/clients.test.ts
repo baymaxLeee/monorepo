@@ -140,6 +140,9 @@ it.skipIf(process.platform !== "darwin")(
     const cli = (...args: string[]) => withInput("", ...args);
     const execute = cli("exec", "--workspace", "project", "--provider", "provider", "hello");
     try {
+      const empty = await withInput("  \n/quit\n", "chat", "--provider", "provider", "--json").done;
+      expect(empty.code).toBe(0);
+      expect(empty.stdout).not.toContain('"type":"session"');
       await Promise.race([
         entered.promise,
         execute.done.then((result) => {
@@ -173,7 +176,27 @@ it.skipIf(process.platform !== "darwin")(
         app.call("send", { id, messageId: randomUUID(), parts: [{ type: "text", text: "race" }] }),
       ).rejects.toThrow("执行");
       await expect(peer.call("stop", { id, expectedTurnId: randomUUID() })).rejects.toThrow("轮次");
+      const draft = await peer.call<LocalSessionSnapshot>("create", {
+        workspace,
+        providerId: "provider",
+        reasoningEffort: "medium",
+        authorizationMode: "ask-for-approval",
+        pluginActivations: [],
+      });
+      expect(await app.call("discardEmpty", draft.id)).toBe(false);
+      expect((await app.call<LocalSessionPage>("list", {})).items.map((item) => item.id)).toEqual([id]);
+      const imported = await peer.call<string>("importAttachment", {
+        id: draft.id,
+        filename: "draft.txt",
+        bytes: Buffer.from("private"),
+      });
       await peer.close();
+      await expect
+        .poll(async () => realpath(imported).catch((error: NodeJS.ErrnoException) => error.code))
+        .toBe("ENOENT");
+      await expect(app.call("get", { id: draft.id })).rejects.toThrow(
+        "Runtime Session " + draft.id + " does not exist",
+      );
       release.resolve();
       const result = await execute.done;
       expect(result).toMatchObject({ code: 0, stdout: "开始完成\n" });
@@ -240,4 +263,59 @@ it.skipIf(process.platform !== "darwin")(
     }
   },
   25_000,
+);
+
+it.skipIf(process.platform !== "darwin")(
+  "keeps a live CLI after a temporary renewal failure and renews before expiry",
+  async () => {
+    const home = await mkdtemp(join(tmpdir(), "cli-renew-"));
+    let rotations = 0;
+    const server = createServer((req, res) => {
+      if (req.url === "/api/iam-server/refresh" && ++rotations === 1) return void res.writeHead(503).end();
+      res.setHeader("Set-Cookie", "refresh_token=rotated; HttpOnly");
+      res.end(
+        JSON.stringify({
+          accessToken: "valid-" + rotations,
+          expiresAt: rotations ? expiresAt : new Date(Date.now() + 6000).toISOString(),
+          user: { id: "u", activeWorkspace: { tenantId: "t", workspaceId: "w", status: "active" } },
+        }),
+      );
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("missing test address");
+    const cli = spawn(
+      join(bundle, "baymax"),
+      [
+        "chat",
+        "--provider",
+        "provider",
+        "--json",
+        "--account",
+        "user",
+        "--origin",
+        "http://127.0.0.1:" + address.port,
+        "--password-stdin",
+      ],
+      { cwd: home, env: { MONOREPO_AGENT_HOME: home, PATH: "/usr/bin:/bin" }, timeout: 11000 },
+    );
+    const done = once(cli, "close");
+    let output = "";
+    cli.stderr.on("data", (chunk) => (output += chunk));
+    try {
+      cli.stdin.write("fixture\n");
+      await expect.poll(() => rotations >= 2 || cli.exitCode !== null, { timeout: 9500 }).toBe(true);
+      expect(cli.exitCode, output).toBeNull();
+      cli.stdin.end("/quit\n");
+      expect((await done)[0]).toBe(0);
+      expect(rotations).toBe(2);
+    } finally {
+      if (cli.exitCode === null) cli.kill();
+      server.close();
+      server.closeAllConnections();
+      await rm(home, { recursive: true, force: true });
+    }
+  },
+  15000,
 );

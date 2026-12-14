@@ -1,3 +1,4 @@
+import { desktopBridgeVersion } from "@repo/shared/desktop";
 import { renderHook } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 
@@ -52,7 +53,7 @@ test("packaged desktop downloads the authorized relative Storage URL through its
   const { result } = renderHook(() => useSourceAction("conversation"));
   const open = vi.fn();
   const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-  vi.stubGlobal("desktop", { version: 16 });
+  vi.stubGlobal("desktop", { version: desktopBridgeVersion });
   vi.stubGlobal("window", { location: new URL("app://platform/local/thread"), open });
   try {
     delivery.mockResolvedValue({ url: "/api/storage-server/media/asset/revisions/rev/content?sig=test" });
