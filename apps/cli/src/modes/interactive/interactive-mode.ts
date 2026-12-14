@@ -16,6 +16,8 @@ import {
   Container,
   getNativeClipboard,
   Markdown,
+  isAppleTerminalSession,
+  parseKey,
   setKeybindings,
   Spacer,
   Text,
@@ -66,6 +68,7 @@ import { ThemedText } from "./components/themed-text.ts";
 import { ThinkingSelectorComponent } from "./components/thinking-selector.ts";
 import { TreeSelectorComponent } from "./components/tree-selector.ts";
 import { UserMessageSelectorComponent } from "./components/user-message-selector.ts";
+import { WelcomeAnimation } from "./components/welcome.ts";
 import { editInExternalEditor } from "./external-editor.ts";
 import { presentInteraction } from "./interactions.ts";
 import { scopedModels, getModelSearchText, modelSearchItem } from "./model-search.ts";
@@ -73,6 +76,7 @@ import { ProgramStatusReporter } from "./program-status-reporter.ts";
 import { InteractiveThemeController } from "./theme/theme-controller.ts";
 import {
   theme,
+  colorEnabled,
   getEditorTheme,
   getMarkdownTheme,
   loadCustomThemes,
@@ -112,6 +116,7 @@ export class InteractiveMode implements SessionMode {
   private ui: TUI;
   private headerContainer: Container;
   private builtInHeader: ExpandableText;
+  private welcome?: WelcomeAnimation;
   readonly chatContainer: Transcript;
   private documentContainer: Container;
   private pendingMessagesContainer: Container;
@@ -236,14 +241,29 @@ export class InteractiveMode implements SessionMode {
 
     this.chatContainer.onExpand = (event) => viewport.transcript.revealTurn(event);
     this.builtInHeader = this.createHeader();
-    this.headerContainer.addChild(new Spacer(1));
-    this.headerContainer.addChild(this.builtInHeader);
-    this.headerContainer.addChild(new Spacer(1));
+    this.showHeader();
     this.setupAutocompleteProvider();
     this.setupKeyHandlers();
     this.setupEditorSubmitHandler();
     this.ui.setFocus(this.editor);
   }
+
+  private showHeader() {
+    this.headerContainer.clear();
+    this.builtInHeader.invalidate();
+    this.headerContainer.addChild(new Spacer(1));
+    if (this.welcome) this.headerContainer.addChild(this.welcome);
+    this.headerContainer.addChild(this.builtInHeader);
+    this.headerContainer.addChild(new Spacer(1));
+  }
+
+  playWelcome() {
+    if (this.welcome || !colorEnabled || isAppleTerminalSession()) return;
+    this.welcome = new WelcomeAnimation(this.ui);
+    this.showHeader();
+    this.ui.requestRender();
+  }
+
   private createHeader() {
     // Build startup instructions using keybinding hint helpers
     const hint = (keybinding: AppKeybinding, description: string) => keyHint(keybinding, description);
@@ -278,7 +298,10 @@ export class InteractiveMode implements SessionMode {
     const compactOnboarding = () => theme.fg("dim", `Press ${keyText("app.tools.expand")} to show full startup help.`);
     const title = () => `${theme.bold(theme.fg("accent", "Baymax"))} ${theme.fg("dim", `v${manifest.version}`)}`;
     return new ExpandableText(
-      () => `${title()}\n${compactInstructions()}\n${compactOnboarding()}`,
+      () =>
+        this.welcome
+          ? [title(), compactInstructions()].join(theme.fg("muted", " · "))
+          : `${title()}\n${compactInstructions()}\n${compactOnboarding()}`,
       () => `${title()}\n${expandedInstructions()}`,
       false,
       1,
@@ -518,6 +541,10 @@ export class InteractiveMode implements SessionMode {
   }
 
   private readonly handleTerminalInput = (data: string) => {
+    // Terminal replies pass through this listener too. Only user input skips the greeting.
+    if (this.welcome?.playing && (!data.startsWith("\x1b") || data.startsWith("\x1b[200~") || parseKey(data))) {
+      this.welcome.finish();
+    }
     if (this.renderer.getFocusedComponent() !== this.editor) {
       if (this.keybindings.matches(data, "app.clear") && this.renderer.getFocusedComponent() instanceof ThemedText) {
         this.quit();
@@ -618,6 +645,7 @@ export class InteractiveMode implements SessionMode {
     this.onCycle?.(direction === "forward" ? "next" : "previous");
   }
   private handleCtrlZ(): void {
+    this.welcome?.finish();
     // Keep the event loop alive while suspended. Without this, stopping the TUI
     // can leave Node with no ref'ed handles, causing the process to exit on fg
     // before the SIGCONT handler gets a chance to restore the terminal.
@@ -1080,20 +1108,14 @@ export class InteractiveMode implements SessionMode {
       return { component: selector, focus: selector };
     });
   }
-  selectModel(
-    items: Provider[],
-    current: string | undefined,
-    choose: (id: string) => void,
-    initialSearchInput: string,
-    cancel?: () => void,
-  ) {
+  selectModel(items: Provider[], current: string, choose: (id: string) => void, initialSearchInput = "") {
     this.showSelector((done) => {
       const selector = new ModelSelectorComponent(
         this.ui,
         current,
         items,
         (id) => done(() => choose(id)),
-        () => done(cancel),
+        () => done(),
         initialSearchInput,
         this.getScopedModels(items),
       );
@@ -1380,6 +1402,11 @@ export class InteractiveMode implements SessionMode {
     this.close();
   }
   close = () => {
+    if (this.welcome) {
+      this.welcome.finish();
+      this.welcome = undefined;
+      this.showHeader();
+    }
     this.lifetime.abort();
     this.cancelPaste();
     this.disposeActiveSelector();

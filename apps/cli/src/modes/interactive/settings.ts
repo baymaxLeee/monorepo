@@ -4,17 +4,6 @@ import type { Provider } from "../../core/model-registry.ts";
 import { efforts, policies, type Cycle, type Setting } from "../../core/settings.ts";
 import type { InteractiveMode } from "./interactive-mode.ts";
 
-export function selectModel(
-  ui: InteractiveMode,
-  items: Provider[],
-  current: string | undefined,
-  choose: (id: string) => void,
-  cancel?: () => void,
-  search = "",
-) {
-  ui.models = items;
-  ui.selectModel(items, current, choose, search, cancel);
-}
 export async function cycleSetting(
   action: Cycle,
   state: LocalSessionState,
@@ -47,7 +36,7 @@ export async function settings(
     if (ui) ui.models = items;
     const select = (providerId: string) => apply({ type: "model", providerId, reasoningEffort: state.reasoningEffort });
     if (!extra && value && items.some((item) => item.id === value)) select(value);
-    else if (ui) selectModel(ui, items, state.providerId, select, undefined, line.slice(6).trim());
+    else if (ui) ui.selectModel(items, state.providerId, select, line.slice(6).trim());
     else throw new Error("可用模型 " + items.map((item) => item.id).join(" · "));
   } else if (name === "/thinking") {
     const select = (reasoningEffort: LocalReasoningEffort) =>

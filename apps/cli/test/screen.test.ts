@@ -6,14 +6,14 @@ import { setImmediate } from "node:timers/promises";
 import type { LocalInteractionBinding, LocalSessionSnapshot } from "@repo/runtime-local/bridge";
 import { beforeEach, expect, it, vi } from "vitest";
 
-import { stripTerminalSequences, visibleWidth, type NativeClipboard } from "#tui";
+import { backgroundAnsi, stripTerminalSequences, visibleWidth, type NativeClipboard } from "#tui";
 
 import { draftParts } from "../src/cli/file-processor.ts";
 import { sessionTree } from "../src/core/session-manager.ts";
 import { SessionStream, type SessionChunk } from "../src/core/session-stream.ts";
 import { SETTINGS_DEFAULTS } from "../src/core/settings-defaults.ts";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.ts";
-import { cycleSetting, selectModel, settings } from "../src/modes/interactive/settings.ts";
+import { cycleSetting, settings } from "../src/modes/interactive/settings.ts";
 import { theme, setTheme, colorEnabled } from "../src/modes/interactive/theme/theme.ts";
 
 beforeEach(() => {
@@ -64,6 +64,98 @@ function display(clipboard?: NativeClipboard) {
   const key = (value: string) => screen["handleTerminalInput"](value);
   return { ui, quit, output, respond, read, key, submit };
 }
+
+it("keeps the last welcome frame at the top without a timer, including while editing or resizing", () => {
+  vi.useFakeTimers();
+  vi.stubEnv("TERM_PROGRAM", "test");
+  try {
+    const { ui, key, read, submit } = display();
+    const original = read();
+    ui.playWelcome();
+    if (!colorEnabled) {
+      expect(read()).toBe(original);
+    } else {
+      const first = read();
+      expect(first).toContain("HELLO I AM");
+      expect(first).toContain("▀");
+      expect(ui["renderer"].render(100).join("\n")).toContain(
+        theme.getFgAnsi("accent") + backgroundAnsi(theme.colors.accent, theme.getColorMode()) + "██",
+      );
+      for (const width of [30, 35, 48, 54, 64, 78, 80, 100, 146]) read(width);
+      expect(read(46)).toContain("BAYMAX");
+      expect(read(16)).toContain("Baymax");
+      vi.advanceTimersByTime(600);
+      expect(read()).not.toEqual(first);
+      expect(read()).toContain("HELLO I AM");
+      vi.advanceTimersByTime(2000);
+      const still = read();
+      expect(still.match(/HELLO I AM/g)).toHaveLength(1);
+      expect(still).toContain("ctrl+o more");
+      expect(vi.getTimerCount()).toBe(0);
+      vi.advanceTimersByTime(60_000);
+      expect(read()).toEqual(still);
+      expect(read(46)).toContain("BAYMAX");
+      expect(read(16)).not.toContain("HELLO I AM");
+      expect(read()).toEqual(still);
+    }
+    key("你");
+    if (colorEnabled) expect(read()).toContain("HELLO I AM");
+    expect(read()).toContain("> 你");
+    expect(submit).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    key("\x0f");
+    expect(read()).toContain("to expand turns and tools");
+    key("\x0f");
+    if (colorEnabled) expect(read()).toContain("HELLO I AM");
+    ui.close();
+    expect(read()).not.toContain("HELLO I AM");
+    expect(vi.getTimerCount()).toBe(0);
+    const startup = display();
+    startup.ui.playWelcome();
+    startup.ui.close();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("enlarges the title and portrait on wide screens and fills solid cells with the accent color", () => {
+  vi.stubEnv("TERM_PROGRAM", "test");
+  const { ui, key } = display();
+  const screen = ui["renderer"];
+  vi.spyOn(screen.terminal, "rows", "get").mockReturnValue(41);
+  try {
+    ui.playWelcome();
+    key("a");
+    const frame = screen.render(146);
+    if (!colorEnabled) {
+      expect(frame.join("")).not.toMatch(/[▀▄█]/);
+      return;
+    }
+    const art = frame.filter((line) => /[▀▄█]/.test(line));
+    expect(art.length).toBeGreaterThanOrEqual(26);
+    expect(frame.length).toBeLessThanOrEqual(41);
+    const left = Math.min(...art.map((row) => stripTerminalSequences(row).search(/[▀▄█]/)));
+    const right = Math.max(...art.map((row) => visibleWidth(row.trimEnd())));
+    expect(right - left).toBeGreaterThanOrEqual(120);
+    const fill = backgroundAnsi(theme.colors.accent, theme.getColorMode());
+    expect(art.some((row) => row.includes(fill))).toBe(true);
+    expect(art.join("")).not.toContain("▄");
+    expect(frame).toBe(screen.render(146));
+    const nextTheme = theme.name;
+    try {
+      setTheme("light");
+      screen.invalidate();
+      const updated = screen.render(146).join("");
+      expect(updated).toContain(backgroundAnsi(theme.colors.accent, theme.getColorMode()));
+      expect(updated).not.toBe(frame.join(""));
+    } finally {
+      setTheme(nextTheme);
+    }
+  } finally {
+    ui.close();
+  }
+});
 
 it("reloads editor and session bindings together with their hints without submitting or losing a draft", async () => {
   const home = await mkdtemp(join(tmpdir(), "baymax-keys-"));
@@ -216,8 +308,7 @@ it("keeps long model names and identifiers available on focus, including after a
   const model = "长文写作与创意模型（超长上下文增强版）";
   const id = "test-model-long-12345678";
   const choose = vi.fn();
-  selectModel(
-    ui,
+  ui.selectModel(
     ["短名称", model].map((name, i) => ({
       model: name,
       id: i ? id : "base",
@@ -225,7 +316,7 @@ it("keeps long model names and identifiers available on focus, including after a
       is_enabled: true,
       provider_kind: "chat",
     })),
-    undefined,
+    "base",
     choose,
   );
   expect(read(32)).toContain("default");
@@ -696,8 +787,7 @@ it("replaces the pending preview with one delivered supplement and preserves its
 it("pages by the selector window, filters names with IDs and maps a result to its original provider", () => {
   const { ui, key, read } = display();
   const choose = vi.fn();
-  selectModel(
-    ui,
+  ui.selectModel(
     Array.from({ length: 15 }, (_, i) => ({
       model: "模型 " + (i + 1),
       id: "ark-" + (i + 1),
@@ -1321,7 +1411,7 @@ it("keeps a session model scope for cycling, allows Tab to select from all model
     reasoningEffort: "medium",
   });
   const select = vi.fn();
-  selectModel(ui, items, "a", select);
+  ui.selectModel(items, "a", select);
   expect(read()).toContain("all/scoped");
   expect(read()).not.toContain("Model b");
   key("\t");

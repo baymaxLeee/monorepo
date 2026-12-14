@@ -98,6 +98,10 @@ sequenceDiagram
 
 [交互模式](../../apps/cli/src/modes/interactive/interactive-mode.ts)通过[渲染器](../../apps/cli/src/modes/interactive/tui-renderer.ts)调用[终端组件库](../../apps/cli/package.json)。库随 CLI 构建，交互终端按需加载。ProcessTerminal 负责原始输入、粘贴分帧和窗口尺寸。默认使用 TuiAltScreen 和[独立滚动区](../../apps/cli/src/modes/interactive/chat-viewport.ts)，输入区固定。搜索、选区和消息跳转只作用于本地视图。用 `--tui-mode regular` 或[设置选择器](../../apps/cli/src/modes/interactive/components/settings-selector.ts)切换到 TuiMainScreen 后，终端接管原生滚动和选字。两个布局共用会话投影、编辑器、终端和焦点。`/settings` 修改本进程的界面选项，切换会话后仍生效。全屏退出时默认把文稿渲染到主屏，也可只留恢复提示。
 
+交互式 `chat` 在获取凭据后随登录启动[欢迎动画](../../apps/cli/src/modes/interactive/components/welcome.ts)。欢迎图和快捷键位于可滚动文稿顶部，沿用终端背景、主题文字和强调色，不占焦点。动画随窗口尺寸调整，基于实际经过时间播放。到时、首次键盘输入、粘贴或挂起时停止计时，保留最后一帧，输入继续交给当前控件。定格画面缓存到窗口尺寸或主题变化，随文稿滚动，退出前移除，保留原文字页头。无色模式、Apple 终端和空间不足时沿用文字页头。恢复、会话内导航和脚本模式跳过动画。
+
+新建交互会话时优先采用显式的 `--provider`，否则从[模型列表](../../apps/cli/src/core/model-registry.ts)中选取已启用且标为默认的对话模型，未标记时采用第一个已启用的对话模型。没有可用项时在项目授权和会话创建前报错。列表不提供推理强度，初始值与图形端相同，均为 `medium`。自动选用模型时只加载一次列表，底栏和补全共享该结果。手动切换模型时重新获取。恢复时沿用宿主保存的设置。
+
 交互入口在运行目录读取 `keybindings.json` 和 `themes/*.json`，不读取项目配置或写回用户文件。`/reload` 重新加载两者并刷新补全、提示和主题，保留会话、草稿和订阅。[快捷键管理器](../../apps/cli/src/core/keybindings.ts)统一处理编辑器、选择器、全屏和应用按键。单项无效时跳过，文件损坏时显示错误并使用默认键位。新建、恢复、会话树和分叉的可选快捷键复用对应命令入口。
 
 [编辑器](../../apps/cli/src/modes/interactive/components/custom-editor.ts)继承库的 Editor，保留草稿、历史、撤销和粘贴行为。首个可见输入行的 `>` 只占用编辑器留白，换行、鼠标命中和输入法光标由 Editor 统一定位。CombinedAutocompleteProvider 补全命令、模型和推理强度参数及路径。Enter 和 Alt+Enter 共用 Editor 的候选确认逻辑，选中命令名时执行，选中参数或路径时只补全。有 `fd` 时可模糊补全附件，选中的相对路径按会话工作区解析。选择模型、搜索推理强度、问答和审批期间，焦点交给相应控件。关闭控件时清除详情并恢复编辑器。[模型范围选择器](../../apps/cli/src/modes/interactive/components/scoped-models-selector.ts)只限定当前会话界面的模型候选和循环顺序。模型快捷键和菜单通过同一个 setModelBinding 保存配置。命令或审批被拒绝后，通过 get 刷新状态和交互绑定，保留原输出流和光标，仍在等待的请求可以重新选择。

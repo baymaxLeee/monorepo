@@ -16,7 +16,6 @@ import { SessionStream } from "./core/session-stream.ts";
 import { SETTINGS_DEFAULTS } from "./core/settings-defaults.ts";
 import { handleCommand, type Action } from "./modes/commands.ts";
 import type { InteractiveMode } from "./modes/interactive/interactive-mode.ts";
-import { selectModel } from "./modes/interactive/settings.ts";
 import { PrintMode } from "./modes/print-mode.ts";
 
 export async function main(argv: string[]) {
@@ -71,6 +70,7 @@ export async function main(argv: string[]) {
     const authenticate = platformLogin(origin, exit.signal);
     const loginBody = await loginTerminal.credentials();
     ui?.start(workspace);
+    if (command === "chat") ui?.playWelcome();
     const initial = await authenticate(loginBody);
     if (exit.signal.aborted) return;
     const first = connect(initial.login);
@@ -129,12 +129,8 @@ export async function main(argv: string[]) {
         ui.loading("正在加载模型…");
         const available = await load();
         if (exit.signal.aborted) return;
-        const selection = Promise.withResolvers<string | undefined>();
-        cancelSelection = () => selection.resolve(undefined);
-        selectModel(ui, available, undefined, selection.resolve, cancelSelection);
-        providerId = await selection.promise;
-        cancelSelection = undefined;
-        if (!providerId) return;
+        ui.models = available;
+        providerId = (available.find((model) => model.is_default) ?? available[0]!).id;
       }
       ui?.loading("正在打开项目…");
       await client.call("grantWorkspace", workspace);

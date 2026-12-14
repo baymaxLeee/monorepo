@@ -37,6 +37,9 @@ it.skipIf(process.platform !== "darwin")(
     const release = Promise.withResolvers<void>();
     const finishQueued = Promise.withResolvers<void>();
     const prompts: string[] = [];
+    let modelIds = ["disabled", "image", "other", "base"];
+    let defaultId: string | undefined = "base";
+    let listRequests = 0;
     const tool = (toolName: string, input: unknown) => ({
       type: "tool-call",
       toolCallId: "call-" + toolName,
@@ -56,13 +59,14 @@ it.skipIf(process.platform !== "darwin")(
       if (url.pathname === "/api/iam-server/me") return json(user);
       if (url.pathname === "/api/ai-gateway-server/providers") {
         if (req.headers.authorization !== "Bearer test") return res.writeHead(403).end();
+        listRequests++;
         return json(
-          ["base", "other", "disabled", "image"].map((id) => ({
+          modelIds.map((id) => ({
             id,
             model: "Model " + id,
             provider_kind: id === "image" ? "image" : "chat",
             is_enabled: id !== "disabled",
-            is_default: id === "base",
+            is_default: id === defaultId,
           })),
         );
       }
@@ -230,7 +234,10 @@ sys.exit(child.wait())`,
       expect(screen).toContain("不显示");
       expect(screen).not.toMatch(/Infinity|NaN/);
       enter("private-pass");
-      await wait("Only showing models from configured providers");
+      await wait("Model base • medium");
+      expect(listRequests).toBe(1);
+      expect(screen).not.toContain("Only showing models from configured providers");
+      expect(stripVTControlCharacters(screen)).toContain("HELLO I AM");
       expect(screen).toContain("\x1b[?1049h");
       expect(screen).toContain("\x1b[?1006h");
       // Reply as a terminal that supports the program status protocol.
@@ -240,12 +247,10 @@ sys.exit(child.wait())`,
       // Provide OSC palette information so system colors can include message and tool backgrounds.
       terminal.stdin.write("\x1b]10;rgb:ffff/ffff/ffff\x07\x1b]11;rgb:1818/1818/1818\x07\x1b[?62;22c");
       expect(screen).not.toMatch(/private-pass|Model disabled|Model image/);
-      enter();
-      await wait("Model base • medium");
-      expect(screen).toContain("Baymax");
-      expect(screen).toContain("escape");
       enter("先读 @./不存在.md");
       await wait("找不到附件");
+      expect(screen).toContain("Baymax");
+      expect(screen).toContain("escape");
       expect(screen).not.toContain("ENOENT");
       expect(screen).toContain("先读 @./不存在.md");
       expect(prompts).toHaveLength(0);
@@ -259,7 +264,7 @@ sys.exit(child.wait())`,
       await wait("Select model (opens selector UI)");
       enter();
       await wait("Model other");
-      enter("\x1b[B");
+      enter("\x1b[A");
       await wait("Model other • medium");
       terminal.stdin.write("/thin");
       await wait("Set thinking level");
@@ -328,8 +333,9 @@ sys.exit(child.wait())`,
       enter("\x1b[B");
       await wait("输入回答");
       enter("自定义回答");
-      await wait("printf x >> approved.txt");
-      expect(screen).toContain("沙箱外执行");
+      // The tool call can render a frame before its approval prompt.
+      await wait("沙箱外执行");
+      expect(screen).toContain("printf x >> approved.txt");
       expect(screen).toMatch(/\x1b\[48;(?:5|2);/);
       expect(screen).toContain("navigate");
       expect(prompts[2]).toContain("choice-region");
@@ -370,6 +376,7 @@ sys.exit(child.wait())`,
       await wait("密码");
       enter("private-pass");
       await wait("re:<pattern>");
+      expect(screen).not.toContain("HELLO I AM");
       expect(screen).toContain("\x1b[?1049h");
       terminal.stdin.write(drop(id.slice(-8)));
       await wait(id.slice(-8));
@@ -487,6 +494,41 @@ sys.exit(child.wait())`,
       expect(screen.slice(screen.lastIndexOf("baymax resume "))).toContain(id);
       expect(screen).toContain("\x1b[?1049l");
       expect(prompts).toHaveLength(7);
+      expect(screen).not.toContain("HELLO I AM");
+
+      // Without a designated default use the first enabled chat model. An explicit
+      // provider bypasses discovery entirely.
+      defaultId = undefined;
+      const requests = listRequests;
+      for (const explicit of [false, true]) {
+        terminal = openTerminal("chat", "--tui-mode", "regular", ...(explicit ? ["--provider", "base"] : []));
+        const exited = once(terminal, "close");
+        screen = "";
+        offset = 0;
+        record();
+        await wait("平台账号");
+        enter("user");
+        await wait("密码");
+        enter("private-pass");
+        await wait(explicit ? "base • medium" : "Model other • medium");
+        expect(listRequests).toBe(requests + 1);
+        expect(screen).not.toContain("Only showing models from configured providers");
+        enter("/quit");
+        expect((await exited)[0]).toBe(0);
+      }
+      modelIds = ["disabled", "image"];
+      terminal = openTerminal();
+      const failed = once(terminal, "close");
+      screen = "";
+      offset = 0;
+      record();
+      await wait("平台账号");
+      enter("user");
+      await wait("密码");
+      enter("private-pass");
+      await wait("当前工作区没有已启用的对话模型");
+      expect((await failed)[0]).toBe(1);
+      expect(screen).not.toContain("正在打开项目");
       expect(await readFile(join(workspace, "approved.txt"), "utf8")).toBe("x");
     } finally {
       finishQueued.resolve();

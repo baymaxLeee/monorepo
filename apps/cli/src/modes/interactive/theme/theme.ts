@@ -221,6 +221,12 @@ export class Theme {
     return this.ownAppearance ?? getTerminalTheme();
   }
 
+  /** Color behind transparent terminal cells, used when blending antialiased edges. */
+  get defaultBackground(): Color {
+    const rgb = terminalColors.background;
+    return rgb ? rgbColor(rgb.r, rgb.g, rgb.b) : GUESSED_DEFAULT_COLORS[this.appearance].background;
+  }
+
   /**
    * Concrete colors for all tokens. Tokens set to "" (terminal default) use the terminal's reported
    * default colors, or a guess based on `appearance` when the terminal did not report them. Faint
@@ -232,7 +238,7 @@ export class Theme {
       const guess = GUESSED_DEFAULT_COLORS[this.appearance];
       const toColor = (rgb: RgbColor | undefined, fallback: Color) => (rgb ? rgbColor(rgb.r, rgb.g, rgb.b) : fallback);
       const foreground = toColor(terminal.foreground, guess.foreground);
-      const background = toColor(terminal.background, guess.background);
+      const background = this.defaultBackground;
       const colors = { ...this.concreteColors };
       for (const token of this.defaultForegroundTokens) colors[token] = foreground;
       for (const token of this.defaultBackgroundTokens) colors[token] = background;

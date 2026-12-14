@@ -51,6 +51,26 @@ function fullscreenDisplay(onTestFinished: TestContext["onTestFinished"], rows =
   return { ui, screen, key, setText };
 }
 
+it("keeps the welcome in the scrollable document after paste and leaves the editor docked", ({ onTestFinished }) => {
+  const { ui, screen, key } = fullscreenDisplay(onTestFinished, 24);
+  vi.stubEnv("TERM_PROGRAM", "test");
+  ui.playWelcome();
+  screen.renderNow();
+  const first = screen.getScreenLines().map(stripTerminalSequences).join("\n");
+  if (colorEnabled) expect(first).toContain("HELLO I AM");
+  expect(first).toContain(">");
+  const text = key("\x1b[200~first draft\x1b[201~").join("\n");
+  expect(text).toContain("> first draft");
+  if (colorEnabled) expect(text).toContain("HELLO I AM");
+  for (let i = 0; i < 12; i++) ui.onUser([{ type: "text", text: "question " + i }]);
+  const bottom = key("\x1b[1;5F").join("\n");
+  expect(bottom).not.toContain("HELLO I AM");
+  expect(bottom).toContain("question 11");
+  const top = key("\x1b[1;5H").join("\n");
+  if (colorEnabled) expect(top.match(/HELLO I AM/g)).toHaveLength(1);
+  expect(top).toContain("> first draft");
+});
+
 it("the default screen clicks only the selected turn and Ctrl+O toggles all", ({ onTestFinished }) => {
   const { ui, key } = fullscreenDisplay(onTestFinished, 40);
   for (const id of ["甲", "乙"]) {

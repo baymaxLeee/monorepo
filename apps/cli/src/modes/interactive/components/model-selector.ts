@@ -45,7 +45,7 @@ export class ModelSelectorComponent extends Container implements Focusable {
   private selectedIndex = 0;
   constructor(
     tui: TUI,
-    private readonly currentModel: string | undefined,
+    private readonly currentModel: string,
     private readonly allModels: Provider[],
     private readonly onSelectCallback: (id: string) => void,
     private readonly onCancelCallback: () => void,
