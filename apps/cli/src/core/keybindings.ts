@@ -1,4 +1,18 @@
-import { type KeybindingDefinitions, KeybindingsManager, TUI_KEYBINDINGS } from "#tui";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { resolveRuntimeHome } from "@repo/runtime-local/home";
+
+import {
+  type KeybindingDefinitions,
+  type KeybindingsConfig,
+  KeybindingsManager as TuiKeybindingsManager,
+  TUI_KEYBINDINGS,
+} from "#tui";
+
+import { stripBom } from "../utils/text.ts";
+import { KeybindingValueSchema } from "./key-id-schema.ts";
+
 const APP_KEYBINDINGS = {
   "app.interrupt": { defaultKeys: "escape", description: "Cancel or abort" },
   "app.clear": { defaultKeys: "ctrl+c", description: "Clear editor" },
@@ -29,6 +43,10 @@ const APP_KEYBINDINGS = {
     defaultKeys: "alt+enter",
     description: "Queue follow-up message",
   },
+  "app.session.new": { defaultKeys: [], description: "Start a new session" },
+  "app.session.tree": { defaultKeys: [], description: "Open session tree" },
+  "app.session.fork": { defaultKeys: [], description: "Fork current session" },
+  "app.session.resume": { defaultKeys: [], description: "Resume a session" },
   "app.session.delete": {
     defaultKeys: "ctrl+d",
     description: "Delete session",
@@ -135,4 +153,67 @@ export const KEYBINDINGS = {
   ...APP_KEYBINDINGS,
 } as const satisfies KeybindingDefinitions;
 
-export const keybindings = new KeybindingsManager(KEYBINDINGS);
+function toKeybindingsConfig(value: Record<string, unknown>): KeybindingsConfig {
+  const config: KeybindingsConfig = {};
+  for (const [key, binding] of Object.entries(value)) {
+    if (key === "$schema") continue;
+    if (!Object.hasOwn(KEYBINDINGS, key)) continue;
+    const result = KeybindingValueSchema.safeParse(binding);
+    if (result.success) config[key] = result.data;
+  }
+  return config;
+}
+
+interface RawConfigLoadResult {
+  config?: Record<string, unknown>;
+  error?: string;
+}
+
+function loadRawConfig(path: string): RawConfigLoadResult {
+  if (!existsSync(path)) return {};
+  try {
+    const parsed = JSON.parse(stripBom(readFileSync(path, "utf-8"))) as unknown;
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return { error: "expected a JSON object" };
+    }
+    return { config: parsed as Record<string, unknown> };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+export class KeybindingsManager extends TuiKeybindingsManager {
+  private configPath: string | undefined;
+  private loadError: string | undefined;
+
+  constructor(userBindings: KeybindingsConfig = {}, configPath?: string, loadError?: string) {
+    super(KEYBINDINGS, userBindings);
+    this.configPath = configPath;
+    this.loadError = loadError;
+  }
+
+  static create(directory: string = resolveRuntimeHome()): KeybindingsManager {
+    const configPath = join(directory, "keybindings.json");
+    const { bindings, error } = KeybindingsManager.loadFromFile(configPath);
+    return new KeybindingsManager(bindings, configPath, error);
+  }
+
+  reload(): void {
+    if (!this.configPath) return;
+    const { bindings, error } = KeybindingsManager.loadFromFile(this.configPath);
+    this.loadError = error;
+    this.setUserBindings(bindings);
+  }
+
+  /** Warning for a keybindings file that could not be used, or undefined when it loaded or does not exist. */
+  getLoadError(): string | undefined {
+    return this.loadError;
+  }
+
+  private static loadFromFile(path: string): { bindings: KeybindingsConfig; error?: string } {
+    const { config, error } = loadRawConfig(path);
+    if (error) return { bindings: {}, error: `Invalid keybindings file ${path}: ${error}` };
+    if (!config) return { bindings: {} };
+    return { bindings: toKeybindingsConfig(config) };
+  }
+}

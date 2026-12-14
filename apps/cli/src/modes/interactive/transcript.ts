@@ -25,9 +25,11 @@ interface PendingTool {
   renderer: string;
   partial?: { text: string; encoding: "json" | "text"; scheduled: boolean };
 }
-type LiveBlock = { text: string; view: AssistantMessageComponent };
+type AssistantContent = Extract<Part, { type: "text" | "reasoning" }>;
+type LiveBlock = { part: AssistantContent; content: AssistantContent[]; view: AssistantMessageComponent };
 
 export class Transcript extends Container {
+  private streamingMessage?: LiveBlock;
   private readonly live = new Map<string, LiveBlock>();
   private readonly thoughts = new Map<string, LiveBlock>();
   private readonly calls = new Map<string, PendingTool>();
@@ -57,12 +59,14 @@ export class Transcript extends Container {
   }
 
   step() {
+    this.streamingMessage = undefined;
     this.replyBeforeStep = this.lastReply;
     this.current?.boundary(true);
     this.reply = "";
   }
 
   resetStep() {
+    this.streamingMessage = undefined;
     const removed = this.current?.resetStep();
     if (removed) {
       for (const blocks of [this.live, this.thoughts]) {
@@ -85,6 +89,7 @@ export class Transcript extends Container {
       return;
     const path = safeText(data.workspace_path).replace(/\s+/gu, " ").trim();
     if (!path) return;
+    this.streamingMessage = undefined;
     this.turn().file(id ?? path, new ThemedText(() => accent("文件  ") + path, 1, 0));
     this.refresh();
   }
@@ -139,20 +144,31 @@ export class Transcript extends Container {
     const blocks = type === "text" ? this.live : this.thoughts;
     let current = id === undefined ? undefined : blocks.get(id);
     if (!current) {
-      const view = new AssistantMessageComponent(
-        undefined,
-        !this.showThinking,
-        undefined,
-        undefined,
-        this.settings.outputPad,
-        this.markdownTransformers,
-      );
-      this.turn().addText(view, type === "reasoning");
-      current = { text: "", view };
+      // Let the assistant component render consecutive parts of a single kind together.
+      // Answers and reasoning stay separate so a folded turn can show only its final answer.
+      const part: AssistantContent = { type, text: "" };
+      if (this.streamingMessage?.part.type === type) {
+        const { view, content } = this.streamingMessage;
+        content.push(part);
+        current = { part, view, content };
+      } else {
+        const view = new AssistantMessageComponent(
+          undefined,
+          !this.showThinking,
+          undefined,
+          undefined,
+          this.settings.outputPad,
+          this.markdownTransformers,
+        );
+        this.turn().addText(view, type === "reasoning");
+        current = { part, view, content: [part] };
+      }
+      this.streamingMessage = current;
       if (id !== undefined) blocks.set(id, current);
     }
-    current.text += text;
-    current.view.updateContent([{ type, text: current.text }], id !== undefined);
+    current.part.text += text;
+    current.part.state = id === undefined ? "done" : "streaming";
+    current.view.updateContent(current.content, id !== undefined);
     if (type === "text") {
       this.reply += text;
       this.lastReply = this.reply;
@@ -163,9 +179,16 @@ export class Transcript extends Container {
     this.block("reasoning", text, id);
   }
   endThinking(id: string) {
-    const block = this.thoughts.get(id);
-    if (block) block.view.updateContent([{ type: "reasoning", text: block.text }], false);
-    this.thoughts.delete(id);
+    this.endBlock(this.thoughts, id);
+  }
+  private endBlock(blocks: Map<string, LiveBlock>, id: string, refresh = true) {
+    const block = blocks.get(id);
+    if (!block) return;
+    blocks.delete(id);
+    block.part.state = "done";
+    if (block.content.some((part) => part.state === "streaming")) return;
+    block.view.updateContent(block.content, false);
+    if (refresh) this.refresh();
   }
   assistant(text: string, id?: string) {
     this.block("text", text, id);
@@ -196,6 +219,7 @@ export class Transcript extends Container {
         this.cwd(),
         this.settings.outputPad,
       );
+      this.streamingMessage = undefined;
       this.turn().addProcess(view);
       call = { view, renderer };
       this.calls.set(id, call);
@@ -276,6 +300,7 @@ export class Transcript extends Container {
   }
   supplement(text: string) {
     this.reply = "";
+    this.streamingMessage = undefined;
     this.turn().addProcess(
       new CustomMessageComponent({ customType: "Steering", content: safeText(text) }, this.settings.outputPad),
     );
@@ -312,6 +337,7 @@ export class Transcript extends Container {
       part.type === "source-url" && /^https?:\/\//i.test(target) && getCapabilities().hyperlinks
         ? hyperlink(label, target)
         : label;
+    this.streamingMessage = undefined;
     this.turn().file("source:" + part.sourceId, new ThemedText(() => accent("来源  ") + text, 1, 0));
     this.refresh();
   }
@@ -343,15 +369,16 @@ export class Transcript extends Container {
         });
       }
     }
+    this.streamingMessage = undefined;
     this.turn().file(url, item);
     this.refresh();
   }
   private clearLive() {
-    for (const part of this.live.values()) part.view.updateContent([{ type: "text", text: part.text }], false);
+    this.streamingMessage = undefined;
     this.reply = "";
-    for (const part of this.thoughts.values()) part.view.updateContent([{ type: "reasoning", text: part.text }], false);
-    this.thoughts.clear();
-    this.live.clear();
+    for (const blocks of [this.live, this.thoughts]) {
+      for (const id of blocks.keys()) this.endBlock(blocks, id, false);
+    }
     for (const call of this.calls.values()) call.partial = undefined;
     this.calls.clear();
     this.approvals.clear();
@@ -365,15 +392,10 @@ export class Transcript extends Container {
   }
 
   finish(id?: string) {
-    if (id === undefined) {
-      this.current = undefined;
-      this.replyBeforeStep = this.lastReply;
-      this.clearLive();
-    } else {
-      const part = this.live.get(id);
-      if (part) part.view.updateContent([{ type: "text", text: part.text }], false);
-      this.live.delete(id);
-    }
+    if (id !== undefined) return this.endBlock(this.live, id);
+    this.current = undefined;
+    this.replyBeforeStep = this.lastReply;
+    this.clearLive();
     this.refresh();
   }
 }

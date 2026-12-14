@@ -29,7 +29,7 @@ export class ToolExecutionComponent extends Container {
   ) {
     super();
     this.addChild(new Spacer(1));
-    this.contentBox = new Box(outputPad, 1, (text: string) => theme.bg("toolPendingBg", text));
+    this.contentBox = new Box(outputPad, 0, (text: string) => theme.bg("toolPendingBg", text));
     this.addChild(this.contentBox);
     this.updateDisplay();
   }
@@ -46,6 +46,7 @@ export class ToolExecutionComponent extends Container {
       isPartial: this.isPartial,
       expanded: this.expanded,
       isError: this.result?.isError ?? false,
+      durationMs: this.result?.durationMs,
     };
   }
   private createCallFallback(): Component {

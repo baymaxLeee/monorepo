@@ -1,9 +1,12 @@
 import { expect, it } from "vitest";
 
-import { visibleWidth, stripTerminalSequences } from "#tui";
+import { setKeybindings, visibleWidth, stripTerminalSequences } from "#tui";
 
+import { KeybindingsManager } from "../src/core/keybindings.ts";
 import { approvalDetail } from "../src/modes/interactive/interactions.ts";
 import { Transcript } from "../src/modes/interactive/transcript.ts";
+
+setKeybindings(new KeybindingsManager());
 
 it("renders a split Markdown response in place, even around notices and resizes", () => {
   const view = new Transcript(() => {});
@@ -167,7 +170,7 @@ it("previews the tail by wrapped lines and toggles full tool output", () => {
   expect(read()).not.toContain("HEAD");
 });
 
-it("keeps padded tool cards and reasoning in order across step boundaries", () => {
+it("keeps tool cards and reasoning in order across step boundaries", () => {
   const view = new Transcript(() => {});
   const call = (id: string) => view.tool({ type: "tool-input-start", toolCallId: id, toolName: id });
   call("first");
@@ -208,6 +211,21 @@ it("does not allocate a blank row for the output terminator or lose internal bla
   expect(read().filter((row) => row.includes('"timeout"'))).toHaveLength(1);
   view.toggleTools();
   expect(read().filter((row) => row.includes('"timeout"'))).toHaveLength(1);
+});
+
+it("keeps short tool cards compact with a single separator and the command time on the call line", () => {
+  const view = new Transcript(() => {});
+  view.tool({ type: "tool-input-available", toolName: "bash", toolCallId: "a", input: { command: "echo ok" } });
+  view.tool({
+    type: "tool-output-available",
+    toolCallId: "a",
+    output: { status: "completed", data: { output: "ok\n", exit_code: 0, wall_time_seconds: 0.13 } },
+  });
+  view.tool({ type: "tool-input-available", toolName: "wait_agent", toolCallId: "b", input: { timeout_ms: 240000 } });
+  const rows = () => view.render(60).map((row) => stripTerminalSequences(row).trim());
+  expect(rows()).toEqual(["", "$ echo ok  · Took 0.1s", "ok", "", "wait_agent timeout_ms=240000"]);
+  view.toggleTools();
+  expect(rows()).toEqual(["", "$ echo ok  · Took 0.1s", "ok", "", "wait_agent", "timeout_ms: 240000"]);
 });
 
 it("wraps the command and shows duration and a single visual truncation hint", () => {
@@ -252,15 +270,17 @@ it("keeps file lines in order, shows the requested patch and replaces preliminar
     type: "tool-output-available",
     toolCallId: "bash",
     preliminary: true,
-    output: { ok: true, status: "running", progress: { output: "preliminary" } },
+    output: { ok: true, status: "running", progress: { output: "preliminary", wall_time_seconds: 1.5 } },
   });
   expect(read()).toContain("preliminary");
+  expect(read()).toContain("$ echo ok  · Elapsed 1.5s");
   view.tool({
     type: "tool-output-available",
     toolCallId: "bash",
-    output: { ok: true, status: "completed", data: { output: "finished", exit_code: 0 } },
+    output: { ok: true, status: "completed", data: { output: "finished", exit_code: 0, wall_time_seconds: 2.3 } },
   });
-  expect(read()).not.toContain("preliminary");
+  expect(read()).not.toMatch(/preliminary|Elapsed/);
+  expect(read()).toContain("$ echo ok  · Took 2.3s");
   expect(read()).not.toContain("top");
   expect(read()).not.toContain("bottom");
   expect(read()).toContain("src/demo.ts");
@@ -303,4 +323,72 @@ it("keeps structured public fields next to content and identifies a continued sh
   expect(text).toContain("session_id=42");
   expect(text).toContain("partial reply");
   expect(text).toContain("Cancelled");
+});
+
+it("renders adjacent public reasoning as a single run in the live transcript and on replay", () => {
+  const view = new Transcript(() => {});
+  view.toggleThinking();
+  view.thinking("first", "a");
+  view.endThinking("a");
+  view.thinking("second", "b");
+  view.thinking(" thought", "b");
+  view.endThinking("b");
+  view.assistant("answer");
+  const read = () =>
+    view
+      .render(60)
+      .map((row) => stripTerminalSequences(row).trim())
+      .filter(Boolean);
+  expect(read()).toEqual(["Thinking...", "answer"]);
+  view.toggleThinking();
+  expect(read()).toEqual(["first", "second thought", "answer"]);
+  view.toggleThinking();
+  view.clear();
+  view.history({
+    role: "assistant",
+    id: "msg",
+    parts: [
+      { type: "reasoning", text: "first" },
+      { type: "reasoning", text: "second thought" },
+      { type: "text", text: "answer" },
+    ],
+  });
+  expect(read()).toEqual(["Thinking...", "answer"]);
+});
+
+it("does not combine reasoning through tools, step boundaries or step rollback", () => {
+  const view = new Transcript(() => {});
+  view.thinking("first", "a");
+  view.tool({ type: "tool-input-start", toolName: "test", toolCallId: "tool" });
+  view.thinking("second", "b");
+  view.step();
+  view.thinking("rolled back", "c");
+  view.resetStep();
+  view.thinking("third", "d");
+  const read = () =>
+    view
+      .render(64)
+      .map((row) => stripTerminalSequences(row).trim())
+      .filter(Boolean);
+  expect(read()).toEqual(["first", "test", "second", "third"]);
+  view.toggleThinking();
+  expect(read()).toEqual(["Thinking...", "test", "Thinking...", "Thinking..."]);
+});
+
+it("uses the session workspace for compact resource paths, skill names and full expansion", () => {
+  const view = new Transcript(
+    () => {},
+    () => false,
+    () => "/tasks/demo",
+  );
+  const read = () => view.render(96).map(stripTerminalSequences).join("\n");
+  for (const path of ["/tasks/demo/src/AGENTS.md", "/tasks/demo-extra/AGENTS.md", "SKILL.md"]) {
+    view.tool({ type: "tool-input-available", toolName: "read_file", toolCallId: path, input: { path } });
+  }
+  expect(read()).toContain("read resource src/AGENTS.md");
+  expect(read()).toContain("read resource /tasks/demo-extra/AGENTS.md");
+  expect(read()).toContain("[skill] demo");
+  view.toggleTools();
+  expect(read()).toContain("read /tasks/demo/src/AGENTS.md");
+  expect(read()).not.toContain("[skill]");
 });

@@ -1,4 +1,4 @@
-import { Container, Spacer, Text } from "#tui";
+import { Container, Text } from "#tui";
 
 import { keyHint } from "../../../modes/interactive/components/keybinding-hints.ts";
 import { VisualLinePreview } from "../../../modes/interactive/components/visual-truncate.ts";
@@ -33,9 +33,8 @@ function rebuildBashResultRenderComponent(
       .join("\n");
 
     if (options.expanded) {
-      component.addChild(new Text(`\n${styledOutput}`, 0, 0));
+      component.addChild(new Text(styledOutput, 0, 0));
     } else {
-      component.addChild(new Spacer(1));
       component.addChild(
         new VisualLinePreview({
           text: styledOutput,
@@ -49,23 +48,24 @@ function rebuildBashResultRenderComponent(
     }
   }
 
-  if (fullOutputPath)
-    component.addChild(new Text(`\n${theme.fg("warning", `[Full output: ${fullOutputPath}]`)}`, 0, 0));
-  if (result.durationMs !== undefined) {
-    const timerText = `${options.isPartial ? "Elapsed" : "Took"} ${formatToolDuration(result.durationMs)}`;
-    component.addChild(new Text(`\n${theme.fg("muted", timerText)}`, 0, 0));
-  }
+  if (fullOutputPath) component.addChild(new Text(theme.fg("warning", `[Full output: ${fullOutputPath}]`), 0, 0));
 }
 export function createShellRenderers(prompt: string): ToolRenderers {
   return {
     renderCall(args, _theme, context) {
       const text = (context.lastComponent as Text | undefined) ?? new Text("", 0, 0);
       const continuation = typeof args === "object" && args !== null && "session_id" in args && args.session_id != null;
-      text.setText(
-        continuation
-          ? formatToolCallWithArgs(prompt, args, theme, context.expanded)
-          : formatShellCall(args as { command?: string } | undefined, prompt),
-      );
+      const call = continuation
+        ? formatToolCallWithArgs(prompt, args, theme, context.expanded)
+        : formatShellCall(args as { command?: string } | undefined, prompt);
+      const timerText =
+        context.durationMs === undefined
+          ? ""
+          : theme.fg(
+              "muted",
+              `  · ${context.isPartial ? "Elapsed" : "Took"} ${formatToolDuration(context.durationMs)}`,
+            );
+      text.setText(call + timerText);
       return text;
     },
     renderResult(result, options, _theme, context) {

@@ -1,16 +1,23 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 
-import { expect, it, vi, type TestContext } from "vitest";
+import { beforeEach, expect, it, vi, type TestContext } from "vitest";
 
 import { setKeybindings, stripTerminalSequences, TuiAltScreen, visibleWidth } from "#tui";
 
-import { keybindings } from "../src/core/keybindings.ts";
+import { KeybindingsManager } from "../src/core/keybindings.ts";
 import { renderDiff } from "../src/modes/interactive/components/diff.ts";
 import { filterAndSortSessions } from "../src/modes/interactive/components/session-selector-search.ts";
 import { SessionSelectorComponent, type SessionMenu } from "../src/modes/interactive/components/session-selector.ts";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.ts";
 import { colorEnabled, setTheme, theme } from "../src/modes/interactive/theme/theme.ts";
 import { Transcript } from "../src/modes/interactive/transcript.ts";
+
+beforeEach(() => {
+  vi.stubEnv("MONOREPO_AGENT_HOME", join(tmpdir(), "baymax-ui-" + crypto.randomUUID()));
+  return () => vi.unstubAllEnvs();
+});
 
 const items = [
   { id: "first", title: "", workspace: "/tmp/alpha beta", updatedAt: "2026-03-01", allMessagesText: "" },
@@ -264,7 +271,7 @@ it("pages and jumps between messages without moving the draft, and copies only t
   expect(screen.isFollowingOutput).toBe(true);
 });
 function menu(get: SessionMenu["get"], query = "", current?: string) {
-  setKeybindings(keybindings);
+  setKeybindings(new KeybindingsManager());
   const choose = vi.fn(),
     refresh = vi.fn(),
     cancel = vi.fn();

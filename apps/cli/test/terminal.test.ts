@@ -293,7 +293,10 @@ sys.exit(child.wait())`,
       await wait("请求批准");
       const drop = (text: string) => "\x1b[200~" + text + "\x1b[201~";
       terminal.stdin.write(drop(image));
-      await wait("截图");
+      // The quoted absolute path can wrap anywhere in the filename.
+      await expect
+        .poll(() => stripVTControlCharacters(screen.slice(offset)).replace(/\s/g, ""), { timeout: 6000 })
+        .toContain("出行截图.png");
       terminal.stdin.write("\x15");
       terminal.stdin.write(
         "看一下" + drop(inner.replaceAll(" ", "\\ ")) + "再看" + drop("'" + outside + "'") + "最后总结",
@@ -302,7 +305,10 @@ sys.exit(child.wait())`,
       expect(prompts).toHaveLength(0);
       enter();
       await wait("正在检查文件");
-      expect(stripVTControlCharacters(screen)).toContain("Working");
+      // The server is paused. The status line must advance without another stream event.
+      await expect
+        .poll(() => stripVTControlCharacters(screen), { timeout: 6000 })
+        .toMatch(/Working \([1-9]\d*s • esc to interrupt\)/);
       expect(screen).not.toMatch(/附带文件发送|仅发送原文|\*\*正在检查文件\*\*|`notes.md`|## 进度/);
       expect(screen).toContain("notes.md");
       expect(screen).toContain("看一下 [附件 业务 note.md] 再看 [附件 外部资料.md] 最后总结");
@@ -400,6 +406,7 @@ sys.exit(child.wait())`,
       await wait("─");
       terminal.stdin.write("保留模型草稿");
       await wait("保留模型草稿");
+      expect(stripVTControlCharacters(screen)).toContain("> 保留模型草稿");
       terminal.stdin.write("\x0c");
       await wait("Only showing models from configured providers");
       terminal.stdin.write("\x1b");

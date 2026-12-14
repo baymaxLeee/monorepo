@@ -1,10 +1,9 @@
-import { homedir } from "node:os";
-import { resolve as resolvePath, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { type Component, getCapabilities, hyperlink, stripTerminalSequences } from "#tui";
 
 import type { Theme } from "../../modes/interactive/theme/theme.ts";
+import { shortenHomePath, resolvePath } from "../../utils/paths.ts";
 import { safeText } from "../messages.ts";
 
 export interface ToolRenderResultOptions {
@@ -22,6 +21,7 @@ export interface ToolRenderContext {
   isPartial: boolean;
   expanded: boolean;
   isError: boolean;
+  durationMs?: number;
 }
 export interface ToolResult {
   text: string;
@@ -44,13 +44,12 @@ export function clean(value: string) {
 }
 export function shortenPath(path: unknown): string {
   if (typeof path !== "string") return "";
-  const home = homedir();
-  return path === home ? "~" : path.startsWith(home + sep) ? "~" + path.slice(home.length) : path;
+  return shortenHomePath(path);
 }
 
 export function linkPath(styledText: string, rawPath: string, cwd: string): string {
   if (!getCapabilities().hyperlinks) return styledText;
-  const absolutePath = resolvePath(cwd, rawPath);
+  const absolutePath = resolvePath(rawPath, cwd);
   return hyperlink(styledText, pathToFileURL(absolutePath).href);
 }
 

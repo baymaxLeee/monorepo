@@ -2,9 +2,8 @@
  * Utilities for formatting keybinding hints in the UI.
  */
 
-import { type Keybinding, type KeyId } from "#tui";
+import { getKeybindings, type Keybinding, type KeyId } from "#tui";
 
-import { keybindings } from "../../../core/keybindings.ts";
 import { theme } from "../theme/theme.ts";
 
 export interface KeyTextFormatOptions {
@@ -34,11 +33,11 @@ function formatKeys(keys: KeyId[], options: KeyTextFormatOptions = {}): string {
 }
 
 export function keyText(keybinding: Keybinding): string {
-  return formatKeys(keybindings.getKeys(keybinding));
+  return formatKeys(getKeybindings().getKeys(keybinding));
 }
 
 export function keyDisplayText(keybinding: Keybinding): string {
-  return formatKeys(keybindings.getKeys(keybinding), { capitalize: true });
+  return formatKeys(getKeybindings().getKeys(keybinding), { capitalize: true });
 }
 
 export function keyHint(keybinding: Keybinding, description: string): string {

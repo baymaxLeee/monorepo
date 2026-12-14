@@ -1,10 +1,10 @@
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 
 import type { LocalInteractionBinding, LocalSessionSnapshot } from "@repo/runtime-local/bridge";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import { stripTerminalSequences, visibleWidth, type NativeClipboard } from "#tui";
 
@@ -15,6 +15,11 @@ import { SETTINGS_DEFAULTS } from "../src/core/settings-defaults.ts";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.ts";
 import { cycleSetting, selectModel, settings } from "../src/modes/interactive/settings.ts";
 import { theme, setTheme, colorEnabled } from "../src/modes/interactive/theme/theme.ts";
+
+beforeEach(() => {
+  vi.stubEnv("MONOREPO_AGENT_HOME", join(tmpdir(), "baymax-ui-" + crypto.randomUUID()));
+  return () => vi.unstubAllEnvs();
+});
 
 const snapshot: LocalSessionSnapshot = {
   id: "session",
@@ -59,6 +64,38 @@ function display(clipboard?: NativeClipboard) {
   const key = (value: string) => screen["handleTerminalInput"](value);
   return { ui, quit, output, respond, read, key, submit };
 }
+
+it("reloads editor and session bindings together with their hints without submitting or losing a draft", async () => {
+  const home = await mkdtemp(join(tmpdir(), "baymax-keys-"));
+  const path = join(home, "keybindings.json");
+  vi.stubEnv("MONOREPO_AGENT_HOME", home);
+  try {
+    await writeFile(path, JSON.stringify({ "app.session.resume": "ctrl+r", "app.tools.expand": "ctrl+e" }));
+    const { ui, key, read, submit, output } = display();
+    output.state(snapshot);
+    expect(read()).toContain("ctrl+e more");
+    key("草稿");
+    key("\x12");
+    expect(submit).toHaveBeenCalledExactlyOnceWith("/resume");
+    expect(read()).toContain("> 草稿");
+    await writeFile(path, JSON.stringify({ "app.session.tree": "ctrl+r", "app.tools.expand": "ctrl+e" }));
+    expect(ui.command("/reload")).toBe(true);
+    key("\x12");
+    expect(submit).toHaveBeenLastCalledWith("/tree");
+    expect(submit).toHaveBeenCalledTimes(2);
+    key("\x05");
+    expect(read()).toContain("ctrl+e to expand");
+    await writeFile(path, "[]");
+    ui.command("/reload");
+    expect(read()).toContain("Invalid keybindings file");
+    key("\x0f");
+    expect(read()).toContain("ctrl+o more");
+    expect(read()).toContain("> 草稿");
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(home, { recursive: true, force: true });
+  }
+});
 
 it("keeps consecutive calls distinct and expands all results across live updates and replay", () => {
   const { output, read, key, submit } = display();
@@ -162,10 +199,11 @@ it("keeps one blank dock row above the editor and applies live usage before the 
 it("uses the two-line footer and fits the composer in split panes", () => {
   const { output, read, key } = display();
   output.state(snapshot);
+  expect(read()).toMatch(/^>$/m);
   key("草稿");
   for (const width of [80, 36, 24, 60, 100, 18, 16, 32]) {
     const view = read(width);
-    expect(view).toContain("草稿");
+    expect(view).toMatch(/^> 草稿$/m);
     expect(view).toContain("旅行计划");
     expect(view).toContain("请求批准");
     if (width >= 80) expect(view).toContain(snapshot.providerId + " • medium");
@@ -577,6 +615,24 @@ it("displays image labels in mixed history and supplements without exposing priv
   expect(read()).not.toContain(".png");
 });
 
+it.each([
+  ["/sett", "/settings", true],
+  ["/thinking hi", "/thinking high", false],
+] as const)("confirms the selected completion for %s before Alt+Enter submits", async (prefix, completed, submits) => {
+  const { ui, output, key, submit } = display();
+  output.state({ ...snapshot, status: "running", turnId: "turn" });
+  for (const char of prefix) key(char);
+  await vi.waitFor(() => expect(ui["editor"].isShowingAutocomplete()).toBe(true));
+  key("\x1b[13;3u");
+  expect(ui["editor"].isShowingAutocomplete()).toBe(false);
+  if (!submits) {
+    expect(submit).not.toHaveBeenCalled();
+    expect(ui["editor"].getText().trim()).toBe(completed);
+    key("\x1b[13;3u");
+  }
+  expect(submit).toHaveBeenCalledExactlyOnceWith(completed);
+});
+
 it("queues Alt+Enter only for a live turn and previews the two delivery modes separately", () => {
   const { output, submit, key, read } = display();
   output.state(snapshot);
@@ -713,6 +769,72 @@ it("uses host usage and copies only assistant source, even when public reasoning
   expect(read()).toContain("工具定义  10");
 });
 
+it("times Working from the host start across steps, waits and replay, then uses only the recorded duration", () => {
+  const { output, ui, read } = display();
+  vi.spyOn(ui["renderer"], "stop").mockImplementation(() => {});
+  vi.spyOn(ui["renderer"].terminal, "setProgramStatus").mockImplementation(() => {});
+  ui["isInitialized"] = true;
+  vi.useFakeTimers();
+  try {
+    const startedAt = new Date(Date.now() - 107_000).toISOString();
+    const running = { ...snapshot, status: "running" as const, turnId: "turn" };
+    const start: SessionChunk = {
+      type: "start",
+      messageId: "turn",
+      messageMetadata: { startedAt, status: "streaming" },
+    };
+    const event = { type: "stream" as const, sessionId: snapshot.id, segmentId: "live" };
+    output.attach({ sessionSnapshot: running, segment: { id: "live", nextIndex: 0, chunks: [] } });
+    expect(read()).not.toMatch(/Working \(\d/);
+    output.receive({ ...event, index: 0, chunk: start });
+    expect(read()).toContain("Working (1m 47s • esc to interrupt)");
+    expect(read(24)).toContain("Working (1m 47s)");
+    vi.advanceTimersByTime(1000);
+    expect(read()).toContain("Working (1m 48s");
+    output.receive({ ...event, index: 1, chunk: { type: "start-step" } });
+    output.state({ ...running, status: "waiting" });
+    expect(read()).not.toContain("Working");
+    vi.advanceTimersByTime(2000);
+    output.state(running);
+    expect(read()).toContain("Working (1m 50s");
+    output.attach({ sessionSnapshot: running, segment: { id: "resumed", nextIndex: 9, chunks: [start] } });
+    expect(read()).toContain("Working (1m 50s");
+    ui.onChunk({ type: "text-delta", id: "reply", delta: "普通回复" });
+    ui.onChunk({ type: "finish", messageMetadata: { durationMs: 84_000, status: "completed" } });
+    expect(read()).not.toContain("1m 50s");
+    output.state(snapshot);
+    vi.advanceTimersByTime(3000);
+    expect(read().match(/用时 1 分 24 秒/g)).toHaveLength(1);
+    expect(read()).not.toMatch(/Working|执行过程/);
+    expect(vi.getTimerCount()).toBe(0);
+    output.attach({ sessionSnapshot: running, segment: { id: "other", nextIndex: 0, chunks: [] } });
+    ui.onChunk({ type: "start", messageMetadata: { startedAt: "not a date" } });
+    expect(read()).toContain("Working (esc to interrupt)");
+  } finally {
+    ui.leaveSession();
+    const timers = vi.getTimerCount();
+    vi.useRealTimers();
+    expect(timers).toBe(0);
+  }
+});
+
+it("shows recorded time without a disclosure for plain replies and never infers a missing duration", () => {
+  const { read, output } = display();
+  const reply = { role: "assistant" as const, parts: [{ type: "text" as const, text: "答复" }] };
+  output.attach({
+    sessionSnapshot: {
+      ...snapshot,
+      messages: [
+        { ...reply, id: "one", metadata: { status: "completed", durationMs: 7_000 } },
+        { ...reply, id: "two", metadata: { status: "completed", startedAt: "2026-01-01T00:00:00Z" } },
+      ],
+    },
+    segment: null,
+  });
+  expect(read().match(/用时.*$/gm)).toEqual(["用时 7 秒"]);
+  expect(read()).not.toContain("执行过程");
+});
+
 it("shows the host duration for cancelled and failed turns and stops unfinished tools", () => {
   for (const status of ["cancelled", "failed"] as const) {
     const { read, output } = display();
@@ -754,20 +876,22 @@ it("restores auto-compaction after a retry and clears transient indicators on se
       sessionSnapshot: { ...snapshot, status: "running" },
       segment: { id: "seg", chunks: [], nextIndex: 0 },
     });
+    ui.onChunk({ type: "start", messageMetadata: { startedAt: new Date(Date.now() - 75_000).toISOString() } });
     compact("started");
     expect(read()).toContain("Auto-compacting...");
     retry("retrying");
     expect(read()).toContain("Retrying (2/5)");
+    expect(read()).not.toContain("Working");
     retry("recovered");
     expect(read()).toContain("Auto-compacting...");
     compact("completed");
-    expect(read()).toContain("Working");
+    expect(read()).toContain("Working (1m ");
     retry("retrying");
     retry("failed");
     expect(read()).not.toContain("Retrying");
     compact("started");
     output.start("next");
-    expect(read()).toContain("Working");
+    expect(read()).toContain("Working (esc to interrupt)");
     retry("retrying");
     ui.update({ ...snapshot, status: "waiting" });
     expect(read()).not.toContain("Retrying");
@@ -898,6 +1022,44 @@ it("folds the completed turn once across steps and keeps the result and its file
   expect(replay.read()).toBe(folded);
   replay.key("\x0f");
   expect(replay.read()).toContain("pwd");
+});
+
+it("discovers local themes, repaints on reload and keeps the previous draft when a theme disappears", async () => {
+  const home = await mkdtemp(join(tmpdir(), "baymax-themes-"));
+  vi.stubEnv("MONOREPO_AGENT_HOME", home);
+  try {
+    await mkdir(join(home, "themes"));
+    const { ui, output, key, read } = display();
+    output.state(snapshot);
+    key("保留");
+    const source = JSON.parse(
+      await readFile(new URL("../src/modes/interactive/theme/dark.json", import.meta.url), "utf8"),
+    );
+    source.name = "zen";
+    const path = join(home, "themes", "theme-file.json");
+    await writeFile(path, "\uFEFF" + JSON.stringify(source));
+    await writeFile(join(home, "themes", "invalid.json"), JSON.stringify({ name: "broken", colors: {} }));
+    ui.command("/reload");
+    ui.command("/settings");
+    key("theme");
+    key("\r");
+    expect(read()).toContain("zen");
+    expect(read()).not.toContain("broken");
+    for (let i = 0; i < 4; i++) key("\x1b[B");
+    expect(theme.name).toBe("zen");
+    key("\r");
+    key("\x1b");
+    expect(theme.name).toBe("zen");
+    await rm(path);
+    ui.command("/reload");
+    expect(theme.name).toBe("system");
+    expect(ui["settings"].currentTheme).toBe("system");
+    expect(read()).toContain("> 保留");
+  } finally {
+    vi.unstubAllEnvs();
+    setTheme("system");
+    await rm(home, { recursive: true, force: true });
+  }
 });
 
 it("previews the selected theme on existing turns, cancels a preview, and filters reasoning levels", async () => {

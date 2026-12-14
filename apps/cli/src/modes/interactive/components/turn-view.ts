@@ -120,7 +120,10 @@ export class TurnView extends Container implements Expandable {
       return;
     }
     const visible = new Set<Component>([...this.answers, ...this.files.values()]);
-    if (this.full.children.every((row) => visible.has(row))) return;
+    if (this.full.children.every((row) => visible.has(row))) {
+      if (time) this.full.children.unshift(new ThemedText(() => muted("  " + time), 0, 0));
+      return;
+    }
     this.summary = new Container();
     for (const child of this.full.children) {
       if (visible.has(child)) this.summary.addChild(child);
@@ -129,6 +132,7 @@ export class TurnView extends Container implements Expandable {
     const label = "执行过程" + (time ? " · " + time : "");
     const hint = (action: string) => {
       const shortcut = keyDisplayText("app.tools.expand");
+      if (!shortcut) return this.fullscreen() ? "点击" + action : "";
       return this.fullscreen() ? `点击${action} · ${shortcut} 全部` : `${shortcut} ${action}`;
     };
     const header = new ExpandableText(

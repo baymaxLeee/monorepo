@@ -1,6 +1,7 @@
-import { Loader, type TUI, truncateToWidth } from "#tui";
+import { Loader, type TUI, truncateToWidth, visibleWidth } from "#tui";
 
-import { theme } from "../theme/theme.ts";
+import { formatToolDuration } from "../../../core/tools/render-utils.ts";
+import { muted, theme } from "../theme/theme.ts";
 import { keyText } from "./keybinding-hints.ts";
 
 export type StatusIndicatorKind = "working" | "retry" | "compaction";
@@ -34,7 +35,12 @@ export class StatusIndicator extends Loader {
 }
 
 export class WorkingStatusIndicator extends StatusIndicator {
-  constructor(ui: TUI, message: string, colorFn?: (text: string) => string) {
+  constructor(
+    ui: TUI,
+    message: string,
+    colorFn?: (text: string) => string,
+    private readonly getTurnStart?: () => number | undefined,
+  ) {
     super(
       "working",
       ui,
@@ -43,6 +49,32 @@ export class WorkingStatusIndicator extends StatusIndicator {
       message,
     );
   }
+
+  // The running spinner already drives redraws, even when the host is silent.
+  private get elapsed(): string {
+    const startedAt = this.getTurnStart?.();
+    if (startedAt === undefined) return "";
+    const ms = Math.max(0, Date.now() - startedAt);
+    return ms < 60_000 ? Math.floor(ms / 1000) + "s" : formatToolDuration(ms);
+  }
+
+  override renderInBorder(width: number): string {
+    const label = super.renderInBorder(width);
+    const elapsed = this.elapsed;
+    const key = keyText("app.interrupt").replace(/^escape$/, "esc");
+    const hint = muted(` (${elapsed ? elapsed + " • " : ""}${theme.bold(key)} to interrupt)`);
+    if (key && visibleWidth(label + hint) <= width) return label + hint;
+    if (!elapsed) return label;
+    const timed = label + muted(` (${elapsed})`);
+    if (visibleWidth(timed) <= width) return timed;
+    const compact = this.getRenderedIndicator() + muted(" " + elapsed);
+    return visibleWidth(compact) <= width ? compact : this.renderSpinnerInBorder(width);
+  }
+}
+
+function cancelHint() {
+  const key = keyText("app.interrupt");
+  return key ? " (" + key + " to cancel)" : "";
 }
 
 export class RetryStatusIndicator extends StatusIndicator {
@@ -52,15 +84,14 @@ export class RetryStatusIndicator extends StatusIndicator {
       ui,
       (spinner) => theme.fg("warning", spinner),
       (text) => theme.fg("muted", text),
-      `Retrying (${attempt}/${maxAttempts})... (${keyText("app.interrupt")} to cancel)`,
+      `Retrying (${attempt}/${maxAttempts})...${cancelHint()}`,
     );
   }
 }
 
 export class CompactionStatusIndicator extends StatusIndicator {
   constructor(ui: TUI, colorFn?: (text: string) => string) {
-    const cancelHint = `(${keyText("app.interrupt")} to cancel)`;
-    const label = `Auto-compacting... ${cancelHint}`;
+    const label = "Auto-compacting..." + cancelHint();
     super(
       "compaction",
       ui,

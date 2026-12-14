@@ -17,6 +17,7 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
   { name: "clone", description: "Duplicate the current session at the current position" },
   { name: "new", description: "Start a new session" },
   { name: "resume", description: "Resume another session" },
+  { name: "reload", description: "Reload keybindings and themes" },
   { name: "quit", description: "Quit Baymax" },
   { name: "permissions", description: "Change approval mode" },
   { name: "respond", description: "Respond to a pending question or approval" },

@@ -4,7 +4,9 @@ import { Text } from "#tui";
 
 import { keyHint, keyText } from "../../../modes/interactive/components/keybinding-hints.ts";
 import { getLanguageFromPath, highlightCode, type Theme } from "../../../modes/interactive/theme/theme.ts";
+import { formatPathRelativeToCwdOrAbsolute, resolvePath } from "../../../utils/paths.ts";
 import {
+  clean,
   formatReadLineRange,
   renderToolPath,
   replaceTabs,
@@ -34,18 +36,21 @@ function trimTrailingEmptyLines(lines: string[]): string[] {
   }
   return lines.slice(0, end);
 }
-function getCompactReadClassification(args: ReadRenderArgs | undefined): CompactReadClassification | undefined {
+function getCompactReadClassification(
+  args: ReadRenderArgs | undefined,
+  cwd: string,
+): CompactReadClassification | undefined {
   const rawPath = str(args?.path);
   if (!rawPath) return undefined;
 
-  const absolutePath = rawPath;
+  const absolutePath = resolvePath(rawPath, clean(cwd));
   const fileName = basename(absolutePath);
   if (fileName === "SKILL.md") {
     return { kind: "skill", label: basename(dirname(absolutePath)) || fileName };
   }
 
   if (COMPACT_RESOURCE_FILE_NAMES.has(fileName)) {
-    return { kind: "resource", label: absolutePath };
+    return { kind: "resource", label: formatPathRelativeToCwdOrAbsolute(absolutePath, clean(cwd)) };
   }
 
   return undefined;
@@ -100,7 +105,7 @@ export const readRenderers: ToolRenderers = {
   renderCall(rawArgs, theme, context) {
     const args = rawArgs as ReadRenderArgs | undefined;
     const text = (context.lastComponent as Text | undefined) ?? new Text("", 0, 0);
-    const classification = !context.expanded ? getCompactReadClassification(args) : undefined;
+    const classification = !context.expanded ? getCompactReadClassification(args, context.cwd) : undefined;
     text.setText(
       classification ? formatCompactReadCall(classification, args, theme) : formatReadCall(args, theme, context.cwd),
     );

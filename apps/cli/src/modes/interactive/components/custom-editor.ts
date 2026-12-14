@@ -2,7 +2,10 @@ import { Editor, type EditorOptions, type EditorTheme, type TUI, visibleWidth } 
 import type { KeybindingsManager } from "#tui";
 
 import type { AppKeybinding } from "../../../core/keybindings.ts";
+import { accent } from "../theme/theme.ts";
 import type { StatusIndicator } from "./status-indicator.ts";
+
+const PROMPT_WIDTH = 2;
 
 export type CustomEditorOptions = EditorOptions & {
   /** Render working status in the editor's top border. */
@@ -23,9 +26,24 @@ export class CustomEditor extends Editor {
   public onCtrlD?: () => void;
   public onPasteImage?: () => void;
   constructor(tui: TUI, theme: EditorTheme, keybindings: KeybindingsManager, options?: CustomEditorOptions) {
-    super(tui, theme, options);
+    super(tui, theme, { ...options, paddingX: PROMPT_WIDTH + (options?.paddingX ?? 0) });
     this.keybindings = keybindings;
     this.embedWorkingStatus = options?.embedWorkingStatus ?? false;
+  }
+
+  override setPaddingX(padding: number): void {
+    super.setPaddingX(PROMPT_WIDTH + padding);
+  }
+
+  override getPaddingX(): number {
+    return super.getPaddingX() - PROMPT_WIDTH;
+  }
+
+  override render(width: number): string[] {
+    // Use the editor's own padding so wrapping, mouse hits and IME placement share one layout.
+    const rows = super.render(width);
+    if (width > 2 && rows[1]?.startsWith(" ")) rows[1] = accent(">") + rows[1].slice(1);
+    return rows;
   }
 
   setWorkingStatusIndicator(indicator: StatusIndicator | undefined): void {
@@ -37,13 +55,14 @@ export class CustomEditor extends Editor {
       return super.renderTopBorder(width, hiddenLineCount);
     }
 
-    let status = this.workingStatusIndicator.renderInBorder(Math.max(1, width - 5));
-    let statusWidth = visibleWidth(status);
-    if (statusWidth === 0) return super.renderTopBorder(width, hiddenLineCount);
-
     const overflowLabel = hiddenLineCount > 0 ? ` ↑ ${hiddenLineCount} more ` : undefined;
     const overflowLabelWidth = overflowLabel ? visibleWidth(overflowLabel) : 0;
     const overflowStart = Math.floor((width - overflowLabelWidth) / 2);
+    const available = overflowLabel ? overflowStart : width;
+    let status = this.workingStatusIndicator.renderInBorder(Math.max(1, available - 5));
+    let statusWidth = visibleWidth(status);
+    if (statusWidth === 0) return super.renderTopBorder(width, hiddenLineCount);
+
     const canFitOverflow = () =>
       overflowLabel !== undefined && overflowLabelWidth + 2 <= width && overflowStart - (3 + statusWidth + 1) >= 1;
 
@@ -138,9 +157,24 @@ export class CustomEditor extends Editor {
       return;
     }
 
+    // Follow-up submit (Alt+Enter) - apply the selected autocomplete suggestion just like Enter does
+    const followUpHandler = this.actionHandlers.get("app.message.followUp");
+    if (followUpHandler && this.keybindings.matches(data, "app.message.followUp")) {
+      if (this.confirmAutocomplete() === "applied") {
+        return;
+      }
+      followUpHandler();
+      return;
+    }
+
     // Check all other app actions
     for (const [action, handler] of this.actionHandlers) {
-      if (action !== "app.interrupt" && action !== "app.exit" && this.keybindings.matches(data, action)) {
+      if (
+        action !== "app.interrupt" &&
+        action !== "app.exit" &&
+        action !== "app.message.followUp" &&
+        this.keybindings.matches(data, action)
+      ) {
         handler();
         return;
       }

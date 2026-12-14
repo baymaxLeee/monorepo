@@ -1,11 +1,27 @@
 export interface ThemeTokenDescriptor {
   slot: "foreground" | "background";
   description: string;
+  fallback?: string;
 }
 
 export type ThemeTokenDescriptors = Readonly<Record<string, ThemeTokenDescriptor>>;
 
-export const THEME_TOKENS = {
+function defineThemeTokens<const T extends ThemeTokenDescriptors>(tokens: T): T {
+  for (const [name, descriptor] of Object.entries(tokens)) {
+    if (descriptor.fallback === undefined) continue;
+    const fallback = tokens[descriptor.fallback];
+    if (fallback === undefined) {
+      throw new Error(`Theme token ${name} has unknown fallback ${descriptor.fallback}`);
+    }
+    if (fallback.slot !== descriptor.slot) {
+      throw new Error(`Theme token ${name} has fallback ${descriptor.fallback} in a different color slot`);
+    }
+  }
+  return tokens;
+}
+
+/** Theme token metadata in the same order used by theme files. */
+export const THEME_TOKENS = defineThemeTokens({
   accent: { slot: "foreground", description: "Primary accent color (logo, selected items, cursor)" },
   border: { slot: "foreground", description: "Normal borders" },
   borderAccent: { slot: "foreground", description: "Highlighted borders" },
@@ -20,19 +36,23 @@ export const THEME_TOKENS = {
   scrollbarTrack: {
     slot: "foreground",
     description: "Fullscreen scrollbar track foreground (falls back to muted when omitted)",
+    fallback: "muted",
   },
   scrollbarThumb: {
     slot: "foreground",
     description: "Fullscreen scrollbar thumb foreground (falls back to text when omitted)",
+    fallback: "text",
   },
   selectedBg: { slot: "background", description: "Selected item background" },
   searchMatchBg: {
     slot: "background",
     description: "Transcript search match background and current-match text (falls back to selectedBg when omitted)",
+    fallback: "selectedBg",
   },
   searchMatchText: {
     slot: "foreground",
     description: "Transcript search match text and current-match background (falls back to text when omitted)",
+    fallback: "text",
   },
   userMessageBg: { slot: "background", description: "User message background" },
   userMessageText: { slot: "foreground", description: "User message text color" },
@@ -75,8 +95,9 @@ export const THEME_TOKENS = {
   thinkingMax: {
     slot: "foreground",
     description: "Thinking level border: max (falls back to thinkingXhigh when omitted)",
+    fallback: "thinkingXhigh",
   },
-} as const satisfies ThemeTokenDescriptors;
+});
 
 export type ThemeToken = keyof typeof THEME_TOKENS;
 export type ThemeColor = {
@@ -84,4 +105,16 @@ export type ThemeColor = {
 }[ThemeToken];
 export type ThemeBg = Exclude<ThemeToken, ThemeColor>;
 
-export type ThemeColorValues<Value> = Record<ThemeToken, Value>;
+type OptionalToken = {
+  [K in ThemeToken]: (typeof THEME_TOKENS)[K] extends { fallback: string } ? K : never;
+}[ThemeToken];
+
+type RequiredToken = Exclude<ThemeToken, OptionalToken>;
+
+export type ThemeColorValues<Value> = {
+  [K in RequiredToken]: Value;
+} & {
+  [K in OptionalToken]?: Value;
+};
+
+export type ResolvedThemeColorValues<Value> = Record<ThemeToken, Value>;

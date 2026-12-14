@@ -1,4 +1,8 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
+
 import type { LocalReasoningEffort } from "@repo/runtime-local/bridge";
+import { resolveRuntimeHome } from "@repo/runtime-local/home";
 
 import {
   backgroundAnsi,
@@ -20,22 +24,26 @@ import {
   type TextAttributes,
 } from "#tui";
 
+import { closeWatcher, watchWithErrorHandler } from "../../../utils/fs-watch.ts";
 import { getHighlightLanguageCount, highlight, supportsLanguage } from "../../../utils/syntax-highlight.ts";
+import { stripBom } from "../../../utils/text.ts";
 import dark from "./dark.json";
 import light from "./light.json";
 import { generateSystemThemeColors, SYSTEM_THEME_NAME, terminalAppearance } from "./system-theme.ts";
-import { THEME_TOKENS, type ThemeBg, type ThemeColor, type ThemeColorValues, type ThemeToken } from "./theme-tokens.ts";
+import { validateThemeJson, type ValidatedThemeJson as ThemeJson } from "./theme-schema.ts";
+import {
+  THEME_TOKENS,
+  type ThemeBg,
+  type ThemeColor,
+  type ThemeColorValues,
+  type ResolvedThemeColorValues,
+  type ThemeToken,
+} from "./theme-tokens.ts";
 
 export { SYSTEM_THEME_NAME } from "./system-theme.ts";
 export type { ThemeBg, ThemeColor, ThemeToken };
 export type TerminalTheme = "dark" | "light";
 type ColorValue = string | number;
-type ThemeJson = {
-  name: string;
-  vars: Record<string, ColorValue>;
-  colors: ThemeColorValues<ColorValue>;
-  appearance: string;
-};
 export const colorEnabled = !process.env.NO_COLOR && process.env.TERM !== "dumb";
 export interface ThemeStyle extends TextAttributes {
   fg?: ThemeColor | Color;
@@ -53,7 +61,7 @@ function resolveVarRefs(
   if (visited.has(value)) {
     throw new Error(`Circular variable reference detected: ${value}`);
   }
-  if (!(value in vars)) {
+  if (!Object.hasOwn(vars, value)) {
     throw new Error(`Variable reference not found: ${value}`);
   }
   visited.add(value);
@@ -69,6 +77,22 @@ function resolveThemeColors<T extends Record<string, ColorValue>>(
     resolved[key] = resolveVarRefs(value, vars);
   }
   return resolved as Record<keyof T, string | number>;
+}
+
+function withThemeTokenFallbacks<Value>(values: ThemeColorValues<Value>): ResolvedThemeColorValues<Value> {
+  const resolved = { ...values } as Partial<ResolvedThemeColorValues<Value>>;
+  for (const [rawName, descriptor] of Object.entries(THEME_TOKENS)) {
+    if (!("fallback" in descriptor)) continue;
+    const name = rawName as ThemeToken;
+    if (resolved[name] !== undefined) continue;
+    const fallback = descriptor.fallback as ThemeToken;
+    const fallbackValue = resolved[fallback];
+    if (fallbackValue === undefined) {
+      throw new Error(`Theme token ${rawName} has unresolved fallback ${descriptor.fallback}`);
+    }
+    resolved[name] = fallbackValue;
+  }
+  return resolved as ResolvedThemeColorValues<Value>;
 }
 
 // ============================================================================
@@ -90,14 +114,19 @@ let terminalColorScheme: TerminalTheme | undefined;
  * Record the terminal's reported colors. Themes use the default colors for tokens set to "" (terminal
  * default); the system theme is generated from all of them. Ends the pending state.
  */
-function setTerminalColors(colors: TerminalColors): void {
+export function setTerminalColors(colors: TerminalColors): void {
   terminalColors = { ...colors };
   terminalColorsPending = false;
 }
 
 /** Record the terminal's light/dark report, the fallback for terminals that do not report their background. */
-function setTerminalColorScheme(scheme: TerminalTheme | undefined): void {
+export function setTerminalColorScheme(scheme: TerminalTheme | undefined): void {
   terminalColorScheme = scheme;
+}
+
+/** Render the system theme in grayscale until `setTerminalColors()` reports the terminal's colors. */
+export function markTerminalColorsPending(): void {
+  terminalColorsPending = true;
 }
 
 /** Assumed terminal default colors when the terminal does not report them. */
@@ -128,7 +157,8 @@ function detectAppearance(foregrounds: Color[], backgrounds: Color[]): ThemeAppe
 // ============================================================================
 
 export class Theme {
-  readonly name: ThemeName;
+  readonly name: string;
+  readonly sourcePath?: string;
   private mode: TerminalColorMode;
   // Precomputed escape sequences keep fg()/bg() on the render hot path to a lookup and concat.
   private readonly fgAnsi = new Map<ThemeColor, string>();
@@ -143,19 +173,24 @@ export class Theme {
   private resolvedColors: { terminal: TerminalColors; colors: Readonly<Record<ThemeToken, Color>> } | undefined;
 
   constructor(
-    foregrounds: Pick<ThemeColorValues<string | number>, ThemeColor>,
-    backgrounds: Pick<ThemeColorValues<string | number>, ThemeBg>,
+    fgColors: Pick<ThemeColorValues<string | number>, ThemeColor>,
+    bgColors: Pick<ThemeColorValues<string | number>, ThemeBg>,
     mode: TerminalColorMode,
     options: {
-      name: ThemeName;
+      name: string;
+      sourcePath?: string;
       appearance?: ThemeAppearance;
       /** Foreground tokens to render faint (SGR 2). */
       dim?: readonly ThemeColor[];
     },
   ) {
     this.name = options.name;
+    this.sourcePath = options.sourcePath;
     this.mode = mode;
     this.dimTokens = new Set(options.dim);
+    const { fgColors: foregrounds, bgColors: backgrounds } = splitThemeColors(
+      withThemeTokenFallbacks({ ...fgColors, ...bgColors }),
+    );
     const concreteForegrounds: Color[] = [];
     const concreteBackgrounds: Color[] = [];
     // Returns the escape sequence for the token's own slot.
@@ -304,7 +339,51 @@ export class Theme {
   }
 }
 
-function splitThemeColors(colors: ThemeColorValues<string | number>): {
+const builtinThemes = new Map<string, ThemeJson>([
+  ["dark", { ...dark, appearance: "dark" }],
+  ["light", { ...light, appearance: "light" }],
+]);
+const registeredThemes = new Map<string, Theme>();
+
+export function getAvailableThemes(): string[] {
+  const names = [...builtinThemes.keys(), ...registeredThemes.keys()];
+  return [SYSTEM_THEME_NAME, ...names.sort((a, b) => a.localeCompare(b))];
+}
+
+export function loadCustomThemes(): void {
+  registeredThemes.clear();
+  const customThemesDir = path.join(resolveRuntimeHome(), "themes");
+  let files: fs.Dirent[];
+  try {
+    files = fs.readdirSync(customThemesDir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const file of files) {
+    if (!file.isFile() || !file.name.endsWith(".json")) continue;
+    const themePath = path.join(customThemesDir, file.name);
+    try {
+      const customTheme = loadThemeFromPath(themePath);
+      const name = customTheme.name;
+      if (name === SYSTEM_THEME_NAME || builtinThemes.has(name) || registeredThemes.has(name)) continue;
+      registeredThemes.set(name, customTheme);
+    } catch {
+      // An invalid theme must not prevent startup or hide the other themes.
+    }
+  }
+}
+
+function parseThemeJsonContent(label: string, content: string): ThemeJson {
+  let json: unknown;
+  try {
+    json = JSON.parse(stripBom(content));
+  } catch (error) {
+    throw new Error(`Failed to parse theme ${label}: ${error}`);
+  }
+  return validateThemeJson(label, json);
+}
+
+function splitThemeColors(colors: ResolvedThemeColorValues<string | number>): {
   fgColors: Record<ThemeColor, string | number>;
   bgColors: Record<ThemeBg, string | number>;
 } {
@@ -320,14 +399,14 @@ function splitThemeColors(colors: ThemeColorValues<string | number>): {
   return { fgColors, bgColors };
 }
 
-function createTheme(name: Exclude<ThemeName, "system">, mode?: TerminalColorMode): Theme {
-  const themeJson: ThemeJson = name === "light" ? light : dark;
+function createTheme(themeJson: ThemeJson, mode?: TerminalColorMode, sourcePath?: string): Theme {
   const colorMode = mode ?? getTerminalColorMode();
-  const resolvedColors = resolveThemeColors(themeJson.colors, themeJson.vars);
+  const resolvedColors = withThemeTokenFallbacks(resolveThemeColors(themeJson.colors, themeJson.vars));
   const { fgColors, bgColors } = splitThemeColors(resolvedColors);
   return new Theme(fgColors, bgColors, colorMode, {
-    name,
-    appearance: themeJson.appearance === "light" ? "light" : "dark",
+    name: themeJson.name,
+    sourcePath,
+    appearance: themeJson.appearance,
   });
 }
 
@@ -338,13 +417,32 @@ function createSystemTheme(mode?: TerminalColorMode): Theme {
     saturation: terminalColorsPending ? 0 : 1,
     appearanceHint: getTerminalTheme(),
   });
-  const { fgColors, bgColors } = splitThemeColors(generated.colors);
+  const { fgColors, bgColors } = splitThemeColors(withThemeTokenFallbacks(generated.colors));
   return new Theme(fgColors, bgColors, mode ?? getTerminalColorMode(), {
     name: SYSTEM_THEME_NAME,
     appearance: generated.appearance,
     dim: generated.dim,
   });
 }
+
+export function loadThemeFromPath(themePath: string, mode?: TerminalColorMode): Theme {
+  const content = fs.readFileSync(themePath, "utf-8");
+  const themeJson = parseThemeJsonContent(themePath, content);
+  return createTheme(themeJson, mode, themePath);
+}
+
+function loadTheme(name: string, mode?: TerminalColorMode): Theme {
+  // The system theme name is reserved: it takes precedence over custom themes of the same name.
+  if (name === SYSTEM_THEME_NAME) return createSystemTheme(mode);
+  const registeredTheme = registeredThemes.get(name);
+  if (registeredTheme) {
+    return registeredTheme;
+  }
+  const themeJson = builtinThemes.get(name);
+  if (!themeJson) throw new Error("Theme not found: " + name);
+  return createTheme(themeJson, mode);
+}
+
 export function detectColorFgBgTheme(env: NodeJS.ProcessEnv = process.env): TerminalTheme | undefined {
   const bg = env.COLORFGBG?.split(";").at(-1)?.trim();
   if (!bg || !/^\d{1,2}$/.test(bg)) return undefined;
@@ -373,11 +471,6 @@ export function getTerminalTheme(): TerminalTheme {
   return detectTerminalTheme(terminalColors, terminalColorScheme);
 }
 
-const themeNames = ["system", "dark", "light"] as const;
-export type ThemeName = (typeof themeNames)[number];
-export function getAvailableThemes() {
-  return themeNames;
-}
 export let theme = createSystemTheme();
 
 export function parseAutoThemeSetting(
@@ -410,18 +503,89 @@ export function resolveThemeSetting(
   return undefined;
 }
 
-let selectedTheme: string = SYSTEM_THEME_NAME;
-export function setTheme(setting: string) {
-  const resolved = resolveThemeSetting(setting, getTerminalTheme());
-  const name = themeNames.find((name) => name === resolved);
-  if (!name) throw new Error("Unknown theme: " + setting);
-  selectedTheme = setting;
-  theme = name === SYSTEM_THEME_NAME ? createSystemTheme() : createTheme(name);
+let themeWatcher: fs.FSWatcher | undefined;
+let themeReloadTimer: NodeJS.Timeout | undefined;
+
+export function setTheme(name: string, onChanged?: () => void): { success: boolean; error?: string } {
+  stopThemeWatcher();
+  try {
+    theme = loadTheme(name);
+    if (onChanged) startThemeWatcher(onChanged);
+    return { success: true };
+  } catch (error) {
+    theme = loadTheme(SYSTEM_THEME_NAME);
+    return { success: false, error: error instanceof Error ? error.message : String(error) };
+  }
 }
-export function updateTerminalTheme(colors: TerminalColors, scheme?: TerminalTheme) {
-  setTerminalColors(colors);
-  setTerminalColorScheme(scheme);
-  setTheme(selectedTheme);
+
+function startThemeWatcher(onThemeChangeCallback: () => void): void {
+  const themeFile = theme.sourcePath;
+  if (!themeFile) return;
+  const customThemesDir = path.dirname(themeFile);
+  const watchedThemeName = theme.name;
+  const watchedFileName = path.basename(themeFile);
+
+  const scheduleReload = () => {
+    if (themeReloadTimer) {
+      clearTimeout(themeReloadTimer);
+    }
+    themeReloadTimer = setTimeout(() => {
+      themeReloadTimer = undefined;
+
+      // Ignore stale timers after switching themes or stopping the watcher
+      if (theme.sourcePath !== themeFile) {
+        return;
+      }
+
+      // Keep the last successfully loaded theme active if the file is temporarily missing
+      if (!fs.existsSync(themeFile)) {
+        return;
+      }
+
+      try {
+        // Reload the theme from disk and refresh the registry cache
+        const reloadedTheme = loadThemeFromPath(themeFile);
+        if (reloadedTheme.name !== watchedThemeName) return;
+        registeredThemes.set(watchedThemeName, reloadedTheme);
+        theme = reloadedTheme;
+        // Notify callback (to invalidate UI)
+        onThemeChangeCallback();
+      } catch (_error) {
+        // Ignore errors (file might be in invalid state while being edited)
+      }
+    }, 100);
+  };
+
+  themeWatcher =
+    watchWithErrorHandler(
+      customThemesDir,
+      (_eventType, filename) => {
+        if (theme.sourcePath !== themeFile) {
+          return;
+        }
+        if (!filename) {
+          scheduleReload();
+          return;
+        }
+        if (filename !== watchedFileName) {
+          return;
+        }
+        scheduleReload();
+      },
+      () => {
+        closeWatcher(themeWatcher);
+        themeWatcher = undefined;
+      },
+    ) ?? undefined;
+}
+
+export function stopThemeWatcher(): void {
+  if (themeReloadTimer) {
+    clearTimeout(themeReloadTimer);
+    themeReloadTimer = undefined;
+  }
+  closeWatcher(themeWatcher);
+  themeWatcher = undefined;
 }
 
 export const accent = (text: string) => theme.fg("accent", text);

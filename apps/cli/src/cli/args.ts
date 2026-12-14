@@ -14,7 +14,7 @@ export const help = [
   "脚本使用 --account 和 --password-stdin 从标准输入读取一行密码。--json 输出 JSON Lines。",
   "新会话默认授权读写启动目录，--workspace DIR 可改选项目。继续会话沿用原项目。",
   "模型请求会发送到平台。新会话使用审批模式。",
-  "输入 / 查看命令，Tab 补全，Enter 选择。支持 /settings、/model、/scoped-models、/thinking、/permissions、/respond、/steer、/stop、/session、/copy、/hotkeys、/resume、/new、/fork、/clone、/tree 和 /quit。",
+  "输入 / 查看命令，Tab 补全，Enter 选择。支持 /settings、/model、/scoped-models、/thinking、/permissions、/respond、/steer、/stop、/session、/copy、/hotkeys、/reload、/resume、/new、/fork、/clone、/tree 和 /quit。",
   "交互模式默认全屏。点击执行过程切换当前轮次，Ctrl+O 切换全部。/settings 可切换终端原生滚动。",
   "按 Ctrl+V 粘贴图片，或拖入文件、输入 @./路径。Ctrl+J 换行。运行中 Enter 追加指令，Alt+Enter 排到下一轮。",
   "非终端可用 /choose 交互ID 选项ID、/answer 交互ID 文本。",

@@ -2,6 +2,9 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+import { stripBom } from "../../utils/text.ts";
+
 export interface ExternalEditorOptions {
   signal: AbortSignal;
   command: string;
@@ -36,12 +39,7 @@ export async function editInExternalEditor(options: ExternalEditorOptions): Prom
       };
     }
 
-    return {
-      status: "complete",
-      content: readFileSync(filePath, "utf-8")
-        .replace(/^\uFEFF/, "")
-        .replace(/\n$/, ""),
-    };
+    return { status: "complete", content: stripBom(readFileSync(filePath, "utf-8")).replace(/\n$/, "") };
   } catch (error) {
     return {
       status: "failed",
