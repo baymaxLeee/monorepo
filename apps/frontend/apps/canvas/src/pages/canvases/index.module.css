@@ -1,12 +1,6 @@
 .workspace {
   background-color: var(--background);
 }
-.selectedNavigation {
-  color: var(--foreground);
-}
-.selectedNavigation:hover {
-  color: var(--foreground);
-}
 .toolbarSearchInput {
   width: 278px;
 }

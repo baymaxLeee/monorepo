@@ -1,10 +1,11 @@
-import { Button } from "@repo/design-system";
+import { Button, buttonVariants } from "@repo/design-system";
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useDebounce } from "ahooks";
 import {
   RefreshCw as IconRefresh,
   Clock3 as IconClockCircle,
   EllipsisVertical as IconMoreVertical1,
+  LibraryBig as IconAssetLibrary,
   Plus as IconPlus,
   Sparkles,
   Video as IconVideoDefault,
@@ -248,6 +249,14 @@ export default function CanvasesPage() {
           />
         </div>
         <div className="flex items-center gap-3">
+          <Link
+            aria-label={t("进入资产库")}
+            className={buttonVariants({ variant: "outline", size: "default" })}
+            to={`/platform/canvas/projects/${projectId}/resources`}
+          >
+            <IconAssetLibrary aria-hidden />
+            {t("资产库")}
+          </Link>
           <Button onClick={() => setDialogState({ mode: "create" })} size="default" variant="default">
             <IconPlus />
             {t("创建视频")}
