@@ -6,7 +6,7 @@ import { setImmediate } from "node:timers/promises";
 import type { LocalInteractionBinding, LocalSessionSnapshot } from "@repo/runtime-local/bridge";
 import { beforeEach, expect, it, vi } from "vitest";
 
-import { backgroundAnsi, stripTerminalSequences, visibleWidth, type NativeClipboard } from "#tui";
+import { stripTerminalSequences, visibleWidth, type NativeClipboard } from "#tui";
 
 import { draftParts } from "../src/cli/file-processor.ts";
 import { sessionTree } from "../src/core/session-manager.ts";
@@ -17,7 +17,7 @@ import { cycleSetting, settings } from "../src/modes/interactive/settings.ts";
 import { theme, setTheme, colorEnabled } from "../src/modes/interactive/theme/theme.ts";
 
 beforeEach(() => {
-  vi.stubEnv("MONOREPO_AGENT_HOME", join(tmpdir(), "baymax-ui-" + crypto.randomUUID()));
+  vi.stubEnv("COMER_HOME", join(tmpdir(), "comer-ui-" + crypto.randomUUID()));
   return () => vi.unstubAllEnvs();
 });
 
@@ -65,53 +65,42 @@ function display(clipboard?: NativeClipboard) {
   return { ui, quit, output, respond, read, key, submit };
 }
 
-it("keeps the last welcome frame at the top without a timer, including while editing or resizing", () => {
+it("keeps a static tabby header at the top without a timer, including while editing or resizing", () => {
   vi.useFakeTimers();
   vi.stubEnv("TERM_PROGRAM", "test");
   try {
     const { ui, key, read, submit } = display();
     const original = read();
-    ui.playWelcome();
+    ui.showWelcome();
     if (!colorEnabled) {
       expect(read()).toBe(original);
     } else {
       const first = read();
-      expect(first).toContain("HELLO I AM");
+      expect(first.match(/comer v/g)).toHaveLength(1);
       expect(first).toContain("▀");
-      expect(ui["renderer"].render(100).join("\n")).toContain(
-        theme.getFgAnsi("accent") + backgroundAnsi(theme.colors.accent, theme.getColorMode()) + "██",
-      );
-      for (const width of [30, 35, 48, 54, 64, 78, 80, 100, 146]) read(width);
-      expect(read(46)).toContain("BAYMAX");
-      expect(read(16)).toContain("Baymax");
-      vi.advanceTimersByTime(600);
-      expect(read()).not.toEqual(first);
-      expect(read()).toContain("HELLO I AM");
-      vi.advanceTimersByTime(2000);
-      const still = read();
-      expect(still.match(/HELLO I AM/g)).toHaveLength(1);
-      expect(still).toContain("ctrl+o more");
+      expect(first).toContain("ctrl+o more");
       expect(vi.getTimerCount()).toBe(0);
       vi.advanceTimersByTime(60_000);
-      expect(read()).toEqual(still);
-      expect(read(46)).toContain("BAYMAX");
-      expect(read(16)).not.toContain("HELLO I AM");
-      expect(read()).toEqual(still);
+      expect(read()).toEqual(first);
+      for (const width of [16, 30, 35, 48, 54, 64, 78, 80, 100, 146]) read(width);
+      expect(read(16)).toContain("comer");
+      expect(read(16)).not.toContain("▀");
+      expect(read()).toEqual(first);
     }
     key("你");
-    if (colorEnabled) expect(read()).toContain("HELLO I AM");
+    if (colorEnabled) expect(read()).toContain("comer v");
     expect(read()).toContain("> 你");
     expect(submit).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
     key("\x0f");
     expect(read()).toContain("to expand turns and tools");
     key("\x0f");
-    if (colorEnabled) expect(read()).toContain("HELLO I AM");
+    if (colorEnabled) expect(read()).toContain("comer v");
     ui.close();
-    expect(read()).not.toContain("HELLO I AM");
+    expect(read()).not.toContain("comer v");
     expect(vi.getTimerCount()).toBe(0);
     const startup = display();
-    startup.ui.playWelcome();
+    startup.ui.showWelcome();
     startup.ui.close();
     expect(vi.getTimerCount()).toBe(0);
   } finally {
@@ -119,48 +108,45 @@ it("keeps the last welcome frame at the top without a timer, including while edi
   }
 });
 
-it("enlarges the title and portrait on wide screens and fills solid cells with the accent color", () => {
+it("keeps the cat compact and repaints its fur and wordmark with the Pi theme", () => {
   vi.stubEnv("TERM_PROGRAM", "test");
-  const { ui, key } = display();
+  const { ui } = display();
   const screen = ui["renderer"];
-  vi.spyOn(screen.terminal, "rows", "get").mockReturnValue(41);
+  const rows = vi.spyOn(screen.terminal, "rows", "get").mockReturnValue(41);
+  const previous = theme.name;
   try {
-    ui.playWelcome();
-    key("a");
-    const frame = screen.render(146);
+    ui.showWelcome();
+    const art = () => screen.render(146).filter((line) => line.includes("▀"));
     if (!colorEnabled) {
-      expect(frame.join("")).not.toMatch(/[▀▄█]/);
+      expect(art()).toHaveLength(0);
       return;
     }
-    const art = frame.filter((line) => /[▀▄█]/.test(line));
-    expect(art.length).toBeGreaterThanOrEqual(26);
-    expect(frame.length).toBeLessThanOrEqual(41);
-    const left = Math.min(...art.map((row) => stripTerminalSequences(row).search(/[▀▄█]/)));
-    const right = Math.max(...art.map((row) => visibleWidth(row.trimEnd())));
-    expect(right - left).toBeGreaterThanOrEqual(120);
-    const fill = backgroundAnsi(theme.colors.accent, theme.getColorMode());
-    expect(art.some((row) => row.includes(fill))).toBe(true);
-    expect(art.join("")).not.toContain("▄");
-    expect(frame).toBe(screen.render(146));
-    const nextTheme = theme.name;
-    try {
-      setTheme("light");
-      screen.invalidate();
-      const updated = screen.render(146).join("");
-      expect(updated).toContain(backgroundAnsi(theme.colors.accent, theme.getColorMode()));
-      expect(updated).not.toBe(frame.join(""));
-    } finally {
-      setTheme(nextTheme);
-    }
+    setTheme("dark");
+    screen.invalidate();
+    const first = art();
+    expect(first.length).toBeGreaterThan(4);
+    expect(first.length).toBeLessThanOrEqual(10);
+    expect(first.join("")).toContain(theme.getFgAnsi("accent"));
+    expect(first.join("")).toContain(theme.getFgAnsi("success"));
+    expect(screen.render(146)).toBe(screen.render(146));
+    setTheme("light");
+    screen.invalidate();
+    expect(art().join("")).toContain(theme.getFgAnsi("accent"));
+    expect(art()[0]).not.toEqual(first[0]);
+    rows.mockReturnValue(12);
+    screen.invalidate();
+    expect(art()).toHaveLength(0);
+    expect(stripTerminalSequences(screen.render(146).join(""))).toContain("comer v");
   } finally {
+    setTheme(previous);
     ui.close();
   }
 });
 
 it("reloads editor and session bindings together with their hints without submitting or losing a draft", async () => {
-  const home = await mkdtemp(join(tmpdir(), "baymax-keys-"));
+  const home = await mkdtemp(join(tmpdir(), "comer-keys-"));
   const path = join(home, "keybindings.json");
-  vi.stubEnv("MONOREPO_AGENT_HOME", home);
+  vi.stubEnv("COMER_HOME", home);
   try {
     await writeFile(path, JSON.stringify({ "app.session.resume": "ctrl+r", "app.tools.expand": "ctrl+e" }));
     const { ui, key, read, submit, output } = display();
@@ -1017,7 +1003,7 @@ it("reports state transitions without user content and stops the spinner and pro
   }
   expect(progress.mock.calls.flat()).toEqual([true, false, true, false]);
   expect(status.mock.calls.map(([x]) => x)).toEqual(
-    ["working", "blocked", "working", "clear"].map((state) => ({ app: "baymax", state })),
+    ["working", "blocked", "working", "clear"].map((state) => ({ app: "comer", state })),
   );
 });
 
@@ -1115,8 +1101,8 @@ it("folds the completed turn once across steps and keeps the result and its file
 });
 
 it("discovers local themes, repaints on reload and keeps the previous draft when a theme disappears", async () => {
-  const home = await mkdtemp(join(tmpdir(), "baymax-themes-"));
-  vi.stubEnv("MONOREPO_AGENT_HOME", home);
+  const home = await mkdtemp(join(tmpdir(), "comer-themes-"));
+  vi.stubEnv("COMER_HOME", home);
   try {
     await mkdir(join(home, "themes"));
     const { ui, output, key, read } = display();

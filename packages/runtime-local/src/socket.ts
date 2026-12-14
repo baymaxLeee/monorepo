@@ -11,7 +11,7 @@ export function endpoint(home: string) {
   if (process.platform !== "darwin") throw new Error("本地执行目前仅支持 macOS");
   const { directory, stat } = ensureRuntimeHome(home);
   const key = createHash("sha256").update(`${stat.dev}:${stat.ino}`).digest("hex").slice(0, 32);
-  const control = join("/private/tmp", `monorepo-agent-${process.getuid?.()}-${key}`);
+  const control = join("/private/tmp", `comer-${process.getuid?.()}-${key}`);
   mkdirSync(control, { mode: 0o700, recursive: true });
   const owner = lstatSync(control);
   if (!owner.isDirectory() || owner.uid !== process.getuid?.() || (owner.mode & 0o077) !== 0)

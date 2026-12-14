@@ -298,10 +298,11 @@ Repository commands enforce pass/fail; the agent diagnoses and repairs failures.
   state, then delegates to the canonical `just up` lifecycle so PostgreSQL,
   Redis, ClickHouse, observability and the Sandbox proxy/egress boundary are all
   ready when reset returns. Docker images are never pruned or removed. Quit
-  Desktop before running `just reset dev`; after it succeeds, run `just dev`
-  directly. The command also erases the development Electron profile and local
-  Runtime data for all identities without a backup. If Desktop uses
-  `MONOREPO_AGENT_HOME`, pass the same setting to reset.
+  Comer before running `just reset dev`. After it succeeds, run `just dev`
+  directly. Reset removes the entire default `~/.comer` directory without a
+  backup, including the desktop profile, native login, CLI settings and all
+  local sessions. For a custom `COMER_HOME`, pass the same absolute path to
+  reset. Only identity partitions under `sessions/` are removed in that case.
 - `dev-preflight.sh`: checks that local infra and frontend dependencies exist
   before starting the dev stack, including caller/receiver service credentials.
 - `sync-dev-service-identities.py`: safely migrates retired shared local caller

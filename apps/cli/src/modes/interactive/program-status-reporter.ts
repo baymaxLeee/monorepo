@@ -23,7 +23,7 @@ export class ProgramStatusReporter {
     if (this.showProgress() && (previous === "running" || status === "running"))
       terminal.setProgress(status === "running");
     terminal.setProgramStatus({
-      app: "baymax",
+      app: "comer",
       state: !status
         ? "clear"
         : status === "running"

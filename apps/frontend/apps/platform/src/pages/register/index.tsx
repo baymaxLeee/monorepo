@@ -154,7 +154,7 @@ function RegisterPage() {
       <Card className="w-full max-w-md">
         <CardHeader>
           <CardTitle>注册账号</CardTitle>
-          <CardDescription>创建 Platform 账号</CardDescription>
+          <CardDescription>创建 Comer 账号</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={form.handleSubmit(onSubmit)}>

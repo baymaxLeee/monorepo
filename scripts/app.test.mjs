@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 const app = fileURLToPath(new URL("./app.mjs", import.meta.url));
 
 async function withCommands(commands, run) {
-  const directory = mkdtempSync(path.join(tmpdir(), "monorepo-app-test-"));
+  const directory = mkdtempSync(path.join(tmpdir(), "comer-app-test-"));
   try {
     for (const [name, body] of Object.entries(commands)) {
       const file = path.join(directory, name);
@@ -72,7 +72,7 @@ async function waitUntil(predicate, message) {
 test("VPS mode passes the selected root URL to Electron without starting local dev", async () => {
   await withCommands({ just: "exit 99", pnpm: 'printf "%s\\n" "$@" > "$APP_TEST_DIR/args"' }, (directory, env) => {
     const result = spawnSync(process.execPath, [app, "vps"], {
-      env: { ...env, DESKTOP_PLATFORM_URL: "http://vps.test:8080/" },
+      env: { ...env, COMER_PLATFORM_URL: "http://vps.test:8080/" },
       encoding: "utf8",
     });
     assert.equal(result.status, 0, result.stderr);

@@ -23,7 +23,7 @@ function loadDarkTheme(): { name: string; colors: Record<string, string | number
 }
 
 function writeTheme(theme: { name: string; colors: Record<string, string | number> }): string {
-  const testDir = mkdtempSync(join(tmpdir(), "baymax-theme-"));
+  const testDir = mkdtempSync(join(tmpdir(), "comer-theme-"));
   tempDirs.push(testDir);
   const themePath = join(testDir, `${theme.name}.json`);
   writeFileSync(themePath, JSON.stringify(theme));
@@ -84,9 +84,9 @@ describe("fullscreen theme colors", () => {
 });
 
 it("watches the selected theme by its source path and discards pending reloads on close", async () => {
-  const home = mkdtempSync(join(tmpdir(), "baymax-theme-"));
+  const home = mkdtempSync(join(tmpdir(), "comer-theme-"));
   tempDirs.push(home);
-  vi.stubEnv("MONOREPO_AGENT_HOME", home);
+  vi.stubEnv("COMER_HOME", home);
   try {
     mkdirSync(join(home, "themes"));
     const themePath = join(home, "themes", "custom.json");

@@ -31,7 +31,7 @@ export class Clipboard {
 
   save(image: Uint8Array) {
     try {
-      this.directory ??= mkdtempSync(join(tmpdir(), "baymax-"));
+      this.directory ??= mkdtempSync(join(tmpdir(), "comer-"));
       const path = join(this.directory, "截图-" + ++this.count + ".png");
       writeFileSync(path, image, { mode: 0o600, flag: "wx" });
       return path;

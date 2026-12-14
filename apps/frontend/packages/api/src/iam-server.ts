@@ -96,7 +96,7 @@ export type NativeAuthorizationClientId =
   (typeof NativeAuthorizationClientId)[keyof typeof NativeAuthorizationClientId];
 
 export const NativeAuthorizationClientId = {
-  baymax: "baymax",
+  comer: "comer",
 } as const;
 
 export interface NativeAuthorization {
@@ -110,7 +110,7 @@ export interface NativeAuthorization {
 export type NativeExchangeClientId = (typeof NativeExchangeClientId)[keyof typeof NativeExchangeClientId];
 
 export const NativeExchangeClientId = {
-  baymax: "baymax",
+  comer: "comer",
 } as const;
 
 export type NativeExchangeGrantType = (typeof NativeExchangeGrantType)[keyof typeof NativeExchangeGrantType];

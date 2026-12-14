@@ -66,7 +66,7 @@ export async function seatbeltProfile(
   runtimePaths: string[],
   protectedPaths: string[],
   fileSystem: SandboxFileSystem,
-  marker = "com.monorepo.local.test",
+  marker = "com.comer.local.test",
   attachmentRoot?: string,
   networkProxyPort?: number,
   operation: SandboxOperation = "command",

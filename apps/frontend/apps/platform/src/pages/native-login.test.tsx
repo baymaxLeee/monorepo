@@ -11,7 +11,7 @@ const challenge = "a".repeat(43),
   state = "b".repeat(43);
 const redirect = "http://127.0.0.1:60123/auth/callback";
 const query = new URLSearchParams({
-  client_id: "baymax",
+  client_id: "comer",
   code_challenge: challenge,
   code_challenge_method: "S256",
   response_type: "code",
@@ -26,7 +26,7 @@ afterEach(() => {
 it("only returns the code to the fixed loopback callback", () => {
   for (const invalid of [
     query + "&redirect_uri=https://example.test",
-    query.replace("baymax", "other"),
+    query.replace("comer", "other"),
     query.replace("S256", "plain"),
     query.replace("127.0.0.1", "example.test"),
     query.replace("auth%2Fcallback", "redirect"),

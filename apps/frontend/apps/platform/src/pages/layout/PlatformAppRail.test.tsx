@@ -83,7 +83,7 @@ let root: Root | undefined;
 afterEach(() => {
   root?.unmount();
   root = undefined;
-  localStorage.removeItem("platform.theme");
+  localStorage.removeItem("comer.theme");
   document.documentElement.classList.remove("dark", "light");
   document.documentElement.style.removeProperty("color-scheme");
   document.body.innerHTML = "";
@@ -99,7 +99,7 @@ test("keeps registry apps in the stable rail and applies the route access policy
     root!.render(
       <MemoryRouter initialEntries={["/platform/canvas/projects"]}>
         <TooltipProvider>
-          <ThemeProvider attribute="class" storageKey="platform.theme">
+          <ThemeProvider attribute="class" storageKey="comer.theme">
             <PlatformAppRail />
           </ThemeProvider>
         </TooltipProvider>
@@ -107,6 +107,7 @@ test("keeps registry apps in the stable rail and applies the route access policy
     );
   });
 
+  expect(screen.getByRole("link", { name: "Comer 首页" }).getAttribute("href")).toBe("/platform/chat");
   expect(container.querySelector('a[aria-label="Chat"]')).toBeTruthy();
   expect(container.querySelector('a[aria-label="Canvas"]')?.getAttribute("aria-current")).toBe("page");
   expect(container.querySelector('a[aria-label="Admin"]')).toBeNull();
@@ -125,7 +126,7 @@ test("keeps registry apps in the stable rail and applies the route access policy
   expect(document.body.textContent).not.toContain("设置");
 
   await act(async () => system.click());
-  expect(localStorage.getItem("platform.theme")).toBe("system");
+  expect(localStorage.getItem("comer.theme")).toBe("system");
   expect(document.documentElement.classList.contains("dark")).toBe(false);
 
   await act(async () => {

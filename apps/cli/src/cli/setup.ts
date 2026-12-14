@@ -1,3 +1,3 @@
 export function setupCli() {
-  process.title = "baymax";
+  process.title = "comer";
 }

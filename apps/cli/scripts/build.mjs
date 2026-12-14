@@ -29,7 +29,7 @@ if (process.platform === "darwin") {
     await rm(staging, { force: true });
   }
 }
-const entry = resolve(output, "baymax");
+const entry = resolve(output, "comer");
 await writeFile(
   entry,
   `#!/bin/sh

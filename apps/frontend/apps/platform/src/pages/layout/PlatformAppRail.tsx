@@ -51,7 +51,7 @@ export function PlatformAppRail() {
     >
       <Link
         to="/platform/chat"
-        aria-label="Monorepo 首页"
+        aria-label="Comer 首页"
         className="flex size-9 pointer-coarse:size-11 items-center justify-center rounded-xl text-sidebar-foreground hover:bg-sidebar-accent"
       >
         <BoxesIcon className="size-4.5" aria-hidden="true" />

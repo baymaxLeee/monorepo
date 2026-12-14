@@ -7,7 +7,7 @@ cd "$ROOT"
 if [ -z "$TARGET" ]; then
   just build-frontend
   just build-backend
-  pnpm --filter cli --filter desktop build
+  pnpm --filter @comer-ai/cli --filter desktop build
   exit 0
 fi
 

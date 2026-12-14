@@ -39,7 +39,7 @@ test("desktop groups local conversations by project above recent history", async
     id: String(i),
     title: `会话 ${i}`,
     updatedAt: i === 0 ? "2026-01-03T00:00:00Z" : "2026-01-01T00:00:00Z",
-    workspace: i < 6 ? "/projects/monorepo" : "/projects/magico",
+    workspace: i < 6 ? "/projects/comer" : "/projects/magico",
   }));
   const subscribe = vi.fn(
     (listener: (event: { type: "session-updated"; sessionSnapshot: (typeof sessions)[number] }) => void) => {
@@ -50,7 +50,7 @@ test("desktop groups local conversations by project above recent history", async
   vi.stubGlobal("desktop", {
     version: desktopBridgeVersion,
     info: async () => ({ localAvailable: true }),
-    listProjects: async () => ["/projects/monorepo", "/projects/magico"],
+    listProjects: async () => ["/projects/comer", "/projects/magico"],
     listSessions: async ({ workspace, cursor }: { workspace?: string; cursor?: unknown } = {}) => ({
       items: workspace
         ? sessions.filter((t) => t.workspace === workspace).slice(cursor ? 5 : 0, cursor ? 10 : 5)
@@ -60,7 +60,7 @@ test("desktop groups local conversations by project above recent history", async
     subscribe,
   });
   renderSidebar();
-  const project = await screen.findByRole("button", { name: "monorepo" });
+  const project = await screen.findByRole("button", { name: "comer" });
   await screen.findAllByRole("link", { name: "会话 0" });
   const recent = within(screen.getByRole("list", { name: "会话列表" }));
   expect(
@@ -82,7 +82,7 @@ test("desktop groups local conversations by project above recent history", async
     "group-hover/menu-item:opacity-100",
   );
   expect(within(localConversationItem!).queryByTitle("云端会话")).toBeNull();
-  const group = within(screen.getByRole("region", { name: "项目 monorepo" }));
+  const group = within(screen.getByRole("region", { name: "项目 comer" }));
   expect(group.getByRole("button", { name: "会话 0 更多操作" })).toBeTruthy();
   expect(group.getByRole("link", { name: "会话 0" }).getAttribute("aria-current")).toBe("page");
   expect(subscribe).toHaveBeenCalledTimes(1);
@@ -94,7 +94,7 @@ test("desktop groups local conversations by project above recent history", async
           id: "8",
           title: "会话 8",
           updatedAt: "2026-01-04T00:00:00Z",
-          workspace: "/projects/monorepo",
+          workspace: "/projects/comer",
         },
       });
   });

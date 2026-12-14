@@ -121,9 +121,9 @@ it.skipIf(process.platform !== "darwin")(
     };
     function withInput(input: string, ...args: string[]) {
       const proc = spawn(
-        join(bundle, "baymax"),
+        join(bundle, "comer"),
         [...args, "--account", "user", "--origin", origin, "--password-stdin"],
-        { cwd: root, env: { MONOREPO_AGENT_HOME: home, PATH: "/usr/bin:/bin" }, timeout: 12_000 },
+        { cwd: root, env: { COMER_HOME: home, PATH: "/usr/bin:/bin" }, timeout: 12_000 },
       );
       let stdout = "",
         stderr = "";
@@ -286,7 +286,7 @@ it.skipIf(process.platform !== "darwin")(
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("missing test address");
     const cli = spawn(
-      join(bundle, "baymax"),
+      join(bundle, "comer"),
       [
         "chat",
         "--provider",
@@ -298,7 +298,7 @@ it.skipIf(process.platform !== "darwin")(
         "http://127.0.0.1:" + address.port,
         "--password-stdin",
       ],
-      { cwd: home, env: { MONOREPO_AGENT_HOME: home, PATH: "/usr/bin:/bin" }, timeout: 11000 },
+      { cwd: home, env: { COMER_HOME: home, PATH: "/usr/bin:/bin" }, timeout: 11000 },
     );
     const done = once(cli, "close");
     let output = "";

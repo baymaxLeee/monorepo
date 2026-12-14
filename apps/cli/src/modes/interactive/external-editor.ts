@@ -16,7 +16,7 @@ export type ExternalEditorResult = { status: "complete"; content: string } | { s
 export async function editInExternalEditor(options: ExternalEditorOptions): Promise<ExternalEditorResult> {
   let directory: string | undefined;
   try {
-    directory = mkdtempSync(join(tmpdir(), "baymax-editor-"));
+    directory = mkdtempSync(join(tmpdir(), "comer-editor-"));
     const filePath = join(directory, "prompt.md");
     writeFileSync(filePath, options.content, { mode: 0o600 });
     const [editor, ...editorArgs] = options.command.trim().split(/\s+/);

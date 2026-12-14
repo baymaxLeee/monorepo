@@ -57,7 +57,7 @@ vi.mock("@repo/ai-elements", () => ({
 vi.mock("@repo/api/chat", () => ({
   getLocalInferenceConfig: vi.fn(async () => ({
     providerId: "provider",
-    providerName: "baymax",
+    providerName: "comer",
     reasoningEffort: "medium",
     model: "test-model",
     contextWindow: 100_000,

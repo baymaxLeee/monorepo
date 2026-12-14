@@ -13,7 +13,7 @@ it.skipIf(process.platform !== "darwin")(
   "serializes rotating credentials, isolates origins and prevents stale renewals after logout",
   async ({ onTestFinished }) => {
     const home = await mkdtemp(join(tmpdir(), "native-auth-"));
-    vi.stubEnv("MONOREPO_AGENT_HOME", home);
+    vi.stubEnv("COMER_HOME", home);
     onTestFinished(async () => {
       vi.unstubAllEnvs();
       vi.unstubAllGlobals();
@@ -132,7 +132,7 @@ it.skipIf(process.platform !== "darwin")(
   "ignores a late grant response when the desktop login was cancelled",
   async ({ onTestFinished }) => {
     const home = await mkdtemp(join(tmpdir(), "native-cancel-"));
-    vi.stubEnv("MONOREPO_AGENT_HOME", home);
+    vi.stubEnv("COMER_HOME", home);
     onTestFinished(async () => {
       vi.unstubAllEnvs();
       vi.unstubAllGlobals();
@@ -181,7 +181,7 @@ const loginResponse = () =>
   Response.json({ ...session, accessToken: "next" }, { headers: { "Set-Cookie": "refresh_token=next; HttpOnly" } });
 async function fixture(cleanup: (fn: () => Promise<void>) => void) {
   const home = await mkdtemp(join(tmpdir(), "auth-"));
-  vi.stubEnv("MONOREPO_AGENT_HOME", home);
+  vi.stubEnv("COMER_HOME", home);
   cleanup(async () => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();

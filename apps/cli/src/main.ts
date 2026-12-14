@@ -67,8 +67,7 @@ export async function main(argv: string[]) {
       process.stderr.write("已登录 " + origin + "\n");
       return;
     }
-    ui?.start(workspace);
-    if (command === "chat") ui?.playWelcome();
+    ui?.start(workspace, command === "chat");
 
     if (exit.signal.aborted) return;
     let source: symbol | undefined;

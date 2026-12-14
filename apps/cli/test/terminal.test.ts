@@ -21,7 +21,7 @@ it.skipIf(process.platform !== "darwin")(
     const workspace = join(root, "项目 with spaces");
     await mkdir(workspace);
     await symlink("/usr/bin/true", join(root, "open"));
-    await symlink(join(bundle, "baymax"), join(root, "baymax"));
+    await symlink(join(bundle, "comer"), join(root, "comer"));
     const inner = join(workspace, "业务 note.md"),
       outside = join(root, "外部资料.md"),
       image = join(workspace, "出行 截图.png");
@@ -60,7 +60,7 @@ it.skipIf(process.platform !== "darwin")(
         for await (const chunk of req) body += chunk;
         const { code, code_verifier: verifier, client_id, grant_type, redirect_uri } = JSON.parse(body);
         expect({ client_id, grant_type, redirect_uri }).toEqual({
-          client_id: "baymax",
+          client_id: "comer",
           grant_type: "authorization_code",
           redirect_uri: redirect,
         });
@@ -199,7 +199,7 @@ try:
 finally:
     os.close(master)
 sys.exit(child.wait())`,
-          "baymax",
+          "comer",
           ...args,
           "--origin",
           origin,
@@ -208,7 +208,7 @@ sys.exit(child.wait())`,
           cwd: workspace,
           env: {
             EDITOR: "/bin/sh " + editor,
-            MONOREPO_AGENT_HOME: home,
+            COMER_HOME: home,
             PATH: root + ":" + process.env.PATH,
             TERM: "xterm-256color",
           },
@@ -264,7 +264,7 @@ sys.exit(child.wait())`,
       await expect(realpath(join(home, "sessions"))).rejects.toMatchObject({ code: "ENOENT" });
       expect(listRequests).toBe(1);
       expect(screen).not.toContain("Only showing models from configured providers");
-      expect(stripVTControlCharacters(screen)).toContain("HELLO I AM");
+      expect(stripVTControlCharacters(screen)).toContain("comer v");
       expect(screen).toContain("\x1b[?1049h");
       expect(screen).toContain("\x1b[?1006h");
       // Reply as a terminal that supports the program status protocol.
@@ -276,7 +276,7 @@ sys.exit(child.wait())`,
       expect(screen).not.toMatch(/private-pass|Model disabled|Model image/);
       enter("先读 @./不存在.md");
       await wait("找不到附件");
-      expect(screen).toContain("Baymax");
+      expect(stripVTControlCharacters(screen)).toContain("comer v");
       expect(screen).toContain("escape");
       expect(screen).not.toContain("ENOENT");
       expect(screen).toContain("先读 @./不存在.md");
@@ -389,19 +389,19 @@ sys.exit(child.wait())`,
       expect(prompts).toHaveLength(5);
       enter("/quit");
       expect((await finished)[0]).toBe(0);
-      const states = [...screen.matchAll(/\x1b\]7501;state=(\w+):app=baymax\x1b\\/g)].map((match) => match[1]);
+      const states = [...screen.matchAll(/\x1b\]7501;state=(\w+):app=comer\x1b\\/g)].map((match) => match[1]);
       expect(states).toContain("working");
       expect(states).toContain("blocked");
       expect(states.at(-1)).toBe("clear");
       expect(screen).toContain("\x1b[?2004l");
-      expect(screen).toContain("baymax resume " + id);
+      expect(screen).toContain("comer resume " + id);
       terminal = openTerminal("resume");
       const resumed = once(terminal, "close");
       screen = "";
       offset = 0;
       record();
       await wait("re:<pattern>");
-      expect(screen).not.toContain("HELLO I AM");
+      expect(stripVTControlCharacters(screen)).not.toContain("comer v");
       expect(screen).toContain("\x1b[?1049h");
       terminal.stdin.write(drop(id.slice(-8)));
       await wait(id.slice(-8));
@@ -410,7 +410,7 @@ sys.exit(child.wait())`,
       terminal.stdin.write("\x1b[102;6u执行完毕");
       await wait("1/1");
       terminal.stdin.write("\x1b");
-      await wait("Baymax");
+      await wait("Comer");
       terminal.stdin.write("\x07");
       await wait("外部草稿");
       const tempPath = () => readFile(editor + ".path", "utf8");
@@ -513,10 +513,10 @@ sys.exit(child.wait())`,
       await wait("执行完毕");
       enter("/quit");
       expect((await resumed)[0]).toBe(0);
-      expect(screen.slice(screen.lastIndexOf("baymax resume "))).toContain(id);
+      expect(screen.slice(screen.lastIndexOf("comer resume "))).toContain(id);
       expect(screen).toContain("\x1b[?1049l");
       expect(prompts).toHaveLength(7);
-      expect(screen).not.toContain("HELLO I AM");
+      expect(stripVTControlCharacters(screen)).not.toContain("comer v");
 
       // Without a designated default use the first enabled chat model. An explicit
       // provider bypasses discovery entirely.

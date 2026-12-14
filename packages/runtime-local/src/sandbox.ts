@@ -103,7 +103,7 @@ export class LocalSandbox {
     if (result.type !== "exit" || result.exitCode !== 0) {
       throw new Error(`Seatbelt 启动自检失败：${result.stderr || result.type}`);
     }
-    const marker = `MONOREPO_ENV_${randomUUID().replaceAll("-", "")}`;
+    const marker = `COMER_ENV_${randomUUID().replaceAll("-", "")}`;
     const snapshot = await this.processes.run((process, abortSignal) =>
       this.execute(
         {
@@ -167,7 +167,7 @@ export class LocalSandbox {
     const workingDirectory = cwd
       ? await realpath(isAbsolute(cwd) ? cwd : resolve(this.options.root, cwd))
       : this.options.root;
-    const marker = `com.monorepo.local.run.${randomUUID()}`;
+    const marker = `com.comer.local.run.${randomUUID()}`;
     const wrapped = this.manager.transform(attempt.permissionProfile, {
       operation: attempt.operation ?? "command",
       command: [command, ...args],

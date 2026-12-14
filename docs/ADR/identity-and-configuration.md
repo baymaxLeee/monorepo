@@ -56,7 +56,7 @@ sequenceDiagram
     N->>N: 在提交锁内核对待登录代次，一致才原子保存登录
 ```
 
-- [授权页](../../apps/frontend/apps/platform/src/pages/native-login.tsx)限定客户端 `baymax`、响应类型 `code`、挑战方法 `S256` 和精确的 `http://127.0.0.1:<port>/auth/callback`。客户端独立生成 32 字节随机 state 和 64 字节随机校验值。回调校验 Host、路径和 state，拒绝重复参数，错误请求不消耗回调。成功、拒绝、取消或五分钟超时后关闭监听。访问令牌、刷新凭据和校验值不进入 URL。
+- [授权页](../../apps/frontend/apps/platform/src/pages/native-login.tsx)限定客户端 `comer`、响应类型 `code`、挑战方法 `S256` 和精确的 `http://127.0.0.1:<port>/auth/callback`。客户端独立生成 32 字节随机 state 和 64 字节随机校验值。回调校验 Host、路径和 state，拒绝重复参数，错误请求不消耗回调。成功、拒绝、取消或五分钟超时后关闭监听。访问令牌、刷新凭据和校验值不进入 URL。
 - [IAM](../../apps/backend/services/iam/internal/application/auth.go) 核对 Bearer、有效的浏览器刷新会话和页面展示的账号与团队。发码和兑换均在事务中检查成员资格。授权码摘要绑定挑战和回调地址，以独立前缀隔离于刷新令牌摘要。复用刷新表的行锁、过期检查和单次轮换事务。授权不轮换 Web Cookie，原生客户端不读取浏览器或 Electron Cookie。
 - 同一 macOS 用户、运行目录及平台 origin 共用 `auth/<origin 的 SHA-256 摘要>/session.json`。私有目录权限为 `0700`，文件权限为 `0600`。文件含访问令牌、过期时间、用户、刷新 Cookie 和登录代次，同一系统用户可读取。读取时拒绝符号链接、多重硬链接、权限过宽及非本人文件。写入同目录私有临时文件，刷盘后原子替换。显式账号脚本只在进程内登录。
 - [凭据存储](../../packages/runtime-local/src/credential-store.ts)只在读取、核对快照和提交时持有跨进程提交锁。等待浏览器、兑换授权码、轮换和撤销都在锁外。待登录记录只含平台地址、代次和待登录标记。取消或失败只删除本次标记。退出或后续登录已替换快照时，迟到响应不能写回或删除现有登录。

@@ -26,7 +26,7 @@ test("composer filters models and opens the reasoning levels in a second menu", 
   render(
     <ChatComposerControls
       models={[
-        { id: "local", model: "baymax" },
+        { id: "local", model: "comer" },
         { id: "next", model: "next-model" },
       ]}
       selectedModelId="local"
@@ -39,7 +39,7 @@ test("composer filters models and opens the reasoning levels in a second menu", 
   fireEvent.click(screen.getByRole("button", { name: "模型与推理强度" }));
   const search = await screen.findByPlaceholderText("搜索模型…");
   fireEvent.change(search, { target: { value: "next" } });
-  expect(screen.queryByRole("option", { name: "baymax" })).toBeNull();
+  expect(screen.queryByRole("option", { name: "comer" })).toBeNull();
   expect(screen.queryByRole("menuitemradio")).toBeNull();
   fireEvent.click(screen.getByRole("option", { name: "next-model" }));
   expect(selectModel).toHaveBeenCalledWith("next");
@@ -85,7 +85,7 @@ test("runtime status stacks pending settings and compaction outside the model me
     <>
       <ChatRuntimeStatus settingsPending contextCompaction={{ state: "started", phase: "step" }} />
       <ChatComposerControls
-        models={[{ id: "local", model: "baymax" }]}
+        models={[{ id: "local", model: "comer" }]}
         selectedModelId="local"
         onSelectModel={vi.fn()}
       />

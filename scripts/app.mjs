@@ -12,7 +12,7 @@ if (process.argv.length > 3 || !["local", "vps"].includes(mode)) {
   process.exit(2);
 }
 
-const url = mode === "local" ? LOCAL_URL : (process.env.DESKTOP_PLATFORM_URL ?? VPS_URL);
+const url = mode === "local" ? LOCAL_URL : (process.env.COMER_PLATFORM_URL ?? VPS_URL);
 let parsed;
 try {
   parsed = new URL(url);
@@ -24,9 +24,9 @@ try {
     parsed.hash ||
     parsed.pathname !== "/"
   )
-    throw new Error("expected a Platform root URL without credentials, query, or fragment");
+    throw new Error("expected a Comer root URL without credentials, query, or fragment");
 } catch (error) {
-  console.error(`Invalid Platform URL: ${error.message}`);
+  console.error(`Invalid Comer URL: ${error.message}`);
   process.exit(2);
 }
 
@@ -143,7 +143,7 @@ async function ready() {
       setTimeout(resolve, 500);
     });
   }
-  throw new Error(stopping ? "App startup interrupted" : "Platform did not become ready within 120 seconds");
+  throw new Error(stopping ? "App startup interrupted" : "Comer did not become ready within 120 seconds");
 }
 
 try {

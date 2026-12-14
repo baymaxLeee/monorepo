@@ -22,7 +22,7 @@ function dial(path: string): Promise<Socket> {
   });
 }
 
-async function discover(directory: string, home: string, profile?: string) {
+async function discover(directory: string, home: string) {
   const target = endpoint(home);
   let started = false;
   let failed = false;
@@ -35,16 +35,12 @@ async function discover(directory: string, home: string, profile?: string) {
       if (failed || deadline.aborted) throw new Error("本地 App Server 未能启动或已被占用");
       if (!started) {
         started = true;
-        const child = spawn(
-          join(directory, "node"),
-          [join(directory, "app-server.cjs"), target.directory, ...(profile ? [profile] : [])],
-          {
-            detached: true,
-            stdio: "ignore",
-            cwd: target.directory,
-            env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
-          },
-        );
+        const child = spawn(join(directory, "node"), [join(directory, "app-server.cjs"), target.directory], {
+          detached: true,
+          stdio: "ignore",
+          cwd: target.directory,
+          env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
+        });
         child.on("error", () => {
           failed = true;
         });
@@ -100,9 +96,9 @@ export class LocalClient {
     home: string,
     auth: Omit<LocalInitialize, "version">,
     emit: (event: LocalEvent) => void,
-    options?: { profile: string; expectedScope: string },
+    options?: { expectedScope: string },
   ) {
-    const socket = await discover(directory, home, options?.profile);
+    const socket = await discover(directory, home);
     const client = new LocalClient(socket, emit);
     try {
       const scope = await client.call<string>("initialize", { ...auth, version: localProtocol });

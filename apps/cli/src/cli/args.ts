@@ -4,12 +4,14 @@ import { parseArgs } from "node:util";
 import { platformUrl } from "@repo/runtime-local/platform-url";
 import { z } from "zod";
 export const help = [
-  "baymax [chat] [--workspace DIR] [--provider ID] [--tui-mode fullscreen|regular]",
-  "baymax login | logout",
-  "baymax list",
-  "baymax resume [SESSION] [--tui-mode fullscreen|regular]",
-  'baymax exec [--session SESSION | --provider ID [--workspace DIR]] "消息"',
-  "baymax stop SESSION --turn TURN",
+  "Comer",
+  "",
+  "comer [chat] [--workspace DIR] [--provider ID] [--tui-mode fullscreen|regular]",
+  "comer login | logout",
+  "comer list",
+  "comer resume [SESSION] [--tui-mode fullscreen|regular]",
+  'comer exec [--session SESSION | --provider ID [--workspace DIR]] "消息"',
+  "comer stop SESSION --turn TURN",
   "",
   "首次使用在本机浏览器授权，与同一平台的桌面应用共用登录，后续自动续期。可指定 --origin URL（默认 http://localhost:3000）。",
   "脚本使用 --account 和 --password-stdin 从标准输入读取一行密码。--json 输出 JSON Lines。",

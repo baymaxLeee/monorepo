@@ -98,7 +98,7 @@ sequenceDiagram
 
 [交互模式](../../apps/cli/src/modes/interactive/interactive-mode.ts)通过[渲染器](../../apps/cli/src/modes/interactive/tui-renderer.ts)调用[终端组件库](../../apps/cli/package.json)。库随 CLI 构建，交互终端按需加载。ProcessTerminal 负责原始输入、粘贴分帧和窗口尺寸。默认使用 TuiAltScreen 和[独立滚动区](../../apps/cli/src/modes/interactive/chat-viewport.ts)，输入区固定。搜索、选区和消息跳转只作用于本地视图。用 `--tui-mode regular` 或[设置选择器](../../apps/cli/src/modes/interactive/components/settings-selector.ts)切换到 TuiMainScreen 后，终端接管原生滚动和选字。两个布局共用会话投影、编辑器、终端和焦点。`/settings` 修改本进程的界面选项，切换会话后仍生效。全屏退出时默认把文稿渲染到主屏，也可只留恢复提示。
 
-交互式 `chat` 在登录成功后启动[欢迎动画](../../apps/cli/src/modes/interactive/components/welcome.ts)。欢迎图和快捷键位于可滚动文稿顶部，沿用终端背景、主题文字和强调色，不占焦点。动画随窗口尺寸调整，基于实际经过时间播放。到时、首次键盘输入、粘贴或挂起时停止计时，保留最后一帧，输入继续交给当前控件。定格画面缓存到窗口尺寸或主题变化，随文稿滚动，退出前移除，保留原文字页头。无色模式、Apple 终端和空间不足时沿用文字页头。恢复、会话内导航和脚本模式跳过动画。
+交互式 `chat` 登录成功后在首屏显示[静态欢迎页头](../../apps/cli/src/modes/interactive/components/welcome.ts)。像素狸花猫、comer 字标、版本、工作目录和快捷键随文稿滚动，不占焦点。页头按窗口尺寸切换布局，使用当前主题的调色板和终端色彩模式，缓存像素图并在主题变化时重绘，无动画定时器。退出前恢复文字页头。无色模式、Apple 终端、空间不足、恢复和会话内导航使用文字页头。脚本模式不渲染页头。
 
 启动、`/new` 和从第一条用户消息分叉时只在 CLI 保存无 ID 的草稿与设置。空启动不连接本地宿主，无订阅或恢复命令，退出即丢弃。首次发送时，`AgentSession.send` 在连接前检查附件是否存在、是否为普通文件以及大小限制，再授权目录，宿主在内存准备标识和设置，客户端据此处理附件。Desktop 提交本地首条消息使用同一条路径。宿主在 `send` 订阅新流，将会话、设置、项目元数据与首次输入的接纳一起提交，成功后才发布历史更新。附件或提交失败时，`discardEmpty` 等待在途接纳，只清理未提交的草稿及其私有附件。已提交的会话保留，CLI 重新加入。恢复已有会话时直接打开原流。
 

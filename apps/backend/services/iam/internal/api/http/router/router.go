@@ -191,7 +191,7 @@ func (rt *Router) authorizeNative(c *gin.Context) {
 		return
 	}
 	cookie, err := r.Cookie(rt.cfg.RefreshCookieName)
-	if err != nil || req.ClientID != "baymax" || claims.Subject != req.UserID || claims.WorkspaceID != req.WorkspaceID {
+	if err != nil || req.ClientID != "comer" || claims.Subject != req.UserID || claims.WorkspaceID != req.WorkspaceID {
 		writeProblem(w, 403, "session_mismatch", "check your current workspace")
 		return
 	}
@@ -220,7 +220,7 @@ func (rt *Router) exchangeNative(c *gin.Context) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if req.ClientID != "baymax" || req.GrantType != "authorization_code" {
+	if req.ClientID != "comer" || req.GrantType != "authorization_code" {
 		writeProblem(w, 400, "invalid_request", "invalid client or grant type")
 		return
 	}

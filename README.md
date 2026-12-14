@@ -1,4 +1,4 @@
-# Project Monorepo
+# Comer
 
 React/Rspack 微前端与 Python、TypeScript、Go 微服务组成的 AI 产品仓库。
 当前架构、业务所有权与决策从 [docs/index.md](docs/index.md) 进入；
@@ -42,7 +42,8 @@ just test tooling
 | 命令 | 用途 |
 |---|---|
 | `just dev` / `just dev-shell` | 组合开发环境 |
-| `just install-cli` | 构建并安装[本地 CLI](apps/cli/README.md)，随后在任意项目目录运行 `baymax` |
+| `just install-cli` | 构建并安装[本地 CLI](apps/cli/README.md)，随后在任意项目目录运行 `comer` |
+| `just cli-package [输出目录]` | 为当前 macOS 架构生成 `@comer-ai/cli` 安装包 |
 | `just build [target]` | 全量或指定 app/service/stack 构建 |
 | `just sync` | 从源生成契约与客户端 |
 | `just test <target> [args...]` | 原生 runner，前端包保留 `@repo/` |

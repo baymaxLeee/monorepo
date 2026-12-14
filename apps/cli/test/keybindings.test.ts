@@ -8,7 +8,7 @@ import { KeybindingsManager } from "../src/core/keybindings.ts";
 
 describe("KeybindingsManager file loading", () => {
   it("reports a parse error in keybindings.json and falls back to defaults", () => {
-    const dir = mkdtempSync(join(tmpdir(), "baymax-keybindings-"));
+    const dir = mkdtempSync(join(tmpdir(), "comer-keybindings-"));
     try {
       const path = join(dir, "keybindings.json");
       writeFileSync(path, '{"app.exit": ["ctrl+q"],}\n');
@@ -31,7 +31,7 @@ describe("KeybindingsManager file loading", () => {
 });
 
 it("uses canonical bindings, accepts a BOM and rejects malformed chords without losing the other actions", () => {
-  const dir = mkdtempSync(join(tmpdir(), "baymax-keybindings-"));
+  const dir = mkdtempSync(join(tmpdir(), "comer-keybindings-"));
   try {
     writeFileSync(
       join(dir, "keybindings.json"),

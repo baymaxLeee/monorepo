@@ -37,7 +37,7 @@ export async function browserGrant(
       return;
     }
     received = true;
-    res.end("请返回 Baymax 查看登录结果。", () => {
+    res.end("请返回 Comer 查看登录结果。", () => {
       if (params.has("error")) stop();
       else pending.resolve(code!);
     });
@@ -50,7 +50,7 @@ export async function browserGrant(
     const port = String(address.port);
     host = "127.0.0.1:" + port;
     const redirect_uri = "http://" + host + "/auth/callback";
-    const client_id = "baymax";
+    const client_id = "comer";
     const url = new URL("/oauth/authorize", origin);
     url.search = new URLSearchParams({
       response_type: "code",

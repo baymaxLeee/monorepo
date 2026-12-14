@@ -16,7 +16,6 @@ import {
   getNativeClipboard,
   Markdown,
   isAppleTerminalSession,
-  parseKey,
   setKeybindings,
   Spacer,
   Text,
@@ -68,7 +67,7 @@ import { ThemedText } from "./components/themed-text.ts";
 import { ThinkingSelectorComponent } from "./components/thinking-selector.ts";
 import { TreeSelectorComponent } from "./components/tree-selector.ts";
 import { UserMessageSelectorComponent } from "./components/user-message-selector.ts";
-import { WelcomeAnimation } from "./components/welcome.ts";
+import { WelcomeHeader } from "./components/welcome.ts";
 import { editInExternalEditor } from "./external-editor.ts";
 import { presentInteraction } from "./interactions.ts";
 import { scopedModels, getModelSearchText, modelSearchItem } from "./model-search.ts";
@@ -116,7 +115,7 @@ export class InteractiveMode implements SessionMode {
   private ui: TUI;
   private headerContainer: Container;
   private builtInHeader: ExpandableText;
-  private welcome?: WelcomeAnimation;
+  private welcome?: WelcomeHeader;
   readonly chatContainer: Transcript;
   private documentContainer: Container;
   private pendingMessagesContainer: Container;
@@ -257,9 +256,9 @@ export class InteractiveMode implements SessionMode {
     this.headerContainer.addChild(new Spacer(1));
   }
 
-  playWelcome() {
+  showWelcome() {
     if (this.welcome || !colorEnabled || isAppleTerminalSession()) return;
-    this.welcome = new WelcomeAnimation(this.ui);
+    this.welcome = new WelcomeHeader(this.ui, this.workspace);
     this.showHeader();
     this.ui.requestRender();
   }
@@ -296,13 +295,10 @@ export class InteractiveMode implements SessionMode {
       ].join(theme.fg("muted", " · "));
 
     const compactOnboarding = () => theme.fg("dim", `Press ${keyText("app.tools.expand")} to show full startup help.`);
-    const title = () => `${theme.bold(theme.fg("accent", "Baymax"))} ${theme.fg("dim", `v${manifest.version}`)}`;
+    const title = () => `${theme.bold(theme.fg("accent", "Comer"))} ${theme.fg("dim", `v${manifest.version}`)}`;
     return new ExpandableText(
-      () =>
-        this.welcome
-          ? [title(), compactInstructions()].join(theme.fg("muted", " · "))
-          : `${title()}\n${compactInstructions()}\n${compactOnboarding()}`,
-      () => `${title()}\n${expandedInstructions()}`,
+      () => (this.welcome ? compactInstructions() : `${title()}\n${compactInstructions()}\n${compactOnboarding()}`),
+      () => (this.welcome ? expandedInstructions() : `${title()}\n${expandedInstructions()}`),
       false,
       1,
       0,
@@ -423,9 +419,10 @@ export class InteractiveMode implements SessionMode {
     this.programStatus.resume();
     return true;
   }
-  start(workspace: string | null) {
+  start(workspace: string | null, showWelcome = false) {
     if (this.isInitialized) return;
     this.workspace = workspace ?? process.cwd();
+    if (showWelcome) this.showWelcome();
     this.setupAutocompleteProvider();
     process.stdin.on("end", this.quit);
     process.on("exit", this.close);
@@ -541,10 +538,6 @@ export class InteractiveMode implements SessionMode {
   }
 
   private readonly handleTerminalInput = (data: string) => {
-    // Terminal replies pass through this listener too. Only user input skips the greeting.
-    if (this.welcome?.playing && (!data.startsWith("\x1b") || data.startsWith("\x1b[200~") || parseKey(data))) {
-      this.welcome.finish();
-    }
     if (this.renderer.getFocusedComponent() !== this.editor) {
       if (this.keybindings.matches(data, "app.clear") && this.renderer.getFocusedComponent() instanceof ThemedText) {
         this.quit();
@@ -645,7 +638,6 @@ export class InteractiveMode implements SessionMode {
     this.onCycle?.(direction === "forward" ? "next" : "previous");
   }
   private handleCtrlZ(): void {
-    this.welcome?.finish();
     // Keep the event loop alive while suspended. Without this, stopping the TUI
     // can leave Node with no ref'ed handles, causing the process to exit on fg
     // before the SIGCONT handler gets a chance to restore the terminal.
@@ -1403,7 +1395,6 @@ export class InteractiveMode implements SessionMode {
   }
   close = () => {
     if (this.welcome) {
-      this.welcome.finish();
       this.welcome = undefined;
       this.showHeader();
     }
@@ -1425,6 +1416,6 @@ export class InteractiveMode implements SessionMode {
     this.editorContainer.addChild(new Spacer(1));
     if (!this.external) this.stopInteractiveTui();
     if (this.snapshot?.id)
-      process.stderr.write(theme.fg("dim", "继续对话  ") + "baymax resume " + safeText(this.snapshot.id) + "\n");
+      process.stderr.write(theme.fg("dim", "继续对话  ") + "comer resume " + safeText(this.snapshot.id) + "\n");
   };
 }

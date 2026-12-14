@@ -57,7 +57,7 @@ function WebLogin({ stayOnPage = false }: { stayOnPage?: boolean }) {
       <Card className="w-full max-w-md">
         <CardHeader>
           <CardTitle>登录</CardTitle>
-          <CardDescription>Platform 账号</CardDescription>
+          <CardDescription>Comer 账号</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={form.handleSubmit(onSubmit)}>
@@ -133,7 +133,7 @@ function DesktopLogin() {
     <main className="flex min-h-svh items-center justify-center bg-muted/40 p-4">
       <Card className="w-full max-w-md">
         <CardHeader>
-          <CardTitle>登录 Baymax</CardTitle>
+          <CardTitle>登录 Comer</CardTitle>
           <CardDescription>在浏览器中确认账号和团队后，桌面应用和 CLI 将共用本机登录。</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">

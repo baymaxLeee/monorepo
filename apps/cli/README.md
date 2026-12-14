@@ -1,16 +1,18 @@
-# 本地 CLI
+# Comer CLI
 
 在 macOS 上用终端执行一次任务，或加入 Desktop 已打开的会话。需要平台账号、活跃工作区、网络和一个有权使用的模型。独立发行目录自带 Node、App Server、worker、文件 helper、supervisor 和 macOS 剪贴板组件，运行时无需 Electron。
 
 ## 在任意目录启动
 
-首次在仓库根目录运行 `just install-cli`。它构建 CLI 并把 `~/.local/bin/baymax` 链接到 `apps/cli/dist/baymax`，遇到其他同名文件会停止。确保 `~/.local/bin` 在 PATH 中。修改源码后运行 `just build cli`，下次启动就会使用新版本。
+首次在仓库根目录运行 `just install-cli`。它构建 CLI 并把 `~/.local/bin/comer` 链接到 `apps/cli/dist/comer`，遇到其他同名文件会停止。确保 `~/.local/bin` 在 PATH 中。修改源码后运行 `just build cli`，下次启动就会使用新版本。
+
+CLI 的 npm 包名是 `@comer-ai/cli`，安装后的命令是 `comer`。运行 `just cli-package [输出目录]` 可在本地打包，默认输出到 `apps/cli/release/`。生成的 `.tgz` 仅适用于与构建机相同架构的 macOS。把文件复制到目标机器后，运行 `npm install -g ./comer-ai-cli-<版本>.tgz`，将文件名替换为实际包名。打包命令不会发布到 npm。
 
 本地调试使用 `just dev` 启动平台。已有 `just app` 在运行时，直接复用它启动的平台。另开终端，进入希望助手处理的目录。
 
 ```sh
 cd /path/to/project
-baymax
+comer
 ```
 
 首次在浏览器确认登录后，在底栏核对项目目录、模型和推理强度。空启动只恢复身份、准备界面和加载可用模型，不启动本地会话服务、不创建工作区或记录。调整设置和直接退出不留历史。首次消息被接纳时才创建会话。新会话默认授权助手读写启动目录，进入子目录启动就用该子目录。要选择其他项目，可传 `--workspace DIR`，相对路径从启动目录解析。`resume` 和 `exec --session` 始终沿用原会话绑定的项目。
@@ -18,35 +20,35 @@ baymax
 ## 命令与登录
 
 ```sh
-baymax --help
-baymax login
-baymax list
-baymax chat --workspace ./server
-baymax resume
-baymax resume SESSION_ID
-baymax exec --session SESSION_ID "总结刚才的修改"
-baymax exec --provider my-provider --json "检查测试"
-baymax stop SESSION_ID --turn TURN_ID
-baymax logout
+comer --help
+comer login
+comer list
+comer chat --workspace ./server
+comer resume
+comer resume SESSION_ID
+comer exec --session SESSION_ID "总结刚才的修改"
+comer exec --provider my-provider --json "检查测试"
+comer stop SESSION_ID --turn TURN_ID
+comer logout
 ```
 
-未指定 `--origin` 时使用 `http://localhost:3000`。远程平台使用 HTTPS。首次在终端运行 `baymax` 或 `baymax login` 会打开本机默认浏览器。若已有 Web 登录，核对账号和团队后点击“允许登录”。否则先在网页上登录并选择团队。浏览器未打开时，在同一台电脑访问终端显示的链接。链接等待五分钟。仅在自己发起登录时确认。
+未指定 `--origin` 时使用 `http://localhost:3000`。远程平台使用 HTTPS。首次在终端运行 `comer` 或 `comer login` 会打开本机默认浏览器。若已有 Web 登录，核对账号和团队后点击“允许登录”。否则先在网页上登录并选择团队。浏览器未打开时，在同一台电脑访问终端显示的链接。链接等待五分钟。仅在自己发起登录时确认。
 
-Desktop 和 CLI 在同一 macOS 用户、运行目录及平台地址下共用登录。默认运行目录为 `~/.monorepo-agent`，可用 `MONOREPO_AGENT_HOME` 指定。访问令牌、用户信息和续期 Cookie 保存在 `auth/<平台地址摘要>/session.json`，权限为 `0600`。同一系统用户可读取明文，请勿分享或提交。再次启动复用有效登录，到期前自动续期。若主动续期时网络中断或服务暂时不可用，CLI 会在原令牌仍有效且未被拒绝时继续运行并重试。脚本未指定账号时也可复用。
+Desktop 和 CLI 在同一 macOS 用户、运行目录及平台地址下共用登录。默认运行目录为 `~/.comer`，可用 `COMER_HOME` 指定。访问令牌、用户信息和续期 Cookie 保存在 `auth/<平台地址摘要>/session.json`，权限为 `0600`。同一系统用户可读取明文，请勿分享或提交。再次启动复用有效登录，到期前自动续期。若主动续期时网络中断或服务暂时不可用，CLI 会在原令牌仍有效且未被拒绝时继续运行并重试。脚本未指定账号时也可复用。
 
-关闭终端或应用会保留登录。若要换账号，在 Desktop 退出或运行 `baymax logout`，在 Web 切换账号后运行 `baymax login`。两条命令都用日常运行的 `--origin`。退出会清理两个本机客户端共用的登录并请求撤销续期凭据，Web 保持独立，历史保留。等待浏览器确认期间也能退出。登录文件内容损坏时，`baymax logout` 会在权限校验通过后删除文件。无法读取续期凭据时不能请求平台撤销，撤销请求失败时终端会提示。其他进程的短期访问令牌到期后失效。Desktop 切换团队后，已运行的 CLI 需重新启动才能使用新团队。
+关闭终端或应用会保留登录。若要换账号，在 Desktop 退出或运行 `comer logout`，在 Web 切换账号后运行 `comer login`。两条命令都用日常运行的 `--origin`。退出会清理两个本机客户端共用的登录并请求撤销续期凭据，Web 保持独立，历史保留。等待浏览器确认期间也能退出。登录文件内容损坏时，`comer logout` 会在权限校验通过后删除文件。无法读取续期凭据时不能请求平台撤销，撤销请求失败时终端会提示。其他进程的短期访问令牌到期后失效。Desktop 切换团队后，已运行的 CLI 需重新启动才能使用新团队。
 
 脚本也可以使用 `--account ACCOUNT --password-stdin` 从标准输入第一行读取密码。显式账号独立登录，终端输入密码时不回显，凭据只保留在当前进程。登录身份、平台地址和本地运行目录都相同，才能看到另一端的本机会话。
 
-独立发行时保留整个 `apps/cli/dist` 目录及许可文件，通过绝对路径运行其中的 `baymax`，或将该目录加入 PATH。执行时无需仓库、just 或系统 Node。
+独立发行时保留整个 `apps/cli/dist` 目录及许可文件，通过绝对路径运行其中的 `comer`，或将该目录加入 PATH。执行时无需仓库、just 或系统 Node。
 
 ## 交互式终端
 
-直接运行 `baymax` 等同于 `baymax chat`。新建交互会话时自动使用当前工作区已启用的默认对话模型。未指定默认模型时，使用列表中第一个可用的对话模型。初始推理强度为 `medium`，权限为请求审批。可以用 `--provider ID` 指定模型，或进入后用 `/model` 和 `/thinking` 调整。
+直接运行 `comer` 等同于 `comer chat`。新建交互会话时自动使用当前工作区已启用的默认对话模型。未指定默认模型时，使用列表中第一个可用的对话模型。初始推理强度为 `medium`，权限为请求审批。可以用 `--provider ID` 指定模型，或进入后用 `/model` 和 `/thinking` 调整。
 
-登录成功后，欢迎动画播放约 2.2 秒，模型加载照常进行。动画播完后定格在对话顶部。看到 `>` 后可以直接输入或粘贴，动画会立即定格，保留输入。欢迎图随窗口尺寸和主题调整，跟着对话滚动，回到顶部可以再看。`NO_COLOR`、Apple 终端和空间不足的窗口使用文字页头。
+登录成功后，新对话直接显示静态像素狸花猫、comer 字标、版本和工作目录，可立即输入或粘贴。欢迎图跟随主题和对话滚动。`NO_COLOR`、Apple 终端和空间不足的窗口使用文字页头。
 
-运行 `baymax resume SESSION_ID` 可加入另一端的任务，查看已保存的消息、当前输出和待处理请求。单独加入不会启动新一轮。
+运行 `comer resume SESSION_ID` 可加入另一端的任务，查看已保存的消息、当前输出和待处理请求。单独加入不会启动新一轮。
 
 ### 阅读和设置
 
@@ -54,7 +56,7 @@ Desktop 和 CLI 在同一 macOS 用户、运行目录及平台地址下共用登
 
 在 `>` 后输入消息。输入 `/` 查看命令，继续输入会过滤列表，如 `/mo` 匹配 `/model`。用 ↑↓ 选择，Tab 补全，Esc 收起。候选列表打开时，Enter 和 Alt+Enter 都会执行选中的命令名。选中的是参数或路径时，两种按键都只补全，确认内容后再发送。`/hotkeys` 显示快捷键。
 
-自定义快捷键和主题放在 `~/.monorepo-agent`，也可用 `MONOREPO_AGENT_HOME` 指定运行目录。启动时读取，`/reload` 可以在保留草稿的情况下重新加载。
+自定义快捷键和主题分别放在运行目录的 `keybindings.json` 和 `themes/` 下。启动时读取，`/reload` 可以在保留草稿的情况下重新加载。
 
 - 将[快捷键](src/core/keybindings.ts)写入 `keybindings.json`。例如 `{"app.session.resume":"ctrl+r","app.tools.expand":["ctrl+o","alt+o"]}`。值为按键或按键数组，空数组取消绑定。`app.session.new`、`app.session.resume`、`app.session.tree` 和 `app.session.fork` 默认不绑定。未知操作和无效键值会跳过，文件无法解析时提示错误并使用默认值。
 - 将主题放在 `themes/*.json`，可以复制[深色主题](src/modes/interactive/theme/dark.json)并修改 `name` 和 `colors`。`appearance` 和 `vars` 可选。内置名称保留，无效主题会跳过。编辑当前主题时自动刷新，文件暂时无效时保留上次配色。删除所选主题后执行 `/reload` 会恢复系统主题。
@@ -62,7 +64,7 @@ Desktop 和 CLI 在同一 macOS 用户、运行目录及平台地址下共用登
 输入 `/settings` 打开设置，输入关键词筛选，Enter 切换选项或进入子菜单，Esc 返回。设置在本次进程中生效，切换会话时保留。
 
 - `TUI mode` 在全屏和普通模式之间切换。全屏可调滚动条、滚轮速度和选中即复制。`Fullscreen exit output` 默认在退出时留下文稿，也可以只显示恢复命令。
-- `Theme` 支持系统、深色、浅色和自定义主题。上下移动可预览，Enter 选用，Esc 还原。`automatic` 可为浅色和深色终端分别选主题。终端未报告颜色时，系统主题使用默认背景和索引色。`NO_COLOR=1 baymax` 可关闭主题配色。
+- `Theme` 支持系统、深色、浅色和自定义主题。上下移动可预览，Enter 选用，Esc 还原。`automatic` 可为浅色和深色终端分别选主题。终端未报告颜色时，系统主题使用默认背景和索引色。`NO_COLOR=1 comer` 可关闭主题配色。
 - 可以控制思考显示、Mermaid 渲染时机、硬件光标、编辑和输出留白、补全条数、收缩时清空余行及终端进度。支持图片的终端还可以设置行内图片显示和宽度。
 
 用户消息和回复随生成进度排版，相邻公开思考片段合并显示，支持 Markdown 标题、粗体、列表、语法高亮、链接和表格。Mermaid 默认随生成渲染成字符图，宽度不足或无法排版时保留源码。底栏显示项目、可用的 Git 分支、会话标题、模型、推理强度、审批模式和上下文用量。
@@ -89,7 +91,7 @@ Desktop 和 CLI 在同一 macOS 用户、运行目录及平台地址下共用登
 | 回答提问 | 自动显示问题。逐题选择推荐项或自己填写，最后一题完成才提交。Esc 暂缓，`/respond` 重新打开 |
 | 批准或拒绝 | 核对请求和工具输入，用 ↑↓ 或 j、k 选择后按 Enter。文件权限可选择允许本轮、允许本会话或拒绝。未选择时直接回车不会授权。提交失败后可重新选择仍待处理的请求。已在 Desktop 处理的请求随事件关闭 |
 | 追加指令 | 运行时按 Enter 或用 `/steer 文本` 补充当前轮次，待投递时显示 `Steering`。按 Alt+Enter 把新任务排到下一轮，等待时显示 `Follow-up`。即使当前轮次失败或被停止，排队任务也会继续。空闲时两种按键均直接发送。未送达时会单独提示 |
-| 停止与离开 | `/stop` 只停止当前观察到的轮次。运行中按 Esc 也可停止，补全菜单打开时 Esc 先关闭菜单。输入 `/quit` 离开。编辑器中 Ctrl+C 清空草稿，500 毫秒内再按一次退出。Ctrl+D 在空草稿时退出。退出时显示 `baymax resume` 命令。还有同分区客户端时任务继续，最后一个客户端离开时宿主收尾 |
+| 停止与离开 | `/stop` 只停止当前观察到的轮次。运行中按 Esc 也可停止，补全菜单打开时 Esc 先关闭菜单。输入 `/quit` 离开。编辑器中 Ctrl+C 清空草稿，500 毫秒内再按一次退出。Ctrl+D 在空草稿时退出。退出时显示 `comer resume` 命令。还有同分区客户端时任务继续，最后一个客户端离开时宿主收尾 |
 
 Ctrl+V 依次尝试粘贴文件、位图和文本。全屏右键粘贴文本。macOS 的 ⌘V 由终端处理。截图暂存为私有 PNG，切换会话或正常退出时清理。拖入文件和图片后，草稿里显示可编辑的 `@路径`。删除引用即可移除附件。已发送的图片在会话里以编号标明位置。
 
@@ -97,7 +99,7 @@ Ctrl+V 依次尝试粘贴文件、位图和文本。全屏右键粘贴文本。m
 
 ### 会话导航
 
-运行 `baymax resume` 或在对话中输入 `/resume [关键词]` 打开会话列表。Tab 切换当前项目和全部项目。输入查询后按标题、项目、ID 和消息正文查找，支持模糊匹配、双引号短语和 `re:表达式`。Ctrl+S 切换相关度和时间排序，Ctrl+P 显隐会话 ID，Ctrl+N 只看已命名会话。Enter 加入，Esc 返回。切换失败时保留原会话。
+运行 `comer resume` 或在对话中输入 `/resume [关键词]` 打开会话列表。Tab 切换当前项目和全部项目。输入查询后按标题、项目、ID 和消息正文查找，支持模糊匹配、双引号短语和 `re:表达式`。Ctrl+S 切换相关度和时间排序，Ctrl+P 显隐会话 ID，Ctrl+N 只看已命名会话。Enter 加入，Esc 返回。切换失败时保留原会话。
 
 在会话列表里按 Ctrl+D 请求删除选中会话。查询为空时也可按 Ctrl+Backspace。按 Esc 取消，按 Enter 确认。确认后宿主会停止该会话，永久删除会话历史和托管的附件。列表中不能删除当前正在查看的会话。
 

@@ -1,7 +1,10 @@
 {
-  "name": "cli",
+  "name": "@comer-ai/cli",
   "version": "0.1.0",
   "private": true,
+  "bin": {
+    "comer": "dist/comer"
+  },
   "type": "module",
   "imports": {
     "#tui": "@earendil-works/pi-tui"

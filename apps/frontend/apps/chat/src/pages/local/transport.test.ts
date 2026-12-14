@@ -7,7 +7,7 @@ const sessionSnapshot = {
   id: "local",
   mode: "local",
   title: "Local",
-  workspace: "/projects/monorepo",
+  workspace: "/projects/comer",
   providerId: "provider",
   reasoningEffort: "medium",
   authorizationMode: "ask-for-approval",

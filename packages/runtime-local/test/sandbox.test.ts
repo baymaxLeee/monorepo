@@ -629,7 +629,7 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
 
   it("cleans detached children after the runtime parent is killed", async () => {
     const { root, scratch, supervisor, executable, fileWorker } = sandbox.options;
-    const marker = `com.monorepo.local.death.${Date.now()}`;
+    const marker = `com.comer.local.death.${Date.now()}`;
     if (profile.type !== "managed") throw new Error("expected managed permission profile");
     const { sandbox: launch } = new SandboxManager("macos-seatbelt", scratch).transform(profile, {
       operation: "command",

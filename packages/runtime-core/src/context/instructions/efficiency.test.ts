@@ -14,7 +14,7 @@ import { prepareTurnInstructions } from "./turn.js";
 test("run-level instructions are modular invariants instead of one legacy policy", () => {
   const instructions = assembleInstructions({ memories: [] });
 
-  assert.match(instructions, /<agent_identity>/);
+  assert.match(instructions, /<agent_identity>\s*You are Comer,/);
   assert.match(instructions, /<work_policy>/);
   assert.match(instructions, /<communication_policy>/);
   assert.match(instructions, /<authority_policy>/);

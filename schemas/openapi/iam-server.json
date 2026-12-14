@@ -267,7 +267,7 @@
         "properties": {
           "client_id": {
             "enum": [
-              "baymax"
+              "comer"
             ],
             "type": "string"
           },
@@ -298,7 +298,7 @@
         "properties": {
           "client_id": {
             "enum": [
-              "baymax"
+              "comer"
             ],
             "type": "string"
           },

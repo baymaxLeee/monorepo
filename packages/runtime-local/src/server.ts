@@ -1,6 +1,5 @@
 import { existsSync, lstatSync, realpathSync, unlinkSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
-import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { z } from "zod";
@@ -21,13 +20,7 @@ import { endpoint, readFrames, writeFrame } from "./socket";
 import { WorkspaceGrants } from "./workspace-grants";
 
 const target = endpoint(process.argv[2]!);
-const profile = process.argv[3];
 const controls = [target.directory, target.control];
-// A terminal may start the service before a desktop connects.
-const support = join(homedir(), "Library/Application Support");
-for (const path of [profile, join(support, "desktop"), join(support, "Monorepo"), join(support, "monorepo-desktop")]) {
-  if (path && existsSync(path)) controls.push(realpathSync(path));
-}
 
 class Partition {
   readonly clients = new Set<Connection>();
@@ -49,7 +42,7 @@ class Partition {
     this.ready = this.runtime.call("open", {
       directory,
       principalId,
-      controlDirectories: [...new Set(controls)],
+      controlDirectories: controls,
       supervisor: join(__dirname, "supervisor"),
       executable: process.execPath,
       fileWorker: join(__dirname, "file-worker.cjs"),

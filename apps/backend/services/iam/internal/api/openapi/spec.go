@@ -94,9 +94,9 @@ func schemas() map[string]any {
 		"AccountAvailability": object([]string{"account", "available"}, map[string]any{
 			"account": stringSchema(), "available": map[string]any{"type": "boolean"},
 		}),
-		"NativeAuthorization": object([]string{"userId", "workspaceId", "code_challenge", "client_id", "redirect_uri"}, map[string]any{"userId": stringSchema(), "workspaceId": stringSchema(), "code_challenge": stringSchema(), "client_id": enum("baymax"), "redirect_uri": stringSchema()}),
+		"NativeAuthorization": object([]string{"userId", "workspaceId", "code_challenge", "client_id", "redirect_uri"}, map[string]any{"userId": stringSchema(), "workspaceId": stringSchema(), "code_challenge": stringSchema(), "client_id": enum("comer"), "redirect_uri": stringSchema()}),
 		"NativeGrant":         object([]string{"code"}, map[string]any{"code": stringSchema()}),
-		"NativeExchange":      object([]string{"code", "code_verifier", "redirect_uri", "client_id", "grant_type"}, map[string]any{"code": stringSchema(), "code_verifier": stringSchema(), "client_id": enum("baymax"), "grant_type": enum("authorization_code"), "redirect_uri": stringSchema()}),
+		"NativeExchange":      object([]string{"code", "code_verifier", "redirect_uri", "client_id", "grant_type"}, map[string]any{"code": stringSchema(), "code_verifier": stringSchema(), "client_id": enum("comer"), "grant_type": enum("authorization_code"), "redirect_uri": stringSchema()}),
 		"LoginInput": object([]string{"account", "password"}, map[string]any{
 			"account": stringSchema(), "password": stringSchema(),
 		}),

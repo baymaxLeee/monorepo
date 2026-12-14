@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -93,7 +93,7 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
       const exchange = JSON.parse(body);
       assert.equal(exchange.code, "a".repeat(43));
       assert.equal(exchange.redirect_uri, grant.get("redirect_uri"));
-      assert.equal(exchange.client_id, "baymax");
+      assert.equal(exchange.client_id, "comer");
       assert.equal(exchange.grant_type, "authorization_code");
       assert.equal(
         createHash("sha256").update(exchange.code_verifier).digest("base64url"),
@@ -270,8 +270,8 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
     server.listen(0, "127.0.0.1", resolve);
   });
   const port = server.address().port;
-  process.env.MONOREPO_AGENT_HOME = join(directory, "agent-home");
-  process.argv.push(`--platform-url=http://127.0.0.1:${port}`, `--user-data=${join(directory, "state")}`);
+  process.env.COMER_HOME = join(await realpath(directory), ".comer");
+  process.argv.push(`--platform-url=http://127.0.0.1:${port}`);
   dialog.showOpenDialog = async (_window, options) => ({
     canceled: false,
     filePaths: [options?.title === "导入本地插件" ? plugin : workspace],
@@ -296,6 +296,11 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
   const require = createRequire(import.meta.url);
   require(resolve(import.meta.dirname, "../dist/main.cjs"));
   try {
+    assert.equal(app.getName(), "Comer");
+    const profile = join(process.env.COMER_HOME, "desktop");
+    assert.equal(app.getPath("userData"), profile);
+    assert.equal(app.getPath("sessionData"), profile);
+    assert.equal(app.getPath("logs"), join(profile, "logs"));
     await app.whenReady();
     let window;
     for (let i = 0; i < 100; i++) {
@@ -397,7 +402,7 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
     const parentId = JSON.stringify(sessionSnapshot.id);
     const agent = process.argv.find((arg) => arg.startsWith("--cli=")).slice(6);
     const terminal = spawn(agent, ["resume", sessionSnapshot.id, "--json", "--origin", "http://127.0.0.1:" + port], {
-      env: { MONOREPO_AGENT_HOME: process.env.MONOREPO_AGENT_HOME, PATH: "/usr/bin:/bin" },
+      env: { COMER_HOME: process.env.COMER_HOME, PATH: "/usr/bin:/bin" },
       timeout: 15_000,
     });
     const exited = once(terminal, "close");

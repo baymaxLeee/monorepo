@@ -8,7 +8,7 @@ export function platformLogin(origin: string, signal: AbortSignal) {
   let script = false;
   let cookie: string | undefined;
   function authorize(url: string) {
-    process.stderr.write("请在本机浏览器确认 Baymax 登录。若未自动打开，请访问\n" + url + "\n");
+    process.stderr.write("请在本机浏览器确认 Comer 登录。若未自动打开，请访问\n" + url + "\n");
     openBrowser(url);
   }
   async function authenticate(interactive = false, body?: string, rejectedToken?: string) {
@@ -32,7 +32,7 @@ export function platformLogin(origin: string, signal: AbortSignal) {
       session = await native.authenticate(interactive ? authorize : undefined, rejectedToken);
     }
     const { accessToken, expiresAt, user } = session;
-    if (user.activeWorkspace?.status !== "active") throw new Error("请在网页选择有效团队后重新运行 baymax login");
+    if (user.activeWorkspace?.status !== "active") throw new Error("请在网页选择有效团队后重新运行 comer login");
     if (Date.parse(expiresAt) <= Date.now()) throw new Error("登录凭据已过期");
     return { origin, accessToken, expiresAt };
   }

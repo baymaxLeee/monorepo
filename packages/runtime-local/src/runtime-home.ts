@@ -2,11 +2,11 @@ import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, realpa
 import { homedir } from "node:os";
 import { isAbsolute, join, normalize, parse, resolve } from "node:path";
 
-export const RUNTIME_HOME_ENV = "MONOREPO_AGENT_HOME";
+export const RUNTIME_HOME_ENV = "COMER_HOME";
 
 export function resolveRuntimeHome(environment: NodeJS.ProcessEnv = process.env, userHome: string = homedir()): string {
   const configured = environment[RUNTIME_HOME_ENV]?.trim();
-  const candidate = configured || join(userHome, ".monorepo-agent");
+  const candidate = configured || join(userHome, ".comer");
   if (!isAbsolute(candidate)) throw new Error(`${RUNTIME_HOME_ENV} 必须是绝对路径`);
   const directory = normalize(resolve(candidate));
   if (directory === parse(directory).root) throw new Error(`${RUNTIME_HOME_ENV} 不能指向文件系统根目录`);
@@ -20,6 +20,10 @@ export function ensureRuntimeHome(home: string) {
   if (!stat.isDirectory() || Number(stat.uid) !== process.getuid?.() || (stat.mode & 0o022n) !== 0n)
     throw new Error("运行目录必须属于当前用户且不可由其他用户写入");
   return { directory, stat };
+}
+
+export function desktopProfileDirectory(runtimeHome: string): string {
+  return join(runtimeHome, "desktop");
 }
 
 export function scopedSessionDirectory(runtimeHome: string, scope: string): string {

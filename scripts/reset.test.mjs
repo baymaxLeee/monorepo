@@ -113,11 +113,8 @@ test("dev reset clears Local and Storage before rebuilding from seeds", (context
   const repository = resolve(dirname(setup.script), "..");
   const temporary = dirname(repository);
   const userHome = join(temporary, "user");
-  const profile =
-    process.platform === "darwin"
-      ? join(userHome, "Library/Application Support/desktop")
-      : join(userHome, ".config/desktop");
-  const runtime = join(userHome, ".monorepo-agent");
+  const runtime = join(userHome, ".comer");
+  const profile = join(runtime, "desktop");
   const storage = join(repository, "apps/backend/services/storage/data");
   const project = join(userHome, "project");
   for (const directory of [runtime, profile, storage, project]) {
@@ -131,23 +128,22 @@ test("dev reset clears Local and Storage before rebuilding from seeds", (context
   const packages = join(repository, "node_modules/@repo");
   mkdirSync(packages, { recursive: true });
   symlinkSync(join(root, "packages/runtime-local"), join(packages, "runtime-local"));
-  cpSync(join(root, desktop, "package.json"), join(repository, desktop, "package.json"));
   for (const executable of ["bin/docker", "bin/just", "repo/scripts/db-bootstrap.sh"]) {
     writeFileSync(join(temporary, executable), '#!/bin/sh\necho "$0 $*" >> "$RESET_TEST_LOG"\n', { mode: 0o755 });
   }
-  const env = { ...setup.env, HOME: userHome, XDG_CONFIG_HOME: join(userHome, ".config"), MONOREPO_AGENT_HOME: "" };
+  const env = { ...setup.env, HOME: userHome, COMER_HOME: "" };
   const reset = (overrides = {}) =>
     spawnSync(setup.script, ["dev"], { encoding: "utf8", env: { ...env, ...overrides } });
-  assert.notEqual(reset({ MONOREPO_AGENT_HOME: "relative" }).status, 0);
+  assert.notEqual(reset({ COMER_HOME: "relative" }).status, 0);
   writeFileSync(join(profile, "SingletonLock"), "busy");
-  assert.match(reset().stderr, /Quit Desktop/);
+  assert.match(reset().stderr, /Quit Comer/);
   rmSync(join(profile, "SingletonLock"));
   const lock = join(profile, "SingletonLock");
   const exited = spawnSync(process.execPath, ["-e", ""]);
   assert.equal(exited.status, 0);
   for (const owner of [`previous-hostname-${process.pid}`, "unknown"]) {
     symlinkSync(owner, lock);
-    assert.match(reset().stderr, /Quit Desktop/);
+    assert.match(reset().stderr, /Quit Comer/);
     assert.equal(existsSync(join(profile, "sentinel")), true);
     rmSync(lock);
   }
@@ -162,9 +158,13 @@ test("dev reset clears Local and Storage before rebuilding from seeds", (context
   const identity = join(project, "sessions", "a".repeat(64));
   mkdirSync(identity, { recursive: true });
   writeFileSync(join(identity, "local.sqlite"), "old schema");
-  const custom = reset({ MONOREPO_AGENT_HOME: project });
+  const privateFile = join(project, "desktop", "sentinel");
+  mkdirSync(dirname(privateFile), { recursive: true });
+  writeFileSync(privateFile, "keep");
+  const custom = reset({ COMER_HOME: project });
   assert.equal(custom.status, 0, custom.stderr);
   assert.equal(existsSync(identity), false);
+  assert.equal(readFileSync(privateFile, "utf8"), "keep");
   assert.equal(existsSync(join(project, "sentinel")), true);
   const calls = readFileSync(setup.log, "utf8");
   assert.match(calls, /bin\/just --justfile .*\/repo\/Justfile up/);

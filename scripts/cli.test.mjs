@@ -16,13 +16,13 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 function fixture(t) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "baymax ' ")));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "comer ' ")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const repo = join(root, "repo");
   const home = join(root, "home");
   const bin = join(home, ".local/bin");
-  const entry = join(bin, "baymax");
-  const target = join(repo, "apps/cli/dist/baymax");
+  const entry = join(bin, "comer");
+  const target = join(repo, "apps/cli/dist/comer");
   mkdirSync(join(repo, "scripts"), { recursive: true });
   mkdirSync(join(repo, "apps/cli/dist"), { recursive: true });
   mkdirSync(home);
@@ -40,7 +40,7 @@ function fixture(t) {
   return { root, bin, entry, target, install };
 }
 
-test("install-cli links baymax on the user PATH and can be repeated", (t) => {
+test("install-cli links comer on the user PATH and can be repeated", (t) => {
   const { root, bin, entry, target, install } = fixture(t);
   for (let i = 0; i < 2; i++) {
     const result = install();
@@ -48,7 +48,7 @@ test("install-cli links baymax on the user PATH and can be repeated", (t) => {
     assert.equal(readlinkSync(entry), target);
   }
   const args = ["exec", "--json", "a b ' $HOME *"];
-  const run = spawnSync("baymax", args, { cwd: root, encoding: "utf8", env: { PATH: bin } });
+  const run = spawnSync("comer", args, { cwd: root, encoding: "utf8", env: { PATH: bin } });
   assert.equal(run.status, 0, run.stderr);
   assert.equal(run.stdout, [root, ...args, ""].join("\n"));
 });

@@ -20,8 +20,8 @@ test("Desktop new conversation keeps the context bar separate from the editor", 
     <DesktopNewConversationPrompt
       location="local"
       onLocationChange={onLocationChange}
-      projects={["/projects/monorepo"]}
-      project="/projects/monorepo"
+      projects={["/projects/comer"]}
+      project="/projects/comer"
       onProjectChange={onProjectChange}
       onCreateProject={vi.fn()}
       placeholder="随心输入"
@@ -53,7 +53,7 @@ test("Desktop new conversation keeps the context bar separate from the editor", 
   const locationTrigger = screen.getByRole("combobox", { name: "执行位置" });
   expect(locationTrigger.textContent).toContain("此计算机");
   const projectTrigger = screen.getByRole("combobox", { name: "选择项目" });
-  expect(projectTrigger.textContent).toContain("monorepo");
+  expect(projectTrigger.textContent).toContain("comer");
   expect(screen.queryByRole("button", { name: "更多会话选项" })).toBeNull();
 
   fireEvent.click(locationTrigger);
@@ -67,11 +67,11 @@ test("Desktop new conversation keeps the context bar separate from the editor", 
   fireEvent.click(projectTrigger);
   const projectSearch = await screen.findByPlaceholderText("搜索项目");
   expect(projectSearch.closest('[data-side="top"]')).toBeTruthy();
-  expect(screen.queryByText("/projects/monorepo")).toBeNull();
+  expect(screen.queryByText("/projects/comer")).toBeNull();
   expect(screen.queryByText("项目")).toBeNull();
-  expect(screen.getAllByText("monorepo")).toHaveLength(2);
+  expect(screen.getAllByText("comer")).toHaveLength(2);
   fireEvent.change(projectSearch, { target: { value: "absent" } });
-  expect(screen.queryByRole("option", { name: "monorepo" })).toBeNull();
+  expect(screen.queryByRole("option", { name: "comer" })).toBeNull();
 });
 
 test("keeps the editor writable but freezes its creation context while submitting", () => {
@@ -80,8 +80,8 @@ test("keeps the editor writable but freezes its creation context while submittin
       contextDisabled
       location="local"
       onLocationChange={vi.fn()}
-      projects={["/projects/monorepo"]}
-      project="/projects/monorepo"
+      projects={["/projects/comer"]}
+      project="/projects/comer"
       onProjectChange={vi.fn()}
       onCreateProject={vi.fn()}
       placeholder="随心输入"

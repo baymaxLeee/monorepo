@@ -59,11 +59,10 @@ it("commits login in Platform and authenticates separately bundled generated cli
   await client.listConversations();
   expect(authorization).toBe("Bearer host-token");
   expect(app.adapter).toHaveBeenCalledTimes(1);
-  expect(localStorage.getItem("platform.access_token")).toBeNull();
-  expect(localStorage.getItem("platform.user")).toBe(JSON.stringify(session.user));
-  expect(localStorage.getItem("platform.access_token")).toBeNull();
+  expect({ ...localStorage }).toEqual({ "comer.user": JSON.stringify(session.user) });
+  expect(sessionStorage.length).toBe(0);
   await runtime.getPlatformAuth()!.logout();
-  expect(localStorage.getItem("platform.user")).toBeNull();
+  expect(localStorage.length).toBe(0);
   expect(runtime.getPlatformAuth()!.getAccessToken()).toBeNull();
 });
 
@@ -101,7 +100,7 @@ it.each([undefined, 503])("only reuses an unexpired Web grant on a transient %s 
 it("does not combine a cached access token with another tab's user", async () => {
   const app = await host();
   await app.auth.login({ account: "user", password: "password" });
-  localStorage.setItem("platform.user", JSON.stringify({ ...session.user, id: "other" }));
+  localStorage.setItem("comer.user", JSON.stringify({ ...session.user, id: "other" }));
   expect((await app.auth.bootstrapSession())?.id).toBe(session.user.id);
 });
 

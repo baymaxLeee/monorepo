@@ -142,7 +142,7 @@ beforeEach(() => {
   mocks.desktop = false;
   mocks.create.mockResolvedValue({ id: "cloud" });
   mocks.local.mockResolvedValue({ id: "local" });
-  mocks.list.mockResolvedValue(["/projects/monorepo"]);
+  mocks.list.mockResolvedValue(["/projects/comer"]);
   mocks.info.mockResolvedValue({ platform: "darwin", localAvailable: true, origin: "app://platform" });
   mocks.selectWorkspace.mockResolvedValue("/projects/new-project");
   mocks.send.mockResolvedValue(undefined);
@@ -317,7 +317,7 @@ test.each([
     fireEvent.click(screen.getByText("发送测试"));
     await waitFor(() => expect(mocks.navigate).toHaveBeenCalledOnce());
     if (to === "此计算机") {
-      expect(mocks.local).toHaveBeenCalledWith("/projects/monorepo", "cloud-model", "medium", "ask-for-approval", []);
+      expect(mocks.local).toHaveBeenCalledWith("/projects/comer", "cloud-model", "medium", "ask-for-approval", []);
       expect(mocks.create).not.toHaveBeenCalled();
     } else {
       expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ authorization_mode: "ask-for-approval" }));
@@ -335,13 +335,13 @@ test("Desktop starts in the selected project after switching to this computer", 
   );
   fireEvent.click(screen.getByText("切换到此计算机"));
   expect(screen.getByRole("combobox", { name: "执行位置" }).textContent).toContain("此计算机");
-  await waitFor(() => expect(screen.getByRole("button", { name: "选择项目" }).textContent).toContain("monorepo"));
+  await waitFor(() => expect(screen.getByRole("button", { name: "选择项目" }).textContent).toContain("comer"));
   expect(screen.queryByRole("button", { name: "选择插件" })).toBeNull();
-  expect(screen.getByRole("heading").textContent).toContain("你想让我们在 monorepo 中构建什么？");
+  expect(screen.getByRole("heading").textContent).toContain("你想让我们在 comer 中构建什么？");
   expect(await screen.findByText("ark-model")).toBeTruthy();
   fireEvent.click(screen.getByText("发送测试"));
   await waitFor(() =>
-    expect(mocks.local).toHaveBeenCalledWith("/projects/monorepo", "cloud-model", "medium", "ask-for-approval", []),
+    expect(mocks.local).toHaveBeenCalledWith("/projects/comer", "cloud-model", "medium", "ask-for-approval", []),
   );
   expect(mocks.send).toHaveBeenCalledWith("local", [{ type: "text", text: "hello" }], expect.any(String));
   expect(mocks.navigate).toHaveBeenCalledWith("/platform/chat/local/local");
@@ -358,7 +358,7 @@ test("Desktop discards only a pending local draft when its first message is reje
   );
   await screen.findByText("ark-model");
   fireEvent.click(screen.getByText("切换到此计算机"));
-  await waitFor(() => expect(screen.getByRole("button", { name: "选择项目" }).textContent).toContain("monorepo"));
+  await waitFor(() => expect(screen.getByRole("button", { name: "选择项目" }).textContent).toContain("comer"));
   fireEvent.click(screen.getByText("发送测试"));
 
   await waitFor(() => expect(mocks.discardEmpty).toHaveBeenCalledWith("local"));

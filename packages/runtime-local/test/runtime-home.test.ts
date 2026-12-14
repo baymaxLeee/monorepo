@@ -8,7 +8,8 @@ const scope = "a".repeat(64);
 
 describe("local runtime home", () => {
   it("uses one app-name-independent home and supports a CLI-compatible override", () => {
-    expect(resolveRuntimeHome({}, "/Users/test")).toBe("/Users/test/.monorepo-agent");
+    expect(RUNTIME_HOME_ENV).toBe("COMER_HOME");
+    expect(resolveRuntimeHome({}, "/Users/test")).toBe("/Users/test/.comer");
     expect(resolveRuntimeHome({ [RUNTIME_HOME_ENV]: "/state/agent" }, "/Users/test")).toBe("/state/agent");
     expect(scopedSessionDirectory("/state/agent", scope)).toBe(join("/state/agent", "sessions", scope));
   });

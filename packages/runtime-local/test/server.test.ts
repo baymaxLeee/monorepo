@@ -32,6 +32,7 @@ it.skipIf(process.platform !== "darwin")(
     const home = join(root, "home");
     const alias = join(root, "alias");
     const target = endpoint(home);
+    expect(target.control).toMatch(/^\/private\/tmp\/comer-\d+-[a-f0-9]{32}$/);
     await symlink(home, alias);
     const bundle = join(import.meta.dirname, "../dist");
     let rejected = false;

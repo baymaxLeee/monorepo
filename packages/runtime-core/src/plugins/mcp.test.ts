@@ -165,6 +165,7 @@ void test("the MCP manifest executes its resolved search through the lazy connec
     },
     {
       createClient: (async (config: Parameters<typeof createMCPClient>[0]) => {
+        assert.equal(config.clientName, "comer");
         connects += 1;
         transport = config.transport;
         return fakeClient({ closes: () => closes++, calls: (value) => calls.push(value) });

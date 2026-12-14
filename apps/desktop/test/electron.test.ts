@@ -12,14 +12,14 @@ it.skipIf(process.platform !== "darwin")(
   async ({ onTestFinished }) => {
     const cli = await mkdtemp(resolve(tmpdir(), "cli-bundle-"));
     onTestFinished(() => rm(cli, { recursive: true, force: true }));
-    await promisify(execFile)("pnpm", ["--filter", "cli", "build", cli], { timeout: 30_000 });
+    await promisify(execFile)("pnpm", ["--filter", "@comer-ai/cli", "build", cli], { timeout: 30_000 });
     const require = createRequire(import.meta.url);
     const executable: string = require("electron");
     const env = { ...process.env };
     delete env.ELECTRON_RUN_AS_NODE;
     const result = await promisify(execFile)(
       executable,
-      [resolve(import.meta.dirname, "electron-smoke.mjs"), "--cli=" + resolve(cli, "baymax")],
+      [resolve(import.meta.dirname, "electron-smoke.mjs"), "--cli=" + resolve(cli, "comer")],
       {
         env,
         timeout: 45_000,

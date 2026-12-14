@@ -16,7 +16,7 @@ export function nativeRequest(params: URLSearchParams) {
   const state = params.get("state") ?? "";
   if (
     params.size !== 6 ||
-    params.get("client_id") !== "baymax" ||
+    params.get("client_id") !== "comer" ||
     params.get("response_type") !== "code" ||
     params.get("code_challenge_method") !== "S256" ||
     !port ||
@@ -43,7 +43,7 @@ export function Component() {
   const user = usePlatformStore((state) => state.user);
   const request = nativeRequest(params);
   if (!request || window.top !== window.self || getDesktopBridge())
-    return <main className="p-6">登录链接无效，请从 Baymax 重新发起登录。</main>;
+    return <main className="p-6">登录链接无效，请从 Comer 重新发起登录。</main>;
   if (!user) return <Login stayOnPage />;
   if (!user.activeWorkspace && activeMemberships(user).length) return <SelectWorkspace stayOnPage />;
   const workspace = user.activeWorkspace;
@@ -51,7 +51,7 @@ export function Component() {
     <main className="flex min-h-svh items-center justify-center bg-muted/40 p-4">
       <Card className="w-full max-w-md">
         <CardHeader>
-          <CardTitle>允许 Baymax 登录？</CardTitle>
+          <CardTitle>允许 Comer 登录？</CardTitle>
           <CardDescription>
             {workspace
               ? "仅在你刚从这台电脑发起登录时允许。桌面应用和 CLI 将共用本机登录凭据，并以你的身份访问下方团队。"

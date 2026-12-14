@@ -133,7 +133,7 @@ function connectHttpMcp(
   transportFetch?: GuardedFetch,
 ) {
   return createClient({
-    clientName: "monorepo-agent-runtime",
+    clientName: "comer",
     capabilities: mcpAppClientCapabilities,
     version: "1.0.0",
     maxRetries: 0,

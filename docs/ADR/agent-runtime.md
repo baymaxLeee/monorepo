@@ -117,7 +117,7 @@ Turn 受理事务同时写入 Delivery、Turn、首次 physical attempt 和去�
 canonical journal 与 bounded model projection 分离。每次 ModelRun 从权威历史构造请求，不能修改原 journal 以适配某个 provider。上下文顺序稳定，系统指令与动态 world state 分层：
 
 1. provider/model base instructions；
-2. 稳定且可独立替换的 identity、work、communication 与 authority policy；
+2. 稳定且可独立替换的 identity、work、communication 与 authority policy，云端和本地共用 [Comer 身份指令](../../packages/runtime-core/src/context/instructions/identity.ts)；
 3. 从当前 Session journal view 派生的 root/child multi-agent role；
 4. skills、memory、时间与 execution environment 等动态 world state；
 5. journal 投影、附件、当前 Turn 输入与必要的 compaction replacement。

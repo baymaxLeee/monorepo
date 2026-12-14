@@ -8,6 +8,7 @@ __pycache__/
 
 # Build artifacts
 dist/
+apps/cli/release/
 apps/desktop/release/
 build/
 .rspack/

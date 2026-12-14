@@ -54,7 +54,7 @@ export const usePlatformStore = create<PlatformState>()(
       resetPlatformState: () => set(initialState),
     }),
     {
-      name: "platform.store",
+      name: "comer.store",
       storage: createJSONStorage(() => localStorage),
       partialize: (state): PersistedPlatformState => ({
         sidebarCollapsed: state.sidebarCollapsed,

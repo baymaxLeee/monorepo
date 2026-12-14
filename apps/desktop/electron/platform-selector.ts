@@ -5,7 +5,7 @@ export interface PlatformSelection {
   allowHttp: boolean;
 }
 
-const selectionOrigin = "https://desktop.invalid";
+const selectionOrigin = "https://comer.invalid";
 
 function page(defaultUrl: string, allowHttp: boolean): string {
   const html = `<!doctype html>
@@ -14,7 +14,7 @@ function page(defaultUrl: string, allowHttp: boolean): string {
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action ${selectionOrigin}">
-    <title>连接 Platform</title>
+    <title>连接 Comer</title>
     <style>
       :root { color-scheme: light dark; font: 14px -apple-system, BlinkMacSystemFont, sans-serif; }
       body { margin: 0; background: Canvas; color: CanvasText; }
@@ -30,10 +30,10 @@ function page(defaultUrl: string, allowHttp: boolean): string {
   </head>
   <body>
     <main>
-      <h1>连接 Platform</h1>
-      <p>填写 Platform 根地址。应用只会向这个 origin 开放登录和本地 Agent 能力。</p>
+      <h1>连接 Comer</h1>
+      <p>填写 Comer 根地址。应用只会向这个 origin 开放登录和本地 Agent 能力。</p>
       <form method="get" action="${selectionOrigin}/connect">
-        <label for="url">Platform URL</label>
+        <label for="url">Comer URL</label>
         <input id="url" name="url" type="url" value="${escapeAttribute(defaultUrl)}" placeholder="https://platform.example.com" required autofocus>
         <label class="option">
           <input name="allow_http" type="checkbox" value="1"${allowHttp ? " checked" : ""}>
@@ -61,7 +61,7 @@ export function selectPlatform(defaultUrl: string, allowHttp = false): Promise<P
       maxWidth: 560,
       maxHeight: 410,
       resizable: false,
-      title: "连接 Platform",
+      title: "连接 Comer",
       show: false,
       webPreferences: {
         sandbox: true,

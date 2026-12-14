@@ -11,7 +11,7 @@ vi.mock("./router", async () => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  localStorage.removeItem("platform.theme");
+  localStorage.removeItem("comer.theme");
   document.documentElement.classList.remove("light", "dark");
   document.documentElement.style.removeProperty("color-scheme");
 });
@@ -26,13 +26,13 @@ test("switches from the resolved system theme and restores the explicit choice o
   fireEvent.click(toggle);
   expect(document.documentElement.classList.contains("dark")).toBe(false);
   expect(document.documentElement.style.colorScheme).toBe("light");
-  expect(localStorage.getItem("platform.theme")).toBe("light");
+  expect(localStorage.getItem("comer.theme")).toBe("light");
 
   unmount();
   render(<App />);
   fireEvent.click(screen.getByRole("button", { name: "深色模式", pressed: false }));
   expect(document.documentElement.classList.contains("dark")).toBe(true);
-  expect(localStorage.getItem("platform.theme")).toBe("dark");
+  expect(localStorage.getItem("comer.theme")).toBe("dark");
 });
 
 test("honors a preference from another tab and resolves system against this window", () => {
@@ -41,11 +41,11 @@ test("honors a preference from another tab and resolves system against this wind
   render(<App />);
   const toggle = screen.getByRole("button", { name: "深色模式", pressed: true });
 
-  fireEvent(window, new StorageEvent("storage", { key: "platform.theme", newValue: "light" }));
+  fireEvent(window, new StorageEvent("storage", { key: "comer.theme", newValue: "light" }));
   expect(toggle.getAttribute("aria-pressed")).toBe("false");
   expect(document.documentElement.style.colorScheme).toBe("light");
 
-  fireEvent(window, new StorageEvent("storage", { key: "platform.theme", newValue: "system" }));
+  fireEvent(window, new StorageEvent("storage", { key: "comer.theme", newValue: "system" }));
   expect(toggle.getAttribute("aria-pressed")).toBe("true");
   expect(document.documentElement.style.colorScheme).toBe("dark");
 });

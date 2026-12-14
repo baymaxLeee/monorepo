@@ -1,7 +1,5 @@
 import type { AuthSession, AuthUser } from "@repo/api/iam";
 
-type StoredAuthSession = AuthSession;
-type StoredAuthUser = AuthUser;
 interface SessionState {
   rejectedToken?: string;
   accessToken: string | null;
@@ -19,20 +17,17 @@ const sessionState = (sharedGlobal[SESSION_STATE] ??= {
   currentUser: null,
 });
 
-const LEGACY_ACCESS_TOKEN_KEY = "platform.access_token";
-const LEGACY_EXPIRES_AT_KEY = "platform.access_token_expires_at";
-const USER_KEY = "platform.user";
+const USER_KEY = "comer.user";
 
 export function syncSessionFromStorage(): void {
-  purgeLegacyTokenKeys();
   // A cached user from another tab cannot replace the owner of an in-memory token.
   if (sessionState.accessToken) return;
-  const storedUser = readStorage(USER_KEY);
+  const storedUser = readStoredUser();
   if (storedUser === sessionState.currentUserStorage) {
     return;
   }
   sessionState.currentUserStorage = storedUser;
-  sessionState.currentUser = parseJSON<StoredAuthUser>(storedUser);
+  sessionState.currentUser = parseUser(storedUser);
 }
 
 export function rejectToken(token: string) {
@@ -47,8 +42,8 @@ export function getToken(): string | null {
   return isAccessTokenValid(0) ? sessionState.accessToken : null;
 }
 
-export function getCurrentUser<T extends StoredAuthUser = StoredAuthUser>(): T | null {
-  return sessionState.currentUser as T | null;
+export function getCurrentUser(): AuthUser | null {
+  return sessionState.currentUser;
 }
 
 export function currentSession(): AuthSession | null {
@@ -66,28 +61,28 @@ export function isAccessTokenValid(margin = 30_000): boolean {
 
 const SESSION_EVENT = "api:session";
 
-function notifySessionChange(user: StoredAuthUser | null): void {
+function notifySessionChange(user: AuthUser | null): void {
   try {
     globalThis.dispatchEvent(new CustomEvent(SESSION_EVENT, { detail: { user } }));
   } catch {}
 }
 
-export function onSessionChange(handler: (user: StoredAuthUser | null) => void): () => void {
+export function onSessionChange(handler: (user: AuthUser | null) => void): () => void {
   const listener = (event: Event) => {
-    const user = (event as CustomEvent<{ user: StoredAuthUser | null }>).detail?.user ?? null;
+    const user = (event as CustomEvent<{ user: AuthUser | null }>).detail?.user ?? null;
     handler(user);
   };
   globalThis.addEventListener(SESSION_EVENT, listener);
   return () => globalThis.removeEventListener(SESSION_EVENT, listener);
 }
 
-export function commitSession<T extends StoredAuthSession>(session: T): T {
+export function commitSession(session: AuthSession): AuthSession {
   sessionState.rejectedToken = undefined;
   sessionState.accessToken = session.accessToken;
   sessionState.expiresAt = session.expiresAt;
   sessionState.currentUser = session.user;
   sessionState.currentUserStorage = JSON.stringify(sessionState.currentUser);
-  writeStorage(USER_KEY, sessionState.currentUserStorage);
+  writeStoredUser(sessionState.currentUserStorage);
   notifySessionChange(sessionState.currentUser);
   return session;
 }
@@ -98,40 +93,34 @@ export function clearSession(): void {
   sessionState.expiresAt = null;
   sessionState.currentUser = null;
   sessionState.currentUserStorage = null;
-  purgeLegacyTokenKeys();
-  writeStorage(USER_KEY, null);
+  writeStoredUser(null);
   notifySessionChange(null);
 }
 
-function purgeLegacyTokenKeys(): void {
-  writeStorage(LEGACY_ACCESS_TOKEN_KEY, null);
-  writeStorage(LEGACY_EXPIRES_AT_KEY, null);
-}
-
-function readStorage(key: string): string | null {
+function readStoredUser(): string | null {
   try {
-    return globalThis.localStorage?.getItem(key) ?? null;
+    return globalThis.localStorage?.getItem(USER_KEY) ?? null;
   } catch {
     return null;
   }
 }
 
-function writeStorage(key: string, value: string | null): void {
+function writeStoredUser(value: string | null): void {
   try {
     if (value === null) {
-      globalThis.localStorage?.removeItem(key);
+      globalThis.localStorage?.removeItem(USER_KEY);
     } else {
-      globalThis.localStorage?.setItem(key, value);
+      globalThis.localStorage?.setItem(USER_KEY, value);
     }
   } catch {}
 }
 
-function parseJSON<T>(raw: string | null): T | null {
+function parseUser(raw: string | null): AuthUser | null {
   if (!raw) {
     return null;
   }
   try {
-    return JSON.parse(raw) as T;
+    return JSON.parse(raw) as AuthUser;
   } catch {
     return null;
   }

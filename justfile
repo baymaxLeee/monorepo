@@ -102,8 +102,8 @@ app *args:
 install-cli: (build "cli")
     #!/usr/bin/env bash
     set -euo pipefail
-    target="$PWD/apps/cli/dist/baymax"
-    entry="$HOME/.local/bin/baymax"
+    target="$PWD/apps/cli/dist/comer"
+    entry="$HOME/.local/bin/comer"
     mkdir -p "$HOME/.local/bin"
     if [[ -e "$entry" || -L "$entry" ]]; then
         [[ -L "$entry" && "$entry" -ef "$target" ]] && exit 0
@@ -111,6 +111,10 @@ install-cli: (build "cli")
         exit 1
     fi
     ln -s "$target" "$entry"
+
+[positional-arguments]
+cli-package *args:
+    @node apps/cli/scripts/package.mjs "$@"
 
 [positional-arguments]
 desktop-package *args:
@@ -192,7 +196,7 @@ fmt-ts:
 typecheck-ts:
     cd apps/backend && just typecheck-node
     pnpm --dir apps/frontend typecheck
-    pnpm --filter @repo/runtime-local --filter cli --filter desktop typecheck
+    pnpm --filter @repo/runtime-local --filter @comer-ai/cli --filter desktop typecheck
 
 # Native Ruff arguments, including paths, --fix, --check and --diff.
 lint-py *args:

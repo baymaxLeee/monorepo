@@ -15,7 +15,7 @@ import { colorEnabled, setTheme, theme } from "../src/modes/interactive/theme/th
 import { Transcript } from "../src/modes/interactive/transcript.ts";
 
 beforeEach(() => {
-  vi.stubEnv("MONOREPO_AGENT_HOME", join(tmpdir(), "baymax-ui-" + crypto.randomUUID()));
+  vi.stubEnv("COMER_HOME", join(tmpdir(), "comer-ui-" + crypto.randomUUID()));
   return () => vi.unstubAllEnvs();
 });
 
@@ -54,20 +54,20 @@ function fullscreenDisplay(onTestFinished: TestContext["onTestFinished"], rows =
 it("keeps the welcome in the scrollable document after paste and leaves the editor docked", ({ onTestFinished }) => {
   const { ui, screen, key } = fullscreenDisplay(onTestFinished, 24);
   vi.stubEnv("TERM_PROGRAM", "test");
-  ui.playWelcome();
+  ui.showWelcome();
   screen.renderNow();
   const first = screen.getScreenLines().map(stripTerminalSequences).join("\n");
-  if (colorEnabled) expect(first).toContain("HELLO I AM");
+  if (colorEnabled) expect(first).toContain("comer v");
   expect(first).toContain(">");
   const text = key("\x1b[200~first draft\x1b[201~").join("\n");
   expect(text).toContain("> first draft");
-  if (colorEnabled) expect(text).toContain("HELLO I AM");
+  if (colorEnabled) expect(text).toContain("comer v");
   for (let i = 0; i < 12; i++) ui.onUser([{ type: "text", text: "question " + i }]);
   const bottom = key("\x1b[1;5F").join("\n");
-  expect(bottom).not.toContain("HELLO I AM");
+  expect(bottom).not.toContain("comer v");
   expect(bottom).toContain("question 11");
   const top = key("\x1b[1;5H").join("\n");
-  if (colorEnabled) expect(top.match(/HELLO I AM/g)).toHaveLength(1);
+  if (colorEnabled) expect(top.match(/comer v/g)).toHaveLength(1);
   expect(top).toContain("> first draft");
 });
 
@@ -280,13 +280,13 @@ it("pages and jumps between messages without moving the draft, and copies only t
   expect(firstMessage(earlier)).not.toBe(firstMessage(previous));
   expect(firstMessage(key("\x1b[1;6B"))).toBe(firstMessage(previous));
   const home = key("\x1b[1;5H");
-  const y = home.findIndex((row) => row.includes("Baymax")) + 1;
+  const y = home.findIndex((row) => row.includes("Comer")) + 1;
   expect(y).toBeGreaterThan(0);
   key(`\x1b[<0;2;${y}M`);
-  key(`\x1b[<32;7;${y}M`);
-  key(`\x1b[<0;7;${y}m`);
+  key(`\x1b[<32;6;${y}M`);
+  key(`\x1b[<0;6;${y}m`);
   await setImmediate();
-  expect(setText).toHaveBeenCalledExactlyOnceWith("Baymax");
+  expect(setText).toHaveBeenCalledExactlyOnceWith("Comer");
   key("\x1b[1;5F");
   expect(screen.isFollowingOutput).toBe(true);
 });

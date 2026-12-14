@@ -34,7 +34,7 @@ export class LocalWorkspaces {
     const previous = this.workspaces.get(root);
     if (previous) return previous;
     const promise = (async () => {
-      const scratch = await realpath(await mkdtemp(join(tmpdir(), "monorepo-local-")));
+      const scratch = await realpath(await mkdtemp(join(tmpdir(), "comer-local-")));
       try {
         const settings: SandboxOptions = {
           ...this.options,

@@ -154,7 +154,7 @@ export function nativeLogin(origin: string, signal: AbortSignal) {
         },
         async (grant) => {
           const next = await refresh(store, grant);
-          if (!next) throw new Error("请先登录 Baymax");
+          if (!next) throw new Error("请先登录 Comer");
           return next;
         },
       );
@@ -182,7 +182,7 @@ export function nativeLogin(origin: string, signal: AbortSignal) {
       if (next) return next.session;
       snapshot = undefined;
     }
-    if (!openBrowser) throw new Error("请先登录 Baymax");
+    if (!openBrowser) throw new Error("请先登录 Comer");
     const pending = { origin, generation: randomUUID(), pending: true } as const;
     if (!(await store.compareAndSave(snapshot, pending, requestSignal))) changed();
     try {
@@ -200,10 +200,10 @@ export function nativeLogin(origin: string, signal: AbortSignal) {
   async function switchWorkspace(workspaceId: string) {
     const store = await credentialStore(origin, signal);
     const current = await store.load();
-    if (!current || !("session" in current) || !binding) throw new Error("请先登录 Baymax");
+    if (!current || !("session" in current) || !binding) throw new Error("请先登录 Comer");
     assertCurrent(current);
     const next = await rotate(store, current, workspaceId);
-    if (!next) throw new Error("请先登录 Baymax");
+    if (!next) throw new Error("请先登录 Comer");
     return next.session;
   }
 

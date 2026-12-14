@@ -9,7 +9,6 @@ import {
   register as registerRequest,
   switchActiveWorkspace as switchActiveWorkspaceRequest,
   type LoginInput,
-  type Membership,
   type RegisterInput,
 } from "@repo/api/iam";
 import { getDesktopBridge } from "@repo/shared/desktop";
@@ -24,14 +23,10 @@ import {
   getToken,
   isAccessTokenValid,
   rejectToken,
-  onSessionChange as onTransportSessionChange,
   syncSessionFromStorage,
 } from "./storage";
 
-export type { AuthSession, AuthUser, LoginInput as AuthCredentials, Membership, RegisterInput };
-export function onSessionChange(handler: (user: AuthUser | null) => void): () => void {
-  return onTransportSessionChange(handler);
-}
+export { onSessionChange } from "./storage";
 
 interface SessionCoordinator {
   epoch: number;
@@ -129,7 +124,7 @@ export async function refreshSession(rejectedToken?: string): Promise<AuthSessio
 /** Bind the session to a different active workspace (must be an active membership).
  * Rotates the refresh token and returns a freshly scoped session. */
 export async function switchActiveWorkspace({ workspaceId }: { workspaceId: string }): Promise<AuthSession> {
-  const expectedUserId = getCurrentUser<AuthUser>()?.id;
+  const expectedUserId = getCurrentUser()?.id;
   const epoch = beginSessionOperation();
   const desktop = getDesktopBridge();
   const session = desktop
@@ -148,7 +143,7 @@ export async function authorizeClient(userId: string, workspaceId: string, chall
   const { code } = await authorizeNative({
     userId,
     workspaceId,
-    client_id: "baymax",
+    client_id: "comer",
     code_challenge: challenge,
     redirect_uri: redirect,
   });
@@ -158,9 +153,8 @@ export async function authorizeClient(userId: string, workspaceId: string, chall
 export async function bootstrapSession(): Promise<AuthUser | null> {
   syncSessionFromStorage();
 
-  if (isAccessTokenValid() && getCurrentUser<AuthUser>()) {
-    return getCurrentUser<AuthUser>();
-  }
+  const user = getCurrentUser();
+  if (isAccessTokenValid() && user) return user;
 
   const refreshed = await refreshSession();
   return refreshed?.user ?? null;

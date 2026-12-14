@@ -1,17 +1,19 @@
 import "./process-output";
+import { lstatSync, mkdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { LocalAuth, scheduleRefresh, TransientAuthError } from "@repo/runtime-local/auth";
 import type { DesktopRefreshResult } from "@repo/runtime-local/bridge";
 import { LocalClient } from "@repo/runtime-local/client";
-import { resolveRuntimeHome } from "@repo/runtime-local/home";
+import { desktopProfileDirectory, ensureRuntimeHome, resolveRuntimeHome } from "@repo/runtime-local/home";
 import { nativeLogin, WorkspaceDenied } from "@repo/runtime-local/native-login";
 import { type PackagedPlatform, platformLaunch, platformUrl } from "@repo/runtime-local/platform-url";
 import type { LocalMethod } from "@repo/runtime-local/protocol";
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, shell } from "electron";
 import { z } from "zod";
 
+import manifest from "../package.json" with { type: "json" };
 import { APP_ORIGIN, APP_SCHEME, APP_URL, registerEmbeddedPlatform } from "./embedded-platform";
 import { LocalPreviewRegistry } from "./local-preview";
 import { selectPlatform } from "./platform-selector";
@@ -22,7 +24,7 @@ if (!app.isReady())
   ]);
 
 const argument = (name: string) => process.argv.find((value) => value.startsWith(`--${name}=`))?.slice(name.length + 3);
-if (argument("user-data")) app.setPath("userData", argument("user-data")!);
+app.setName(manifest.productName);
 const directory = __dirname;
 const unpackedDirectory = directory.replace(/([/\\])app\.asar([/\\])/, "$1app.asar.unpacked$2");
 let window: BrowserWindow | null = null,
@@ -30,6 +32,16 @@ let window: BrowserWindow | null = null,
   quitting = false;
 
 async function start() {
+  const { directory: runtimeHome } = ensureRuntimeHome(resolveRuntimeHome());
+  const profile = desktopProfileDirectory(runtimeHome);
+  mkdirSync(profile, { recursive: true, mode: 0o700 });
+  const info = lstatSync(profile);
+  if (!info.isDirectory() || info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0)
+    throw new Error("请检查 Comer 桌面配置目录权限");
+  app.setPath("userData", profile);
+  app.setPath("sessionData", profile);
+  app.setAppLogsPath(join(profile, "logs"));
+
   const packaged = await readFile(join(directory, "platform.json"), "utf8")
     .then((text) => JSON.parse(text) as PackagedPlatform)
     .catch(() => null);
@@ -45,8 +57,8 @@ async function start() {
       } catch (error) {
         await dialog.showMessageBox({
           type: "error",
-          message: "Platform 地址无效",
-          detail: error instanceof Error ? error.message : "请填写 Platform 根地址",
+          message: "Comer 地址无效",
+          detail: error instanceof Error ? error.message : "请填写 Comer 根地址",
         });
         selected = await selectPlatform(selected.url, selected.allowHttp);
       }
@@ -69,7 +81,6 @@ async function start() {
     rendererOrigin,
     (request) => previews.respond(request),
   );
-  const runtimeHome = resolveRuntimeHome();
   if (!app.requestSingleInstanceLock({ origin: url.origin })) {
     app.quit();
     return;
@@ -101,7 +112,7 @@ async function start() {
             if (window && !window.isDestroyed() && isRendererUrl(window.webContents.getURL()))
               window.webContents.send("desktop:event", event);
           },
-          { expectedScope: scope, profile: app.getPath("userData") },
+          { expectedScope: scope },
         );
       }
     } else {
@@ -159,7 +170,7 @@ async function start() {
       event.senderFrame !== window.webContents.mainFrame ||
       !isRendererUrl(event.senderFrame.url)
     )
-      throw new Error("拒绝非 Platform 主页面的本地调用");
+      throw new Error("拒绝非 Comer 主页面的本地调用");
     if (method === "info")
       return { platform: process.platform, localAvailable: process.platform === "darwin", origin: url.origin };
     if (method === "login") {
@@ -311,7 +322,7 @@ async function start() {
       height: 900,
       minWidth: 800,
       minHeight: 600,
-      title: "Monorepo",
+      title: manifest.productName,
       show: false,
       webPreferences: {
         preload: join(directory, "preload.cjs"),
@@ -359,7 +370,7 @@ async function start() {
     void window.loadURL(rendererUrl).catch(async () => {
       await dialog.showMessageBox({
         type: "error",
-        message: "无法打开 Platform",
+        message: "无法打开 Comer",
         detail: launch.embedded
           ? `无法读取安装包内前端资源；API 后端为 ${url.origin}。`
           : `请确认 ${url.origin} 已启动，然后通过菜单重新加载。`,
@@ -375,7 +386,7 @@ async function start() {
         label: "视图",
         submenu: [
           {
-            label: "重新加载 Platform",
+            label: "重新加载 Comer",
             accelerator: "CmdOrCtrl+R",
             click: () => {
               if (window) void window.loadURL(rendererUrl);
@@ -416,7 +427,7 @@ void start().catch(async (error: unknown) => {
   await app.whenReady();
   await dialog.showMessageBox({
     type: "error",
-    message: "桌面应用启动失败",
+    message: "Comer 启动失败",
     detail: error instanceof Error ? error.message : "未知错误",
   });
   app.quit();

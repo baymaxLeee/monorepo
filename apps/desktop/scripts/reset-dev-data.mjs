@@ -1,19 +1,16 @@
 import { existsSync, lstatSync, readdirSync, readlinkSync, rmSync } from "node:fs";
-import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { join } from "node:path";
 
-import { holdRuntimeDirectory, resolveRuntimeHome, scopedSessionDirectory } from "@repo/runtime-local/home";
+import {
+  desktopProfileDirectory,
+  holdRuntimeDirectory,
+  resolveRuntimeHome,
+  scopedSessionDirectory,
+} from "@repo/runtime-local/home";
 
-import manifest from "../package.json" with { type: "json" };
-
-const home = homedir();
 const runtime = resolveRuntimeHome();
-const config =
-  process.platform === "darwin"
-    ? join(home, "Library/Application Support")
-    : process.env.XDG_CONFIG_HOME || join(home, ".config");
-if (!isAbsolute(config)) throw new Error("Desktop configuration directory must be absolute");
-const profile = join(config, manifest.productName || manifest.name);
+const profile = desktopProfileDirectory(runtime);
+
 function hasExitedOwner(lock) {
   const owner = /^(.*)-([1-9][0-9]*)$/.exec(readlinkSync(lock));
   if (!owner) return false;
@@ -32,17 +29,17 @@ const stat = lstatSync(lock, { throwIfNoEntry: false });
 // proves a parsed Electron owner has exited. Live, inaccessible, and malformed
 // owners all fail closed before any data is removed.
 if (stat && !(stat.isSymbolicLink() && hasExitedOwner(lock))) {
-  throw new Error(`Quit Desktop before resetting its profile: ${profile}`);
+  throw new Error(`Quit Comer before resetting its profile: ${profile}`);
 }
 
 // Keep the same directory locked until the last deletion completes.
 const release = process.platform === "darwin" && existsSync(runtime) ? holdRuntimeDirectory(runtime) : undefined;
 try {
-  const targets = [profile];
+  const targets = [];
   if (runtime === resolveRuntimeHome({})) {
     targets.push(runtime);
   } else {
-    // A custom home may also contain user files. Only identity directories belong to Desktop.
+    // A custom home may also contain user files. Only remove scoped session directories.
     const sessions = join(runtime, "sessions");
     if (existsSync(sessions)) {
       if (!lstatSync(sessions).isDirectory()) throw new Error(`Expected a sessions directory: ${sessions}`);
@@ -53,7 +50,7 @@ try {
   }
 
   for (const target of targets) {
-    console.log(`→ deleting local Desktop data: ${target}`);
+    console.log(`→ deleting local Comer data: ${target}`);
     rmSync(target, { recursive: true, force: true });
   }
 } finally {
