@@ -114,7 +114,7 @@ Edit later with `sops infra/single-vps/secrets.sops.env` or
 ### 4. Trigger CI to build the images (if not already)
 
 ```bash
-git push origin main
+just push origin main
 # wait ~5 minutes — watch GitHub Actions → build-images go green
 ```
 
@@ -126,10 +126,12 @@ and `sandbox-proxy`.
 
 For the [first cutover to Tools](../../docs/ADR/durable-execution.md#部署与切换),
 pause new requests, drain the generation queue and finish provider cleanup.
-Stop the old worker, Chat writers and feedback publisher before deploying.
-The Runtime migration rejects unfinished work. The Chat migration archives
-device feedback and matching outbox entries. Start only the new deployment
-against these schemas. Verify Tools readiness before reopening traffic.
+Stop the old worker, Chat writers and feedback publisher before switching.
+The current single-step [service baselines](../../docs/开发规范/database-migrations.md)
+require empty databases if the recorded migration history differs. They do
+not transfer prior jobs or device feedback. For an explicitly approved
+reinstall, follow [the reset workflow](#recreate-all-application-data-from-seeds).
+Verify Tools readiness before reopening traffic.
 
 ```bash
 IMAGE_REGISTRY=ghcr.io/<owner>/<repo> ./infra/single-vps/deploy.sh root@<vps-ip>
@@ -283,7 +285,7 @@ And optionally these **Variables**:
 | `DEPLOY_DIR`         | `/opt/monorepo`                   |
 | `IMAGE_REGISTRY`     | (auto-derived from repo)          |
 
-Done. Now every `git push origin main`:
+Done. Now every `just push origin main`:
 
 1. `build-images.yml` runs backend/frontend/tooling/contract gates, builds only affected images, retags unchanged digests, and verifies a complete immutable GHCR release.
 2. `mirror-images.yml` copies only rebuilt images to the optional operator registry and retags unchanged images without uploading their layers.

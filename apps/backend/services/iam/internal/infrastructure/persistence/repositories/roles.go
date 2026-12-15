@@ -79,6 +79,6 @@ func (s *Store) RemoveRolePreservingSuperAdmin(ctx context.Context, userID, role
 		if count == 0 {
 			return ErrNotFound
 		}
-		return tx.RevokeUserRefreshTokens(ctx, userID)
+		return tx.RevokeUserLogins(ctx, userID)
 	})
 }

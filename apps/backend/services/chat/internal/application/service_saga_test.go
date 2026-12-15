@@ -314,16 +314,6 @@ func TestConversationIntentFingerprintIncludesTrustedBindingProvenance(t *testin
 	if string(left.RuntimeRequest) == string(drifted.RuntimeRequest) {
 		t.Fatal("durable Runtime create request did not freeze the resolved model")
 	}
-	if left.LegacyCreateFingerprint == "" || left.LegacyCreateFingerprint != right.LegacyCreateFingerprint {
-		t.Fatalf("equivalent legacy fingerprints differ: %q != %q", left.LegacyCreateFingerprint, right.LegacyCreateFingerprint)
-	}
-	if left.LegacyCreateFingerprint != "9adc1bfa7087b1049195e7ea3642fbbacbb7e7bcd4b07966656808c211236912" {
-		t.Fatalf("legacy fingerprint no longer matches the pre-provenance encoding: %q", left.LegacyCreateFingerprint)
-	}
-	if left.CreateFingerprint == left.LegacyCreateFingerprint {
-		t.Fatal("current fingerprint omitted binding provenance")
-	}
-
 	changed, err := createConversationIntent(CreateConversationInput{
 		RequestID:            "request-1234",
 		PluginBindingsSource: PluginBindingsTrustedCanvas,
@@ -337,9 +327,7 @@ func TestConversationIntentFingerprintIncludesTrustedBindingProvenance(t *testin
 	if left.CreateFingerprint == changed.CreateFingerprint {
 		t.Fatal("different plugin bindings reused the same conversation fingerprint")
 	}
-	if left.LegacyCreateFingerprint == changed.LegacyCreateFingerprint {
-		t.Fatal("different plugin bindings reused the same legacy conversation fingerprint")
-	}
+
 }
 
 func TestConversationIntentRejectsClientSuppliedPluginBindingsWithoutTrustedProvenance(t *testing.T) {
@@ -510,10 +498,10 @@ func TestForkConversationReservesDurableRequestBeforeRuntime(t *testing.T) {
 	}
 }
 
-func TestForkConversationRejectsLegacyBindingsBeforeRuntime(t *testing.T) {
+func TestForkConversationRejectsUnverifiedBindingsBeforeRuntime(t *testing.T) {
 	source := Conversation{
 		ID: "source", State: ConversationReady, RuntimeSessionID: "source-session",
-		PluginBindingsSource: PluginBindingsLegacy,
+		PluginBindingsSource: "unverified",
 		PluginSelections: []ConversationPluginSelection{{
 			PluginID: canvasPluginID,
 			Bindings: map[string]string{"project_id": "project", "canvas_id": "canvas"},
@@ -522,28 +510,27 @@ func TestForkConversationRejectsLegacyBindingsBeforeRuntime(t *testing.T) {
 	repository := &sagaRepositoryStub{
 		get: func(string) (*Conversation, error) { return &source, nil },
 		reserve: func(ConversationIntent) (Conversation, error) {
-			t.Fatal("legacy bindings reached reservation")
+			t.Fatal("unverified bindings reached reservation")
 			return Conversation{}, nil
 		},
 	}
 	runtime := &sagaRuntimeStub{do: func(RuntimeRequest) (*http.Response, error) {
-		t.Fatal("legacy bindings reached Runtime")
+		t.Fatal("unverified bindings reached Runtime")
 		return nil, nil
 	}}
 
 	_, err := NewService(repository, runtime).Fork(
 		context.Background(), sagaScope(), make(http.Header), source.ID, "message", "fork-request",
 	)
-	var applicationError *Error
-	if !errors.As(err, &applicationError) || applicationError.Code != "legacy_plugin_bindings_untrusted" {
-		t.Fatalf("legacy binding error = %#v", err)
+	if err == nil || !strings.Contains(err.Error(), "unknown plugin binding source") {
+		t.Fatalf("unverified binding error = %#v", err)
 	}
 }
 
-func TestStreamConversationRejectsLegacyBindingsBeforeRuntime(t *testing.T) {
+func TestStreamConversationRejectsUnverifiedBindingsBeforeRuntime(t *testing.T) {
 	product := Conversation{
 		ID: "conversation", State: ConversationReady, RuntimeSessionID: "runtime-session",
-		PluginBindingsSource: PluginBindingsLegacy,
+		PluginBindingsSource: "unverified",
 		PluginSelections: []ConversationPluginSelection{{
 			PluginID: canvasPluginID,
 			Bindings: map[string]string{"project_id": "project", "canvas_id": "canvas"},
@@ -551,16 +538,15 @@ func TestStreamConversationRejectsLegacyBindingsBeforeRuntime(t *testing.T) {
 	}
 	repository := &sagaRepositoryStub{get: func(string) (*Conversation, error) { return &product, nil }}
 	runtime := &sagaRuntimeStub{do: func(RuntimeRequest) (*http.Response, error) {
-		t.Fatal("legacy bindings reached Runtime")
+		t.Fatal("unverified bindings reached Runtime")
 		return nil, nil
 	}}
 
 	_, err := NewService(repository, runtime, titleCapabilityResolverStub{}).ProxyConversation(
 		context.Background(), sagaScope(), make(http.Header), http.MethodPost, product.ID, "/stream", "", strings.NewReader(`{}`),
 	)
-	var applicationError *Error
-	if !errors.As(err, &applicationError) || applicationError.Code != "legacy_plugin_bindings_untrusted" {
-		t.Fatalf("legacy binding error = %#v", err)
+	if err == nil || !strings.Contains(err.Error(), "unknown plugin binding source") {
+		t.Fatalf("unverified binding error = %#v", err)
 	}
 }
 

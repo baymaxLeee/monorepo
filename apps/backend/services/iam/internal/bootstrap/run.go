@@ -77,7 +77,7 @@ func RunServer(ctx context.Context) error {
 	verify := func(token string, now time.Time) (router.Claims, error) {
 		claims, verifyErr := security.VerifyAccessToken(cfg.AccessTokenSecret, token, now)
 		return router.Claims{
-			TenantID: claims.TenantID, Subject: claims.Subject, Email: claims.Email, Name: claims.Name,
+			LoginID: claims.LoginID, TenantID: claims.TenantID, Subject: claims.Subject, Email: claims.Email, Name: claims.Name,
 			WorkspaceID: claims.WorkspaceID, WorkspaceRole: claims.WorkspaceRole, Roles: claims.Roles,
 		}, verifyErr
 	}

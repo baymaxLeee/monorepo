@@ -113,7 +113,7 @@ class Connection {
     try {
       const input = localInitialize.parse(params);
       const origin = platformUrl(input.origin, true).origin;
-      const auth = new LocalAuth(origin, async () => {});
+      const auth = new LocalAuth(origin);
       try {
         await auth.bind(input.accessToken, input.expiresAt);
       } catch (error) {

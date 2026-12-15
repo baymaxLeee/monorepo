@@ -68,7 +68,7 @@ func (s *RoleService) Assign(ctx context.Context, userID, roleID string, meta Au
 		if err := txStore.AssignRole(ctx, userID, roleID); err != nil {
 			return err
 		}
-		return txStore.RevokeUserRefreshTokens(ctx, userID)
+		return txStore.RevokeUserLogins(ctx, userID)
 	})
 	if err != nil {
 		return ErrRoleAssignmentFailed

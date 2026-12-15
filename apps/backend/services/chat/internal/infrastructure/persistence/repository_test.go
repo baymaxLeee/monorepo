@@ -9,17 +9,13 @@ import (
 	"github.com/example/monorepo/chat/internal/application"
 )
 
-func TestConversationIntentMatchesCurrentOrLegacyFingerprint(t *testing.T) {
+func TestConversationIntentRequiresSameOperationAndFingerprint(t *testing.T) {
 	intent := application.ConversationIntent{
-		Operation:               application.ConversationCreate,
-		CreateFingerprint:       "current",
-		LegacyCreateFingerprint: "legacy",
+		Operation:         application.ConversationCreate,
+		CreateFingerprint: "current",
 	}
-	for _, fingerprint := range []string{"current", "legacy"} {
-		existing := application.Conversation{Operation: application.ConversationCreate, CreateFingerprint: fingerprint}
-		if !conversationIntentMatches(existing, intent) {
-			t.Fatalf("fingerprint %q did not match", fingerprint)
-		}
+	if !conversationIntentMatches(application.Conversation{Operation: intent.Operation, CreateFingerprint: intent.CreateFingerprint}, intent) {
+		t.Fatal("same intent must match")
 	}
 	for _, existing := range []application.Conversation{
 		{Operation: application.ConversationCreate, CreateFingerprint: "other"},
@@ -51,8 +47,8 @@ func TestRecentConversationCursorWithTiedTimestamps(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	_, err = repo.pool.Exec(t.Context(), `INSERT INTO conversations(id,state,operation,runtime_session_id,create_request_id,create_fingerprint,runtime_request,user_id,tenant_id,workspace_id,title,next_attempt_at,created_at,updated_at)
- SELECT md5($1::text||n), 'ready','create',md5($1::text||n),md5($1::text||n),'test','{}',CASE WHEN n=45 THEN 'other' ELSE 'reader' END,$1,'workspace',n::text,now(),now(),TIMESTAMPTZ '2026-01-01 00:00:01.123456Z' FROM generate_series(1,45) n`, scopeID)
+	_, err = repo.pool.Exec(t.Context(), `INSERT INTO conversations(id,state,operation,runtime_session_id,create_request_id,create_fingerprint,runtime_request,user_id,tenant_id,workspace_id,title,plugin_bindings_source,next_attempt_at,created_at,updated_at)
+ SELECT md5($1::text||n), 'ready','create',md5($1::text||n),md5($1::text||n),'test','{}',CASE WHEN n=45 THEN 'other' ELSE 'reader' END,$1,'workspace',n::text,'none',now(),now(),TIMESTAMPTZ '2026-01-01 00:00:01.123456Z' FROM generate_series(1,45) n`, scopeID)
 	if err != nil {
 		t.Fatal(err)
 	}

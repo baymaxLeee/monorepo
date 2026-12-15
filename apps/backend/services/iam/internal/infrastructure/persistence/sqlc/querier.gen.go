@@ -16,15 +16,19 @@ type Querier interface {
 	ApproveMembership(ctx context.Context, arg ApproveMembershipParams) (int64, error)
 	AssignRole(ctx context.Context, arg AssignRoleParams) error
 	ChangePassword(ctx context.Context, arg ChangePasswordParams) error
+	ConsumeNativeGrant(ctx context.Context, codeHash string) error
 	CountActiveAdmins(ctx context.Context, workspaceID string) (int64, error)
 	CountEnabledWithRole(ctx context.Context, roleID string) (int64, error)
 	CountUsersWithRole(ctx context.Context, name string) (int64, error)
 	CreateCredential(ctx context.Context, arg CreateCredentialParams) error
+	CreateLogin(ctx context.Context, arg CreateLoginParams) error
 	CreateMember(ctx context.Context, arg CreateMemberParams) error
+	CreateNativeGrant(ctx context.Context, arg CreateNativeGrantParams) error
 	CreateRefreshToken(ctx context.Context, arg CreateRefreshTokenParams) error
 	CreateTenant(ctx context.Context, arg CreateTenantParams) error
 	CreateUser(ctx context.Context, arg CreateUserParams) error
 	CreateWorkspace(ctx context.Context, arg CreateWorkspaceParams) error
+	DeleteExpiredGrants(ctx context.Context) error
 	EnsureAllUsersInGuestWorkspace(ctx context.Context, workspaceID string) error
 	EnsureRole(ctx context.Context, arg EnsureRoleParams) error
 	EnsureTenant(ctx context.Context, arg EnsureTenantParams) error
@@ -38,18 +42,21 @@ type Querier interface {
 	ListWorkspaces(ctx context.Context) ([]Workspace, error)
 	ListWorkspacesForAdmin(ctx context.Context) ([]ListWorkspacesForAdminRow, error)
 	LockMember(ctx context.Context, arg LockMemberParams) (LockMemberRow, error)
+	LockNativeGrant(ctx context.Context, codeHash string) (LockNativeGrantRow, error)
 	LockPassword(ctx context.Context, userID string) (string, error)
 	LockRole(ctx context.Context, id string) (Role, error)
-	LockToken(ctx context.Context, tokenHash string) (RefreshToken, error)
+	LockToken(ctx context.Context, tokenHash string) (LockTokenRow, error)
 	LockWorkspace(ctx context.Context, id string) (Workspace, error)
+	LoginActive(ctx context.Context, arg LoginActiveParams) (bool, error)
 	MarkLogin(ctx context.Context, id string) error
 	MemberRoleStatus(ctx context.Context, arg MemberRoleStatusParams) (MemberRoleStatusRow, error)
 	RecordAudit(ctx context.Context, arg RecordAuditParams) error
 	RejectMembership(ctx context.Context, arg RejectMembershipParams) (int64, error)
 	RemoveRole(ctx context.Context, arg RemoveRoleParams) (int64, error)
 	ReplaceToken(ctx context.Context, arg ReplaceTokenParams) error
-	RevokeRefreshToken(ctx context.Context, tokenHash string) error
-	RevokeUserRefreshTokens(ctx context.Context, userID string) error
+	// A refresh may already have rotated the credential while logout was in flight.
+	RevokeLogin(ctx context.Context, tokenHash string) error
+	RevokeUserLogins(ctx context.Context, userID string) error
 	RoleByID(ctx context.Context, id string) (Role, error)
 	RoleByName(ctx context.Context, name string) (Role, error)
 	SetActiveRole(ctx context.Context, arg SetActiveRoleParams) error

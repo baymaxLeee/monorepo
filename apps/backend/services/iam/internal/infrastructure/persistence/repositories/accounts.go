@@ -102,7 +102,7 @@ func (s *Store) EnsureUserWithPassword(ctx context.Context, user application.Use
 		if err = tx.q.ChangePassword(ctx, sqlc.ChangePasswordParams{UserID: user.ID, PasswordHash: passwordHash}); err != nil {
 			return err
 		}
-		return tx.RevokeUserRefreshTokens(ctx, user.ID)
+		return tx.RevokeUserLogins(ctx, user.ID)
 	})
 }
 func (s *Store) RecordAudit(ctx context.Context, e application.IamAuditEvent) error {

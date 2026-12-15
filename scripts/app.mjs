@@ -3,8 +3,9 @@ import { spawn } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 
-const LOCAL_URL = "http://localhost:3000/";
-const VPS_URL = "http://124.222.245.5:8080/";
+import { deployedPlatform, localPlatform, platformUrl } from "../packages/runtime-local/src/platform-url.ts";
+
+const LOCAL_URL = new URL(localPlatform).href;
 const mode = process.argv[2] ?? "local";
 
 if (process.argv.length > 3 || !["local", "vps"].includes(mode)) {
@@ -12,19 +13,10 @@ if (process.argv.length > 3 || !["local", "vps"].includes(mode)) {
   process.exit(2);
 }
 
-const url = mode === "local" ? LOCAL_URL : (process.env.COMER_PLATFORM_URL ?? VPS_URL);
+const url = mode === "local" ? LOCAL_URL : (process.env.COMER_PLATFORM_URL ?? deployedPlatform);
 let parsed;
 try {
-  parsed = new URL(url);
-  if (
-    !["http:", "https:"].includes(parsed.protocol) ||
-    parsed.username ||
-    parsed.password ||
-    parsed.search ||
-    parsed.hash ||
-    parsed.pathname !== "/"
-  )
-    throw new Error("expected a Comer root URL without credentials, query, or fragment");
+  parsed = platformUrl(url, mode === "vps");
 } catch (error) {
   console.error(`Invalid Comer URL: ${error.message}`);
   process.exit(2);
@@ -162,8 +154,8 @@ try {
     if (stopping) throw new Error("App startup interrupted");
   }
 
-  console.log(`→ Starting Electron with ${url}`);
-  const args = ["--dir", "apps/desktop", "launch", `--platform-url=${url}`];
+  console.log(`→ Starting Electron with ${parsed.href}`);
+  const args = ["--dir", "apps/desktop", "launch", `--platform-url=${parsed.href}`];
   if (mode === "vps" && parsed.protocol === "http:") args.push("--allow-http");
   desktop = spawn("pnpm", args, { stdio: "inherit", detached: true });
   desktopDone = completion(desktop);

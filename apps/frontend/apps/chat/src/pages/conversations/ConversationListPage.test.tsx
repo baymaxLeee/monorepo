@@ -164,7 +164,7 @@ test("fresh model choices survive a route remount and clearing the platform cach
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, retry: false } } });
   const mount = () =>
     render(
-      <MemoryRouter>
+      <MemoryRouter initialEntries={["/platform/chat/conversations"]}>
         <ConversationListPage />
       </MemoryRouter>,
       client,
@@ -194,7 +194,7 @@ test("leaving the last model picker aborts its request and a late response canno
   mocks.providers.mockReturnValueOnce(old.promise);
   const mount = () =>
     render(
-      <MemoryRouter>
+      <MemoryRouter initialEntries={["/platform/chat/conversations"]}>
         <ConversationListPage />
       </MemoryRouter>,
       client,
@@ -219,7 +219,7 @@ test("leaving the last model picker aborts its request and a late response canno
 test("a failed model request can be retried without losing the new conversation", async () => {
   mocks.providers.mockRejectedValueOnce(new Error("unavailable"));
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={["/platform/chat/conversations"]}>
       <ConversationListPage />
     </MemoryRouter>,
   );
@@ -232,7 +232,7 @@ test("a failed model request can be retried without losing the new conversation"
 
 test("new conversation renders the shared cloud composer and submits its request shape", async () => {
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={["/platform/chat/conversations"]}>
       <ConversationListPage />
     </MemoryRouter>,
   );
@@ -263,7 +263,7 @@ test("new conversation renders the shared cloud composer and submits its request
 test("the full access warning follows the chosen execution location before a session exists", async () => {
   mocks.desktop = true;
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={["/platform/chat/conversations"]}>
       <ConversationListPage />
     </MemoryRouter>,
   );
@@ -287,7 +287,7 @@ test.each([
   async (from, to, firstWarning, secondWarning) => {
     mocks.desktop = true;
     render(
-      <MemoryRouter>
+      <MemoryRouter initialEntries={["/platform/chat/conversations"]}>
         <ConversationListPage />
       </MemoryRouter>,
     );
@@ -327,7 +327,7 @@ test.each([
 test("Desktop starts in the selected project after switching to this computer", async () => {
   mocks.desktop = true;
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={["/platform/chat/conversations"]}>
       <ConversationListPage />
     </MemoryRouter>,
   );
@@ -350,7 +350,7 @@ test("Desktop discards only a pending local draft when its first message is reje
   mocks.desktop = true;
   mocks.send.mockRejectedValue(new Error("本地运行时不可用"));
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={["/platform/chat/conversations"]}>
       <ConversationListPage />
     </MemoryRouter>,
   );
@@ -367,7 +367,7 @@ test("Desktop discards only a pending local draft when its first message is reje
 test("Desktop defaults to cloud even when local execution is available", async () => {
   mocks.desktop = true;
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={["/platform/chat/conversations"]}>
       <ConversationListPage />
     </MemoryRouter>,
   );
@@ -388,7 +388,7 @@ test("Desktop falls back to cloud when native local execution is unavailable", a
   mocks.desktop = true;
   mocks.info.mockResolvedValue({ platform: "linux", localAvailable: false, origin: "app://platform" });
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={["/platform/chat/conversations"]}>
       <ConversationListPage />
     </MemoryRouter>,
   );
@@ -402,7 +402,7 @@ test("Desktop falls back to cloud when native local execution is unavailable", a
 
 test("new conversation uploads attachments before handing the first message to the session", async () => {
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={["/platform/chat/conversations"]}>
       <ConversationListPage />
     </MemoryRouter>,
   );
@@ -434,7 +434,7 @@ test("new conversation uploads attachments before handing the first message to t
 test("retry after an attachment upload fails reuses the same cloud conversation", async () => {
   mocks.upload.mockRejectedValueOnce(new Error("upload interrupted"));
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={["/platform/chat/conversations"]}>
       <ConversationListPage />
     </MemoryRouter>,
   );
@@ -456,7 +456,7 @@ test("new conversation keeps the editor enabled while creation is pending", asyn
     }),
   );
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={["/platform/chat/conversations"]}>
       <ConversationListPage />
     </MemoryRouter>,
   );
@@ -476,7 +476,7 @@ test("repeated submit while creating cannot create duplicate conversations", asy
     }),
   );
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={["/platform/chat/conversations"]}>
       <ConversationListPage />
     </MemoryRouter>,
   );

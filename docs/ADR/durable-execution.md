@@ -13,7 +13,7 @@
 | 模型授权、外部凭据和请求计量 | AI Gateway | 当前授权、调用记录与模型绑定 |
 | 上传与素材交付 | Storage | 上传意图、精确 revision 和限时签名 |
 
-`gateway` 与 `runtime` 按各自工作负载身份进入[认证中间件](../../apps/backend/services/tools/src/api/http/middleware/worker-auth.ts)。前者提供核验后的作用域，后者提供由 AI Gateway 加密签发的短期工具授权。Tools 不读取 Chat、Runtime 或设备数据库，不控制沙箱，也不能替任一宿主发起 Turn。普通文件操作、审批、Canvas 作业及 Knowledge ingest 各自独立。
+[共享客户端](../../packages/platform-client/src/tools.ts)以服务相对路径提交搜索、引用上传计划、生成与取消。[本机宿主](../../packages/runtime-local/src/host-runtime.ts)添加网关前缀并按白名单发送。[云端适配器](../../apps/backend/services/runtime/src/infrastructure/clients/tools.ts)直接使用 Tools 内网地址和工具授权。`gateway` 与 `runtime` 按各自工作负载身份进入[认证中间件](../../apps/backend/services/tools/src/api/http/middleware/worker-auth.ts)。前者提供核验后的作用域，后者提供由 AI Gateway 加密签发的短期工具授权。Tools 不读取 Chat、Runtime 或设备数据库，不控制沙箱，也不能替任一宿主发起 Turn。普通文件操作、审批、Canvas 作业及 Knowledge ingest 各自独立。
 
 ## 媒体生成
 
@@ -46,7 +46,7 @@ sequenceDiagram
 
 ## 部署与切换
 
-停止旧受理，排空运行、排队及待清理任务。Runtime 的[增量迁移](../../apps/backend/services/runtime/migrations/v1.0.0/v1.0.0.1.up.sql)在仍有未完成责任时会拒绝执行。已结束任务归档并移除旧访问令牌。归档不参与新业务读写。按 [Tools 基线](../../apps/backend/services/tools/migrations/v1.0.0/v1.0.0.0.up.sql)创建独立数据库。World 使用官方 setup，禁止旧执行进程与 Tools 共同消费。核对 [服务声明](../../services.yaml)、工作负载凭据、就绪和网关路径后再开放流量。
+停止旧受理并核对运行、排队及待清理任务，在原环境排空后再切换。[Runtime 基线](../../apps/backend/services/runtime/migrations/v1.0.0/v1.0.0.0.up.sql)只包含会话执行数据，生成任务由 [Tools 基线](../../apps/backend/services/tools/migrations/v1.0.0/v1.0.0.0.up.sql) 在独立数据库中创建。World 使用官方 setup，禁止其他执行进程与 Tools 共同消费。核对 [服务声明](../../services.yaml)、工作负载凭据、就绪和网关路径后再开放流量。
 
 ## 实现与验证
 

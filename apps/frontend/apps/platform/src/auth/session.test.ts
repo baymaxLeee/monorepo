@@ -66,6 +66,43 @@ it("commits login in Platform and authenticates separately bundled generated cli
   expect(runtime.getPlatformAuth()!.getAccessToken()).toBeNull();
 });
 
+it("serializes cookie mutations across tabs without blocking preflight refresh", async () => {
+  const app = await host();
+  let released: Promise<unknown> = Promise.resolve();
+  const acquire = vi.fn((_key: string, run: () => Promise<unknown>) => {
+    const operation = released.then(run);
+    released = operation.catch(() => undefined);
+    return operation;
+  });
+  vi.stubGlobal("navigator", { locks: { request: acquire } });
+  const rotated = Promise.withResolvers<void>();
+  const entered = Promise.withResolvers<void>();
+  const requests: string[] = [];
+  app.api.apiHttp.defaults.adapter = async (config) => {
+    requests.push(config.url!);
+    if (config.url?.endsWith("/refresh")) {
+      entered.resolve();
+      await rotated.promise;
+    }
+    return { data: session, status: 200, statusText: "OK", headers: {}, config };
+  };
+  const refreshing = app.auth.refreshSession();
+  await entered.promise;
+  const logout = app.auth.logout();
+  try {
+    await vi.waitFor(() => expect(acquire).toHaveBeenCalledTimes(2));
+    expect(acquire.mock.calls[0]?.[0]).toBe(acquire.mock.calls[1]?.[0]);
+    expect(requests).toEqual(["/api/iam-server/refresh"]);
+  } finally {
+    rotated.resolve();
+    await Promise.all([refreshing, logout]);
+  }
+  expect(requests).toEqual(["/api/iam-server/refresh", "/api/iam-server/logout"]);
+  await expect(app.auth.switchActiveWorkspace({ workspaceId: "missing" })).rejects.toThrow("工作区");
+  expect(requests.slice(-2)).toEqual(["/api/iam-server/refresh", "/api/iam-server/session/active-workspace"]);
+  expect(acquire).toHaveBeenCalledTimes(4);
+});
+
 it("coalesces host and remote refresh and clears credentials on refresh rejection", async () => {
   const app = await host();
   const result = await Promise.all([app.auth.refreshSession(), runtime.getPlatformAuth()!.refreshAccessToken()]);

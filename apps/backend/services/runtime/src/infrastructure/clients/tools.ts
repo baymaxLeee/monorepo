@@ -1,5 +1,7 @@
 import {
   submitMedia,
+  requestSearch,
+  type ToolsTransport,
   cancelMedia,
   remoteMediaResultSchema,
   remoteMediaRequestSchema,
@@ -14,15 +16,14 @@ import type { ToolGrant } from "../provider/capability.js";
 import { storageClient } from "./storage.js";
 
 export type GeneratedTaskFile = RemoteMediaResult["files"][number];
-function transport(actor: ToolGrant) {
+function transport(actor: ToolGrant): ToolsTransport {
   const settings = getServerSettings();
-  return async (path: string, init: RequestInit) => {
-    if (!path.startsWith("/api/tools-server/")) throw new Error("invalid tool endpoint");
+  return async (path, init) => {
     const headers = new Headers(init.headers);
     headers.set("X-Caller-Service", "runtime");
     headers.set("X-Internal-Token", settings.internalApiToken);
     headers.set("X-Tool-Grant", actor);
-    return fetch(settings.toolsServiceUrl + path.slice("/api/tools-server".length), {
+    return fetch(settings.toolsServiceUrl + path, {
       ...init,
       headers,
       redirect: "error",
@@ -30,12 +31,7 @@ function transport(actor: ToolGrant) {
   };
 }
 export async function search(actor: ToolGrant, input: WebSearchInput, signal?: AbortSignal) {
-  const r = await transport(actor)("/api/tools-server/search", {
-    method: "POST",
-    body: JSON.stringify(input),
-    headers: { "Content-Type": "application/json" },
-    signal,
-  });
+  const r = await requestSearch(transport(actor), input, signal);
   if (!r.ok) throw new Error(await rejectedResponseMessage(r));
   return webSearchOutputSchema.parse(await r.json());
 }

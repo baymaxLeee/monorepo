@@ -12,6 +12,8 @@ import (
 )
 
 type Claims struct {
+	LoginID       string   `json:"sid"`
+	TokenID       string   `json:"jti"`
 	TenantID      string   `json:"tenant_id,omitempty"`
 	Subject       string   `json:"sub"`
 	Email         string   `json:"email"`

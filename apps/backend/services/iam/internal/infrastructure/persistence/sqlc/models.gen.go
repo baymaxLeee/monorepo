@@ -8,20 +8,6 @@ import (
 	"time"
 )
 
-type RefreshToken struct {
-	ID                string
-	UserID            string
-	TokenHash         string
-	UserAgent         string
-	IPAddress         string
-	ExpiresAt         time.Time
-	RevokedAt         *time.Time
-	CreatedAt         time.Time
-	LastUsedAt        *time.Time
-	ReplacedByTokenID *string
-	ActiveWorkspaceID *string
-}
-
 type Role struct {
 	ID          string
 	Name        string

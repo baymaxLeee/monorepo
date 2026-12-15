@@ -1,4 +1,4 @@
--- Canonical reinstall-only schema baseline. See ADR-0073.
+-- IAM fresh-install baseline.
 -- The migration runner owns the migration table and version/checksum update.
 
 
@@ -39,10 +39,30 @@ CREATE TABLE public.iam_audit_events (
 
 
 
+CREATE TABLE public.login_sessions (
+    id varchar(26) PRIMARY KEY,
+    user_id varchar(26) NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    revoked_at timestamp with time zone
+);
+
+CREATE INDEX ix_login_sessions_user ON public.login_sessions (user_id) WHERE revoked_at IS NULL;
+
+CREATE TABLE public.native_grants (
+    code_hash varchar(43) PRIMARY KEY,
+    login_id varchar(26) NOT NULL REFERENCES public.login_sessions(id) ON DELETE CASCADE,
+    workspace_id varchar(26) NOT NULL,
+    expires_at timestamp with time zone NOT NULL
+);
+
+CREATE INDEX ix_native_grants_login ON public.native_grants (login_id);
+CREATE INDEX ix_native_grants_expires ON public.native_grants (expires_at);
+
 CREATE TABLE public.refresh_tokens (
     id character varying(26) NOT NULL,
-    user_id character varying(26) NOT NULL,
-    token_hash character(44) NOT NULL,
+    login_id varchar(26) NOT NULL REFERENCES public.login_sessions(id) ON DELETE CASCADE,
+    client text NOT NULL CHECK (client IN ('web','native')),
+    token_hash varchar(43) NOT NULL,
     user_agent character varying(512) DEFAULT ''::character varying NOT NULL,
     ip_address character varying(64) DEFAULT ''::character varying NOT NULL,
     expires_at timestamp with time zone NOT NULL,
@@ -260,7 +280,7 @@ CREATE INDEX idx_refresh_tokens_expires_at ON public.refresh_tokens USING btree 
 
 
 
-CREATE INDEX idx_refresh_tokens_user_id ON public.refresh_tokens USING btree (user_id);
+CREATE INDEX ix_refresh_tokens_login ON public.refresh_tokens (login_id);
 
 
 
@@ -291,8 +311,11 @@ ALTER TABLE ONLY public.refresh_tokens
 
 
 
-ALTER TABLE ONLY public.refresh_tokens
-    ADD CONSTRAINT fk_refresh_tokens_user FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+ALTER TABLE ONLY public.native_grants
+    ADD CONSTRAINT fk_native_grants_workspace FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.login_sessions
+    ADD CONSTRAINT fk_login_sessions_user FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
 
 
 

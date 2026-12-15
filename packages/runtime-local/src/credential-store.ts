@@ -29,9 +29,10 @@ async function privateDirectory(path: string) {
     throw new Error("请检查登录目录权限");
 }
 
-async function locked<T>(dir: string, signal: AbortSignal, run: () => Promise<T>, timeout = 5_000) {
+async function locked<T>(dir: string, signal: AbortSignal, run: (waited: boolean) => Promise<T>, timeout = 5_000) {
   const deadline = performance.now() + timeout;
   let release;
+  let waited = false;
   while (!release) {
     signal.throwIfAborted();
     try {
@@ -39,11 +40,12 @@ async function locked<T>(dir: string, signal: AbortSignal, run: () => Promise<T>
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EAGAIN") throw error;
       if (performance.now() >= deadline) throw new TransientAuthError();
+      waited = true;
       await delay(10, undefined, { signal });
     }
   }
   try {
-    return await run();
+    return await run(waited);
   } finally {
     release();
   }
@@ -96,8 +98,13 @@ export async function credentialStore(origin: string, signal: AbortSignal) {
 
   return {
     load: () => locked(dir, signal, () => read(path, origin)),
-    // Only the refresh guard spans a token rotation. A login, logout or
-    // ordinary read never needs to acquire it.
+    // No commit lock is held during browser consent. An abandoned lock is
+    // released by the OS if the initiating process exits.
+    async consent<T>(cancel: AbortSignal, run: (waited: boolean) => Promise<T>) {
+      const guard = join(dir, "consent");
+      await privateDirectory(guard);
+      return locked(guard, cancel, run, Infinity);
+    },
     async rotate<T>(run: () => Promise<T>) {
       const guard = join(dir, "refresh");
       await privateDirectory(guard);

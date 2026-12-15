@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { chmod, mkdtemp, mkdir, writeFile, readFile, rm, stat, symlink, rename } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, writeFile, readFile, realpath, rm, stat, symlink, rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -7,7 +7,7 @@ import { expect, it, vi } from "vitest";
 
 import { browserGrant } from "../src/browser-login";
 import { nativeLogin } from "../src/native-login";
-import { holdRuntimeDirectory } from "../src/runtime-home";
+import * as home from "../src/runtime-home";
 
 it.skipIf(process.platform !== "darwin")(
   "serializes rotating credentials, isolates origins and prevents stale renewals after logout",
@@ -33,6 +33,10 @@ it.skipIf(process.platform !== "darwin")(
     let status = 200;
     const request = vi.fn(async (url: string, init: RequestInit) => {
       const headers = new Headers(init.headers);
+      if (url.endsWith("/me")) {
+        expect(headers.get("Authorization")).toBe("Bearer temporary");
+        return Response.json(user);
+      }
       expect(headers.get("Origin")).toBe(origin);
       expect(headers.get("Cookie")).toBe(cookie);
       if (status !== 200 || url.endsWith("/logout")) return new Response(null, { status });
@@ -60,7 +64,7 @@ it.skipIf(process.platform !== "darwin")(
     expect(request).not.toHaveBeenCalled();
     await chmod(join(home, "auth"), 0o700);
     await Promise.all([a.authenticate(), b.authenticate()]);
-    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls.filter(([url]) => url.endsWith("/refresh"))).toHaveLength(1);
     expect((await stat(path)).mode & 0o777).toBe(0o600);
     const raw = await readFile(path, "utf8");
     expect(raw).toContain(cookie);
@@ -180,7 +184,7 @@ const session = {
 const loginResponse = () =>
   Response.json({ ...session, accessToken: "next" }, { headers: { "Set-Cookie": "refresh_token=next; HttpOnly" } });
 async function fixture(cleanup: (fn: () => Promise<void>) => void) {
-  const home = await mkdtemp(join(tmpdir(), "auth-"));
+  const home = await realpath(await mkdtemp(join(tmpdir(), "auth-")));
   vi.stubEnv("COMER_HOME", home);
   cleanup(async () => {
     vi.unstubAllGlobals();
@@ -215,7 +219,7 @@ nativeTest("browser consent holds no commit lock and a logout fences a late sign
   const result = expect(signIn).rejects.toThrow();
   try {
     const params = await waiting.promise;
-    holdRuntimeDirectory(dir)();
+    home.holdRuntimeDirectory(dir)();
     await create().logout();
     await callback(params.get("redirect_uri") + "?code=" + "a".repeat(43) + "&state=" + params.get("state"));
     await result;
@@ -251,13 +255,17 @@ nativeTest.for([200, 401, 503])(
   async (status, { onTestFinished }) => {
     const { dir, file, create, seed } = await fixture(onTestFinished);
     await seed();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json(session.user)),
+    );
     const a = create();
     await a.authenticate();
     let replacement = "";
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => {
-        holdRuntimeDirectory(dir)();
+        home.holdRuntimeDirectory(dir)();
         await seed();
         replacement = await readFile(file, "utf8");
         return status === 200 ? loginResponse() : new Response(null, { status });
@@ -271,6 +279,10 @@ nativeTest.for([200, 401, 503])(
 nativeTest("a rejected workspace bearer does not invalidate the refresh grant", async ({ onTestFinished }) => {
   const { create, seed, file } = await fixture(onTestFinished);
   await seed();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json(session.user)),
+  );
   const client = create();
   await client.authenticate();
   const request = vi.fn(async (url: string, init: RequestInit) => {
@@ -364,7 +376,7 @@ nativeTest("logout releases storage before revocation and never removes a later 
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => {
-      holdRuntimeDirectory(dir)();
+      home.holdRuntimeDirectory(dir)();
       await expect(stat(file)).rejects.toMatchObject({ code: "ENOENT" });
       await seed();
       replacement = await readFile(file, "utf8");
@@ -374,4 +386,44 @@ nativeTest("logout releases storage before revocation and never removes a later 
   await expect(create().logout()).rejects.toThrow("撤销");
   expect(replacement).not.toBe("");
   expect(await readFile(file, "utf8")).toBe(replacement);
+});
+
+nativeTest("two clients share one browser consent and one native exchange", async ({ onTestFinished }) => {
+  const { create, dir } = await fixture(onTestFinished);
+  const callback = fetch;
+  const waiting = Promise.withResolvers<URLSearchParams>();
+  const exchange = vi.fn(loginResponse);
+  vi.stubGlobal("fetch", exchange);
+  const open = vi.fn((link: string) => waiting.resolve(new URL(link).searchParams));
+  const cancel = new AbortController();
+  const first = create().authenticate(open, undefined, cancel.signal);
+  const params = await waiting.promise;
+  const acquire = vi.spyOn(home, "holdRuntimeDirectory");
+  const second = create().authenticate(open, undefined, cancel.signal);
+  const result = Promise.all([first, second]);
+  try {
+    await vi.waitFor(() => expect(acquire).toHaveBeenCalledWith(join(dir, "consent")));
+    expect(open).toHaveBeenCalledTimes(1);
+    await callback(params.get("redirect_uri") + "?code=" + "a".repeat(43) + "&state=" + params.get("state"));
+    const [one, two] = await result;
+    expect(two).toEqual(one);
+    expect(exchange).toHaveBeenCalledTimes(1);
+  } finally {
+    acquire.mockRestore();
+    cancel.abort();
+    await result.catch(() => {});
+  }
+});
+
+nativeTest("a cached bearer cannot restore a revoked web login", async ({ onTestFinished }) => {
+  const { create, seed, file } = await fixture(onTestFinished);
+  await seed();
+  const request = vi.fn(async (_url: string) => new Response(null, { status: 401 }));
+  vi.stubGlobal("fetch", request);
+  await expect(create().authenticate()).rejects.toThrow("comer login");
+  expect(request.mock.calls.map(([url]) => url)).toEqual([
+    origin + "/api/iam-server/me",
+    origin + "/api/iam-server/refresh",
+  ]);
+  await expect(stat(file)).rejects.toMatchObject({ code: "ENOENT" });
 });

@@ -113,11 +113,7 @@ func (repository *Repository) Reserve(
 }
 
 func conversationIntentMatches(existing application.Conversation, intent application.ConversationIntent) bool {
-	if existing.Operation != intent.Operation {
-		return false
-	}
-	return existing.CreateFingerprint == intent.CreateFingerprint ||
-		(intent.LegacyCreateFingerprint != "" && existing.CreateFingerprint == intent.LegacyCreateFingerprint)
+	return existing.Operation == intent.Operation && existing.CreateFingerprint == intent.CreateFingerprint
 }
 
 func (repository *Repository) BindRuntimeSession(

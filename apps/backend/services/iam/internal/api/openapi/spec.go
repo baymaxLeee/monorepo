@@ -19,6 +19,7 @@ func document() map[string]any {
 				"403":         problemResponse(),
 				"404":         problemResponse(),
 				"409":         problemResponse(),
+				"5XX":         problemResponse(),
 			},
 		}
 		if request != nil {

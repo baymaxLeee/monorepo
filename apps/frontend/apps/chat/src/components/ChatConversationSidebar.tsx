@@ -11,9 +11,10 @@ import {
 import { getDesktopBridge, type LocalSessionSummary } from "@repo/shared/desktop";
 import { CloudIcon, PanelLeftCloseIcon, SquarePenIcon } from "lucide-react";
 import { memo, useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { useConversationHistory } from "../hooks/useConversationHistory";
+import { useConversationLocation } from "../hooks/useConversationLocation";
 import { useLocalHistory } from "../hooks/useLocalHistory";
 import { ChatConversationActions } from "./ChatConversationActions";
 import { ChatScrollPane } from "./ChatScrollPane";
@@ -24,10 +25,7 @@ const HISTORY_PAGE_SIZE = 40;
 
 export const ChatConversationSidebar = memo(function ChatConversationSidebar() {
   const { isMobile, open, setOpen, setOpenMobile } = useSidebar();
-  const { pathname, search } = useLocation();
-  const isLocal =
-    pathname.startsWith("/platform/chat/local/") ||
-    (pathname === "/platform/chat/conversations" && new URLSearchParams(search).get("location") === "local");
+  const isLocal = useConversationLocation() === "local";
   const desktop = getDesktopBridge();
   const history = useConversationHistory();
   const navigate = useNavigate();

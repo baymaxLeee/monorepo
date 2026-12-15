@@ -22,11 +22,13 @@ type Config struct {
 }
 
 type Claims struct {
+	LoginID                                                    string
 	TenantID, Subject, Email, Name, WorkspaceID, WorkspaceRole string
 	Roles                                                      []string
 }
 
 type Store interface {
+	LoginActive(context.Context, string, string) (bool, error)
 	Ping(context.Context) error
 	MemberRoleStatus(context.Context, string, string) (string, string, error)
 }
@@ -195,7 +197,7 @@ func (rt *Router) authorizeNative(c *gin.Context) {
 		writeProblem(w, 403, "session_mismatch", "check your current workspace")
 		return
 	}
-	code, err := rt.auth.AuthorizeNative(r.Context(), claims.Subject, claims.WorkspaceID, cookie.Value, req.Challenge, req.RedirectURI, application.RequestMetaFromHTTP(r))
+	code, err := rt.auth.AuthorizeNative(r.Context(), claims.LoginID, claims.Subject, claims.WorkspaceID, cookie.Value, req.Challenge, req.RedirectURI)
 	if err != nil {
 		writeProblem(w, 403, "authorization_failed", "could not authorize native client")
 		return
@@ -225,11 +227,14 @@ func (rt *Router) exchangeNative(c *gin.Context) {
 		return
 	}
 	response, token, expires, err := rt.auth.ExchangeNative(r.Context(), req.Code, req.Verifier, req.RedirectURI, application.RequestMetaFromHTTP(r))
-	if err != nil {
+	if errors.Is(err, application.ErrInvalidCredentials) || errors.Is(err, application.ErrInvalidRefreshToken) {
 		writeProblem(w, 401, "invalid_grant", "invalid or expired grant")
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
+	if err != nil {
+		writeProblem(w, http.StatusInternalServerError, "session_failed", "could not create session")
+		return
+	}
 	rt.setRefreshCookie(w, token, expires)
 	writeJSON(w, 200, response)
 }
@@ -331,7 +336,7 @@ func (rt *Router) switchActiveWorkspace(c *gin.Context) {
 		return
 	}
 	response, refreshToken, refreshExpiresAt, err := rt.auth.SwitchActiveWorkspace(
-		r.Context(), cookie.Value, req.WorkspaceID, claims.Subject,
+		r.Context(), cookie.Value, application.WorkspaceSwitch{LoginID: claims.LoginID, UserID: claims.Subject, WorkspaceID: req.WorkspaceID},
 		application.RequestMetaFromHTTP(r), application.AuditMetaFromHTTP(r, claims.Subject),
 	)
 	switch {
@@ -632,6 +637,15 @@ func (rt *Router) claimsFromRequest(w http.ResponseWriter, r *http.Request) (Cla
 		writeProblem(w, http.StatusUnauthorized, "invalid_access_token", "access token is invalid")
 		return Claims{}, false
 	}
+	active, err := rt.store.LoginActive(r.Context(), claims.LoginID, claims.Subject)
+	if err != nil {
+		writeProblem(w, http.StatusServiceUnavailable, "login_unavailable", "could not verify login")
+		return Claims{}, false
+	}
+	if !active {
+		writeProblem(w, http.StatusUnauthorized, "invalid_access_token", "login is no longer active")
+		return Claims{}, false
+	}
 	return claims, true
 }
 
@@ -722,6 +736,7 @@ func (rt *Router) activeWorkspaceAdmin(ctx context.Context, workspaceID, userID 
 }
 
 func (rt *Router) setRefreshCookie(w http.ResponseWriter, token string, expiresAt time.Time) {
+	w.Header().Set("Cache-Control", "no-store")
 	http.SetCookie(w, &http.Cookie{
 		Name:     rt.cfg.RefreshCookieName,
 		Value:    token,

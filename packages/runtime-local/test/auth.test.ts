@@ -5,59 +5,32 @@ import { LocalAuth } from "../src/auth";
 import { platformLaunch, platformUrl } from "../src/platform-url";
 const user = { id: "user", activeWorkspace: { tenantId: "tenant", workspaceId: "workspace", status: "active" } };
 const expires = "2099-01-01T00:00:00Z";
-const load = async () => (await fetch()).json();
 beforeEach(() => {
   fetch.mockReset();
   vi.stubGlobal("fetch", fetch);
 });
-it("refresh is single-flight and logout fences a late refresh result", async () => {
-  const scopes: (string | null)[] = [];
-  const auth = new LocalAuth("https://platform.test", async (scope) => {
-    scopes.push(scope);
-  });
-  fetch.mockResolvedValueOnce(Response.json(user));
+it("unapproved accounts receive no local scope", async () => {
+  const auth = new LocalAuth("https://platform.test");
+  fetch.mockResolvedValueOnce(Response.json({ id: "u", activeWorkspace: null }));
   await auth.bind("token", expires);
-  let deliver!: (response: Response) => void;
-  fetch.mockReturnValueOnce(
-    new Promise<Response>((resolve) => {
-      deliver = resolve;
-    }),
-  );
-  const first = auth.refresh(load),
-    second = auth.refresh(load);
-  const outcome = Promise.allSettled([first, second]);
-  await auth.clear();
-  deliver(Response.json({ accessToken: "new", expiresAt: expires, user }));
-  expect((await outcome).every((result) => result.status === "rejected")).toBe(true);
-  expect(fetch).toHaveBeenCalledTimes(2);
-  expect(scopes.at(-1)).toBe(null);
-  await expect(auth.fetch("/api/ai-gateway-server/models/provider")).rejects.toThrow("登录");
-});
-it("unapproved accounts keep Web auth but receive no local scope", async () => {
-  const change = vi.fn(async () => {}),
-    auth = new LocalAuth("https://platform.test", change);
-  fetch.mockResolvedValueOnce(
-    Response.json({ accessToken: "new", expiresAt: expires, user: { id: "u", activeWorkspace: null } }),
-  );
-  expect((await auth.refresh(load)).accessToken).toBe("new");
-  expect(change).not.toHaveBeenCalled();
+  expect(auth.valid()).toBe(false);
   await expect(auth.fetch("/api/ai-gateway-server/models/provider")).rejects.toThrow("工作区");
 });
 it("cannot act as a generic authenticated proxy", async () => {
-  const auth = new LocalAuth("https://platform.test", async () => {});
+  const auth = new LocalAuth("https://platform.test");
   await expect(auth.fetch("https://evil.test")).rejects.toThrow("未授权");
   expect(fetch).not.toHaveBeenCalled();
 });
 it("returns a rejected model response after refreshing an expired bearer", async () => {
-  const auth = new LocalAuth("https://platform.test", async () => {});
+  const auth = new LocalAuth("https://platform.test");
   const rejected = Response.json({ code: "conflict", message: "request active" }, { status: 409 });
   fetch
     .mockResolvedValueOnce(Response.json(user))
-    .mockResolvedValueOnce(Response.json({ accessToken: "new", expiresAt: expires, user }))
+    .mockResolvedValueOnce(Response.json(user))
     .mockResolvedValueOnce(rejected);
 
   await auth.bind("expired", "2000-01-01T00:00:00Z");
-  await auth.refresh(load);
+  await auth.bind("new", expires);
   const response = await auth.fetch("/api/ai-gateway-server/models/provider/responses", { method: "POST" });
 
   expect(response).toBe(rejected);
@@ -66,7 +39,7 @@ it("returns a rejected model response after refreshing an expired bearer", async
   expect(fetch.mock.calls[2]?.[1]).toMatchObject({ headers: { Authorization: "Bearer new" } });
 });
 it("lets the caller own local inference stream cancellation", async () => {
-  const auth = new LocalAuth("https://platform.test", async () => {});
+  const auth = new LocalAuth("https://platform.test");
   fetch.mockResolvedValueOnce(Response.json(user)).mockResolvedValueOnce(new Response());
   await auth.bind("token", expires);
   const abort = new AbortController();
@@ -79,7 +52,7 @@ it("lets the caller own local inference stream cancellation", async () => {
   expect(fetch.mock.calls[1]?.[1]?.signal).toBe(abort.signal);
 });
 it("lets the caller own long-running media cancellation", async () => {
-  const auth = new LocalAuth("https://platform.test", async () => {});
+  const auth = new LocalAuth("https://platform.test");
   fetch.mockResolvedValueOnce(Response.json(user)).mockResolvedValueOnce(new Response());
   await auth.bind("token", expires);
   const abort = new AbortController();
@@ -92,7 +65,7 @@ it("lets the caller own long-running media cancellation", async () => {
   expect(fetch.mock.calls[1]?.[1]?.signal).toBe(abort.signal);
 });
 it("allows only signed Storage upload-session paths for local media bytes", async () => {
-  const auth = new LocalAuth("https://platform.test", async () => {});
+  const auth = new LocalAuth("https://platform.test");
   fetch.mockResolvedValueOnce(Response.json(user)).mockResolvedValueOnce(new Response(null, { status: 201 }));
   await auth.bind("token", expires);
   const path =
@@ -145,7 +118,7 @@ it("uses bundled renderer resources only for a packaged launch", () => {
   ).toEqual({ url: "http://localhost:3000", allowHttp: false, prompt: false, embedded: false });
 });
 it("only permits platform model operations and rejects cloud session relays", async () => {
-  const auth = new LocalAuth("https://platform.test", async () => {});
+  const auth = new LocalAuth("https://platform.test");
   fetch.mockResolvedValueOnce(Response.json(user)).mockResolvedValueOnce(new Response());
   await auth.bind("token", expires);
   await expect(auth.fetch("/api/ai-gateway-server/models/provider/responses")).rejects.toThrow("未授权");
@@ -154,4 +127,18 @@ it("only permits platform model operations and rejects cloud session relays", as
   await expect(
     auth.fetch("/api/ai-gateway-server/models/provider/responses", { method: "POST" }),
   ).resolves.toBeInstanceOf(Response);
+});
+
+it("sends only the local bearer to the Tools gateway and rejects service-relative paths", async () => {
+  const auth = new LocalAuth("https://platform.test");
+  fetch.mockResolvedValueOnce(Response.json(user)).mockResolvedValue(new Response());
+  await auth.bind("user-token", expires);
+  for (const route of ["/search", "/generations/references", "/generations", "/generations/cancel"]) {
+    await expect(auth.fetch(route, { method: "POST" })).rejects.toThrow("未授权");
+    await auth.fetch("/api/tools-server" + route, { method: "POST" });
+    expect(fetch).toHaveBeenLastCalledWith(
+      "https://platform.test/api/tools-server" + route,
+      expect.objectContaining({ headers: { Authorization: "Bearer user-token" }, redirect: "error" }),
+    );
+  }
 });

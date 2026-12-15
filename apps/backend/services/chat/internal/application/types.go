@@ -102,17 +102,15 @@ type PluginBindingsSource string
 const (
 	PluginBindingsNone          PluginBindingsSource = "none"
 	PluginBindingsTrustedCanvas PluginBindingsSource = "trusted-canvas-host"
-	PluginBindingsLegacy        PluginBindingsSource = "legacy-untrusted"
 )
 
 type ConversationIntent struct {
-	Operation               ConversationOperation
-	Input                   CreateConversationInput
-	CreateFingerprint       string
-	LegacyCreateFingerprint string
-	RuntimeRequest          json.RawMessage
-	SourceConversationID    *string
-	SourceMessageID         *string
+	Operation            ConversationOperation
+	Input                CreateConversationInput
+	CreateFingerprint    string
+	RuntimeRequest       json.RawMessage
+	SourceConversationID *string
+	SourceMessageID      *string
 }
 
 type Repository interface {

@@ -7,8 +7,8 @@ import { resolveRuntimeHome } from "@repo/runtime-local/home";
 
 import { help, parseCliArgs } from "./cli/args.ts";
 import { platformLogin } from "./cli/auth-login.ts";
-import { createProcessLoginTerminal } from "./cli/auth-terminal.ts";
 import { selectSession, openSessionSelector } from "./cli/session-picker.ts";
+import { terminalInput } from "./cli/terminal-input.ts";
 import { AgentSession } from "./core/agent-session.ts";
 import { safeText } from "./core/messages.ts";
 import { providers } from "./core/model-registry.ts";
@@ -56,13 +56,26 @@ export async function main(argv: string[]) {
     return next;
   }
   let output = createSessionStream(ui);
-  const loginTerminal = createProcessLoginTerminal(options, quit);
+  const input = !useTui && interactive ? terminalInput(terminal, quit) : undefined;
   try {
     if (terminal && workspace && !ui) process.stderr.write("本地项目 " + safeText(workspace) + "\n");
     const { authenticate, logout } = platformLogin(origin, exit.signal);
     if (command === "logout") return await logout();
-    const loginBody = await loginTerminal.credentials();
-    const initial = await authenticate(terminal || command === "login", loginBody);
+    const interrupt = () => {
+      process.exitCode = 130;
+      quit();
+    };
+    process.once("SIGINT", interrupt);
+    let initial;
+    try {
+      initial = await authenticate(terminal || command === "login");
+    } catch (error) {
+      if (exit.signal.aborted) return;
+      throw error;
+    } finally {
+      process.off("SIGINT", interrupt);
+    }
+    if (exit.signal.aborted) return;
     if (command === "login") {
       process.stderr.write("已登录 " + origin + "\n");
       return;
@@ -74,7 +87,7 @@ export async function main(argv: string[]) {
     let login = initial;
     async function refresh(rejectedToken?: string) {
       cancelRefresh?.();
-      const next = await authenticate(false, undefined, rejectedToken);
+      const next = await authenticate(false, rejectedToken);
       if (client && next.accessToken !== login.accessToken) await client.authorize(next);
       login = next;
       if (!exit.signal.aborted) renew();
@@ -170,7 +183,7 @@ export async function main(argv: string[]) {
       if (sessionId) await session.attach();
       if (!ui)
         void (async () => {
-          for await (const line of loginTerminal.input!) submit(line);
+          for await (const line of input!.lines) submit(line);
           // EOF follows the queued commands. Only cancellation interrupts a live request.
           events.emit("event", { type: "quit" });
         })().catch(quit);
@@ -286,7 +299,7 @@ export async function main(argv: string[]) {
     ui?.close();
     await renewal;
     cancelRefresh?.();
-    loginTerminal.close();
+    input?.close();
     await queue.return?.();
     await client?.close();
   }

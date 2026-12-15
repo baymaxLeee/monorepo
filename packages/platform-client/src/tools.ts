@@ -120,9 +120,20 @@ async function isRetryableMediaResponse(response: Response): Promise<boolean> {
   }
 }
 
-type Transport = (path: string, init: RequestInit) => Promise<Response>;
+export type ToolsPath = "/search" | "/generations/references" | "/generations" | "/generations/cancel";
+export type ToolsTransport = (path: ToolsPath, init: RequestInit) => Promise<Response>;
+
+export function requestSearch(send: ToolsTransport, input: unknown, signal?: AbortSignal) {
+  return send("/search", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+    signal,
+  });
+}
+
 export async function submitMedia(
-  fetchApi: Transport,
+  fetchApi: ToolsTransport,
   request: RemoteMediaRequest,
   signal: AbortSignal,
   upload: (ref: RemoteMediaReference, index: number, url: string, signal: AbortSignal) => Promise<void>,
@@ -134,7 +145,7 @@ export async function submitMedia(
   const references: Array<(typeof request.references)[number] & { uploadId: string }> = [];
   for (const [index, reference] of request.references.entries()) {
     const requestedPath = requestedPaths[index]!;
-    const planned = await fetchApi("/api/tools-server/generations/references", {
+    const planned = await fetchApi("/generations/references", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ownerRef: request.ownerRef, index, ...reference, path: requestedPath }),
@@ -154,7 +165,7 @@ export async function submitMedia(
   for (;;) {
     signal.throwIfAborted();
     try {
-      const response = await fetchApi("/api/tools-server/generations", {
+      const response = await fetchApi("/generations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body,
@@ -171,10 +182,10 @@ export async function submitMedia(
   }
 }
 export async function cancelMedia(
-  fetchApi: Transport,
+  fetchApi: ToolsTransport,
   identity: z.infer<typeof mediaRequestIdentitySchema>,
 ): Promise<void> {
-  const response = await fetchApi("/api/tools-server/generations/cancel", {
+  const response = await fetchApi("/generations/cancel", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(identity),

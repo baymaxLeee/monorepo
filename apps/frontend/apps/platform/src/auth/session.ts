@@ -28,6 +28,9 @@ import {
 
 export { onSessionChange } from "./storage";
 
+// The browser shares one rotating HttpOnly cookie between same-origin tabs.
+const browserSession = { requestLock: "comer.iam-session" };
+
 interface SessionCoordinator {
   epoch: number;
   refreshPromise: Promise<AuthSession | null> | null;
@@ -63,12 +66,12 @@ export async function loginNative(): Promise<AuthSession> {
 
 export async function register(input: RegisterInput): Promise<AuthSession> {
   const epoch = beginSessionOperation();
-  return commitCurrentSession(epoch, await registerRequest(input));
+  return commitCurrentSession(epoch, await registerRequest(input, browserSession));
 }
 
 export async function login(input: LoginInput): Promise<AuthSession> {
   const epoch = beginSessionOperation();
-  return commitCurrentSession(epoch, await loginRequest(input));
+  return commitCurrentSession(epoch, await loginRequest(input, browserSession));
 }
 
 export async function logout(): Promise<void> {
@@ -76,7 +79,7 @@ export async function logout(): Promise<void> {
   const desktop = getDesktopBridge();
   try {
     if (desktop) await desktop.logout();
-    else await logoutRequest({ skipErrorNotify: true });
+    else await logoutRequest({ ...browserSession, skipErrorNotify: true });
   } catch {
     emit(Events.ApiError, "未能确认平台撤销成功，请检查登录状态。");
   } finally {
@@ -100,7 +103,7 @@ export async function refreshSession(rejectedToken?: string): Promise<AuthSessio
         if (result.status === "transient") return cached();
         if (result.status === "ok") session = result.session as AuthSession;
       } else {
-        session = await refreshSessionRequest({ skipErrorNotify: true });
+        session = await refreshSessionRequest({ ...browserSession, skipErrorNotify: true });
       }
       if (session) {
         if (session.accessToken === getRejectedToken()) return null;
@@ -129,7 +132,7 @@ export async function switchActiveWorkspace({ workspaceId }: { workspaceId: stri
   const desktop = getDesktopBridge();
   const session = desktop
     ? ((await desktop.switchWorkspace(workspaceId)) as AuthSession)
-    : await switchActiveWorkspaceRequest({ workspaceId });
+    : await switchActiveWorkspaceRequest({ workspaceId }, browserSession);
   if (
     (expectedUserId !== undefined && session.user.id !== expectedUserId) ||
     session.user.activeWorkspace?.workspaceId !== workspaceId
@@ -140,13 +143,16 @@ export async function switchActiveWorkspace({ workspaceId }: { workspaceId: stri
 }
 
 export async function authorizeClient(userId: string, workspaceId: string, challenge: string, redirect: string) {
-  const { code } = await authorizeNative({
-    userId,
-    workspaceId,
-    client_id: "comer",
-    code_challenge: challenge,
-    redirect_uri: redirect,
-  });
+  const { code } = await authorizeNative(
+    {
+      userId,
+      workspaceId,
+      client_id: "comer",
+      code_challenge: challenge,
+      redirect_uri: redirect,
+    },
+    browserSession,
+  );
   return code;
 }
 

@@ -199,7 +199,7 @@ func (s *WorkspaceService) TransferOwner(ctx context.Context, workspaceID, newOw
 		if err := txStore.TransferOwner(ctx, workspaceID, newOwnerUserID); err != nil {
 			return err
 		}
-		return txStore.RevokeUserRefreshTokens(ctx, newOwnerUserID)
+		return txStore.RevokeUserLogins(ctx, newOwnerUserID)
 	})
 	return mapMembershipErr(err)
 }
@@ -230,7 +230,7 @@ func (s *WorkspaceService) Approve(ctx context.Context, workspaceID, userID, rev
 		if err := txStore.ApproveMembership(ctx, workspaceID, userID, reviewerID); err != nil {
 			return err
 		}
-		return txStore.RevokeUserRefreshTokens(ctx, userID)
+		return txStore.RevokeUserLogins(ctx, userID)
 	})
 	return mapMembershipErr(err)
 }
@@ -251,7 +251,7 @@ func (s *WorkspaceService) Reject(ctx context.Context, workspaceID, userID, revi
 		if err := txStore.RejectMembership(ctx, workspaceID, userID, reviewerID, reason); err != nil {
 			return err
 		}
-		return txStore.RevokeUserRefreshTokens(ctx, userID)
+		return txStore.RevokeUserLogins(ctx, userID)
 	})
 	return mapMembershipErr(err)
 }
@@ -274,7 +274,7 @@ func (s *WorkspaceService) SetMemberRole(ctx context.Context, workspaceID, userI
 		if err := txStore.SetMemberRole(ctx, workspaceID, userID, role); err != nil {
 			return err
 		}
-		return txStore.RevokeUserRefreshTokens(ctx, userID)
+		return txStore.RevokeUserLogins(ctx, userID)
 	})
 	return mapMembershipErr(err)
 }

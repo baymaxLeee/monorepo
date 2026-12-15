@@ -10,6 +10,7 @@ import { useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
 import { useDesktopInfo } from "../../hooks/localHistoryQueries";
+import { useConversationLocation } from "../../hooks/useConversationLocation";
 import { localPromptMessageParts, localUIMessageParts } from "../local/local-user-message";
 import { DesktopNewConversationPrompt } from "./DesktopNewConversationPrompt";
 import { localProjectLabel, NewConversationHero } from "./NewConversationHero";
@@ -19,8 +20,8 @@ import { useDesktopProjects } from "./useDesktopProjects";
 export function ConversationListPage() {
   const bridge = getDesktopBridge();
   const navigate = useNavigate();
-  const [params, setParams] = useSearchParams();
-  const location: "cloud" | "local" = params.get("location") === "local" ? "local" : "cloud";
+  const [, setParams] = useSearchParams();
+  const location = useConversationLocation();
   const setLocation = (next: "cloud" | "local") =>
     setParams(
       (current) => {

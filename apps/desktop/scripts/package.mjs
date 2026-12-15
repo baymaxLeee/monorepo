@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { packager } from "@electron/packager";
+import { platformUrl } from "@repo/runtime-local/platform-url";
 
 import manifest from "../package.json" with { type: "json" };
 
@@ -16,16 +17,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repository = path.resolve(root, "../..");
 if (!process.env.COMER_PLATFORM_URL)
   throw new Error("Set COMER_PLATFORM_URL to the deployed single-VPS Comer root URL");
-const url = new URL(process.env.COMER_PLATFORM_URL);
-if (
-  !["http:", "https:"].includes(url.protocol) ||
-  url.username ||
-  url.password ||
-  url.pathname !== "/" ||
-  url.search ||
-  url.hash
-)
-  throw new Error("Invalid COMER_PLATFORM_URL");
+const url = platformUrl(process.env.COMER_PLATFORM_URL, true);
 if (process.argv.length > 3)
   throw new Error("Usage: COMER_PLATFORM_URL=<single-vps-root> just desktop-package [output-directory]");
 const release = process.argv[2] ? path.resolve(process.argv[2]) : path.join(root, "release");

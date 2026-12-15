@@ -10,66 +10,157 @@ import (
 	"time"
 )
 
+const consumeNativeGrant = `-- name: ConsumeNativeGrant :exec
+DELETE FROM native_grants WHERE code_hash=$1
+`
+
+func (q *Queries) ConsumeNativeGrant(ctx context.Context, codeHash string) error {
+	_, err := q.db.Exec(ctx, consumeNativeGrant, codeHash)
+	return err
+}
+
+const createLogin = `-- name: CreateLogin :exec
+INSERT INTO login_sessions (id, user_id, created_at) VALUES ($1, $2, $3)
+`
+
+type CreateLoginParams struct {
+	ID        string
+	UserID    string
+	CreatedAt time.Time
+}
+
+func (q *Queries) CreateLogin(ctx context.Context, arg CreateLoginParams) error {
+	_, err := q.db.Exec(ctx, createLogin, arg.ID, arg.UserID, arg.CreatedAt)
+	return err
+}
+
+const createNativeGrant = `-- name: CreateNativeGrant :exec
+INSERT INTO native_grants (code_hash, login_id, workspace_id, expires_at) VALUES ($1, $2, $3, $4)
+`
+
+type CreateNativeGrantParams struct {
+	CodeHash    string
+	LoginID     string
+	WorkspaceID string
+	ExpiresAt   time.Time
+}
+
+func (q *Queries) CreateNativeGrant(ctx context.Context, arg CreateNativeGrantParams) error {
+	_, err := q.db.Exec(ctx, createNativeGrant,
+		arg.CodeHash,
+		arg.LoginID,
+		arg.WorkspaceID,
+		arg.ExpiresAt,
+	)
+	return err
+}
+
 const createRefreshToken = `-- name: CreateRefreshToken :exec
 INSERT INTO refresh_tokens (
-    id, user_id, token_hash, user_agent, ip_address, expires_at, revoked_at, created_at, last_used_at, replaced_by_token_id, active_workspace_id
-) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
-)
+    id, login_id, client, token_hash, user_agent, ip_address, expires_at, created_at, active_workspace_id
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 `
 
 type CreateRefreshTokenParams struct {
 	ID                string
-	UserID            string
+	LoginID           string
+	Client            string
 	TokenHash         string
 	UserAgent         string
 	IPAddress         string
 	ExpiresAt         time.Time
-	RevokedAt         *time.Time
 	CreatedAt         time.Time
-	LastUsedAt        *time.Time
-	ReplacedByTokenID *string
 	ActiveWorkspaceID *string
 }
 
 func (q *Queries) CreateRefreshToken(ctx context.Context, arg CreateRefreshTokenParams) error {
 	_, err := q.db.Exec(ctx, createRefreshToken,
 		arg.ID,
-		arg.UserID,
+		arg.LoginID,
+		arg.Client,
 		arg.TokenHash,
 		arg.UserAgent,
 		arg.IPAddress,
 		arg.ExpiresAt,
-		arg.RevokedAt,
 		arg.CreatedAt,
-		arg.LastUsedAt,
-		arg.ReplacedByTokenID,
 		arg.ActiveWorkspaceID,
 	)
 	return err
 }
 
-const lockToken = `-- name: LockToken :one
-SELECT id, user_id, token_hash, user_agent, ip_address, expires_at, revoked_at, created_at, last_used_at, replaced_by_token_id, active_workspace_id FROM refresh_tokens WHERE token_hash=$1 FOR UPDATE
+const deleteExpiredGrants = `-- name: DeleteExpiredGrants :exec
+DELETE FROM native_grants WHERE expires_at<=now()
 `
 
-func (q *Queries) LockToken(ctx context.Context, tokenHash string) (RefreshToken, error) {
+func (q *Queries) DeleteExpiredGrants(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, deleteExpiredGrants)
+	return err
+}
+
+const lockNativeGrant = `-- name: LockNativeGrant :one
+SELECT g.login_id, g.workspace_id, s.user_id
+FROM native_grants g JOIN login_sessions s ON s.id=g.login_id
+WHERE g.code_hash=$1 AND g.expires_at>clock_timestamp() AND s.revoked_at IS NULL
+FOR UPDATE OF s,g
+`
+
+type LockNativeGrantRow struct {
+	LoginID     string
+	WorkspaceID string
+	UserID      string
+}
+
+func (q *Queries) LockNativeGrant(ctx context.Context, codeHash string) (LockNativeGrantRow, error) {
+	row := q.db.QueryRow(ctx, lockNativeGrant, codeHash)
+	var i LockNativeGrantRow
+	err := row.Scan(&i.LoginID, &i.WorkspaceID, &i.UserID)
+	return i, err
+}
+
+const lockToken = `-- name: LockToken :one
+SELECT t.id, t.login_id, t.client, t.active_workspace_id, t.replaced_by_token_id, s.user_id
+FROM refresh_tokens t JOIN login_sessions s ON s.id=t.login_id
+WHERE t.token_hash=$1 AND (t.revoked_at IS NULL OR t.replaced_by_token_id IS NOT NULL) AND t.expires_at>clock_timestamp() AND s.revoked_at IS NULL
+FOR UPDATE OF s,t
+`
+
+type LockTokenRow struct {
+	ID                string
+	LoginID           string
+	Client            string
+	ActiveWorkspaceID *string
+	ReplacedByTokenID *string
+	UserID            string
+}
+
+func (q *Queries) LockToken(ctx context.Context, tokenHash string) (LockTokenRow, error) {
 	row := q.db.QueryRow(ctx, lockToken, tokenHash)
-	var i RefreshToken
+	var i LockTokenRow
 	err := row.Scan(
 		&i.ID,
-		&i.UserID,
-		&i.TokenHash,
-		&i.UserAgent,
-		&i.IPAddress,
-		&i.ExpiresAt,
-		&i.RevokedAt,
-		&i.CreatedAt,
-		&i.LastUsedAt,
-		&i.ReplacedByTokenID,
+		&i.LoginID,
+		&i.Client,
 		&i.ActiveWorkspaceID,
+		&i.ReplacedByTokenID,
+		&i.UserID,
 	)
 	return i, err
+}
+
+const loginActive = `-- name: LoginActive :one
+SELECT EXISTS (SELECT 1 FROM login_sessions WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL)
+`
+
+type LoginActiveParams struct {
+	ID     string
+	UserID string
+}
+
+func (q *Queries) LoginActive(ctx context.Context, arg LoginActiveParams) (bool, error) {
+	row := q.db.QueryRow(ctx, loginActive, arg.ID, arg.UserID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const replaceToken = `-- name: ReplaceToken :exec
@@ -86,20 +177,22 @@ func (q *Queries) ReplaceToken(ctx context.Context, arg ReplaceTokenParams) erro
 	return err
 }
 
-const revokeRefreshToken = `-- name: RevokeRefreshToken :exec
-UPDATE refresh_tokens SET revoked_at=now() WHERE token_hash=$1 AND revoked_at IS NULL
+const revokeLogin = `-- name: RevokeLogin :exec
+UPDATE login_sessions SET revoked_at=now()
+WHERE id=(SELECT login_id FROM refresh_tokens WHERE token_hash=$1 AND expires_at>now()) AND revoked_at IS NULL
 `
 
-func (q *Queries) RevokeRefreshToken(ctx context.Context, tokenHash string) error {
-	_, err := q.db.Exec(ctx, revokeRefreshToken, tokenHash)
+// A refresh may already have rotated the credential while logout was in flight.
+func (q *Queries) RevokeLogin(ctx context.Context, tokenHash string) error {
+	_, err := q.db.Exec(ctx, revokeLogin, tokenHash)
 	return err
 }
 
-const revokeUserRefreshTokens = `-- name: RevokeUserRefreshTokens :exec
-UPDATE refresh_tokens SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL
+const revokeUserLogins = `-- name: RevokeUserLogins :exec
+UPDATE login_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL
 `
 
-func (q *Queries) RevokeUserRefreshTokens(ctx context.Context, userID string) error {
-	_, err := q.db.Exec(ctx, revokeUserRefreshTokens, userID)
+func (q *Queries) RevokeUserLogins(ctx context.Context, userID string) error {
+	_, err := q.db.Exec(ctx, revokeUserLogins, userID)
 	return err
 }

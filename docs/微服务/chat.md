@@ -30,7 +30,7 @@ Turn capability，并透明转发响应流和取消信号。proxy adapter 不向
 Chat PostgreSQL 保存产品会话及其 Runtime 映射（`conversations`）和用户记忆（`user_memories`）。当前 fresh baseline
 为 `v1.0.0.0`，不包含 messages、runs、files 或 durable tasks。
 
-云端助手评分使用已鉴权的 `GET/PUT /feedback/{session_id}`。本地评分由 App Server 存放在本机 SQLite，不创建产品 conversation 或访问 Chat 数据库。Chat 的[反馈表迁移](../../apps/backend/services/chat/migrations/v1.0.0/v1.0.0.12.up.sql)将历史设备评分与待投递事件归档。在线表只引用云端 conversation，分析事件由云端产品直接标记来源。
+云端助手评分使用已鉴权的 `GET/PUT /feedback/{session_id}`。本地评分由 App Server 存放在本机 SQLite，不创建产品 conversation 或访问 Chat 数据库。[Chat 基线](../../apps/backend/services/chat/migrations/v1.0.0/v1.0.0.0.up.sql)中的评分与待投递事件只引用云端 conversation，分析事件由云端产品直接标记来源。
 
 写票、改票和撤销在同一事务中更新 `message_feedback_outbox`。配置 ClickHouse 导出的环境由 Chat 后台批量投递；不可用时保留待发送记录。分析读取 `chat_analytics.message_feedback`，该视图按版本取最新评分并排除撤销，含投票的云端会话删除后也会移除相应评分。该表独立于 OTel trace 保留策略。
 

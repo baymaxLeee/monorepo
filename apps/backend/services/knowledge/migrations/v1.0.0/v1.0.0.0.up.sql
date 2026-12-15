@@ -172,6 +172,12 @@ CREATE INDEX ix_document_chunks_content_trgm ON public.document_chunks USING gin
 
 
 
+CREATE INDEX ix_document_chunks_contextualized_content_trgm
+    ON public.document_chunks USING gin (contextualized_content public.gin_trgm_ops);
+
+CREATE INDEX ix_document_chunks_retrieval_scope
+    ON public.document_chunks USING btree (tenant_id, workspace_id, embed_model);
+
 CREATE INDEX ix_document_chunks_document_id ON public.document_chunks USING btree (document_id);
 
 

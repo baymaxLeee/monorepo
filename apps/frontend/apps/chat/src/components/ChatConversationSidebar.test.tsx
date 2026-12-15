@@ -2,7 +2,7 @@ import { SidebarProvider } from "@repo/design-system";
 import { desktopBridgeVersion } from "@repo/shared/desktop";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { ChatConversationSidebar } from "./ChatConversationSidebar";
@@ -10,19 +10,25 @@ import { ChatConversationSidebar } from "./ChatConversationSidebar";
 const listConversations = vi.hoisted(() => vi.fn());
 vi.mock("@repo/api/chat", () => ({ listConversations }));
 
+let queryClient: QueryClient;
+
 beforeEach(() => {
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   listConversations.mockResolvedValue({
     items: [{ id: "0", title: "云端", updated_at: "2026-01-02T00:00:00Z" }],
     next_cursor: null,
   });
 });
 
-const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-
 afterEach(() => {
   queryClient.clear();
   vi.unstubAllGlobals();
 });
+
+function CurrentRoute() {
+  const { pathname, search } = useLocation();
+  return <output data-testid="route">{pathname + search}</output>;
+}
 
 function renderSidebar(path = "/platform/chat/local/0") {
   return render(
@@ -30,6 +36,7 @@ function renderSidebar(path = "/platform/chat/local/0") {
       <QueryClientProvider client={queryClient}>
         <SidebarProvider>
           <ChatConversationSidebar />
+          <CurrentRoute />
         </SidebarProvider>
       </QueryClientProvider>
     </MemoryRouter>,
@@ -176,11 +183,12 @@ test.each([
 ])("Desktop shows both histories at %s even when the two IDs match", async (path) => {
   const desktop = desktopHistory();
   renderSidebar(path);
-  const local = await screen.findByRole("link", { name: "本地历史" });
-  const cloud = await screen.findByRole("link", { name: "云端，云端会话" });
+  const recent = within(await screen.findByRole("list", { name: "会话列表" }));
+  const local = await recent.findByRole("link", { name: "本地历史" });
+  const cloud = await recent.findByRole("link", { name: "云端，云端会话" });
   expect(local.getAttribute("href")).toBe("/platform/chat/local/0");
   expect(cloud.getAttribute("href")).toBe("/platform/chat/conversations/0");
-  expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual(["本地历史", "云端"]);
+  expect(recent.getAllByRole("listitem").map((item) => item.textContent)).toEqual(["本地历史", "云端"]);
   expect(desktop.listSessions).toHaveBeenCalledExactlyOnceWith({});
   expect(listConversations).toHaveBeenCalledOnce();
 });
@@ -243,4 +251,22 @@ test("a failed capability check retries only the local source", async () => {
   expect(await screen.findByRole("link", { name: "本地历史" })).toBeTruthy();
   expect(desktop.info).toHaveBeenCalledTimes(2);
   expect(listConversations).toHaveBeenCalledOnce();
+});
+
+test.each([
+  ["/platform/chat/conversations/?location=local", true],
+  ["/platform/chat/CONVERSATIONS?location=local", true],
+  ["/platform/chat/conversations?location=local", true],
+  ["/platform/chat/LOCAL/42/", true],
+  ["/platform/chat/local/42/agent-ui", true],
+  ["/platform/chat/conversations/42?location=local", false],
+  ["/platform/chat/conversations/", false],
+] as const)("new conversation preserves its host from %s", async (path, local) => {
+  desktopHistory();
+  renderSidebar(path);
+  await screen.findByRole("link", { name: "本地历史" });
+  fireEvent.click(screen.getByRole("button", { name: "新建会话" }));
+  expect(screen.getByTestId("route").textContent).toBe(
+    "/platform/chat/conversations" + (local ? "?location=local" : ""),
+  );
 });

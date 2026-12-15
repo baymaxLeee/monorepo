@@ -16,7 +16,7 @@ export const sessionSchema = z.object({
   expiresAt: z.iso.datetime({ offset: true }),
   user: userSchema,
 });
-type Session = z.infer<typeof sessionSchema>;
+export type Session = z.infer<typeof sessionSchema>;
 
 export function sessionScope(origin: string, user: z.infer<typeof userSchema>) {
   return user.activeWorkspace?.status === "active"
@@ -99,44 +99,17 @@ export class LocalAuth {
   private token: string | null = null;
   private expires = 0;
   private scope: string | null = null;
-  private generation = 0;
-  private changes: Promise<void> = Promise.resolve();
-  private refreshPromise: Promise<Session> | null = null;
   constructor(
     readonly origin: string,
-    private readonly onScope: (
-      scope: string | null,
-      credentials?: { accessToken: string; expiresAt: string },
-    ) => Promise<void>,
     private readonly request: (url: string, init?: RequestInit) => Promise<Response> = fetch,
   ) {}
   identity() {
     return this.scope;
   }
-  private change(scope: string | null, generation: number, credentials?: { accessToken: string; expiresAt: string }) {
-    const operation = this.changes
-      .catch(() => undefined)
-      .then(async () => {
-        if (generation !== this.generation) throw new Error("登录身份已改变");
-        if (this.scope !== scope || (scope && credentials)) {
-          await this.onScope(scope, credentials);
-          this.scope = scope;
-        }
-      });
-    this.changes = operation;
-    return operation;
-  }
-  private async accept(token: string, expires: string, user: z.infer<typeof userSchema>, generation: number) {
-    if (generation !== this.generation) throw new Error("登录身份已改变");
-    const scope = sessionScope(this.origin, user);
-    await this.change(scope, generation, { accessToken: token, expiresAt: expires });
-    if (generation !== this.generation) throw new Error("登录身份已改变");
-    this.token = token;
-    this.expires = Date.parse(expires);
-  }
   async bind(token: string, expires: string) {
     if (this.valid() && token === this.token && Date.parse(expires) === this.expires) return;
-    const generation = ++this.generation;
+    this.token = null;
+    this.scope = null;
     const response = await authRequest(
       `${this.origin}/api/iam-server/me`,
       {
@@ -147,51 +120,15 @@ export class LocalAuth {
       this.request,
     );
     if (!response.ok) {
-      if (generation === this.generation) await this.clear();
       if (response.status === 401) throw new AccessTokenRejected();
       throw new Error("本地登录身份验证失败，请重新登录");
     }
-    await this.accept(token, expires, userSchema.parse(await authJson(response)), generation);
-  }
-  async refresh(load: (rejectedToken?: string) => Promise<Session>, replace = false) {
-    if (!replace && this.refreshPromise) return this.refreshPromise;
-    const generation = replace ? ++this.generation : this.generation;
-    const operation = load().then((session) =>
-      withAccessRecovery(
-        session,
-        async (next) => {
-          await this.accept(next.accessToken, next.expiresAt, next.user, generation);
-          return next;
-        },
-        replace
-          ? undefined
-          : async ({ accessToken: token }) => {
-              if (generation !== this.generation) throw new Error("登录身份已改变");
-              this.reject(token);
-              return load(token);
-            },
-      ),
-    );
-    this.refreshPromise = operation;
-    void operation
-      .finally(() => {
-        if (this.refreshPromise === operation) this.refreshPromise = null;
-      })
-      .catch(() => undefined);
-    return operation;
-  }
-  async clear() {
-    const generation = ++this.generation;
-    this.token = null;
-    this.expires = 0;
-    this.refreshPromise = null;
-    await this.change(null, generation);
+    this.scope = sessionScope(this.origin, userSchema.parse(await authJson(response)));
+    this.token = token;
+    this.expires = Date.parse(expires);
   }
   reject(token: string) {
     if (this.token === token) this.expires = 0;
-  }
-  get expiresAt() {
-    return this.expires;
   }
   valid() {
     return !!this.token && !!this.scope && this.expires > Date.now();
@@ -210,9 +147,7 @@ export class LocalAuth {
         ));
     if (!permitted) throw new Error("未授权的平台操作");
     if (!this.token || !this.scope) throw new Error("请先登录并选择工作区");
-    const scope = this.scope;
     if (this.expires <= Date.now()) throw new Error("登录已过期，请重新登录");
-    if (this.scope !== scope || !this.token) throw new Error("登录身份已改变");
     init?.signal?.throwIfAborted();
     const signal =
       path.endsWith("/responses") || path === "/api/tools-server/generations"

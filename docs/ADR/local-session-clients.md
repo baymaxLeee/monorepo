@@ -126,7 +126,7 @@ sequenceDiagram
 
 [底栏](../../apps/cli/src/modes/interactive/components/footer.ts)使用宿主的 `contextUsage`、模型和审批状态。每次模型调用前，宿主先写入会话的最新上下文测量值，再发送临时 `data-context-usage` 事件。终端实时更新用量，重连时读取快照，缺少用量时省略。测量值不写入对话消息。[分支信息](../../apps/cli/src/core/footer-data-provider.ts)来自工作区 Git 元数据，离开会话时关闭文件监听。运行时在输入框上边框显示[工作指示](../../apps/cli/src/modes/interactive/components/status-indicator.ts)。收到实时或重放的 `start` 后，按 `messageMetadata.startedAt` 显示整轮已用时间，复用工作动画刷新。开始时间缺失或无效时不显示计时。同轮等待后恢复时包含等待时间。自动压缩和模型重试由宿主临时事件驱动。两者并发时边框显示重试次数，输入框上方保留压缩提示。全屏和普通模式共用输入框上方的组件区。该区域与待投递输入分开，按 `data-session-settings` 的 `next-step` 显示待生效配置，等待交互时保留。只有修订号、模型提供方、推理强度和审批模式均匹配的 `current-step` 才确认生效。换段或轮次结束时清除临时提示，重新加入时以宿主快照为准。离开运行状态时移除工作指示。切换流段、换轮或结束时清除旧计时。只向终端报告应用名和状态，标签栏进度默认关闭。外部编辑期间暂停终端渲染并释放进度指示，继续接收会话事件。编辑成功仅替换草稿，失败保留原稿，结束后清理临时目录。全屏默认选中即复制，关闭自动复制后 Ctrl+X 优先复制选区。`/copy` 和无选区时的 Ctrl+X 复制最近的助手正文。
 
-选择这套组件的原因是持续输出期间仍需编辑草稿、切换焦点和保留终端滚动历史。按行读取适合管道和登录，无法单独处理这些操作。客户端维护[交互回答](../../apps/cli/src/modes/interactive/interactions.ts)、[模型与审批设置](../../apps/cli/src/modes/interactive/settings.ts)和[附件混排](../../apps/cli/src/cli/file-processor.ts)。键盘选择、退出菜单、重新打开请求都不会改变持久状态。
+选择这套组件的原因是持续输出期间仍需编辑草稿、切换焦点和保留终端滚动历史。按行读取适合管道输入，无法单独处理这些操作。客户端维护[交互回答](../../apps/cli/src/modes/interactive/interactions.ts)、[模型与审批设置](../../apps/cli/src/modes/interactive/settings.ts)和[附件混排](../../apps/cli/src/cli/file-processor.ts)。键盘选择、退出菜单、重新打开请求都不会改变持久状态。
 
 | 用户操作 | 客户端读取和提交 | 约束 |
 | --- | --- | --- |

@@ -1,3 +1,6 @@
+export const localPlatform = "http://localhost:3000";
+export const deployedPlatform = "http://124.222.245.5:8080";
+
 export interface PackagedPlatform {
   url: string;
   prompt?: boolean;
@@ -12,7 +15,7 @@ export function platformLaunch(
 ): { url: string; allowHttp: boolean; prompt: boolean; embedded: boolean } {
   if (requestedUrl) return { url: requestedUrl, allowHttp, prompt: false, embedded: false };
   return {
-    url: packaged?.url ?? "http://localhost:3000",
+    url: packaged?.url ?? localPlatform,
     allowHttp: allowHttp || packaged?.allowHttp === true,
     prompt: packaged?.prompt === true,
     embedded: packaged?.embedded === true,

@@ -102,7 +102,7 @@ func TestProxyConversationForwardsTitleSSEUnchanged(t *testing.T) {
 	}
 	payload := strings.Join(payloadChunks, "")
 	repository := &titleRepositoryStub{conversation: Conversation{
-		ID: "conversation", State: ConversationReady, Operation: ConversationCreate, RuntimeSessionID: "session",
+		ID: "conversation", State: ConversationReady, PluginBindingsSource: PluginBindingsNone, Operation: ConversationCreate, RuntimeSessionID: "session",
 		UserID: "user", TenantID: "tenant", WorkspaceID: "workspace",
 		Title: "新对话", CreatedAt: time.Now(), UpdatedAt: time.Now(),
 	}}
@@ -148,7 +148,7 @@ func TestSessionTitlesSurviveMissedStreamAndPreserveExplicitNames(t *testing.T) 
 
 func TestAdmittedTurnUpdatesConversationRecency(t *testing.T) {
 	admitted := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	repository := &titleRepositoryStub{conversation: Conversation{ID: "conversation", State: ConversationReady, RuntimeSessionID: "session", Title: "Already titled"}}
+	repository := &titleRepositoryStub{conversation: Conversation{ID: "conversation", State: ConversationReady, PluginBindingsSource: PluginBindingsNone, RuntimeSessionID: "session", Title: "Already titled"}}
 	upstream := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: http.NoBody}
 	upstream.Header.Set("Content-Type", "text/event-stream")
 	service := NewService(repository, titleRuntimeStub{response: upstream}, titleCapabilityResolverStub{})

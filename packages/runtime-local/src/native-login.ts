@@ -6,6 +6,7 @@ import {
   authRequest,
   refreshWindow,
   sessionSchema,
+  userSchema,
   sessionScope,
   TransientAuthError,
   withAccessRecovery,
@@ -161,6 +162,36 @@ export function nativeLogin(origin: string, signal: AbortSignal) {
     });
   }
 
+  async function restore(store: Store, current: Credential, requestSignal: AbortSignal, rejectedToken?: string) {
+    const scope = sessionScope(origin, current.session.user);
+    if (!scope) throw new Error("请在网页选择有效团队后重新登录");
+    if (current.session.accessToken === rejectedToken) rejected = rejectedToken;
+    if (usable(current, refreshWindow)) {
+      // A fresh process must not trust a cached profile after a browser logout.
+      if (binding !== identity(current)) {
+        const response = await authRequest(origin + "/api/iam-server/me", {
+          headers: { Authorization: "Bearer " + current.session.accessToken },
+          redirect: "error",
+          signal: AbortSignal.any([requestSignal, AbortSignal.timeout(15_000)]),
+        });
+        if (response.status === 401) rejected = current.session.accessToken;
+        else {
+          if (!response.ok) throw new Error("无法验证平台登录");
+          const user = userSchema.parse(await authJson(response));
+          if (sessionScope(origin, user) !== scope) changed();
+          const latest = await reload(store, current);
+          requestSignal.throwIfAborted();
+          binding = identity(latest);
+          return { ...latest.session, user };
+        }
+      } else return current.session;
+    }
+    const next = await rotate(store, current);
+    requestSignal.throwIfAborted();
+    if (next) binding = identity(next);
+    return next?.session;
+  }
+
   async function authenticate(
     openBrowser?: (url: string) => void | Promise<void>,
     rejectedToken?: string,
@@ -168,33 +199,39 @@ export function nativeLogin(origin: string, signal: AbortSignal) {
   ) {
     const requestSignal = cancel ? AbortSignal.any([signal, cancel]) : signal;
     const store = await credentialStore(origin, signal);
-    let snapshot = await store.load();
+    const snapshot = await store.load();
     requestSignal.throwIfAborted();
     const current = snapshot && "session" in snapshot ? snapshot : undefined;
     if (!openBrowser) assertCurrent(current);
     if (current) {
-      if (!sessionScope(origin, current.session.user)) throw new Error("请在网页选择有效团队后重新登录");
-      binding = identity(current);
-      if (current.session.accessToken === rejectedToken) rejected = rejectedToken;
-      if (usable(current, refreshWindow)) return current.session;
-      const next = await rotate(store, current);
+      const session = await restore(store, current, requestSignal, rejectedToken);
+      if (session) return session;
+    }
+    if (!openBrowser) throw new Error("请先运行 comer login 登录平台");
+    return store.consent(requestSignal, async (waited) => {
+      const latest = await store.load();
       requestSignal.throwIfAborted();
-      if (next) return next.session;
-      snapshot = undefined;
-    }
-    if (!openBrowser) throw new Error("请先登录 Comer");
-    const pending = { origin, generation: randomUUID(), pending: true } as const;
-    if (!(await store.compareAndSave(snapshot, pending, requestSignal))) changed();
-    try {
-      const grant = await browserGrant(origin, requestSignal, openBrowser);
-      const response = await request("login/native", { body: grant, requestSignal });
-      const next = await commit(store, pending, response, undefined, requestSignal);
-      if (!next) throw new Error("请重新登录");
-      return next.session;
-    } catch (error) {
-      await store.compareAndSave(pending, undefined, new AbortController().signal);
-      throw error;
-    }
+      if (latest && "session" in latest) {
+        // The other client just completed the same authorization.
+        if (!sessionScope(origin, latest.session.user) || !usable(latest)) changed();
+        binding = identity(latest);
+        return latest.session;
+      }
+      if (!latest && (waited || (snapshot && "pending" in snapshot))) changed();
+      const pending = { origin, generation: randomUUID(), pending: true } as const;
+      if (!(await store.compareAndSave(latest, pending, requestSignal))) changed();
+      try {
+        const grant = await browserGrant(origin, requestSignal, openBrowser);
+        if ((await store.load())?.generation !== pending.generation) changed();
+        const response = await request("login/native", { body: grant, requestSignal });
+        const next = await commit(store, pending, response, undefined, requestSignal);
+        if (!next) throw new Error("请重新登录");
+        return next.session;
+      } catch (error) {
+        await store.compareAndSave(pending, undefined, new AbortController().signal);
+        throw error;
+      }
+    });
   }
 
   async function switchWorkspace(workspaceId: string) {

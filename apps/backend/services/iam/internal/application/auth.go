@@ -104,31 +104,21 @@ func validRedirect(uri string) bool {
 	return err == nil && port >= 1024 && port <= 65535
 }
 
-// The prefix is outside the refresh digest alphabet. A grant cannot be
-// redeemed as a cookie, even with knowledge of both code and challenge.
-const nativeGrantPrefix = ":"
-
-func IsNativeGrantHash(hash string) bool {
-	return strings.HasPrefix(hash, nativeGrantPrefix)
-}
-
 func (s *AuthService) grantHash(code, challenge, redirectURI string) string {
-	return nativeGrantPrefix + s.security.DigestToken(code+"."+challenge+"."+redirectURI)
+	return s.security.DigestToken(code + "." + challenge + "." + redirectURI)
 }
 
-func (s *AuthService) AuthorizeNative(ctx context.Context, userID, workspaceID, cookie, challenge, redirectURI string, meta RequestMeta) (string, error) {
-	if !validRedirect(redirectURI) || !proofPattern.MatchString(challenge) || userID == "" || workspaceID == "" || cookie == "" {
+func (s *AuthService) AuthorizeNative(ctx context.Context, loginID, userID, workspaceID, cookie, challenge, redirectURI string) (string, error) {
+	if !validRedirect(redirectURI) || !proofPattern.MatchString(challenge) || loginID == "" || userID == "" || workspaceID == "" || cookie == "" {
 		return "", ErrInvalidCredentials
 	}
 	code, _, err := s.security.NewOpaqueToken()
 	if err != nil {
 		return "", err
 	}
-	now := time.Now().UTC()
-	grant := RefreshToken{
-		ID: NewID(), UserID: userID, ActiveWorkspaceID: &workspaceID,
-		TokenHash: s.grantHash(code, challenge, redirectURI), CreatedAt: now, ExpiresAt: now.Add(time.Minute),
-		UserAgent: meta.UserAgent, IPAddress: meta.IPAddress,
+	grant := NativeGrant{
+		LoginID: loginID, UserID: userID, WorkspaceID: workspaceID,
+		CodeHash: s.grantHash(code, challenge, redirectURI), ExpiresAt: time.Now().UTC().Add(time.Minute),
 	}
 	if err = s.store.CreateNativeGrant(ctx, s.security.DigestToken(cookie), grant); err != nil {
 		return "", err
@@ -140,87 +130,51 @@ func (s *AuthService) ExchangeNative(ctx context.Context, code, verifier, redire
 	if !proofPattern.MatchString(code) || !verifierPattern.MatchString(verifier) || !validRedirect(redirectURI) {
 		return contracts.AuthResponse{}, "", time.Time{}, ErrInvalidCredentials
 	}
-	challenge := s.security.CodeChallenge(verifier)
-	return s.rotate(ctx, s.grantHash(code, challenge, redirectURI), meta)
+	hash := s.grantHash(code, s.security.CodeChallenge(verifier), redirectURI)
+	return s.issue(ctx, meta, nil, func(tx Store, next RefreshToken) (LoginSession, error) {
+		return tx.ExchangeNativeGrant(ctx, hash, next)
+	})
 }
 
 func (s *AuthService) Refresh(ctx context.Context, refreshToken string, meta RequestMeta) (contracts.AuthResponse, string, time.Time, error) {
-	return s.rotate(ctx, s.security.DigestToken(refreshToken), meta)
+	return s.rotate(ctx, refreshToken, meta, nil, AuditMeta{})
 }
 
-func (s *AuthService) rotate(ctx context.Context, hash string, meta RequestMeta) (contracts.AuthResponse, string, time.Time, error) {
-	plain, digest, err := s.security.NewOpaqueToken()
-	if err != nil {
-		return contracts.AuthResponse{}, "", time.Time{}, err
-	}
-	expiresAt := time.Now().UTC().Add(s.cfg.RefreshTokenTTL)
-	next := RefreshToken{
-		ID:        NewID(),
-		TokenHash: digest,
-		UserAgent: meta.UserAgent,
-		IPAddress: meta.IPAddress,
-		ExpiresAt: expiresAt,
-		CreatedAt: time.Now().UTC(),
-	}
-	user, activeWorkspaceID, err := s.store.RotateRefreshToken(ctx, hash, next)
-	if err != nil && !errors.Is(err, ErrStoreNotFound) {
-		return contracts.AuthResponse{}, "", time.Time{}, err
-	}
-	if err != nil {
-		return contracts.AuthResponse{}, "", time.Time{}, ErrInvalidRefreshToken
-	}
-	response, err := s.AuthResponse(ctx, user, activeWorkspaceID)
-	if err != nil {
-		return contracts.AuthResponse{}, "", time.Time{}, err
-	}
-	return response, plain, expiresAt, nil
-}
-
-// SwitchActiveWorkspace rotates the session onto a different active workspace after
-// verifying the caller has an active membership there.
-func (s *AuthService) SwitchActiveWorkspace(ctx context.Context, refreshToken, workspaceID, expectedUserID string, meta RequestMeta, auditMeta AuditMeta) (contracts.AuthResponse, string, time.Time, error) {
-	workspaceID = strings.TrimSpace(workspaceID)
-	if workspaceID == "" {
+func (s *AuthService) SwitchActiveWorkspace(ctx context.Context, refreshToken string, target WorkspaceSwitch, meta RequestMeta, auditMeta AuditMeta) (contracts.AuthResponse, string, time.Time, error) {
+	target.WorkspaceID = strings.TrimSpace(target.WorkspaceID)
+	if target.WorkspaceID == "" {
 		return contracts.AuthResponse{}, "", time.Time{}, ErrInvalidWorkspace
 	}
-	plain, digest, err := s.security.NewOpaqueToken()
-	if err != nil {
-		return contracts.AuthResponse{}, "", time.Time{}, err
+	return s.rotate(ctx, refreshToken, meta, &target, auditMeta)
+}
+
+func (s *AuthService) rotate(ctx context.Context, refreshToken string, meta RequestMeta, target *WorkspaceSwitch, audit AuditMeta) (contracts.AuthResponse, string, time.Time, error) {
+	hash := s.security.DigestToken(refreshToken)
+	var entry *auditEntry
+	if target != nil {
+		entry = &auditEntry{
+			Action: "session.active_workspace.switch", Actor: target.UserID, Target: target.UserID,
+			Workspace: target.WorkspaceID, After: map[string]any{"activeWorkspaceId": target.WorkspaceID}, Trace: audit.TraceID,
+		}
 	}
-	expiresAt := time.Now().UTC().Add(s.cfg.RefreshTokenTTL)
-	next := RefreshToken{
-		ID:        NewID(),
-		TokenHash: digest,
-		UserAgent: meta.UserAgent,
-		IPAddress: meta.IPAddress,
-		ExpiresAt: expiresAt,
-		CreatedAt: time.Now().UTC(),
-	}
-	var user User
-	err = mutateWithAudit(ctx, s.store, auditEntry{
-		Action: "session.active_workspace.switch", Actor: expectedUserID, Target: expectedUserID,
-		Workspace: workspaceID, After: map[string]any{"activeWorkspaceId": workspaceID}, Trace: auditMeta.TraceID,
-	}, func(txStore Store) error {
-		var rotateErr error
-		user, rotateErr = txStore.RotateRefreshTokenToWorkspace(ctx, s.security.DigestToken(refreshToken), next, workspaceID, expectedUserID)
-		return rotateErr
+	response, next, expires, err := s.issue(ctx, meta, entry, func(tx Store, token RefreshToken) (LoginSession, error) {
+		return tx.RotateRefreshToken(ctx, hash, token, target)
 	})
-	if errors.Is(err, ErrStoreNotActiveMember) {
-		return contracts.AuthResponse{}, "", time.Time{}, ErrNotActiveMember
+	switch {
+	case errors.Is(err, ErrStoreRefreshReplay):
+		// RFC 9700 section 4.14.2. Revoke outside the failed rotation transaction.
+		if err = s.store.RevokeLogin(ctx, hash); err == nil {
+			err = ErrInvalidRefreshToken
+		}
+	case errors.Is(err, ErrStoreNotActiveMember):
+		err = ErrNotActiveMember
 	}
-	if err != nil {
-		return contracts.AuthResponse{}, "", time.Time{}, ErrInvalidRefreshToken
-	}
-	response, err := s.AuthResponse(ctx, user, &workspaceID)
-	if err != nil {
-		return contracts.AuthResponse{}, "", time.Time{}, err
-	}
-	return response, plain, expiresAt, nil
+	return response, next, expires, err
 }
 
 func (s *AuthService) Logout(ctx context.Context, refreshToken string) error {
 	if refreshToken != "" {
-		return s.store.RevokeRefreshToken(ctx, s.security.DigestToken(refreshToken))
+		return s.store.RevokeLogin(ctx, s.security.DigestToken(refreshToken))
 	}
 	return nil
 }
@@ -248,33 +202,48 @@ func (s *AuthService) Memberships(ctx context.Context, userID string) ([]contrac
 }
 
 func (s *AuthService) IssueSession(ctx context.Context, user User, meta RequestMeta) (contracts.AuthResponse, string, time.Time, error) {
+	workspace, err := s.resolveInitialActiveWorkspace(ctx, user.ID)
+	if err != nil {
+		return contracts.AuthResponse{}, "", time.Time{}, err
+	}
+	session := LoginSession{ID: NewID(), User: user, ActiveWorkspaceID: workspace}
+	return s.issue(ctx, meta, nil, func(tx Store, next RefreshToken) (LoginSession, error) {
+		return session, tx.CreateLogin(ctx, session, next)
+	})
+}
+
+// Commit the credential and any audit record only after the scoped bearer is signed.
+func (s *AuthService) issue(ctx context.Context, meta RequestMeta, audit *auditEntry, save func(Store, RefreshToken) (LoginSession, error)) (contracts.AuthResponse, string, time.Time, error) {
 	plain, digest, err := s.security.NewOpaqueToken()
 	if err != nil {
 		return contracts.AuthResponse{}, "", time.Time{}, err
 	}
-	activeWorkspaceID, err := s.resolveInitialActiveWorkspace(ctx, user.ID)
-	if err != nil {
-		return contracts.AuthResponse{}, "", time.Time{}, err
-	}
-	refreshExpiresAt := time.Now().UTC().Add(s.cfg.RefreshTokenTTL)
+	now := time.Now().UTC()
 	token := RefreshToken{
-		ID:                NewID(),
-		UserID:            user.ID,
-		ActiveWorkspaceID: activeWorkspaceID,
-		TokenHash:         digest,
-		UserAgent:         meta.UserAgent,
-		IPAddress:         meta.IPAddress,
-		ExpiresAt:         refreshExpiresAt,
-		CreatedAt:         time.Now().UTC(),
+		ID: NewID(), TokenHash: digest, UserAgent: meta.UserAgent, IPAddress: meta.IPAddress,
+		CreatedAt: now, ExpiresAt: now.Add(s.cfg.RefreshTokenTTL),
 	}
-	if err := s.store.CreateRefreshToken(ctx, token); err != nil {
-		return contracts.AuthResponse{}, "", time.Time{}, err
+	var response contracts.AuthResponse
+	issue := func(tx Store) error {
+		session, err := save(tx, token)
+		if errors.Is(err, ErrStoreNotFound) {
+			return ErrInvalidRefreshToken
+		}
+		if err != nil {
+			return err
+		}
+		response, err = NewAuthService(tx, s.cfg, s.security).authResponse(ctx, session, token.ID)
+		return err
 	}
-	response, err := s.AuthResponse(ctx, user, activeWorkspaceID)
+	if audit != nil {
+		err = mutateWithAudit(ctx, s.store, *audit, issue)
+	} else {
+		err = s.store.Transaction(ctx, issue)
+	}
 	if err != nil {
 		return contracts.AuthResponse{}, "", time.Time{}, err
 	}
-	return response, plain, refreshExpiresAt, nil
+	return response, plain, token.ExpiresAt, nil
 }
 
 // resolveInitialActiveWorkspace binds the session at login/register: 0 active
@@ -298,13 +267,15 @@ func (s *AuthService) resolveInitialActiveWorkspace(ctx context.Context, userID 
 	return nil, nil
 }
 
-func (s *AuthService) AuthResponse(ctx context.Context, user User, activeWorkspaceID *string) (contracts.AuthResponse, error) {
+func (s *AuthService) authResponse(ctx context.Context, session LoginSession, tokenID string) (contracts.AuthResponse, error) {
+	user, activeWorkspaceID := session.User, session.ActiveWorkspaceID
 	expiresAt := time.Now().UTC().Add(s.cfg.AccessTokenTTL)
 	resp, err := s.buildUserResponse(ctx, user, activeWorkspaceID)
 	if err != nil {
 		return contracts.AuthResponse{}, err
 	}
 	claims := TokenClaims{
+		LoginID: session.ID, TokenID: tokenID,
 		Subject: user.ID,
 		Email:   user.Email,
 		Name:    user.DisplayName,

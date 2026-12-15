@@ -36,7 +36,7 @@ Admin 随发行包提供 `knowledge@platform` 与 `canvas@platform` 两个系统
 
 云端 Chat 以 tenant/workspace 为键缓存 Admin 的 revisioned runtime configuration。该投影只有已安装且 enabled 的 plugin ID 与 `requiresBindings`，不含 manifest、endpoint、secret 或 grant。缓存未命中时读取一次；普通 Turn 直接从缓存生成 activation，再向 Admin 按已知 ID 申请短期授权，不重新枚举可用插件。Admin 在同一事务里比较 `expected_workspace_revision` 与 `expected_catalog_generation`，任一变化都返回冲突；Chat 丢弃缓存、重新读取一次并重试。若刷新后再次冲突，Chat 在返回可重试错误前只失效仍与本次 generation 相同的缓存项，不能删除其他并发请求已经刷新的更新版本。共享加载使用独立的有界 context，单个请求取消只停止该等待者，不取消同 workspace 的其他等待者。缓存同时采用 TTL 与容量上限的 LRU 淘汰，避免失联通知造成无限陈旧或多租户进程内存单调增长。这样已有会话在下一 Turn 使用新配置，同时多实例 Chat 或漏失通知也不会继续执行陈旧授权。
 
-工作区安装启用即对云端 Runtime 可见，不存在普通会话的手动插件选择。需要 required bindings 的插件只有在产品宿主提供资源上下文时才进入 activation。Canvas 会话由受信 Chat 产品入口保存并注入 `canvas@platform` 的 `project_id`/`canvas_id`，同时持久化不可由公开 API 伪造的 binding provenance；客户端不能覆盖该绑定。迁移前含非空 `plugin_selections_json` 的历史记录标记为 `legacy-untrusted`，在 Turn、fork 与 MCP App callback 前 fail closed，不能自动升级为受信 host binding。滚动发布或回滚期间，旧 Chat binary 省略 provenance 的新写入由数据库按 bindings 是否为空归类为 `none` 或 `legacy-untrusted`；新版只对已存在的旧 fingerprint 接受升级前幂等编码，新建记录继续写入包含 provenance 的 fingerprint。Admin 在每次 grant resolve 时再次校验 installation、enabled release、角色和绑定，因此 Chat 缓存不是授权来源。Desktop 的个人本地插件仍由本机用户显式选择，平台 system 插件继续限制为云端执行。
+工作区安装启用即对云端 Runtime 可见，不存在普通会话的手动插件选择。需要 required bindings 的插件只有在产品宿主提供资源上下文时才进入 activation。Canvas 会话由受信 Chat 产品入口保存并注入 `canvas@platform` 的 `project_id`/`canvas_id`，同时持久化不可由公开 API 伪造的 binding provenance；客户端不能覆盖该绑定。Chat 写入时显式声明来源，空绑定对应 `none`，非空绑定对应 `trusted-canvas-host`。[数据库约束](../../apps/backend/services/chat/migrations/v1.0.0/v1.0.0.0.up.sql)强制匹配。幂等指纹包含绑定来源。Admin 在每次 grant resolve 时再次校验 installation、enabled release、角色和绑定，因此 Chat 缓存不是授权来源。Desktop 的个人本地插件仍由本机用户显式选择，平台 system 插件继续限制为云端执行。
 
 当前内置验证面严格限制为：
 

@@ -57,7 +57,8 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
     prefix_rule: ["touch", "approved-rule.txt"],
   };
   let rejectToken = false;
-  let offline = false;
+  let offline = true;
+  let handshakes = 0;
   let grant,
     exchanges = 0,
     revocations = 0;
@@ -111,6 +112,7 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
       return;
     }
     if (request.url === "/api/iam-server/me") {
+      handshakes++;
       if (offline) return response.writeHead(503).end();
       if (rejectToken && request.headers.authorization !== "Bearer renewed-token") return response.writeHead(401).end();
       response.end(
@@ -311,12 +313,19 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
     assert.equal((await execute("desktop.refreshSession()")).status, "signed-out");
     const login = await execute("desktop.login()");
     assert.equal(login.accessToken, "fixture-token");
+    assert.equal(handshakes, 0, "platform sign-in must not start local execution");
     await assert.rejects(execute('desktop.switchWorkspace("forbidden")'));
-    assert.deepEqual((await execute("desktop.listSessions()")).items, []);
-    offline = true;
-    assert.equal((await execute("desktop.refreshSession()")).status, "transient");
-    assert.deepEqual((await execute("desktop.listSessions()")).items, []);
+    const unavailable = await execute("Promise.allSettled([desktop.listSessions(), desktop.listProjects()])");
+    assert.deepEqual(
+      unavailable.map((r) => r.status),
+      ["rejected", "rejected"],
+    );
+    assert.equal(handshakes, 1, "concurrent reads must share discovery and handshake");
+    assert.equal((await execute("desktop.refreshSession()")).status, "ok");
+    assert.equal(handshakes, 1);
     offline = false;
+    assert.deepEqual((await execute("desktop.listSessions()")).items, []);
+    assert.equal(handshakes, 2);
     assert.equal(JSON.stringify(login).includes("fixture-refresh"), false);
     assert.deepEqual(await window.webContents.session.cookies.get({ name: "refresh_token" }), []);
     assert.equal((await execute("desktop.refreshSession()")).session.accessToken, "fixture-token");
@@ -546,8 +555,16 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
       );
     }
     assert.deepEqual(await execute("Array.from(new Set(window.sessionEvents.filter(Boolean)))"), [sessionSnapshot.id]);
+    offline = true;
+    assert.equal((await execute('desktop.refreshSession("fixture-token")')).session.accessToken, "renewed-token");
+    await assert.rejects(execute("desktop.listSessions()"));
+    assert.equal((await execute("desktop.refreshSession()")).status, "ok");
+    offline = false;
     rejectToken = true;
-    assert.equal((await execute("desktop.refreshSession()")).session.accessToken, "renewed-token");
+    assert.deepEqual(
+      (await execute("desktop.listSessions()")).items.map((item) => item.id),
+      [sessionSnapshot.id],
+    );
     assert.equal(exchanges, 1);
     await execute("desktop.logout()");
     assert.equal(revocations, 1);

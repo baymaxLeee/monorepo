@@ -1,6 +1,6 @@
 # Tools
 
-平台工具服务以单独身份运行。接口见 [OpenAPI](../../schemas/openapi/tools-server.json)，任务持久化、交付及切换见[任务决策](../ADR/durable-execution.md)。公网用户从 Gateway 的 `/api/tools-server` 进入，云端 Runtime 使用内部 HTTP。两者均须通过工作负载和操作主体校验。
+平台工具服务以单独身份运行。接口见 [OpenAPI](../../schemas/openapi/tools-server.json)，任务持久化、交付及切换见[任务决策](../ADR/durable-execution.md)。公网用户从 Gateway 的 `/api/tools-server` 进入，云端 Runtime 使用内部 HTTP。两者均须通过工作负载和操作主体校验。任务归属同时包含调用服务、用户、租户、工作区及操作引用。同一用户在两个入口使用相同引用时，各自受理和取消，互不覆盖。
 
 | POST 操作 | 行为 |
 | --- | --- |

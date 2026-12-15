@@ -18,11 +18,11 @@
 | Desktop（Electron） | 创建、加入、操作、重连 | 复用 Web 的云端路径 | 原生目录选择、受限桥接、图形界面 |
 | CLI | 无需安装或启动 Electron 即可登录、授权项目、创建和加入 | 当前命令面只操作本地会话 | 终端交互、脚本输入输出、退出状态 |
 
-CLI 独立于桌面应用安装和运行。两端通过系统浏览器复用 Web 身份，按平台和运行目录[共享本机登录](identity-and-configuration.md#原生客户端浏览器授权)。两端当前都需要平台身份、网络、模型授权和额度。本机执行只支持 macOS。运行环境不可用时明确报错，不能自动切换云端执行。
+CLI 独立于桌面应用安装和运行。两端通过系统浏览器复用 Web 身份，按平台和运行目录[共享本机登录](identity-and-configuration.md#原生客户端浏览器授权)。两端当前都需要平台身份、网络、模型授权和额度。[桌面登录](../../apps/desktop/electron/platform-session.ts)和续期只依赖平台身份，本地连接按需建立，失败只影响本地能力。本机执行只支持 macOS。运行环境不可用时明确报错，不能自动切换云端执行。
 
 ## 两条业务路径的依赖边界
 
-Desktop 的[会话侧栏](../../apps/frontend/apps/chat/src/components/ChatConversationSidebar.tsx)同时读取云端和本机的会话摘要，按更新时间合并展示。打开会话后，正文和操作只由该会话的宿主提供。共享源码分别打包，平台接口分别鉴权。禁止借用对方的服务、队列、数据库或凭据，失败不切换路径。
+Desktop 的[会话侧栏](../../apps/frontend/apps/chat/src/components/ChatConversationSidebar.tsx)同时读取云端和本机的会话摘要，按更新时间合并展示。侧栏和新建页共用[路由匹配](../../apps/frontend/apps/chat/src/hooks/useConversationLocation.ts)，从本地详情或带 `location=local` 的新建页继续新建时保留本地选择，尾斜杠和大小写遵循路由规则。打开会话后，正文和操作只由该会话的宿主提供。共享源码分别打包，平台接口分别鉴权。禁止借用对方的服务、队列、数据库或凭据，失败不切换路径。
 
 ```mermaid
 flowchart LR

@@ -63,7 +63,7 @@ Chat 与 Runtime 分别提交各自的 PostgreSQL 事务。创建和分叉按原
 
 手动标题优先于 Runtime 自动标题。自动标题取首条消息的文本或附件名，最多 80 个 Unicode 码点。Runtime 的 Session 投影随 journal 提交一起持久化。标题先写入 journal，再通知订阅者。产品宿主在每次 Agent run 前解析业务资源、模型、skills 与 plugins，把结果投影为 tenant-neutral 的 `TurnCapabilities = { provider, media, plugins, skills, memories, client? }`；其中 `memories` 只是上层已授权内容的冻结投影，不携带用户身份，`client` 只声明该 Turn 可用的非授权性浏览器执行端（例如可信顶层页面的 UI SDK bridge）。Runtime 只冻结并消费这份执行 capability，不把 `project_id`、`canvas_id` 或其他业务 binding 升级为 Session 元数据。产品 conversation 的创建/删除/查询始终经上层已授权映射，禁止直接信任客户端传入的 `runtime_session_id`。
 
-Runtime PostgreSQL 使用 [`v1.0.0.0` 基线](../../apps/backend/services/runtime/migrations)，Desktop 用 `LocalJournal.installSchema` 初始化新 SQLite 文件。共享契约版本为 11。此次重建范围限于这两套执行库，不提供旧结构的读取或回填路径。Desktop 核验文件应用标识与版本，发现不兼容库时保留原文件并报错。
+Runtime PostgreSQL 使用 [`v1.0.0.0` 基线](../../apps/backend/services/runtime/migrations)，Desktop 用 `LocalJournal.installSchema` 初始化新 SQLite 文件。共享契约版本为 11。执行库不提供旧结构的读取或回填路径。Desktop 核验文件应用标识与版本，发现不兼容库时保留原文件并报错。
 
 ## Messages 查询与交互恢复
 
@@ -157,7 +157,7 @@ Chat 的数据库保存产品映射、用户记忆和消息评价，详见 [Chat
 
 `runtime` 镜像提供 `src/cmd/server` 和 `src/cmd/sandbox`。server 持有 Session 库并注入模型、搜索、媒体和工作区端口。sandbox 独立部署和扩缩，只持有 guest 控制权限。两者均不启动 Workflow 或持有 World 数据库凭据。
 
-`tools` 镜像运行 Nitro 和 Workflow。应用库与自管理的 PostgreSQL World 分别迁移、备份和恢复。旧受理停止、既有任务核对和归档见[切换规则](durable-execution.md#部署与切换)。
+`tools` 镜像运行 Nitro 和 Workflow。应用库与自管理的 PostgreSQL World 分别迁移、备份和恢复。停止受理、核对和排空任务见[切换规则](durable-execution.md#部署与切换)。
 
 ## 被否决方案
 

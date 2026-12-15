@@ -348,3 +348,16 @@ it("returns a terminal media generation failure without reconnecting", async () 
     { type: "response", id: "request-media-failed", error: "configured endpoint is unavailable" },
   ]);
 });
+
+it("uses the public Tools entry for local search", async () => {
+  const child = new FakeWorker();
+  workers.fork.mockReturnValue(child);
+  const fetchApi = vi.fn(async () => Response.json({ results: [] }));
+  new RuntimeHost("/app", fetchApi, vi.fn());
+  child.emit("message", { type: "request", id: "request-web", method: "web-search", payload: { query: "fixture" } });
+  await vi.waitFor(() => expect(child.messages).toHaveLength(1));
+  expect(fetchApi).toHaveBeenCalledExactlyOnceWith(
+    "/api/tools-server/search",
+    expect.objectContaining({ method: "POST", body: JSON.stringify({ query: "fixture" }) }),
+  );
+});

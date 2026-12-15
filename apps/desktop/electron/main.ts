@@ -3,13 +3,10 @@ import { lstatSync, mkdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { LocalAuth, scheduleRefresh, TransientAuthError } from "@repo/runtime-local/auth";
-import type { DesktopRefreshResult } from "@repo/runtime-local/bridge";
 import { LocalClient } from "@repo/runtime-local/client";
 import { desktopProfileDirectory, ensureRuntimeHome, resolveRuntimeHome } from "@repo/runtime-local/home";
-import { nativeLogin, WorkspaceDenied } from "@repo/runtime-local/native-login";
+import { nativeLogin } from "@repo/runtime-local/native-login";
 import { type PackagedPlatform, platformLaunch, platformUrl } from "@repo/runtime-local/platform-url";
-import type { LocalMethod } from "@repo/runtime-local/protocol";
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, shell } from "electron";
 import { z } from "zod";
 
@@ -17,6 +14,7 @@ import manifest from "../package.json" with { type: "json" };
 import { APP_ORIGIN, APP_SCHEME, APP_URL, registerEmbeddedPlatform } from "./embedded-platform";
 import { LocalPreviewRegistry } from "./local-preview";
 import { selectPlatform } from "./platform-selector";
+import { PlatformSession } from "./platform-session";
 
 if (!app.isReady())
   protocol.registerSchemesAsPrivileged([
@@ -28,7 +26,6 @@ app.setName(manifest.productName);
 const directory = __dirname;
 const unpackedDirectory = directory.replace(/([/\\])app\.asar([/\\])/, "$1app.asar.unpacked$2");
 let window: BrowserWindow | null = null,
-  runtime: LocalClient | null = null,
   quitting = false;
 
 async function start() {
@@ -89,78 +86,25 @@ async function start() {
   const native = nativeLogin(url.origin, lifetime.signal);
   let pendingLogin: AbortController | undefined;
   app.once("before-quit", () => lifetime.abort());
-  let authReady = Promise.resolve();
-  let cancelRefresh: (() => void) | undefined;
-  const auth: LocalAuth = new LocalAuth(url.origin, async (scope, credentials) => {
-    if (scope && credentials && process.platform === "darwin") {
-      const login = { origin: url.origin, ...credentials };
-      if (runtime?.connected && auth.identity() === scope) {
-        await runtime.authorize(login);
-      } else {
-        previews.clear();
-        await runtime?.close();
-        runtime = await LocalClient.open(
-          unpackedDirectory,
-          runtimeHome,
-          login,
-          (event) => {
-            if (event.type === "runtime-error" && !runtime?.connected) {
-              cancelRefresh?.();
-              authReady = auth.clear().catch(() => undefined);
-            }
-            if (event.type === "session-removed") previews.revokeSession(event.sessionId);
-            if (window && !window.isDestroyed() && isRendererUrl(window.webContents.getURL()))
-              window.webContents.send("desktop:event", event);
-          },
-          { expectedScope: scope },
-        );
-      }
-    } else {
-      previews.clear();
-      await runtime?.close();
-      runtime = null;
-    }
+  const auth = new PlatformSession(
+    url.origin,
+    native,
+    (login, scope, emit) => LocalClient.open(unpackedDirectory, runtimeHome, login, emit, { expectedScope: scope }),
+    (event) => {
+      if (event.type === "session-removed") previews.revokeSession(event.sessionId);
+      if (window && !window.isDestroyed() && isRendererUrl(window.webContents.getURL()))
+        window.webContents.send("desktop:event", event);
+    },
+    () => previews.clear(),
+  );
+  app.on("will-quit", (event) => {
+    if (quitting) return;
+    const closing = auth.clear();
+    if (!closing) return;
+    event.preventDefault();
+    quitting = true;
+    void closing.finally(() => app.quit());
   });
-
-  // The caller receives the operation's error. Unrelated IPC waits only
-  // for its effects to settle, then checks the current authenticated scope.
-  function update<T>(operation: Promise<T>) {
-    cancelRefresh?.();
-    const settled = operation
-      .then(
-        () => undefined,
-        async (error) => {
-          if (authReady !== settled) return;
-          if (
-            (error instanceof TransientAuthError || error instanceof WorkspaceDenied) &&
-            auth.valid() &&
-            runtime?.connected
-          )
-            return;
-          await auth.clear().catch(() => undefined);
-        },
-      )
-      .then(() => {
-        if (authReady !== settled || !auth.valid() || !runtime?.connected || quitting) return;
-        cancelRefresh = scheduleRefresh(auth.expiresAt, () => {
-          if (authReady === settled && !quitting) void refresh();
-        });
-      });
-    authReady = settled;
-    return operation;
-  }
-
-  async function refresh(rejectedToken?: string): Promise<DesktopRefreshResult> {
-    if (rejectedToken) auth.reject(rejectedToken);
-    try {
-      const session = await update(
-        auth.refresh((rejected) => native.authenticate(undefined, rejected ?? rejectedToken)),
-      );
-      return { status: "ok", session };
-    } catch (error) {
-      return { status: error instanceof TransientAuthError ? "transient" : "signed-out" };
-    }
-  }
   const id = z.string().uuid();
   const file = z.strictObject({ id, path: z.string().max(4096) });
   ipcMain.handle("desktop:invoke", async (event, method: unknown, payload: unknown) => {
@@ -178,12 +122,7 @@ async function start() {
       const controller = new AbortController();
       pendingLogin = controller;
       try {
-        return await update(
-          auth.refresh(
-            () => native.authenticate((link) => shell.openExternal(link), undefined, controller.signal),
-            true,
-          ),
-        );
+        return await auth.login((link) => shell.openExternal(link), controller.signal);
       } finally {
         if (pendingLogin === controller) pendingLogin = undefined;
       }
@@ -194,34 +133,12 @@ async function start() {
     }
     if (method === "logout") {
       pendingLogin?.abort();
-      cancelRefresh?.();
-      const clear = auth.clear();
-      authReady = clear.catch(() => undefined);
-      await Promise.all([clear, native.logout()]);
-      return;
+      return auth.logout();
     }
-    if (method === "switchWorkspace") {
-      const workspaceId = z.string().trim().min(1).parse(payload);
-      return update(auth.refresh(() => native.switchWorkspace(workspaceId), true));
-    }
-    if (method === "refreshSession") {
-      const rejectedToken = z.string().min(1).max(16384).optional().parse(payload);
-      return refresh(rejectedToken);
-    }
-    await authReady;
-    if (!auth.valid()) throw new Error("请先登录并选择组织工作区");
+    if (method === "switchWorkspace") return auth.switchWorkspace(z.string().trim().min(1).parse(payload));
+    if (method === "refreshSession") return auth.refresh(z.string().min(1).max(16384).optional().parse(payload));
     if (process.platform !== "darwin") throw new Error("本地模式目前仅支持 macOS");
-    const scope = auth.identity();
-    const assertScope = async () => {
-      await authReady;
-      if (!auth.valid() || auth.identity() !== scope) throw new Error("登录身份已改变，请重试");
-    };
-    const scopedCall = async <T = unknown>(operation: LocalMethod, input?: unknown): Promise<T> => {
-      await assertScope();
-      const result = await runtime!.call<T>(operation, input);
-      await assertScope();
-      return result;
-    };
+    const scopedCall = await auth.local();
     switch (method) {
       case "list":
       case "projects":
@@ -250,7 +167,6 @@ async function start() {
       case "writeFile":
         return scopedCall(method, payload);
       case "importLocalPlugin": {
-        if (!scope) throw new Error("请先登录");
         const selected = await dialog.showOpenDialog(window, {
           title: "导入本地插件",
           properties: ["openDirectory"],
@@ -415,15 +331,6 @@ async function start() {
   });
   createWindow();
 }
-app.on("will-quit", (event) => {
-  if (quitting || !runtime) return;
-  event.preventDefault();
-  quitting = true;
-  void runtime
-    .close()
-    .catch(() => undefined)
-    .finally(() => app.quit());
-});
 void start().catch(async (error: unknown) => {
   await app.whenReady();
   await dialog.showMessageBox({

@@ -19,6 +19,8 @@ export const API_BASE_URL =
  */
 export interface ApiRequestConfig extends AxiosRequestConfig {
   skipErrorNotify?: boolean;
+  /** Serialize only the HTTP exchange, after preflight and before 401 recovery. */
+  requestLock?: string;
 }
 
 export const apiHttp: AxiosInstance = axios.create({
@@ -83,7 +85,13 @@ apiHttp.interceptors.response.use(
 );
 
 export async function request<T>(config: ApiRequestConfig): Promise<T> {
-  const response = await apiHttp.request<T>(config);
+  const { requestLock, ...options } = config;
+  const locks = globalThis.navigator?.locks;
+  if (requestLock && locks) {
+    const send = axios.getAdapter(options.adapter ?? apiHttp.defaults.adapter);
+    options.adapter = (request) => locks.request(requestLock, () => send(request));
+  }
+  const response = await apiHttp.request<T>(options);
   return response.data;
 }
 

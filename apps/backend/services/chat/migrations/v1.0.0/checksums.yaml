@@ -2,54 +2,6 @@ version: v1.0.0
 algorithm: sha256
 steps:
     - version: v1.0.0.0
-      checksum: a479db210a547f72f0f2bb7eabc86c2c8728d56a309bf49fc07d96a000358ed3
+      checksum: 3b522f3f0131f95c407b0d0459fa0e4d43bee7fec7f6e4dae27b6ccf12d47948
       files:
-        v1.0.0.0.up.sql: 25e9d1f5b900ec55ba9a823601078b68a5d15f95b73767a648ca44f41124f8ac
-    - version: v1.0.0.1
-      checksum: 0ba98ba406dccaca0abfd12cfb264bb4b124c329b8f30a4ec2051c4f5f2db830
-      files:
-        v1.0.0.1.up.sql: 3d2299140eabb075f4ab6832bdb2a4c6d5794bcdcb4bb7995b68a0752100ca9a
-    - version: v1.0.0.2
-      checksum: 9fa8420bd672a9a7c6e9ddf3a9f94926bf7bcfb21303e7067fab265c22374ccc
-      files:
-        v1.0.0.2.up.sql: eafacf8d7c6922d683270e4bcb05570f4856101fbb1fdc90608ee82294876253
-    - version: v1.0.0.3
-      checksum: f1d3b5f414cfa93722b2bb1e8970602996547f7e86719a1f9290e35d9be11c80
-      files:
-        v1.0.0.3.up.sql: d2ab92f6dd6e0ce03f29db0db4f0be428652fd12014f4cc670d4c6c5fe6308f7
-    - version: v1.0.0.4
-      checksum: 57aca4295a9dc960438f524754c30c8647cb9a2a5731a5d3a2caffa5de7ad7e6
-      files:
-        v1.0.0.4.up.sql: f6d397767c7ab30243ac2ae0601f20734ef6d860bf6bf82e518d03d5e136e9e8
-    - version: v1.0.0.5
-      checksum: abadae1e399818d3a835d0ab6a4040c89ae75212a2b3cdbe9ecbe2b1fa1616ca
-      files:
-        v1.0.0.5.up.sql: 745c304c17718150a2412ccec5bb9e8b5b160ccd56ac76dc5b697fc05ebe045d
-    - version: v1.0.0.6
-      checksum: af9fe5cdcc624b5b50503e1a10f0c22107a75cb0663c201b120f285c0ba36e8f
-      files:
-        v1.0.0.6.up.sql: 82bc2aa71a9661dde8587ae736b2d52f0dc975b9f2881136f464fbaca333a09c
-    - version: v1.0.0.7
-      checksum: 3cab45e5c434dfa7807bd1b8da4019c713a3a65e1c639d80b6cc91b3a37f4d25
-      files:
-        v1.0.0.7.up.sql: 150618adb12effbc2d1498d1059d39f5be060dd4f44393dbace43e69ec5c9f76
-    - version: v1.0.0.8
-      checksum: a27496dee773c85d7af698db965dfd97f73ad3bbef03293138e9de5f0c5faca5
-      files:
-        v1.0.0.8.up.sql: 6b55a74220bb944188dcd6c1880269844ef1592cb23b92d62dbe2b5b67ed6f4a
-    - version: v1.0.0.9
-      checksum: 9bcdb89caab80a6832668a7d3b3c3b69526e2ee04d20a3d54835de34c4866743
-      files:
-        v1.0.0.9.up.sql: a8765fef50ac39e761357f9a7c88ca33ef28d284b09d74f993948cf60f0499e8
-    - version: v1.0.0.10
-      checksum: e39be0265066938ba8d89749e23d5afb2c46df590399c7856e420420480c3960
-      files:
-        v1.0.0.10.up.sql: 8983ba1ce942df92a9ff2346a22a9bc0a02578da9b6ff751c5796c91e28221d8
-    - version: v1.0.0.11
-      checksum: ab7ab9afcaffc194110ba29a55ad3e41c65bed821875303d18cfade76119fae6
-      files:
-        v1.0.0.11.up.sql: cd1e22608cda36b3fa1c1d9c2fd20e90e33ebd0adab4d5ba4c85f10852308d3c
-    - version: v1.0.0.12
-      checksum: 6992ea694581d63fedaa58cfb83d3093403c74d2ab718e20f6dbe50ff1937180
-      files:
-        v1.0.0.12.up.sql: 9bede67a5a2ebb219f3a752a8f6d6ea8e0116e3c81e1bbd1fd0af15f8a1fa90b
+        v1.0.0.0.up.sql: 3e55e54c8b57ee2660e1d4802fe48d5b98a927c21bac2bcf123ab02883294e19

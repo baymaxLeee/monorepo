@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -14,6 +14,54 @@ import { expect, it } from "vitest";
 const bundle = resolve(import.meta.dirname, "../dist");
 const expiresAt = "2099-01-01T00:00:00Z";
 
+// Exercise the packaged browser callback without starting an actual browser.
+async function login(home: string, origin: string, interrupt = false) {
+  await mkdir(home, { recursive: true, mode: 0o700 });
+  await writeFile(join(home, "open"), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+  const child = spawn(join(bundle, "comer"), ["login", "--origin", origin], {
+    cwd: home,
+    env: { COMER_HOME: home, PATH: home + ":/usr/bin:/bin" },
+    timeout: 10000,
+  });
+  const done = once(child, "close");
+  let output = "";
+  child.stderr.setEncoding("utf8").on("data", (chunk) => {
+    output += chunk;
+  });
+  try {
+    await expect
+      .poll(() => output.includes("/oauth/authorize?") || child.exitCode !== null, { timeout: 9000 })
+      .toBe(true);
+    const url = new URL(output.trim().split("\n").at(-1)!);
+    expect(url.origin).toBe(origin);
+    const params = url.searchParams;
+    const callback = new URL(params.get("redirect_uri")!);
+    if (interrupt) {
+      child.kill("SIGINT");
+      expect((await done)[0]).toBe(130);
+      const key = createHash("sha256").update(origin).digest("hex");
+      await expect(stat(join(home, "auth", key, "session.json"))).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(fetch(callback)).rejects.toThrow();
+      return;
+    }
+    callback.searchParams.set("state", params.get("state")!);
+    callback.searchParams.set("code", params.get("code_challenge")!);
+    expect((await fetch(callback)).ok).toBe(true);
+    expect((await done)[0], output).toBe(0);
+  } finally {
+    if (child.exitCode === null) child.kill();
+  }
+}
+
+it.skipIf(process.platform !== "darwin")("cancels the pending browser sign-in on Ctrl+C", async () => {
+  const home = await mkdtemp(join(tmpdir(), "comer-login-"));
+  try {
+    await login(home, "https://platform.test", true);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 it.skipIf(process.platform !== "darwin")(
   "standalone CLI and a second client share admission, projection, cancellation and durable history",
   async () => {
@@ -23,7 +71,9 @@ it.skipIf(process.platform !== "darwin")(
     await mkdir(workspace);
     const entered = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
-    let calls = 0;
+    let calls = 0,
+      exchanges = 0;
+    const unexpected: string[] = [];
     const server = createServer(async (req, res) => {
       const user = {
         id: req.headers.authorization === "Bearer other" ? "user-b" : "user-a",
@@ -31,11 +81,13 @@ it.skipIf(process.platform !== "darwin")(
       };
       const json = (value: unknown) => res.end(JSON.stringify(value));
       res.setHeader("content-type", "application/json");
-      if (req.url === "/api/iam-server/login") {
+      if (req.url === "/api/iam-server/login/native") {
         let input = "";
         for await (const chunk of req) input += chunk;
-        if (JSON.stringify(JSON.parse(input)) !== JSON.stringify({ account: "user", password: "testing" }))
-          res.statusCode = 401;
+        const grant = JSON.parse(input);
+        expect(grant.code).toBe(createHash("sha256").update(grant.code_verifier).digest("base64url"));
+        exchanges++;
+        res.setHeader("Set-Cookie", "refresh_token=initial; HttpOnly");
         json({ accessToken: "cli", expiresAt, user });
         return;
       }
@@ -105,6 +157,7 @@ it.skipIf(process.platform !== "darwin")(
         res.end();
         return;
       }
+      unexpected.push(req.url!);
       res.statusCode = 404;
       res.end();
     });
@@ -113,6 +166,7 @@ it.skipIf(process.platform !== "darwin")(
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("missing test address");
     const origin = "http://127.0.0.1:" + address.port;
+    await login(home, origin);
     const clients = new Set<LocalClient>();
     const events: LocalEvent[] = [];
     const open = async (accessToken: string) => {
@@ -121,11 +175,11 @@ it.skipIf(process.platform !== "darwin")(
       return conn;
     };
     function withInput(input: string, ...args: string[]) {
-      const proc = spawn(
-        join(bundle, "comer"),
-        [...args, "--account", "user", "--origin", origin, "--password-stdin"],
-        { cwd: root, env: { COMER_HOME: home, PATH: "/usr/bin:/bin" }, timeout: 12_000 },
-      );
+      const proc = spawn(join(bundle, "comer"), [...args, "--origin", origin], {
+        cwd: root,
+        env: { COMER_HOME: home, PATH: "/usr/bin:/bin" },
+        timeout: 12_000,
+      });
       let stdout = "",
         stderr = "";
       proc.stdout.setEncoding("utf8").on("data", (s) => {
@@ -135,7 +189,7 @@ it.skipIf(process.platform !== "darwin")(
         stderr += s;
       });
       const done = once(proc, "close").then(([code]) => ({ code, stdout, stderr }));
-      proc.stdin.end("testing\n" + input);
+      proc.stdin.end(input);
       return { proc, done, read: () => stdout };
     }
     const cli = (...args: string[]) => withInput("", ...args);
@@ -143,6 +197,7 @@ it.skipIf(process.platform !== "darwin")(
     try {
       const empty = await withInput("  \n/quit\n", "chat", "--provider", "provider", "--json").done;
       expect(empty.code).toBe(0);
+      expect((await cli("list", "--account", "user", "--password-stdin").done).code).toBe(1);
       expect(empty.stdout).not.toContain('"type":"session"');
       await Promise.race([
         entered.promise,
@@ -273,6 +328,8 @@ it.skipIf(process.platform !== "darwin")(
         message: "当前可用 AI token 额度不足以预留本次请求。请缩短上下文或联系管理员调整额度。",
       });
       expect(calls).toBe(4);
+      expect(exchanges).toBe(1);
+      expect(unexpected).toEqual([]);
     } finally {
       release.resolve();
       if (execute.proc.exitCode === null) execute.proc.kill();
@@ -305,26 +362,17 @@ it.skipIf(process.platform !== "darwin")(
     await once(server, "listening");
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("missing test address");
-    const cli = spawn(
-      join(bundle, "comer"),
-      [
-        "chat",
-        "--provider",
-        "provider",
-        "--json",
-        "--account",
-        "user",
-        "--origin",
-        "http://127.0.0.1:" + address.port,
-        "--password-stdin",
-      ],
-      { cwd: home, env: { COMER_HOME: home, PATH: "/usr/bin:/bin" }, timeout: 11000 },
-    );
+    const origin = "http://127.0.0.1:" + address.port;
+    await login(home, origin);
+    const cli = spawn(join(bundle, "comer"), ["chat", "--provider", "provider", "--json", "--origin", origin], {
+      cwd: home,
+      env: { COMER_HOME: home, PATH: "/usr/bin:/bin" },
+      timeout: 11000,
+    });
     const done = once(cli, "close");
     let output = "";
     cli.stderr.on("data", (chunk) => (output += chunk));
     try {
-      cli.stdin.write("fixture\n");
       await expect.poll(() => rotations >= 2 || cli.exitCode !== null, { timeout: 9500 }).toBe(true);
       expect(cli.exitCode, output).toBeNull();
       cli.stdin.end("/quit\n");

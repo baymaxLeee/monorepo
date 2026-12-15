@@ -21,7 +21,7 @@ COMER_HOME=/absolute/path/to/comer just app
 
 `just app` 本地模式托管根目录 `just dev` 的完整 Web 栈，在 Platform 可访问后启动 Electron；关闭 Electron 或按 Ctrl+C 会停止该次启动的开发栈。`just dev` 仍只启动 Web。`just app vps` 默认连接 `http://124.222.245.5:8080/`，也可通过 `COMER_PLATFORM_URL` 指定其他 Platform 根地址；远程 HTTP 只在显式选择 VPS 模式时允许。应用不提供浏览器通用文件或命令接口。当前包会做完整 ad-hoc 签名和签名校验，但未使用 Developer ID、hardened runtime 或 Apple 公证，因此是可安装的内部正式构建，不是可对外无提示分发的 macOS 公证版本。
 
-首次登录点击“使用浏览器登录”，在系统浏览器核对账号和团队后允许本机访问。已在 Web 登录可直接确认。Desktop 和 CLI 在同一 macOS 用户、运行目录及平台地址下共用[本机登录](../../docs/ADR/identity-and-configuration.md#原生客户端浏览器授权)。关闭应用保留登录。在任一原生客户端退出会清除本机登录并请求撤销续期凭据，浏览器保持独立。通过桌面菜单退出时，若平台撤销请求失败，页面会提示检查登录状态。
+首次登录点击“使用浏览器登录”，在系统浏览器核对账号和团队后允许本机访问。已在 Web 登录可直接确认。Desktop 和 CLI 在同一 macOS 用户、运行目录及平台地址下共用[本机登录](../../docs/ADR/identity-and-configuration.md#原生客户端浏览器授权)。关闭应用保留登录。CLI 通过 `comer login --vps` 可选择同一测试站点。原生客户端退出会清除本机凭据。Web 或原生客户端退出都会请求撤销这次登录，关联客户端在核验或续期时发现失效。其他独立登录和会话历史保留。通过桌面菜单退出时，若平台撤销请求失败，页面会提示检查登录状态。
 
 主动续期遇到临时网络故障时，仍有效且未被拒绝的令牌可以继续使用。团队切换被拒后，原团队的有效登录仍可查看历史、发送消息和停止执行。
 
@@ -45,7 +45,7 @@ COMER_HOME=/absolute/path/to/comer just app
 
 重载页面解除渲染订阅。退出 Desktop 只会释放该连接。同一分区还有 CLI 时，执行和文件监听继续。最后一个客户端离开时宿主收尾。显式停止携带当前轮次标识，绝不撤销已经落盘的修改。项目文件写入仍检查内容 hash。
 
-本地 worker 崩溃后由 App Server 尝试替换。收到恢复事件后重新打开会话。在途请求失败后应先查看已提交结果。服务进程断开时，重新登录或重开客户端以发现宿主。
+本地 worker 崩溃后由 App Server 尝试替换。收到恢复事件后重新打开会话。在途请求失败后应先查看已提交结果。本地服务不可用时，平台登录、续期和云端会话仍可使用。重开本地会话会重新连接，失败的本地操作不会自动重放或转交云端。
 
 云端与本地使用同一套 [Agent 内核](../../docs/ADR/agent-runtime.md)。桌面窗口、登录、目录选择、原生确认、文件预览与 IPC 在本包内。模型传输、SQLite、沙箱、工具审批、子任务和恢复由 [runtime-local](../../packages/runtime-local/src/server.ts) 统一持有。
 

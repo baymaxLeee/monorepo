@@ -8,7 +8,7 @@ refresh token、会话与用户偏好；Gateway 负责公共请求验证，业�
 切换也由 IAM 提供。完整路由以
 [router](../../apps/backend/services/iam/internal/api/http/router/router.go) 为准。
 
-Desktop 与 CLI 共用[原生客户端浏览器授权](../ADR/identity-and-configuration.md#原生客户端浏览器授权)。Web 确认账号和团队后从受保护的 `POST /session/native` 取得一次性授权码。客户端通过公开的 `POST /login/native` 提交 PKCE 校验值和原回调地址，兑换独立于 Web 的本机登录。续期、切换工作区和退出沿用 IAM 原有端点。
+Desktop 与 CLI 共用[原生客户端浏览器授权](../ADR/identity-and-configuration.md#原生客户端浏览器授权)。Web 确认账号和团队后从受保护的 `POST /session/native` 取得一次性授权码。客户端通过公开的 `POST /login/native` 提交 PKCE 校验值和原回调地址，兑换同一次登录下独立轮换的原生凭据。`login_sessions` 统一管理撤销，`native_grants` 和 `refresh_tokens` 分表存储摘要。刷新或切换工作区时轮换当前凭据。发现重复使用已轮换的凭据或收到退出请求后，IAM 撤销这次登录及其关联授权。其他登录不受影响。校验登录状态时数据库不可用返回 503，签发凭据失败返回 500。客户端收到 5xx 时保留原续期凭据。
 
 Gateway 清除客户端伪造身份头，向下游传递已验证的 tenant、user、workspace 和
 roles；不能把 user ID 或任意业务参数作为完整授权。workspace 切换更新会话范围，

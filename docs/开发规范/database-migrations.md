@@ -120,10 +120,12 @@ just dev
 发布变更应说明源版本、目标版本、涉及表、数据转换、旧应用兼容范围和失败恢复方法。
 先在隔离数据库恢复代表性旧数据，运行升级、重复执行、失败回滚及业务读写验证。
 
-当前 Admin、Canvas、Knowledge、Storage 的 `v1.0.0/v1.0.0.0.up.sql` 是重装基线，
-不兼容这些服务的既有 migration history 或业务数据；旧增量文件已合并并删除。
-部署该基线前必须重建对应服务数据库。基线落地后恢复本节的常规规则：已应用文件不可修改，
-后续 schema 变化只能追加连续步骤。
+Admin、AI Gateway、Canvas、Chat、IAM、Knowledge、Runtime、Storage、Telemetry、Tools
+各自以 `v1.0.0/v1.0.0.0.up.sql` 单步建库。Workflow World 单独由官方 setup 初始化。
+本基线面向空库。迁移历史或校验值不一致时停止部署，不覆盖旧记录，也不尝试就地升级。
+重建需明确授权目标环境与数据范围。开发环境获准清空全部数据后才可执行 `just reset dev`。
+核对每个服务的 `migration_history`、`migration` 当前版本和 UP 文件校验值，并验证种子数据。
+部署后的结构变更继续追加连续步骤。
 
 VPS 继续使用 [现有部署入口](../../infra/single-vps/README.md)，构建并发布包含全部
 迁移文件的 `db-init` 镜像。不要设置 `RESET_DATA=true`。迁移失败时部署应停止，

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import test from "node:test";
 
+import { CapabilityServiceClient } from "@backend/inner-api/gen/ai_gateway/v1/ai_gateway";
+
 import { createTask } from "../../../application/tasks/service.js";
 import { createApp } from "../../../bootstrap/worker-app.js";
 import { getWorkerSettings } from "../../../config/worker.js";
@@ -33,12 +35,26 @@ test(
     const app = createApp();
     const ownerRef = randomBytes(32).toString("hex");
     const actor = (userId: string) => ({ userId, workspaceId: "workspace", tenantId: "tenant" });
-    const scoped = (user: string) =>
+    const scoped = (user: string, caller = "gateway") =>
       createHash("sha256")
-        .update(JSON.stringify(["gateway", actor(user), ownerRef]))
+        .update(JSON.stringify([caller, actor(user), ownerRef]))
         .digest("hex");
     const sql = getSql();
-    const keys = ["one", "two"].map(scoped);
+    const keys = [scoped("one"), scoped("two"), scoped("one", "runtime")];
+    const grant = "test-runtime-grant";
+    t.mock.method(
+      CapabilityServiceClient.prototype,
+      "resolveToolGrant",
+      (
+        input: { grant: string },
+        _metadata: unknown,
+        _options: unknown,
+        callback: (error: null, value: ReturnType<typeof actor>) => void,
+      ) => {
+        assert.equal(input.grant, grant);
+        callback(null, actor("one"));
+      },
+    );
     t.after(async () => {
       try {
         await sql`DELETE FROM tasks WHERE owner_ref IN ${sql(keys)}`;
@@ -46,16 +62,20 @@ test(
         await closeSql();
       }
     });
-    async function cancel(user: string) {
+    async function cancel(user: string, caller: "gateway" | "runtime" = "gateway") {
       const response = await app.request("/generations/cancel", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "X-Caller-Service": "gateway",
-          "X-Internal-Token": getWorkerSettings().internalServiceTokens.gateway,
-          "X-Auth-User-ID": user,
-          "X-Auth-Workspace-ID": "workspace",
-          "X-Auth-Tenant-ID": "tenant",
+          "X-Caller-Service": caller,
+          "X-Internal-Token": getWorkerSettings().internalServiceTokens[caller],
+          ...(caller === "gateway"
+            ? {
+                "X-Auth-User-ID": user,
+                "X-Auth-Workspace-ID": "workspace",
+                "X-Auth-Tenant-ID": "tenant",
+              }
+            : { "X-Tool-Grant": grant }),
         },
         body: JSON.stringify({ tool: "generate_images", ownerRef }),
       });
@@ -63,21 +83,26 @@ test(
       assert.deepEqual(await response.json(), { status: "cancelled" });
     }
     await Promise.all([cancel("one"), cancel("one"), cancel("two")]);
-    const task = await createTask({
-      type: "image-generation",
-      ownerService: "tools",
-      ownerRef: scoped("one"),
-      payload: {
-        provider: { actor: actor("one"), id: "p", model: "test", providerKind: "image" },
-        prompts: ["sunset"],
-        size: "2048x2048",
-        references: [],
-        idempotencyKey: ownerRef,
-      },
-    });
-    assert.equal(task.status, "cancelled");
+    const before = await sql`SELECT owner_ref FROM tasks WHERE owner_ref IN ${sql(keys)}`;
+    assert.deepEqual(before.map((row) => row.owner_ref).sort(), keys.slice(0, 2).sort());
+    await cancel("one", "runtime");
+    for (const caller of ["gateway", "runtime"]) {
+      const task = await createTask({
+        type: "image-generation",
+        ownerService: "tools",
+        ownerRef: scoped("one", caller),
+        payload: {
+          provider: { actor: actor("one"), id: "p", model: "test", providerKind: "image" },
+          prompts: ["sunset"],
+          size: "2048x2048",
+          references: [],
+          idempotencyKey: ownerRef,
+        },
+      });
+      assert.equal(task.status, "cancelled");
+    }
     const rows = await sql`SELECT status,workflow_run_id FROM tasks WHERE owner_ref IN ${sql(keys)}`;
-    assert.equal(rows.length, 2);
+    assert.equal(rows.length, 3);
     assert.ok(rows.every((row) => row.status === "cancelled" && row.workflow_run_id === null));
   },
 );

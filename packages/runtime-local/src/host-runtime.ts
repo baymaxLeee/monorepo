@@ -9,6 +9,8 @@ import {
   remoteMediaRequestSchema,
   mediaRequestIdentitySchema,
   submitMedia,
+  requestSearch,
+  type ToolsTransport,
   cancelMedia,
   rejectedResponseMessage,
 } from "@repo/platform-client/tools";
@@ -38,6 +40,7 @@ export class RuntimeHost {
   ) {
     this.spawn();
   }
+  private readonly tools: ToolsTransport = (path, init) => this.fetchApi("/api/tools-server" + path, init);
   private spawn() {
     const child = fork(join(this.directory, "runtime-worker.cjs"), [], {
       serialization: "advanced",
@@ -102,7 +105,7 @@ export class RuntimeHost {
         const mediaIdentity = parsedMediaIdentity?.data;
         this.requests.set(id, {
           controller: abort,
-          ...(mediaIdentity ? { cancel: () => cancelMedia(this.fetchApi, mediaIdentity) } : {}),
+          ...(mediaIdentity ? { cancel: () => cancelMedia(this.tools, mediaIdentity) } : {}),
         });
         const request =
           method === "config"
@@ -112,20 +115,16 @@ export class RuntimeHost {
               )
             : method === "media"
               ? this.fetchMedia(message.payload, abort.signal)
-              : method === "web-search" || method === "plugins"
-                ? this.fetchApi(
-                    method === "plugins" ? "/api/admin-server/agent-plugins/resolve" : "/api/tools-server/search",
-                    {
+              : method === "web-search"
+                ? requestSearch(this.tools, message.payload, abort.signal)
+                : method === "plugins"
+                  ? this.fetchApi("/api/admin-server/agent-plugins/resolve", {
                       method: "POST",
                       headers: { "Content-Type": "application/json" },
                       body: JSON.stringify(message.payload),
-                      signal:
-                        method === "plugins"
-                          ? AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)])
-                          : abort.signal,
-                    },
-                  )
-                : Promise.reject(new Error("未知本地运行时请求"));
+                      signal: AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)]),
+                    })
+                  : Promise.reject(new Error("未知本地运行时请求"));
         void request
           .then(async (response) => {
             const payload = response.ok
@@ -163,7 +162,7 @@ export class RuntimeHost {
   }
   private async fetchMedia(payload: unknown, signal: AbortSignal): Promise<Response> {
     const request = remoteMediaRequestSchema.parse(payload);
-    return submitMedia(this.fetchApi, request, signal, async (reference, _index, url, signal) => {
+    return submitMedia(this.tools, request, signal, async (reference, _index, url, signal) => {
       const handle = await open(reference.path, constants.O_RDONLY | constants.O_NOFOLLOW);
       try {
         const stat = await handle.stat();

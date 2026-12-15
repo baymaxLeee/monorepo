@@ -8,6 +8,7 @@ import (
 
 var (
 	ErrStoreNotFound        = errors.New("not found")
+	ErrStoreRefreshReplay   = errors.New("refresh token already rotated")
 	ErrStoreConflict        = errors.New("conflict")
 	ErrStoreNotActiveMember = errors.New("not an active member")
 	ErrStoreInvariant       = errors.New("operation violates an invariant")
@@ -25,11 +26,11 @@ type Store interface {
 	UserByAccount(context.Context, string) (User, string, error)
 	UserExistsByAccount(context.Context, string) (bool, error)
 	UserByID(context.Context, string) (User, error)
-	CreateNativeGrant(context.Context, string, RefreshToken) error
-	CreateRefreshToken(context.Context, RefreshToken) error
-	RotateRefreshToken(context.Context, string, RefreshToken) (User, *string, error)
-	RotateRefreshTokenToWorkspace(context.Context, string, RefreshToken, string, string) (User, error)
-	RevokeRefreshToken(context.Context, string) error
+	CreateLogin(context.Context, LoginSession, RefreshToken) error
+	CreateNativeGrant(context.Context, string, NativeGrant) error
+	ExchangeNativeGrant(context.Context, string, RefreshToken) (LoginSession, error)
+	RotateRefreshToken(context.Context, string, RefreshToken, *WorkspaceSwitch) (LoginSession, error)
+	RevokeLogin(context.Context, string) error
 	MarkLogin(context.Context, string) error
 	EnsureRole(context.Context, Role) error
 	RoleByName(context.Context, string) (Role, error)
@@ -57,7 +58,7 @@ type Store interface {
 	RejectMembership(context.Context, string, string, string, string) error
 	SetMemberRole(context.Context, string, string, string) error
 	RemoveRolePreservingSuperAdmin(context.Context, string, string) error
-	RevokeUserRefreshTokens(context.Context, string) error
+	RevokeUserLogins(context.Context, string) error
 	RecordAudit(context.Context, IamAuditEvent) error
 	TenantByID(context.Context, string) (Tenant, error)
 	ListTenants(context.Context) ([]Tenant, error)
@@ -72,13 +73,24 @@ type User struct {
 	CreatedAt, UpdatedAt                             time.Time
 }
 
+type LoginSession struct {
+	ID                string
+	User              User
+	ActiveWorkspaceID *string
+}
+
+type NativeGrant struct {
+	LoginID, UserID, WorkspaceID, CodeHash string
+	ExpiresAt                              time.Time
+}
+
+type WorkspaceSwitch struct {
+	LoginID, UserID, WorkspaceID string
+}
+
 type RefreshToken struct {
-	ID, UserID, TokenHash, UserAgent, IPAddress string
-	ActiveWorkspaceID                           *string
-	ExpiresAt, CreatedAt                        time.Time
-	RevokedAt, LastUsedAt                       *time.Time
-	ReplacedByTokenID                           *string
-	User                                        User
+	ID, TokenHash, UserAgent, IPAddress string
+	ExpiresAt, CreatedAt                time.Time
 }
 
 type Role struct {

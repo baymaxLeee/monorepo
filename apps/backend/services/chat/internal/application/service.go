@@ -313,11 +313,10 @@ func (service *Service) Fork(ctx context.Context, scope AuthContext, headers htt
 			PluginSelections:     clonePluginSelections(source.PluginSelections),
 			PluginBindingsSource: source.PluginBindingsSource,
 		},
-		CreateFingerprint:       fingerprintConversationIntent(runtimeRequest, source.PluginSelections, source.PluginBindingsSource),
-		LegacyCreateFingerprint: legacyFingerprintConversationIntent(runtimeRequest, source.PluginSelections),
-		RuntimeRequest:          runtimeRequest,
-		SourceConversationID:    &sourceConversationID,
-		SourceMessageID:         &sourceMessageID,
+		CreateFingerprint:    fingerprintConversationIntent(runtimeRequest, source.PluginSelections, source.PluginBindingsSource),
+		RuntimeRequest:       runtimeRequest,
+		SourceConversationID: &sourceConversationID,
+		SourceMessageID:      &sourceMessageID,
 	}
 	product, fork, err := service.establishConversation(ctx, scope, headers, intent)
 	if err != nil {
@@ -558,11 +557,10 @@ func createConversationIntent(input CreateConversationInput, provider RuntimePro
 		return ConversationIntent{}, err
 	}
 	return ConversationIntent{
-		Operation:               ConversationCreate,
-		Input:                   input,
-		CreateFingerprint:       fingerprintConversationIntent(identityRequest, pluginSelections, input.PluginBindingsSource),
-		LegacyCreateFingerprint: legacyFingerprintConversationIntent(identityRequest, pluginSelections),
-		RuntimeRequest:          runtimeRequest,
+		Operation:         ConversationCreate,
+		Input:             input,
+		CreateFingerprint: fingerprintConversationIntent(identityRequest, pluginSelections, input.PluginBindingsSource),
+		RuntimeRequest:    runtimeRequest,
 	}, nil
 }
 
@@ -589,17 +587,6 @@ func fingerprintConversationIntent(request json.RawMessage, selections []Convers
 	return fmt.Sprintf("%x", sha256.Sum256(encoded))
 }
 
-func legacyFingerprintConversationIntent(request json.RawMessage, selections []ConversationPluginSelection) string {
-	encoded, err := json.Marshal(struct {
-		RuntimeRequest   json.RawMessage               `json:"runtime_request"`
-		PluginSelections []ConversationPluginSelection `json:"plugin_selections"`
-	}{RuntimeRequest: request, PluginSelections: selections})
-	if err != nil {
-		panic(fmt.Sprintf("encode legacy normalized conversation intent: %v", err))
-	}
-	return fmt.Sprintf("%x", sha256.Sum256(encoded))
-}
-
 func normalizePluginBindingsSource(input *CreateConversationInput) error {
 	if len(input.PluginSelections) == 0 {
 		if input.PluginBindingsSource == "" {
@@ -622,7 +609,7 @@ func normalizePluginBindingsSource(input *CreateConversationInput) error {
 
 func trustedConversationPluginBindings(product Conversation) ([]ConversationPluginSelection, error) {
 	switch product.PluginBindingsSource {
-	case "", PluginBindingsNone:
+	case PluginBindingsNone:
 		if len(product.PluginSelections) != 0 {
 			return nil, errors.New("conversation has resource bindings without trusted provenance")
 		}
@@ -635,8 +622,6 @@ func trustedConversationPluginBindings(product Conversation) ([]ConversationPlug
 			return nil, errors.New("conversation has invalid trusted resource bindings")
 		}
 		return input.PluginSelections, nil
-	case PluginBindingsLegacy:
-		return nil, Conflict("legacy_plugin_bindings_untrusted", "this conversation has legacy untrusted plugin bindings; create a new conversation")
 	default:
 		return nil, errors.New("conversation has an unknown plugin binding source")
 	}

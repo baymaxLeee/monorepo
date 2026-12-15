@@ -22,6 +22,7 @@ func (Service) CodeChallenge(verifier string) string {
 func (Service) DigestToken(token string) string { return security.DigestToken(token) }
 func (Service) SignAccessToken(secret string, value application.TokenClaims) (string, error) {
 	return security.SignAccessToken(secret, security.Claims{
+		LoginID: value.LoginID, TokenID: value.TokenID,
 		TenantID: value.TenantID, Subject: value.Subject, Email: value.Email, Name: value.Name,
 		WorkspaceID: value.WorkspaceID, WorkspaceRole: value.WorkspaceRole, Roles: value.Roles,
 		Issued: value.Issued, Expiry: value.Expiry,
