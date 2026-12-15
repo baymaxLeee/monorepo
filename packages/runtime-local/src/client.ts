@@ -100,15 +100,19 @@ export class LocalClient {
   ) {
     const socket = await discover(directory, home);
     const client = new LocalClient(socket, emit);
+    let scope: string;
     try {
-      const scope = await client.call<string>("initialize", { ...auth, version: localProtocol });
-      if (options && scope !== options.expectedScope) throw new Error("登录身份已改变，请重试");
-      return client;
+      scope = await client.call<string>("initialize", { ...auth, version: localProtocol });
     } catch (error) {
       client.closing = true;
       socket.destroy();
       throw error;
     }
+    if (options && scope !== options.expectedScope) {
+      await client.close().catch(() => {});
+      throw new Error("登录身份已改变，请重试");
+    }
+    return client;
   }
   async authorize(auth: Omit<LocalInitialize, "version">) {
     await this.call("authorize", { ...auth, version: localProtocol });

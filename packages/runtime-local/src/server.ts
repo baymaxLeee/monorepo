@@ -143,9 +143,8 @@ class Connection {
     }
   }
 
-  async dispatch(method: LocalMethod, params: unknown): Promise<unknown> {
+  async dispatch(method: Exclude<LocalMethod, "disconnect">, params: unknown): Promise<unknown> {
     if (this.closed) throw new Error("本地连接已关闭");
-    if (method === "disconnect") return this.close();
     if (method === "initialize" || method === "authorize") return this.authorize(method, params);
     const partition = this.partition;
     if (!partition || !this.auth?.valid()) throw new Error("请先登录并选择有效工作区");
@@ -232,59 +231,64 @@ function start() {
     unlinkSync(target.path);
   }
   let connections = 0;
-  let draining = false;
   function idle() {
-    if (connections || draining) return;
-    draining = true;
-    server.close(() => {
-      release();
-    });
+    if (connections) return;
+    // A peer can reconnect as soon as it sees the final response.
+    server.close();
+    release();
   }
   const startup = setTimeout(idle, 15_000);
   const server = createServer((socket) => {
     connections++;
     clearTimeout(startup);
     const client = new Connection(socket);
+    let shutdown: Promise<void> | undefined;
+    function finish() {
+      return (shutdown ??= client.close().finally(() => {
+        connections--;
+        idle();
+      }));
+    }
     socket.on("error", () => socket.destroy());
-    socket.once("close", () => {
-      void client
-        .close()
-        .catch(() => {})
-        .finally(() => {
-          connections--;
-          idle();
-        });
-    });
+    socket.once("close", () => void finish().catch(() => {}));
     const pending = new Set<string>();
+    async function respond(id: string, method: LocalMethod, params: unknown) {
+      let terminal = method === "disconnect";
+      try {
+        const result = method === "disconnect" ? await finish() : await client.dispatch(method, params);
+        writeFrame(socket, { id, result: result ?? null });
+      } catch (error) {
+        const authFailure: LocalAuthFailure | undefined =
+          error instanceof AccessTokenRejected
+            ? "rejected"
+            : error instanceof TransientAuthError
+              ? "transient"
+              : undefined;
+        if (method === "initialize" || (method === "authorize" && !authFailure)) {
+          terminal = true;
+          await finish().catch(() => {});
+        }
+        writeFrame(socket, {
+          id,
+          authFailure,
+          error:
+            error instanceof z.ZodError
+              ? "本地请求无效或版本不兼容"
+              : error instanceof Error
+                ? error.message
+                : "本地请求失败",
+        });
+      } finally {
+        pending.delete(id);
+        if (terminal) socket.destroySoon();
+      }
+    }
     readFrames(socket, (value) => {
+      if (shutdown) return;
       const { id, method, params } = localRequest.parse(value);
       if (pending.has(id)) throw new Error("重复的请求");
       pending.add(id);
-      void client
-        .dispatch(method, params)
-        .then(
-          (result) => writeFrame(socket, { id, result: result ?? null }),
-          (error: unknown) => {
-            const authFailure: LocalAuthFailure | undefined =
-              error instanceof AccessTokenRejected
-                ? "rejected"
-                : error instanceof TransientAuthError
-                  ? "transient"
-                  : undefined;
-            writeFrame(socket, {
-              id,
-              authFailure,
-              error:
-                error instanceof z.ZodError
-                  ? "本地请求无效或版本不兼容"
-                  : error instanceof Error
-                    ? error.message
-                    : "本地请求失败",
-            });
-            if (method === "initialize" || (method === "authorize" && !authFailure)) socket.end();
-          },
-        )
-        .finally(() => pending.delete(id));
+      void respond(id, method, params);
     });
   });
   server.listen(target.path);

@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, readdirSync } from "node:fs";
 import { mkdtemp, rm, symlink } from "node:fs/promises";
@@ -9,9 +10,10 @@ import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
+import { localProtocol } from "../contracts/app-server.generated";
 import { LocalClient } from "../src/client";
 import { holdRuntimeDirectory } from "../src/runtime-home";
-import { endpoint, readFrames } from "../src/socket";
+import { endpoint, readFrames, writeFrame } from "../src/socket";
 
 it("assembles split UTF-8 and refuses a final command without its delimiter", () => {
   const socket = new Socket();
@@ -25,6 +27,78 @@ it("assembles split UTF-8 and refuses a final command without its delimiter", ()
   expect(frames).toEqual(["输入", { method: "list" }]);
 });
 
+const bundle = join(import.meta.dirname, "../dist");
+
+async function startIam() {
+  const state = { rejected: false, attempts: [] as string[] };
+  const iam = createServer((req, res) => {
+    if (req.url !== "/api/iam-server/me") {
+      res.writeHead(404).end();
+      return;
+    }
+    state.attempts.push(req.headers.authorization ?? "");
+    if (state.rejected && req.headers.authorization === "Bearer test") return void res.writeHead(401).end();
+    if (req.headers.authorization === "Bearer offline") return void res.writeHead(503).end();
+    res.end(
+      JSON.stringify({
+        id: req.headers.authorization === "Bearer other" ? "other" : "user",
+        activeWorkspace: { tenantId: "tenant", workspaceId: "workspace", status: "active" },
+      }),
+    );
+  });
+  iam.listen(0, "127.0.0.1");
+  await once(iam, "listening");
+  const login = {
+    origin: "http://127.0.0.1:" + (iam.address() as AddressInfo).port,
+    accessToken: "test",
+    expiresAt: "2099-01-01T00:00:00Z",
+  };
+  return { login, state, iam };
+}
+
+it.skipIf(process.platform !== "darwin")(
+  "retires the last listener before reporting a failed handshake or acknowledging disconnect",
+  async () => {
+    const home = await mkdtemp(join(tmpdir(), "local-handshake-"));
+    const target = endpoint(home);
+    const { login, state, iam } = await startIam();
+    const server = spawn(join(bundle, "node"), [join(bundle, "app-server.cjs"), home], { stdio: "ignore" });
+    const socket = new Socket({ allowHalfOpen: true });
+    let client: LocalClient | undefined;
+    try {
+      await expect.poll(() => existsSync(target.path), { timeout: 5000 }).toBe(true);
+      socket.connect(target.path);
+      await once(socket, "connect");
+      const reply = Promise.withResolvers<unknown>();
+      readFrames(socket, reply.resolve);
+      const id = randomUUID();
+      writeFrame(socket, {
+        id,
+        method: "initialize",
+        params: { ...login, accessToken: "offline", version: localProtocol },
+      });
+      await expect(reply.promise).resolves.toMatchObject({ id, authFailure: "transient" });
+      expect(existsSync(target.path)).toBe(false);
+      client = await LocalClient.open(bundle, home, login, () => {});
+      await expect(client.call("list", {})).resolves.toMatchObject({ items: [] });
+      await client.close();
+      expect(existsSync(target.path)).toBe(false);
+      await expect(LocalClient.open(bundle, home, login, () => {}, { expectedScope: "another" })).rejects.toThrow(
+        "登录身份已改变",
+      );
+      expect(existsSync(target.path)).toBe(false);
+      expect(state.attempts).toEqual(["Bearer offline", "Bearer test", "Bearer test"]);
+    } finally {
+      socket.destroy();
+      if (server.exitCode === null && !server.signalCode) server.kill();
+      await client?.close();
+      iam.close();
+      iam.closeAllConnections();
+      await rm(home, { recursive: true, force: true });
+    }
+  },
+);
+
 it.skipIf(process.platform !== "darwin")(
   "recovers a stale socket under concurrent starts and fences identity changes",
   async () => {
@@ -34,29 +108,7 @@ it.skipIf(process.platform !== "darwin")(
     const target = endpoint(home);
     expect(target.control).toMatch(/^\/private\/tmp\/comer-\d+-[a-f0-9]{32}$/);
     await symlink(home, alias);
-    const bundle = join(import.meta.dirname, "../dist");
-    let rejected = false;
-    const iam = createServer((req, res) => {
-      if (req.url !== "/api/iam-server/me") {
-        res.writeHead(404).end();
-        return;
-      }
-      if (rejected && req.headers.authorization === "Bearer test") return void res.writeHead(401).end();
-      if (req.headers.authorization === "Bearer offline") return void res.writeHead(503).end();
-      res.end(
-        JSON.stringify({
-          id: req.headers.authorization === "Bearer other" ? "other" : "user",
-          activeWorkspace: { tenantId: "tenant", workspaceId: "workspace", status: "active" },
-        }),
-      );
-    });
-    iam.listen(0, "127.0.0.1");
-    await once(iam, "listening");
-    const login = {
-      origin: "http://127.0.0.1:" + (iam.address() as AddressInfo).port,
-      accessToken: "test",
-      expiresAt: "2099-01-01T00:00:00Z",
-    };
+    const { login, state, iam } = await startIam();
     const server = spawn(join(bundle, "node"), [join(bundle, "app-server.cjs"), home], { stdio: "ignore" });
     const clients: LocalClient[] = [];
     const events: string[] = [];
@@ -93,12 +145,12 @@ it.skipIf(process.platform !== "darwin")(
       const [desktop, cli] = await Promise.all([connect(home), connect(alias)]);
       await expect(cli.authorize({ ...login, accessToken: "offline" })).rejects.toThrow();
       await expect(cli.call("list", {})).resolves.toMatchObject({ items: [] });
-      rejected = true;
+      state.rejected = true;
       await expect(cli.authorize(login)).rejects.toThrow("拒绝");
       await expect(cli.call("list", {})).rejects.toThrow("登录");
       await cli.authorize({ ...login, accessToken: "renewed" });
       await expect(cli.call("list", {})).resolves.toMatchObject({ items: [] });
-      rejected = false;
+      state.rejected = false;
       await expect(cli.authorize({ ...login, accessToken: "other" })).rejects.toThrow("不可切换身份");
       await expect(desktop.call("list", {})).resolves.toMatchObject({ items: [] });
       await expect(
