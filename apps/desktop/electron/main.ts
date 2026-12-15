@@ -1,19 +1,16 @@
 import "./process-output";
 import { lstatSync, mkdirSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { LocalClient } from "@repo/runtime-local/client";
 import { desktopProfileDirectory, ensureRuntimeHome, resolveRuntimeHome } from "@repo/runtime-local/home";
 import { nativeLogin } from "@repo/runtime-local/native-login";
-import { type PackagedPlatform, platformLaunch, platformUrl } from "@repo/runtime-local/platform-url";
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, shell } from "electron";
 import { z } from "zod";
 
 import manifest from "../package.json" with { type: "json" };
-import { APP_ORIGIN, APP_SCHEME, APP_URL, registerEmbeddedPlatform } from "./embedded-platform";
+import { APP_ORIGIN, APP_SCHEME, APP_URL, desktopPlatform, registerEmbeddedPlatform } from "./embedded-platform";
 import { LocalPreviewRegistry } from "./local-preview";
-import { selectPlatform } from "./platform-selector";
 import { PlatformSession } from "./platform-session";
 
 if (!app.isReady())
@@ -21,7 +18,6 @@ if (!app.isReady())
     { scheme: APP_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
   ]);
 
-const argument = (name: string) => process.argv.find((value) => value.startsWith(`--${name}=`))?.slice(name.length + 3);
 app.setName(manifest.productName);
 const directory = __dirname;
 const unpackedDirectory = directory.replace(/([/\\])app\.asar([/\\])/, "$1app.asar.unpacked$2");
@@ -39,41 +35,17 @@ async function start() {
   app.setPath("sessionData", profile);
   app.setAppLogsPath(join(profile, "logs"));
 
-  const packaged = await readFile(join(directory, "platform.json"), "utf8")
-    .then((text) => JSON.parse(text) as PackagedPlatform)
-    .catch(() => null);
-  const launch = platformLaunch(argument("platform-url"), packaged, process.argv.includes("--allow-http"));
-  let url = platformUrl(launch.url, launch.allowHttp);
+  const { url, embedded } = await desktopPlatform(directory, process.defaultApp === true, process.argv);
   await app.whenReady();
-  if (launch.prompt) {
-    let selected = await selectPlatform(url.href, launch.allowHttp);
-    while (selected) {
-      try {
-        url = platformUrl(selected.url, selected.allowHttp);
-        break;
-      } catch (error) {
-        await dialog.showMessageBox({
-          type: "error",
-          message: "Comer 地址无效",
-          detail: error instanceof Error ? error.message : "请填写 Comer 根地址",
-        });
-        selected = await selectPlatform(selected.url, selected.allowHttp);
-      }
-    }
-    if (!selected) {
-      app.quit();
-      return;
-    }
-  }
-  const rendererOrigin = launch.embedded ? APP_ORIGIN : url.origin;
-  const rendererUrl = launch.embedded ? APP_URL : url.href;
+  const rendererOrigin = embedded ? APP_ORIGIN : url.origin;
+  const rendererUrl = embedded ? APP_URL : url.href;
   const isRendererUrl = (value: string) =>
-    launch.embedded ? value === APP_ORIGIN || value.startsWith(`${APP_ORIGIN}/`) : new URL(value).origin === url.origin;
+    embedded ? value === APP_ORIGIN || value.startsWith(`${APP_ORIGIN}/`) : new URL(value).origin === url.origin;
   const previews = new LocalPreviewRegistry();
   registerEmbeddedPlatform(
     protocol,
     net.fetch.bind(net),
-    launch.embedded ? join(directory, "renderer") : null,
+    embedded ? join(directory, "renderer") : null,
     url.origin,
     rendererOrigin,
     (request) => previews.respond(request),
@@ -288,7 +260,7 @@ async function start() {
       await dialog.showMessageBox({
         type: "error",
         message: "无法打开 Comer",
-        detail: launch.embedded
+        detail: embedded
           ? `无法读取安装包内前端资源；API 后端为 ${url.origin}。`
           : `请确认 ${url.origin} 已启动，然后通过菜单重新加载。`,
       });

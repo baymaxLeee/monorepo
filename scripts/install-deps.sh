@@ -72,6 +72,7 @@ echo ""
 echo "── 6. Local .env files (from .env.example if missing) ──"
 for pair in \
   "apps/backend/services/admin/.env.example:apps/backend/services/admin/.env" \
+  "apps/backend/services/ai-gateway/.env.example:apps/backend/services/ai-gateway/.env" \
   "apps/backend/services/chat/.env.example:apps/backend/services/chat/.env" \
   "apps/backend/services/knowledge/.env.example:apps/backend/services/knowledge/.env" \
   "apps/backend/services/telemetry/.env.example:apps/backend/services/telemetry/.env" \

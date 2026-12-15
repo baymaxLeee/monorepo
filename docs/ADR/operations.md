@@ -8,32 +8,22 @@
 运行应用。Knowledge 使用 pgvector；Workflow 使用独立 Postgres World，官方 setup
 在 Tools 接流量前完成，业务库与执行库保持不同所有权。
 
-[Tools 切换](durable-execution.md#部署与切换)要求独立任务库、应用账号与 World 部署权限。先停旧受理，核对已付费任务、外部 ID 与未完成清理。只允许一个任务执行者接流量。Runtime 不加载 World 凭据。Kubernetes 与 Single-VPS 对应同一服务图、探针和工作负载授权。
+[Tools](durable-execution.md#部署与切换) 独占生成任务数据库、应用账号和 World 消费权。Runtime 不加载 World 凭据。Kubernetes 与 Single-VPS 对应同一服务图、探针和工作负载授权。
 
-开发环境先排空任务、停止旧进程。空库用 `just up` 初始化 World 和应用库。已有旧基线的环境必须先确认各数据库可重建，再按环境操作手册处理。已授权清空全部开发数据时，`just reset dev` 会自动执行重建。随后用 `just app` 拉起完整开发栈和桌面端。已运行 `just dev` 时两者不能同时启动。
+空库用 `just up` 初始化 World 和应用库。需要清空开发环境时先排空任务、停止进程并获得明确授权，再由 `just reset dev` 重建。随后用 `just app` 拉起完整开发栈和桌面端，避免与 `just dev` 重复启动。
 
-本地与部署数据库都保存历史数据。schema 和小规模数据转换采用不可变、按版本排序的
-SQL；复杂事务内数据转换使用编译注册的 Go 函数。发布版本目录聚合连续步骤，每步拥有 UP/DOWN，
-Goose 事务 API 执行计划，项目适配层保留既有历史和逐版本 checksum，并在数据库锁下
-将 SQL / Go 数据变更与版本记录一起提交。
-每发布 `checksums.yaml` 的 steps 清单 在连接数据库前校验文件集合和内容；数据库来源记录独立
-校验已执行版本，重生成清单不能覆盖执行历史。文件校验不替代数据库结构漂移检测。
-旧三段版本经 checksum 验证后映射到对应 step 0，保留历史行，新记录使用四段步骤 ID；
-已有 `v1.0.0` 库接入历史，不重建业务表。失败回滚，重复执行验证
-后跳过，禁止静默修复历史或用 reset 代替升级。
+各服务从 `v1.0.0.0` 建库，后续追加连续步骤。发布目录中的 `checksums.yaml` 在连接数据库前校验文件集合和内容。
+[执行器](../../scripts/dbmigrate/migrate.go)只接受四段步骤记录，在同一数据库锁和 Goose 事务内核对版本、完整生效历史、按序审计和来源校验值。三段发布目录名只用于选择目标。
+任何记录缺失或不一致都停止执行。同版本复验不改写记录。待执行的 SQL 或 Go 函数与元数据一同提交或回滚。
+文件校验不替代数据库结构漂移检测。
 
-Storage 的 PostgreSQL database/role 与服务同名为 `storage`。字节卷使用 K8s
-`storage-data` PVC 或 Single-VPS `storage_data` named volume。部署和迁移入口只接受这些
-当前 identity，不探测、重命名或接管任何旧服务、数据库、role 或 volume 名称；所需数据
-切换由操作者在部署前完成，缺少当前 identity 时失败闭合。
+Storage 使用 `storage` 数据库与同名角色。字节卷使用 K8s 的 `storage-data` PVC 或 Single-VPS 的 `storage_data` 命名卷。
 
 应用回退优先保留兼容的新 schema；结构或数据撤销使用经过验证的向前修复或备份恢复，
 显式 DOWN 仅执行经过验证的逆向 SQL / Go 函数，缺失逆向脚本或数据保护条件不满足即失败；
 审计记录保留已执行 UP/DOWN 的 checksum，不能用降级抹除历史。VPS 的迁移镜像可独立固定版本，避免回退应用时误用
 旧迁移器。大规模回填由数据所属服务实现可重入批处理，不占用发布 DDL 长事务。
 具体协议、恢复边界及验证入口见 [数据库迁移规范](../开发规范/database-migrations.md)。
-
-全部服务从单步 `v1.0.0.0` 建库，后续按服务追加步骤。部署以服务版本目录中的 `checksums.yaml` 为准。[Chat](../../apps/backend/services/chat/migrations/v1.0.0/checksums.yaml) 只记录云端会话及其评分，[Runtime](../../apps/backend/services/runtime/migrations/v1.0.0/checksums.yaml) 的会话任务与 Tools 的生成任务各自独立。开发重建不会改变 VPS，历史不一致时不能直接发布新基线。
 
 ## 部署与密钥
 

@@ -42,10 +42,7 @@ try {
     await cp(path.join(repository, "apps/frontend/apps", application, "dist"), path.join(renderer, directory), {
       recursive: true,
     });
-  await writeFile(
-    path.join(staging, "dist/platform.json"),
-    JSON.stringify({ url: url.href, prompt: false, embedded: true, allowHttp: url.protocol === "http:" }),
-  );
+  await writeFile(path.join(staging, "dist/platform.json"), JSON.stringify({ url: url.href }));
   await writeFile(
     path.join(staging, "package.json"),
     JSON.stringify({

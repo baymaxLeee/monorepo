@@ -26,6 +26,9 @@ function fixture(t) {
     cpSync(resolve("apps/backend/services", service, ".env.example"), join(dir, ".env.example"));
     cpSync(join(dir, ".env.example"), join(dir, ".env"));
   }
+  const sandbox = join(root, "apps/backend/services/runtime/.env.sandbox");
+  cpSync(resolve("apps/backend/services/runtime/.env.sandbox.example"), sandbox + ".example");
+  cpSync(sandbox + ".example", sandbox);
   const env = (service) => join(root, "apps/backend/services", service, ".env");
   const set = (service, key, value) => {
     const path = env(service);
@@ -43,22 +46,34 @@ test("the remaining HTTP streaming identity passes validation", (t) => {
   assert.equal(result.status, 0, result.stdout + result.stderr);
 });
 
-test("fix creates AI Gateway env and transfers the retired Admin Ark credential", (t) => {
+test("synchronizing callers leaves provider and search settings with their owners", (t) => {
   const { env, run } = fixture(t);
-  rmSync(env("ai-gateway"));
-  writeFileSync(
-    env("admin"),
-    `${readFileSync(env("admin"), "utf8")}ARK_API_KEY=ark-local-secret\nSTORAGE_SERVICE_URL=http://localhost:8013\n`,
-  );
+  for (const [service, entry] of [
+    ["admin", "ARK_API_KEY=unrelated-admin-setting"],
+    ["runtime", "EXA_API_KEY=unrelated-runtime-setting"],
+  ]) {
+    writeFileSync(env(service), readFileSync(env(service), "utf8") + "\n" + entry + "\n");
+  }
+  const owners = ["admin", "runtime", "ai-gateway", "tools"];
+  const snapshot = () => owners.map((service) => readFileSync(env(service), "utf8"));
+  const before = snapshot();
   const result = run("--fix");
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  const gateway = readFileSync(env("ai-gateway"), "utf8");
-  const admin = readFileSync(env("admin"), "utf8");
-  assert.match(gateway, /^ARK_API_KEY=ark-local-secret$/m);
-  assert.match(admin, /^AI_GATEWAY_RPC_TARGET=localhost:9017$/m);
-  assert.match(admin, /^STORAGE_RPC_TARGET=localhost:9013$/m);
-  assert.doesNotMatch(admin, /^ARK_API_KEY=/m);
-  assert.doesNotMatch(admin, /^STORAGE_SERVICE_URL=/m);
+  assert.deepEqual(snapshot(), before);
+});
+
+test("invalid caller tokens cannot be propagated by --fix", (t) => {
+  const { env, set, run } = fixture(t);
+  for (const token of ["", "dev-internal-token", "dev-chat-internal-token", "another-caller"]) {
+    set("chat", "INTERNAL_API_TOKEN", token === "another-caller" ? token : "dev-chat-internal-token");
+    set("runtime", "INTERNAL_API_TOKEN", token);
+    const snapshot = () => ["runtime", "tools", "chat"].map((service) => readFileSync(env(service), "utf8"));
+    const before = snapshot();
+    const result = run("--fix");
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /INTERNAL_API_TOKEN/);
+    assert.deepEqual(snapshot(), before);
+  }
 });
 
 test("custom Chat credential must match Runtime's inbound map", (t) => {
@@ -113,13 +128,9 @@ test("custom caller credentials pass when every receiver map agrees", (t) => {
       runtime: tokens.runtime,
     }),
   );
-  for (const role of ["sandbox"]) {
-    set("tools", "INTERNAL_SERVICE_TOKENS", JSON.stringify({ runtime: tokens.runtime, gateway: tokens.gateway }));
-    writeFileSync(
-      `${env("runtime")}.${role}`,
-      `ENVIRONMENT=development\nINTERNAL_SERVICE_TOKENS={"runtime":"custom-runtime-token"}\n`,
-    );
-  }
+  set("tools", "INTERNAL_SERVICE_TOKENS", JSON.stringify({ runtime: tokens.runtime, gateway: tokens.gateway }));
+  const sandbox = env("runtime") + ".sandbox";
+  writeFileSync(sandbox, readFileSync(sandbox, "utf8").replace("dev-runtime-internal-token", tokens.runtime));
   const result = run();
   assert.equal(result.status, 0, result.stdout + result.stderr);
 });
@@ -130,30 +141,19 @@ test("Procfile does not override credentials loaded from service env files", () 
   assert.doesNotMatch(procfile, /INTERNAL_SERVICE_TOKENS=/);
 });
 
-test("known system MCP receiver drift is repaired while preserving caller credentials", (t) => {
-  const { env, set, run } = fixture(t);
-  set("runtime", "INTERNAL_API_TOKEN", "dev-chat-internal-token");
-  for (const service of ["canvas", "knowledge"]) {
-    set(service, "INTERNAL_SERVICE_TOKENS", '{"runtime":"dev-chat-internal-token"}');
-  }
+test("Runtime sandbox accepts only the Runtime role credential", (t) => {
+  const { env, run } = fixture(t);
+  const path = `${env("runtime")}.sandbox`;
+  writeFileSync(
+    path,
+    readFileSync(path, "utf8").replace(
+      /^INTERNAL_SERVICE_TOKENS=.*$/m,
+      'INTERNAL_SERVICE_TOKENS={"chat":"dev-chat-internal-token"}',
+    ),
+  );
   assert.notEqual(run().status, 0);
   const fixed = run("--fix");
   assert.equal(fixed.status, 0, fixed.stdout + fixed.stderr);
-  for (const service of ["canvas", "knowledge"]) {
-    assert.match(
-      readFileSync(env(service), "utf8"),
-      /INTERNAL_SERVICE_TOKENS=\{"runtime":"dev-runtime-internal-token"\}/,
-    );
-  }
+  assert.match(readFileSync(path, "utf8"), /INTERNAL_SERVICE_TOKENS=\{"runtime":"dev-runtime-internal-token"\}/);
+  assert.equal(run().status, 0);
 });
-
-for (const role of ["sandbox"]) {
-  test(`Runtime ${role} accepts only the Runtime role credential`, (t) => {
-    const { env, run } = fixture(t);
-    const path = `${env("runtime")}.${role}`;
-    writeFileSync(path, 'ENVIRONMENT=development\nINTERNAL_SERVICE_TOKENS={"chat":"dev-chat-internal-token"}\n');
-    assert.notEqual(run().status, 0);
-    writeFileSync(path, 'ENVIRONMENT=development\nINTERNAL_SERVICE_TOKENS={"runtime":"dev-runtime-internal-token"}\n');
-    assert.equal(run().status, 0);
-  });
-}

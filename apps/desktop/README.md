@@ -1,6 +1,6 @@
 # Comer 桌面应用
 
-Electron 通过 URL 加载现有 Platform，并与 Web 渲染同一套 Chat 路由和组件。普通 Web 开发仍使用根目录 `just dev`；不会顺带启动 Electron。只启动单个前端时，在 `apps/frontend` 目录使用 `just dev platform` / `just dev chat`。
+Desktop 与 Web 渲染同一套 Platform 和 Chat 组件。开发启动加载指定站点，安装包加载内置资源。普通 Web 开发仍使用根目录 `just dev`；不会顺带启动 Electron。只启动单个前端时，在 `apps/frontend` 目录使用 `just dev platform` / `just dev chat`。
 
 从仓库根目录运行：
 
@@ -17,7 +17,7 @@ COMER_PLATFORM_URL=https://platform.example.com just desktop-package /absolute/p
 COMER_HOME=/absolute/path/to/comer just app
 ```
 
-开发和打包都需要 macOS、Xcode Command Line Tools 与 `just install`。开发启动会在系统临时缓存中从当前 Electron 版本生成 `Comer.app`，因此窗口和 Dock 都使用产品名，不修改依赖中的 `Electron.app`。打包产物位于 `release/comer-darwin-<arch>/Comer.app`，同时生成可下载的 `release/comer-darwin-<arch>.zip`。正式打包会生产构建 Platform、Chat、Admin、Canvas，把资源写入 ASAR，并从受限 `app://platform` 协议加载；安装包不再依赖 VPS 上的前端静态文件，也不显示网关选择页。`COMER_PLATFORM_URL` 是包内固定的 API authority，必须是 Platform 根地址；当前单 VPS 构建使用 `http://124.222.245.5:8080/`。自定义协议只把 `/api/*` 流式转发给该 authority，MFE 和其余资源只能从安装包读取。
+开发和打包都需要 macOS、Xcode Command Line Tools 与 `just install`。开发启动会在系统临时缓存中从当前 Electron 版本生成 `Comer.app`，因此窗口和 Dock 都使用产品名，不修改依赖中的 `Electron.app`。打包产物位于 `release/comer-darwin-<arch>/Comer.app`，同时生成可下载的 `release/comer-darwin-<arch>.zip`。正式打包会生产构建 Platform、Chat、Admin、Canvas，把资源写入 ASAR，并从受限 `app://platform` 协议加载；打包时指定的 `COMER_PLATFORM_URL` 同时决定浏览器登录站点和 API 网关，必须是 Platform 根地址。安装包忽略开发启动参数，包内站点配置缺失或无效时停止启动。自定义协议只把 `/api/*` 流式转发给固定网关，MFE 和其余资源只能从安装包读取。
 
 `just app` 本地模式托管根目录 `just dev` 的完整 Web 栈，在 Platform 可访问后启动 Electron；关闭 Electron 或按 Ctrl+C 会停止该次启动的开发栈。`just dev` 仍只启动 Web。`just app vps` 默认连接 `http://124.222.245.5:8080/`，也可通过 `COMER_PLATFORM_URL` 指定其他 Platform 根地址；远程 HTTP 只在显式选择 VPS 模式时允许。应用不提供浏览器通用文件或命令接口。当前包会做完整 ad-hoc 签名和签名校验，但未使用 Developer ID、hardened runtime 或 Apple 公证，因此是可安装的内部正式构建，不是可对外无提示分发的 macOS 公证版本。
 

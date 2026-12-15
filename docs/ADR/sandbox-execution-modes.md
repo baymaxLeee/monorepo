@@ -497,7 +497,6 @@ Runtime server 数据库按 [Session Runtime 的绿地模型](session-runtime.md
 | 把本地 journal 放在 Electron `userData` | 开发版、正式版和独立 CLI 因应用名产生孤岛；采用稳定 runtime home，并保留身份分区 |
 | 要求本地用户自行配置 API key | 引入另一套配置与付费模型；本决策沿用集中 provider 管理，不引入 BYOK |
 | 用 Node 路径检查覆盖所有本地 OS | 无法约束任意命令和子进程；按平台实现并验收 OS 强制机制 |
-| 旧同名文件覆盖或合并 | 改变既有文件身份及内容；采用确定性独立路径迁移 |
 
 代价是 retained guest 占用短时容量，节点丢失仍可能损失未提交写入；收益是连续 turn 可复用已校验字节，同时计算资源仍受硬期限与容量驱逐约束，已保存文件独立于实例，用户编辑的文件身份和路径稳定。warm hit rate、恢复吞吐与大目录成本必须在上线前测量。
 
@@ -556,8 +555,7 @@ Cloud 的工作区、沙箱终态与产物发布记录由 Runtime 持久化，De
 | Docker/Kubernetes guest 直连、gateway 绕过、私网/metadata/Unix socket 与凭据访问 | managed command 只能到达获批 endpoint，public command 仍受部署 hard boundary；gateway 拒绝无效/过期/篡改 HMAC capability；Docker 通过只读 Unix socket，Kubernetes 通过 default-deny NetworkPolicy/Cilium；guest 不取得共享 secret 或宿主凭据，真实 runsc/Kubernetes 边界按上述残余范围验收 |
 | process start/stdin 重试、慢消费者、late network deny 与 Turn dispose | request ID 幂等、offset/truncation 有界；late deny 归因原 tool call 并终止完整进程树；未知结果不在新实例重放 |
 | 本地与云端执行相同命令 | authorization/review/attempt 状态语义相同，差异只在 OS adapter、外层租户隔离、workspace 持久化和产品 UI |
-| 旧数据同名、规范化同名、短 ID 与自然后缀冲突 | 分配不同且稳定的路径，重跑不变；每个原文件字节与身份、内容引用均保留 |
-| 非法/超长旧文件名、迁移中断或内容缺失 | 安全确定性映射或阻止切换，无静默截断内容、覆盖、丢弃或空文件替代 |
+| 云端文件名和持久化路径 | [文件名](../../apps/backend/services/runtime/src/application/workspace-paths.ts)使用 NFC。持久化路径必须已经规范化且位于 `/workspace/` 下，每个分量最长 255 个 UTF-8 字节。拒绝空分量、控制字符、反斜线、`.` 和 `..` |
 | 删除、同路径新建与旧保存迟到 | tombstone 和代际生效；旧文件不能复活或覆盖同路径的新文件 |
 | 云端纯对话、下载或无实例编辑 | 不创建执行实例 |
 | 云端连续命令与 run 终态 | 同 run 复用；完成持久化和 retain 后 attempt 确定终态，guest 仅在有界窗口可复用 |

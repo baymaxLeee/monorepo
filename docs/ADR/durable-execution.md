@@ -46,7 +46,7 @@ sequenceDiagram
 
 ## 部署与切换
 
-停止旧受理并核对运行、排队及待清理任务，在原环境排空后再切换。[Runtime 基线](../../apps/backend/services/runtime/migrations/v1.0.0/v1.0.0.0.up.sql)只包含会话执行数据，生成任务由 [Tools 基线](../../apps/backend/services/tools/migrations/v1.0.0/v1.0.0.0.up.sql) 在独立数据库中创建。World 使用官方 setup，禁止其他执行进程与 Tools 共同消费。核对 [服务声明](../../services.yaml)、工作负载凭据、就绪和网关路径后再开放流量。
+重建前停止受理，在原环境排空运行、排队及待清理任务。[Runtime 基线](../../apps/backend/services/runtime/migrations/v1.0.0/v1.0.0.0.up.sql)只包含会话执行数据，生成任务由 [Tools 基线](../../apps/backend/services/tools/migrations/v1.0.0/v1.0.0.0.up.sql) 在独立数据库中创建。World 使用官方 setup，禁止其他执行进程与 Tools 共同消费。核对 [服务声明](../../services.yaml)、工作负载凭据、就绪和网关路径后再开放流量。
 
 ## 实现与验证
 

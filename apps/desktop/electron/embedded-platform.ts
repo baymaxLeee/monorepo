@@ -1,10 +1,25 @@
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+
+import { localPlatform, platformUrl } from "@repo/runtime-local/platform-url";
+import { z } from "zod";
 
 export const APP_SCHEME = "app";
 export const APP_ORIGIN = "app://platform";
 export const APP_URL = `${APP_ORIGIN}/`;
 export const LOCAL_PREVIEW_PREFIX = "/__desktop_preview__/";
+
+export async function desktopPlatform(directory: string, defaultApp: boolean, args: readonly string[]) {
+  if (defaultApp) {
+    const option = "--platform-url=";
+    const address = args.find((arg) => arg.startsWith(option))?.slice(option.length);
+    return { url: platformUrl(address ?? localPlatform, args.includes("--allow-http")), embedded: false };
+  }
+  const config = await readFile(path.join(directory, "platform.json"), "utf8");
+  const { url } = z.strictObject({ url: z.string() }).parse(JSON.parse(config));
+  return { url: platformUrl(url, true), embedded: true };
+}
 
 type EmbeddedRequest =
   | { kind: "api"; path: string }

@@ -1,7 +1,9 @@
 # Single-VPS Deployment
 
 The VPS serves the Platform SPA and its remotes from nginx. The default browser
-entry is `http://<vps-ip>:8080`; `PUBLIC_PORT` selects the published port.
+entry for controlled tests is `http://<vps-ip>:8080`. `PUBLIC_PORT` selects the
+published port. Use HTTPS for real credentials and set `PUBLIC_GATEWAY_URL`
+to the public origin used for [browser sign-in](../../docs/ADR/identity-and-configuration.md#原生客户端浏览器授权).
 Nginx forwards API traffic to Gateway. Chat reaches the internal Runtime server,
 which uses Sandbox for isolated execution. Tools owns search and durable media jobs.
 Telemetry stores RUM in PostgreSQL and reads traces from ClickHouse via the
@@ -124,14 +126,11 @@ and `sandbox-proxy`.
 
 ### 5. Deploy (run on your laptop)
 
-For the [first cutover to Tools](../../docs/ADR/durable-execution.md#部署与切换),
-pause new requests, drain the generation queue and finish provider cleanup.
-Stop the old worker, Chat writers and feedback publisher before switching.
-The current single-step [service baselines](../../docs/开发规范/database-migrations.md)
-require empty databases if the recorded migration history differs. They do
-not transfer prior jobs or device feedback. For an explicitly approved
-reinstall, follow [the reset workflow](#recreate-all-application-data-from-seeds).
-Verify Tools readiness before reopening traffic.
+The [service baselines](../../docs/开发规范/database-migrations.md) initialize
+empty databases. On subsequent deploys, `db-init` verifies recorded steps and
+applies pending steps. Any mismatch stops deployment. Tools runs the official
+World setup before accepting jobs. Verify [Tools readiness](../../docs/ADR/durable-execution.md#部署与切换)
+and the other service probes before opening traffic.
 
 ```bash
 IMAGE_REGISTRY=ghcr.io/<owner>/<repo> ./infra/single-vps/deploy.sh root@<vps-ip>
@@ -139,18 +138,10 @@ IMAGE_REGISTRY=ghcr.io/<owner>/<repo> ./infra/single-vps/deploy.sh root@<vps-ip>
 
 Output ends with the URL to open in a browser.
 
-Database upgrades preserve existing data: `db-init` verifies applied SQL checksums and runs pending versions before services start. Do not set `RESET_DATA=true` for a schema upgrade. That option is an explicitly destructive whole-stack reinstall.
-
-For a deliberate greenfield reconstruction, deploy with `RESET_DATA=true`.
-There is one reset mode: it deletes every Compose-owned PostgreSQL schema and
-volume, Workflow state, Redis state, Storage bytes, ClickHouse data and sandbox
-egress state. The same deployment then recreates all schemas and reviewed Admin
-and IAM seeds. No selective Admin/IAM preservation path exists.
-
-Storage runs as `storage` with `STORAGE_*` configuration, the `storage`
-PostgreSQL database/role and the `storage_data` byte volume mounted at `/data/assets`.
-Deployment tooling has no legacy Storage identity compatibility; database, role,
-volume and persisted secrets must already use their current names before deployment.
+Keep `RESET_DATA=false` on normal deployments. A complete reinstall requires
+explicit authorization. Use the [reset workflow](#recreate-all-application-data-from-seeds)
+for that operation. Storage uses the `storage` PostgreSQL database and role,
+with `storage_data` mounted at `/data/assets`.
 
 For an application rollback verified to accept the current schema, keep the migration image pinned to the release that owns that schema:
 
@@ -163,53 +154,23 @@ IMAGE_REGISTRY=ghcr.io/<owner>/<repo> ./infra/single-vps/deploy.sh root@<vps-ip>
 
 ---
 
-## (Optional but strongly recommended for China-hosted VPS) Mirror images to a domestic OCI registry
+## Mirror images to a domestic registry
 
-GHCR is in the US. From a 3Mbps Tencent-Cloud Lighthouse box, the first pull of
-the full application image set is **~30 minutes** (limited by the trans-Pacific
-link, not your bandwidth). Subsequent pulls are tiny because only changed layers
-come down, but every first pull on a fresh VPS hurts.
-
-Solution: let `mirror-images` copy the atomic GHCR release to a domestic OCI
-registry after `build-images` completes. Changed components transfer their layers;
-unchanged components only receive the new release tag inside the target registry.
-Tencent TCR is the documented example, but `MIRROR_HOST` may point at another
-OCI-compatible registry such as an Aliyun regional registry.
-
-The Python image (`knowledge`) exports the service's locked
-third-party requirements before installing dependencies. The export omits workspace
-packages and annotations, so changes to unrelated workspace dependencies do not
-invalidate the installed dependency layer when the exported requirements stay the
-same. Runtime images copy that dependency environment first, install a separately
-built `kernel` wheel in a small subsequent layer, and copy service code last.
-Source-only changes therefore preserve the large dependency blob. Keep these layers
-separate: copying a complete environment containing both dependencies and `kernel`
-from a final builder stage would couple them again. A dependency or base-image update
-can still require transferring the large layer; the first release with this new
-layout also needs to upload it once.
-
-### 1. Create TCR namespace (Tencent Cloud console, one-time, free)
-
-1. 登录腾讯云 → 搜 "容器镜像服务" → 进 TCR
-2. 左侧 "Personal Edition" → 启用(免费, 5 GB / 5 命名空间额度)
-3. 在 "镜像仓库" → 创建命名空间,记下名字(例:`baymaxleee`)
-4. 左侧 "访问凭证" → 创建一个长期凭证,记下:
-   - **用户名** = 腾讯云账号 ID(纯数字,在用户头像下拉里有)
-   - **密码** = 你刚生成的临时/长期密码
-
-### 2. Set GitHub repo Variables + Secrets
-
-GitHub repo → Settings → Secrets and variables → Actions:
+This deployment uses Aliyun. Set the following GitHub Actions variables and
+secrets for an OCI registry accessible from the VPS.
 
 | Type | Name | Value |
 | --- | --- | --- |
-| Variable | `MIRROR_NAMESPACE` | `<your-tcr-namespace>` |
-| Variable | `MIRROR_HOST` _(optional)_ | `ccr.ccs.tencentyun.com` _(default is fine; only change if you're in a non-Shanghai TCR region)_ |
+| Variable | `MIRROR_HOST` | Registry hostname, without a URL scheme |
+| Variable | `MIRROR_NAMESPACE` | Namespace containing the service repositories |
+| Variable | `IMAGE_REGISTRY` | The same host and namespace joined with `/` |
 | Secret | `MIRROR_USERNAME` | Registry account username |
-| Secret | `MIRROR_PASSWORD` | Registry access credential from step 1.4 |
+| Secret | `MIRROR_PASSWORD` | Registry access credential |
 
-The next `build-images` run publishes GHCR first; `mirror-images` then transfers
-only rebuilt components and retags unchanged component digests in TCR.
+Run `docker login <registry-host>` interactively as the VPS deployment user.
+The [build workflow](../../.github/workflows/build-images.yml) publishes the
+immutable release to GHCR. The [mirror workflow](../../.github/workflows/mirror-images.yml)
+copies rebuilt images and retags unchanged digests in the target registry.
 
 ### Recover a failed cross-region mirror
 
@@ -230,41 +191,17 @@ before this command. The project GHCR and Aliyun repository prefixes are fixed b
 the command; Docker's credential store still owns authentication. Pass explicit
 service names to resume a known subset. Never
 place registry passwords in the command, repository, shell history, or CI logs.
-Track `build-images`, `mirror-images`, and
-`deploy-single-vps`; registry publication alone is not deployment success. A local
-`linux/amd64` build without `--from` remains available as a fallback, but it cannot
-guarantee GHCR-identical layer digests. See the tooling guide for build mirror
-overrides and `--dry-run` usage.
-
-### 3. One-time `docker login` on the VPS
-
-TCR Personal Edition images are private (you can't make them public). Each VPS that pulls from TCR needs to authenticate **once** — the credential is then cached in `~/.docker/config.json` and all future pulls work without re-login:
-
-```bash
-ssh ubuntu@<vps-ip>
-docker login ccr.ccs.tencentyun.com -u <tencent-account-id> -p '<tcr-password>'
-```
-
-### 4. Point deploys at TCR
-
-`IMAGE_REGISTRY` is a deploy-time argument, so just change it when you deploy:
-
-```bash
-IMAGE_REGISTRY=ccr.ccs.tencentyun.com/baymaxleee \
-  ./infra/single-vps/deploy.sh ubuntu@<vps-ip>
-```
-
-The next `docker compose pull` hits TCR instead of GHCR — first pull will finish in 1-3 minutes instead of 30. For CI, set the `IMAGE_REGISTRY` repo **Variable** to the TCR path.
-
-> **Rollback**: if TCR ever has an outage, deploy again with `IMAGE_REGISTRY=ghcr.io/<owner>/<repo>`. GHCR is always still being pushed to as a fallback.
+If the mirror workflow failed, automatic deployment is skipped. After verifying
+the full release and the matching `main` commit, dispatch
+[the deployment workflow](../../.github/workflows/deploy-single-vps.yml)
+with the immutable tag and `reset_data=false`. Verify `/healthz`, service
+readiness and the pinned sandbox image after pruning.
 
 ---
 
 ## Updating after code changes
 
-Two ways:
-
-### A. CI auto-deploy on every main push (recommended)
+### Automatic deployment from main
 
 Set these GitHub **Secrets** once (Settings → Secrets and variables → Actions):
 
@@ -285,7 +222,7 @@ And optionally these **Variables**:
 | `DEPLOY_DIR`         | `/opt/monorepo`                   |
 | `IMAGE_REGISTRY`     | (auto-derived from repo)          |
 
-Done. Now every `just push origin main`:
+For a release triggered by `just push origin main`, GitHub Actions runs the following jobs.
 
 1. `build-images.yml` runs backend/frontend/tooling/contract gates, builds only affected images, retags unchanged digests, and verifies a complete immutable GHCR release.
 2. `mirror-images.yml` copies only rebuilt images to the optional operator registry and retags unchanged images without uploading their layers.
@@ -301,17 +238,14 @@ Every component receives the same `sha-<short>` release tag even when its digest
 was reused, so Compose keeps one atomic `IMAGE_TAG`. The registry remains the
 rollback source of truth; the VPS keeps only images used by its current containers.
 
-### B. Manual deploy from laptop
+### Deploy a verified release manually
+
+Run the deployment workflow on the matching commit. Use the immutable image
+tag from its successful build and keep the reset option disabled.
 
 ```bash
-git pull origin main
-# wait for build-images.yml to finish on GitHub
-IMAGE_REGISTRY=ghcr.io/<owner>/<repo> ./infra/single-vps/deploy.sh root@<vps-ip>
+gh workflow run deploy-single-vps.yml --ref main -f "tag=sha-$(git rev-parse --short=8 HEAD)" -f reset_data=false
 ```
-
-### C. Manual deploy of a specific tag
-
-GitHub → Actions → **deploy-single-vps** → Run workflow → enter `sha-abc12345` or `v1.2.3`.
 
 ---
 
@@ -345,12 +279,12 @@ Override the target with `just reset vps user@host`, `VPS_REMOTE`, or
 
 ### Recreate all application data from seeds
 
-Only after explicit user authorization, run the deployment workflow with the
-current immutable image tag:
+Only after explicit user authorization, verify that local HEAD matches the
+published release on main. Then run the deployment workflow with that tag.
 
 ```bash
 gh workflow run deploy-single-vps.yml --ref main \
-  -f tag=sha-<HEAD8> \
+  -f "tag=sha-$(git rev-parse --short=8 HEAD)" \
   -f reset_data=true
 ```
 
@@ -373,52 +307,31 @@ docker compose -f docker-compose.prod.yml logs --tail=80 gateway
 docker compose -f docker-compose.prod.yml restart gateway
 ```
 
-### Wipe everything (data INCLUDED — be careful)
-
-```bash
-docker compose -f docker-compose.prod.yml down -v
-```
-
 ### Backup Postgres
 
 ```bash
 docker exec monorepo-postgres sh -c 'exec pg_dumpall -U workflow' > backup-$(date +%F).sql
 ```
 
-### Backup all data volumes (cold backup; stop stack first)
+### Cold backup of persistent volumes
+
+Stop writes and drain jobs first. The following commands assume the default
+Docker data root, the `monorepo` Compose project and a private backup directory.
+Use an account with read access to the volumes. Keep the VPS secrets in a
+separate secure backup. The sandbox egress socket is recreated at startup.
 
 ```bash
+umask 077
 docker compose -f docker-compose.prod.yml stop
-tar czf /backup/monorepo-$(date +%F).tar.gz -C /var/lib/docker/volumes \
-    monorepo_postgres_data monorepo_redis_data monorepo_knowledge_data
+tar czf "/backup/monorepo-$(date +%Y%m%d-%H%M%S).tar.gz" -C /var/lib/docker/volumes \
+    monorepo_postgres_data monorepo_redis_data monorepo_storage_data \
+    monorepo_clickhouse_data monorepo_clickhouse_logs
 docker compose -f docker-compose.prod.yml start
 ```
 
 ---
 
 ## Troubleshooting
-
-### Workflow Postgres 4.3.7 → 5.5.0: missing `run.attributes`
-
-Version 4.3.7 recorded migration `0015` without `0011`–`0014`. Drizzle's timestamp cutoff skips those earlier migrations during the upgrade, so `0021` fails. `repair-workflow-4-to-5.sh` is a one-time, data-preserving repair for that exact history. It reads the four official SQL files from the failed init container's 5.5.0 image, backs up the `workflow` database, and applies the SQL and SHA-256 journal records in one transaction. Unexpected histories are rejected; repeating the repair before the official upgrade is a no-op.
-
-Copy the script to the VPS deployment directory. Ensure no deployment job is running, then execute on the VPS:
-
-```bash
-cd /opt/monorepo
-docker stop monorepo-tools monorepo-workflow-db-init
-bash repair-workflow-4-to-5.sh
-```
-
-Keep the printed `workflow-repair.*/workflow.dump` backup. If repair succeeds, rerun the failed `deploy-single-vps` job with the same image tag to finish the official migrations and restart services. Keep Tools stopped until the upgrade completes. If repair fails, keep services stopped and inspect the error; do not delete migration records or reset volumes.
-
-The script only repairs the Workflow World database; it does not alter service database baselines. Its regression check uses an isolated disposable PostgreSQL container and the official 4.3.7 package:
-
-```bash
-python3 infra/single-vps/tests/test-workflow-repair.py
-```
-
-This check requires Docker (`postgres:16-alpine`), Node.js, the Tools workspace dependencies for the Workflow upgrade, and access to the npm registry.
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
@@ -436,17 +349,9 @@ This check requires Docker (`postgres:16-alpine`), Node.js, the Tools workspace 
 
 ## Migrating off
 
-The persistent data is in these named Docker volumes:
-
-- `monorepo_postgres_data`
-- `monorepo_redis_data`
-- `monorepo_storage_data`
-- `monorepo_clickhouse_data`
-- `monorepo_clickhouse_logs`
-
-Backup the volumes, copy to a bigger box / K8s cluster, restore. The 10 images are immutable so you can re-tag and push elsewhere without rebuilding.
-
-When you eventually move to `infra/k8s/`, the manifests there use the same images and environment contracts.
+Restore the [cold backup](#cold-backup-of-persistent-volumes) and the matching
+secrets on the destination. Use the same immutable release and verify service
+readiness. For Kubernetes, follow the [production overlay guide](../k8s/overlays/prod/README.md).
 
 ## Sandbox 执行环境
 

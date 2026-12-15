@@ -1,5 +1,5 @@
 // Package dbmigrate adapts service-owned version directories to Goose's transactional
-// Go migration API. Existing checksum history remains the authority during adoption.
+// Go migration API. Each recorded version identifies a single release step.
 package dbmigrate
 
 import (
@@ -31,7 +31,7 @@ type GoMigration struct {
 type migration struct {
 	version                string
 	parts                  [4]uint64
-	release, directory     string
+	release                string
 	up, down               []byte
 	checksum, downChecksum string
 	goMigration            *GoMigration
@@ -73,7 +73,7 @@ func catalog(root string, registry map[string]GoMigration) ([]migration, error) 
 		if len(name) > 32 {
 			return nil, fmt.Errorf("migration version exceeds 32 characters: %s", name)
 		}
-		m := migration{version: name, release: release, directory: release}
+		m := migration{version: name, release: release}
 		for i := 0; i < 3; i++ {
 			m.parts[i], err = strconv.ParseUint(match[i+1], 10, 64)
 			if err != nil {
@@ -235,7 +235,6 @@ const metadataSQL = `
 SELECT pg_advisory_xact_lock(hashtext(current_database()), hashtext('service-schema-migration'));
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 CREATE TABLE IF NOT EXISTS public.migration(id smallint PRIMARY KEY,version varchar(32) NOT NULL,checksum varchar(64) NOT NULL,update_time timestamptz NOT NULL);
-INSERT INTO public.migration VALUES(1,'v0.0.0','',NOW()) ON CONFLICT(id) DO NOTHING;
 CREATE TABLE IF NOT EXISTS public.migration_history(version varchar(32) PRIMARY KEY,checksum varchar(64) NOT NULL,applied_at timestamptz NOT NULL);
 CREATE TABLE IF NOT EXISTS public.migration_sources(version varchar(32) PRIMARY KEY,up_checksum varchar(64) NOT NULL,down_checksum varchar(64) NOT NULL);
 CREATE TABLE IF NOT EXISTS public.migration_audit(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,version varchar(32) NOT NULL,checksum varchar(64) NOT NULL,direction text NOT NULL CHECK(direction IN ('up','down')),executed_at timestamptz NOT NULL DEFAULT NOW());
@@ -254,37 +253,29 @@ func execute(ctx context.Context, tx *sql.Tx, ms []migration, to int, direction 
 	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM public.migration").Scan(&count); err != nil {
 		return err
 	}
-	if count != 1 {
+	if count > 1 {
 		return fmt.Errorf("invalid migration head: expected one row")
 	}
-	if err := tx.QueryRowContext(ctx, "SELECT version,checksum FROM public.migration WHERE id=1").Scan(&head, &headChecksum); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO public.migration_history SELECT version,checksum,update_time FROM public.migration WHERE version IN ('v1.0.0','v1.0.0.0') AND NOT EXISTS(SELECT 1 FROM public.migration_history)`); err != nil {
-		return err
-	}
-	byVersion := map[string]int{}
+	byVersion := make(map[string]int, len(ms))
 	for i, m := range ms {
 		byVersion[m.version] = i
-		if m.parts[3] == 0 {
-			byVersion[m.release] = i
-		}
 	}
 	current := -1
-	if head != "v0.0.0" {
+	if count == 1 {
+		if err := tx.QueryRowContext(ctx, "SELECT version,checksum FROM public.migration WHERE id=1").Scan(&head, &headChecksum); err != nil {
+			return err
+		}
 		var ok bool
 		current, ok = byVersion[head]
 		if !ok || ms[current].checksum != headChecksum {
 			return fmt.Errorf("unknown migration head or checksum mismatch: %s", head)
 		}
-	} else if headChecksum != "" {
-		return fmt.Errorf("invalid empty head checksum")
 	}
 	rows, err := tx.QueryContext(ctx, "SELECT version,checksum FROM public.migration_history")
 	if err != nil {
 		return err
 	}
-	active := map[string]bool{}
+	active := 0
 	for rows.Next() {
 		var v, c string
 		if err = rows.Scan(&v, &c); err != nil {
@@ -292,27 +283,24 @@ func execute(ctx context.Context, tx *sql.Tx, ms []migration, to int, direction 
 			return err
 		}
 		i, ok := byVersion[v]
-		if !ok || ms[i].checksum != c {
+		if !ok || i > current || ms[i].checksum != c {
 			rows.Close()
 			return fmt.Errorf("applied migration missing or checksum changed: %s", v)
 		}
-		if active[ms[i].version] {
-			rows.Close()
-			return fmt.Errorf("duplicate legacy/canonical history for %s", ms[i].version)
-		}
-		active[ms[i].version] = true
+		active++
 	}
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
 		return err
 	}
-	for i, m := range ms {
-		if active[m.version] != (i <= current) {
-			return fmt.Errorf("migration history has a gap or out-of-order version: %s", m.version)
-		}
+	// History and sources have unique version keys. Every active step must
+	// be present, and a DOWN retains both the audit and the verified source.
+	if active != current+1 {
+		return fmt.Errorf("migration history does not match the current head")
 	}
-	rows, err = tx.QueryContext(ctx, "SELECT version,checksum,direction FROM public.migration_audit")
+	audited, highest := -1, -1
+	rows, err = tx.QueryContext(ctx, "SELECT version,checksum,direction FROM public.migration_audit ORDER BY id")
 	if err != nil {
 		return err
 	}
@@ -329,9 +317,21 @@ func execute(ctx context.Context, tx *sql.Tx, ms []migration, to int, direction 
 		}
 		want := ms[i].checksum
 		if d == "down" {
+			if i != audited || i == 0 {
+				rows.Close()
+				return fmt.Errorf("unexpected DOWN in migration audit: %s", v)
+			}
 			want = ms[i].downChecksum
+			audited--
+		} else {
+			if i != audited+1 {
+				rows.Close()
+				return fmt.Errorf("unexpected UP in migration audit: %s", v)
+			}
+			audited++
+			highest = max(highest, i)
 		}
-		if c != want {
+		if want == "" || c != want {
 			rows.Close()
 			return fmt.Errorf("audited migration checksum changed: %s", v)
 		}
@@ -341,6 +341,10 @@ func execute(ctx context.Context, tx *sql.Tx, ms []migration, to int, direction 
 	if err != nil {
 		return err
 	}
+	if audited != current {
+		return fmt.Errorf("migration audit does not match the current head")
+	}
+	sources := 0
 	rows, err = tx.QueryContext(ctx, "SELECT version,up_checksum,down_checksum FROM public.migration_sources")
 	if err != nil {
 		return err
@@ -352,24 +356,23 @@ func execute(ctx context.Context, tx *sql.Tx, ms []migration, to int, direction 
 			return err
 		}
 		i, ok := byVersion[v]
-		if !ok || ms[i].checksum != u || ms[i].downChecksum != d {
+		if !ok || i > highest || ms[i].checksum != u || ms[i].downChecksum != d {
 			rows.Close()
 			return fmt.Errorf("migration source checksum changed (UP or DOWN): %s", v)
 		}
+		sources++
 	}
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
 		return err
 	}
-	// Adopt previously verified sources once; never overwrite a recorded checksum.
-	for i := 0; i <= current; i++ {
-		m := ms[i]
-		if _, err = tx.ExecContext(ctx, "INSERT INTO public.migration_sources SELECT $1,$2,$3 WHERE NOT EXISTS(SELECT 1 FROM public.migration_sources WHERE version=$1 OR version=$4)", m.version, m.checksum, m.downChecksum, m.legacyVersion()); err != nil {
-			return err
-		}
+	if sources != highest+1 {
+		return fmt.Errorf("migration sources do not match the audit")
 	}
-
+	if to == current {
+		return nil
+	}
 	if direction == "up" && to < current {
 		return fmt.Errorf("UP cannot downgrade")
 	}
@@ -382,9 +385,6 @@ func execute(ctx context.Context, tx *sql.Tx, ms []migration, to int, direction 
 				return fmt.Errorf("missing DOWN migration: %s", ms[i].version)
 			}
 		}
-	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO public.migration_audit(version,checksum,direction) SELECT h.version,h.checksum,'up' FROM public.migration_history h WHERE NOT EXISTS(SELECT 1 FROM public.migration_audit a WHERE a.version=h.version AND a.direction='up')`); err != nil {
-		return err
 	}
 	step := 1
 	first, last := current+1, to
@@ -417,15 +417,14 @@ func execute(ctx context.Context, tx *sql.Tx, ms []migration, to int, direction 
 			return err
 		}
 		if direction == "up" {
-			if _, err = tx.ExecContext(ctx, "INSERT INTO public.migration_sources SELECT $1,$2,$3 WHERE NOT EXISTS(SELECT 1 FROM public.migration_sources WHERE version=$1 OR version=$4)", m.version, m.checksum, m.downChecksum, m.legacyVersion()); err != nil {
-				return err
+			if i > highest {
+				if _, err = tx.ExecContext(ctx, "INSERT INTO public.migration_sources VALUES($1,$2,$3)", m.version, m.checksum, m.downChecksum); err != nil {
+					return err
+				}
 			}
-		}
-
-		if direction == "up" {
 			_, err = tx.ExecContext(ctx, "INSERT INTO public.migration_history VALUES($1,$2,NOW())", m.version, m.checksum)
 		} else {
-			_, err = tx.ExecContext(ctx, "DELETE FROM public.migration_history WHERE version=$1 OR version=$2", m.version, m.legacyVersion())
+			_, err = tx.ExecContext(ctx, "DELETE FROM public.migration_history WHERE version=$1", m.version)
 		}
 		if err != nil {
 			return err
@@ -434,14 +433,7 @@ func execute(ctx context.Context, tx *sql.Tx, ms []migration, to int, direction 
 			return err
 		}
 	}
-	_, err = tx.ExecContext(ctx, "UPDATE public.migration SET version=$1,checksum=$2,update_time=NOW() WHERE id=1", ms[to].version, ms[to].checksum)
+	_, err = tx.ExecContext(ctx, `INSERT INTO public.migration VALUES (1,$1,$2,NOW())
+		ON CONFLICT (id) DO UPDATE SET version=EXCLUDED.version, checksum=EXCLUDED.checksum, update_time=EXCLUDED.update_time`, ms[to].version, ms[to].checksum)
 	return err
-}
-
-// Three-part historical records always identify step zero, never the release head.
-func (m migration) legacyVersion() string {
-	if m.parts[3] == 0 {
-		return m.release
-	}
-	return m.version
 }

@@ -2,7 +2,7 @@
 
 状态：当前。本文是 Runtime 会话文件原内容编辑、同 Asset 多 Revision 保存与跨 run 恢复的现行决策；通用文件生命周期见 [files-and-assets](files-and-assets.md)。
 
-云端稳定路径、自动工作文件持久化和活跃 run 的同目录协调保存已进入代码，目标环境仍待停写回填切换。运行中保存先阻止新命令并短暂等待已准入命令结束，再取得工作区写屏障；等待预算耗尽或生命周期切换返回 `workspace_busy`，前端保留草稿后重试。完整边界见 [Sandbox 双模式 ADR](sandbox-execution-modes.md)。
+Runtime 从会话文件记录读取稳定路径，自动持久化工作文件。运行中保存先阻止新命令并短暂等待已准入命令结束，再取得工作区写屏障；等待预算耗尽或生命周期切换返回 `workspace_busy`，前端保留草稿后重试。完整边界见 [Sandbox 双模式 ADR](sandbox-execution-modes.md)。
 
 决策键：Runtime 会话产物如何在保持文件身份的同时允许用户与 Agent 保存修改，并通过下一 run 的文件重载恢复最新内容。
 
@@ -146,9 +146,9 @@ CodeEditor 保存原始文本，不做 JSON parse/stringify 或默认格式化�
 
 这是同 Asset 追加方案的已知成本：长寿命文件的存储随保存次数增长，失败追加也可能占用字节直至 Asset 可回收。明确保存、无变化不追加及幂等重试减少无意义写入，但不构成容量上限。必须沿用配额/容量检查和运维观测；不能宣称旧内容已即时释放。以后若增加 revision 级 GC，需单独设计精确 revision Claim、未投递 intent、活跃下载 capability 与共享 Blob 的保留语义，不能简单删除“非 head revision”。
 
-## Baseline 与兼容
+## 文件存储
 
-Runtime `v1.0.0.0` 直接包含文件引用、generation、ETag、保存操作和 Claim intent。当前重构不读取旧 Runtime 文件表，不提供双写、回填或旧进程混跑；Storage 自身的数据与追加 revision 契约不重置。
+[Runtime 基线](../../apps/backend/services/runtime/migrations/v1.0.0/v1.0.0.0.up.sql)包含工作路径、文件引用、generation、ETag、保存操作和 Claim intent。恢复时只使用持久化的 `workspace_path`。Storage 管理不可变 revision 和字节。
 
 ## 实现入口与边界
 
@@ -190,7 +190,7 @@ Runtime `v1.0.0.0` 直接包含文件引用、generation、ETag、保存操作�
 - 受影响测试：`just test backend/storage`、`just test backend/runtime`、`just test backend/inner-api-ts`、`just test frontend/@repo/ai-elements` 及受影响 API/编辑器包。
 - 契约：`just sync`，核对 Storage → transport → Runtime → frontend 全链路，禁止手改生成输出。
 - 构建/静态检查：`just build storage`、`just build runtime`、`just build frontend`、根 `just lint` 与 `just check-repo`。
-- 迁移：所属新迁移校验和、`just migrate-check`、`just test-db-migrations`，在保留旧数据的测试库验证升级。
+- 通过 `just migrate-check` 和 `just test-db-migrations` 验证文件校验值、空库建表、后续步骤与重复执行。
 - 集成：真实 PostgreSQL 验证 CAS、追加序号、操作幂等、Claim 乱序和删除 fencing；真实 Storage 文件卷验证追加、精确读取与回收；sandbox 集成验证新 run 重载。如果改动 sandbox 行为，运行其目标测试/构建和 `just test-sandbox-integration`。
 - 渲染：真实浏览器验证 Markdown 编辑、HTML 源码切换/iframe 保存刷新和未保存提示。DOM/mock 测试不能证明 iframe 隔离或网络加载正确。
 

@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 const { fetch } = vi.hoisted(() => ({ fetch: vi.fn() }));
 
 import { LocalAuth } from "../src/auth";
-import { platformLaunch, platformUrl } from "../src/platform-url";
+import { platformUrl } from "../src/platform-url";
 const user = { id: "user", activeWorkspace: { tenantId: "tenant", workspaceId: "workspace", status: "active" } };
 const expires = "2099-01-01T00:00:00Z";
 beforeEach(() => {
@@ -84,38 +84,6 @@ it("pins a root Platform origin and explicitly opts in to remote HTTP", () => {
   expect(platformUrl("http://vps.test", true).hostname).toBe("vps.test");
   for (const value of ["file:///tmp/index.html", "https://a:b@host", "https://host/path", "https://host?token=x"])
     expect(() => platformUrl(value)).toThrow();
-});
-it("prompts only packaged interactive launches while explicit development URLs stay non-interactive", () => {
-  expect(platformLaunch(undefined, { url: "https://default.test", prompt: true }, false)).toEqual({
-    url: "https://default.test",
-    allowHttp: false,
-    prompt: true,
-    embedded: false,
-  });
-  expect(platformLaunch("http://127.0.0.1:3000", { url: "https://default.test", prompt: true }, false)).toEqual({
-    url: "http://127.0.0.1:3000",
-    allowHttp: false,
-    prompt: false,
-    embedded: false,
-  });
-  expect(platformLaunch(undefined, null, true)).toEqual({
-    url: "http://localhost:3000",
-    allowHttp: true,
-    prompt: false,
-    embedded: false,
-  });
-});
-
-it("uses bundled renderer resources only for a packaged launch", () => {
-  expect(platformLaunch(undefined, { url: "http://vps.test:8080", embedded: true, allowHttp: true }, false)).toEqual({
-    url: "http://vps.test:8080",
-    allowHttp: true,
-    prompt: false,
-    embedded: true,
-  });
-  expect(
-    platformLaunch("http://localhost:3000", { url: "http://vps.test:8080", embedded: true, allowHttp: true }, false),
-  ).toEqual({ url: "http://localhost:3000", allowHttp: false, prompt: false, embedded: false });
 });
 it("only permits platform model operations and rejects cloud session relays", async () => {
   const auth = new LocalAuth("https://platform.test");

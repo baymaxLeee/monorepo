@@ -301,21 +301,21 @@ class MigrationTest(unittest.TestCase):
         self.assertNotEqual(self.migrate(service).returncode, 0)
         self.assertEqual(self.sql("gaps", "SELECT version FROM public.migration;"), "v1.2.0.0")
 
-    def test_legacy_checksum_mismatch_does_not_rewrite_history(self):
-        service = self.service("legacy_mismatch")
+    def test_checksum_mismatch_does_not_rewrite_history(self):
+        service = self.service("checksum_mismatch")
         self.success(self.migrate(service))
-        self.sql("legacy_mismatch", "DROP TABLE public.migration_history;")
+        self.sql("checksum_mismatch", "DROP TABLE public.migration_history;")
         baseline = service / "migrations/v1.0.0/v1.0.0.0.up.sql"
         baseline.write_text(baseline.read_text() + "SELECT 1;")
         self.assertNotEqual(self.migrate(service).returncode, 0)
         self.assertEqual(
             self.sql(
-                "legacy_mismatch",
+                "checksum_mismatch",
                 "SELECT to_regclass('public.migration_history') IS NULL;",
             ),
             "t",
         )
-        self.assertEqual(self.sql("legacy_mismatch", "SELECT value FROM public.keep_data;"), "keep")
+        self.assertEqual(self.sql("checksum_mismatch", "SELECT value FROM public.keep_data;"), "keep")
 
     def test_data_roundtrip_and_failed_down_are_atomic(self):
         service = self.service("roundtrip")
@@ -428,22 +428,44 @@ class MigrationTest(unittest.TestCase):
         self.assertIn("checksums.yaml mismatch", result.stderr)
         self.assertEqual(self.sql("postgres", "SELECT count(*) FROM pg_database WHERE datname='manifest_drift'"), "0")
 
-    def test_release_steps_adopt_legacy_history_without_replay(self):
+    def test_release_id_cannot_replace_a_recorded_step(self):
+        service = self.service("release_id")
+        self.success(self.migrate(service))
+        for table in ("migration", "migration_history", "migration_audit", "migration_sources"):
+            with self.subTest(table=table):
+                self.sql(service.name, f"UPDATE {table} SET version='v1.0.0'")
+                result = self.migrate(service)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("v1.0.0", result.stderr)
+                self.assertEqual(self.sql(service.name, f"SELECT version FROM {table}"), "v1.0.0")
+                self.sql(service.name, f"UPDATE {table} SET version='v1.0.0.0'")
+
+    def test_incomplete_records_are_never_reconstructed(self):
+        for table in ("migration_history", "migration_audit", "migration_sources"):
+            with self.subTest(table=table):
+                service = self.service("missing_" + table)
+                self.success(self.migrate(service))
+                self.sql(service.name, f"DELETE FROM {table}")
+                result = self.migrate(service)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertEqual(self.sql(service.name, f"SELECT count(*) FROM {table}"), "0")
+                self.assertEqual(self.sql(service.name, "SELECT value FROM keep_data"), "keep")
+
+    def test_release_target_applies_remaining_steps_without_replay(self):
         service = self.service("release_steps")
         self.success(self.migrate(service))
-        self.sql(
-            "release_steps",
-            "UPDATE migration SET version='v1.0.0'; UPDATE migration_history SET version='v1.0.0'; UPDATE migration_audit SET version='v1.0.0'; UPDATE migration_sources SET version='v1.0.0';",
-        )
         step = service / "migrations/v1.0.0"
         (step / "v1.0.0.1.up.sql").write_text("INSERT INTO keep_data VALUES ('step1');")
         (step / "v1.0.0.1.down.sql").write_text("DELETE FROM keep_data WHERE value='step1';")
         self.success(self.migrate(service, "v1.0.0"))
+        stamp = self.sql(service.name, "SELECT update_time FROM migration")
         self.success(self.migrate(service))
+        self.assertEqual(self.sql(service.name, "SELECT update_time FROM migration"), stamp)
         self.assertEqual(self.sql("release_steps", "SELECT version FROM migration"), "v1.0.0.1")
         self.assertEqual(self.sql("release_steps", "SELECT count(*) FROM keep_data"), "2")
         self.assertEqual(
-            self.sql("release_steps", "SELECT count(*) FROM migration_history WHERE version='v1.0.0'"), "1"
+            self.sql("release_steps", "SELECT string_agg(version, ',' ORDER BY version) FROM migration_history"),
+            "v1.0.0.0,v1.0.0.1",
         )
         self.success(self.migrate(service, "v1.0.0.0", direction="down"))
         self.assertEqual(self.sql("release_steps", "SELECT value FROM keep_data"), "keep")

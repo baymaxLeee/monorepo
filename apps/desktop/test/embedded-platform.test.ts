@@ -1,10 +1,42 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { expect, it, vi } from "vitest";
 
-import { APP_ORIGIN, registerEmbeddedPlatform, resolveEmbeddedRequest } from "../electron/embedded-platform";
+import {
+  APP_ORIGIN,
+  desktopPlatform,
+  registerEmbeddedPlatform,
+  resolveEmbeddedRequest,
+} from "../electron/embedded-platform";
 
 const root = path.resolve("/bundle/renderer");
+
+it("pins the installed renderer and login origin even with development flags", async ({ onTestFinished }) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "comer-platform-"));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  const config = path.join(directory, "platform.json");
+  const args = ["--platform-url=http://localhost:3000", "--allow-http"];
+  await expect(desktopPlatform(directory, false, args)).rejects.toThrow();
+  for (const invalid of ["{", "{}", '{"url":"https://site.test/path"}', '{"url":"https://site.test","prompt":true}']) {
+    await writeFile(config, invalid);
+    await expect(desktopPlatform(directory, false, args)).rejects.toThrow();
+  }
+  await writeFile(config, JSON.stringify({ url: "http://vps.test:8080/" }));
+  const launch = await desktopPlatform(directory, false, args);
+  expect(launch.embedded).toBe(true);
+  expect(launch.url.origin).toBe("http://vps.test:8080");
+});
+
+it("accepts development URLs only through the Electron development launcher", async () => {
+  const args = ["--platform-url=http://vps.test:8080/"];
+  await expect(desktopPlatform(root, true, args)).rejects.toThrow("HTTPS");
+  const launch = await desktopPlatform(root, true, [...args, "--allow-http"]);
+  expect(launch.embedded).toBe(false);
+  expect(launch.url.origin).toBe("http://vps.test:8080");
+  expect((await desktopPlatform(root, true, [])).url.origin).toBe("http://localhost:3000");
+});
 
 it("routes the packaged host shell and MFE resources inside the signed bundle", () => {
   expect(APP_ORIGIN).toBe("app://platform");

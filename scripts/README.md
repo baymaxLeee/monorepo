@@ -305,13 +305,13 @@ Repository commands enforce pass/fail; the agent diagnoses and repairs failures.
   reset. Only identity partitions under `sessions/` are removed in that case.
 - `dev-preflight.sh`: checks that local infra and frontend dependencies exist
   before starting the dev stack, including caller/receiver service credentials.
-- `sync-dev-service-identities.py`: safely migrates retired shared local caller
-  tokens and the pre-AI-Gateway local provider configuration, then validates the
-  full AI Gateway/Admin/Canvas/Chat/Knowledge/Runtime/Storage identity graph.
-  `--fix` creates a missing AI Gateway `.env`, moves the local Ark credential out
-  of Admin without printing it, preserves custom caller credentials and
-  synchronizes their exact values into receiver maps; `Procfile.dev` never
-  overrides those service-local env files. `just install` invokes `--fix`.
+- `sync-dev-service-identities.py` reads each development caller's unique
+  `INTERNAL_API_TOKEN` and checks its receivers' `INTERNAL_SERVICE_TOKENS`.
+  `just install` creates missing files from service templates, then runs
+  `--fix` to synchronize receiver maps. Missing, shared or invalid caller
+  credentials stop synchronization. `--sync-examples` operates on template
+  maps only. Provider and search credentials belong to AI Gateway and Tools
+  respectively and stay in their owners' files.
 - `dev-orchestrator.sh`: starts `Procfile.dev` with an installed process
   manager, falling back to `dev-stack.mjs`.
 - `dev-stack.mjs`: runs the same Procfile commands for `just dev-shell` and the
@@ -362,4 +362,4 @@ Repository commands enforce pass/fail; the agent diagnoses and repairs failures.
 - `new-service.sh`: creates a Python service skeleton.
 - `new-mfe.sh`: creates a Module Federation remote skeleton.
 
-Runtime server loads `apps/backend/services/runtime/.env` and sandbox loads `.env.sandbox` in the same directory. Tools and Workflow setup use `apps/backend/services/tools/.env`. `just install` creates missing development files. Run `python3 scripts/sync-dev-service-identities.py --fix` to move local search configuration and synchronize receiver maps. `just dev-preflight` validates these identities without rewriting configuration.
+Runtime server loads `apps/backend/services/runtime/.env` and sandbox loads `.env.sandbox` in the same directory. Tools and Workflow setup use `apps/backend/services/tools/.env`. `just install` creates missing development files. Run `python3 scripts/sync-dev-service-identities.py --fix` after changing a caller credential. `just dev-preflight` validates these identities without rewriting configuration.
