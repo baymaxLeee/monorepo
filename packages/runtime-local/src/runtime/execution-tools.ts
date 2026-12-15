@@ -136,6 +136,9 @@ export function localExecutionTools(
     run: async (input, attempt, options, io) => {
       options.abortSignal?.throwIfAborted();
       const { w, running } = await workspaces.access(sessionSnapshot.workspace, async (w) => {
+        await w.sandbox.prepareShell(
+          AbortSignal.any([attempt.abortSignal, io.signal, ...(options.abortSignal ? [options.abortSignal] : [])]),
+        );
         const running = w.sandbox.execute(
           { ...attempt, attachmentRoot },
           input.shell ?? w.sandbox.shell,

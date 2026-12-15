@@ -6,7 +6,7 @@ import { LocalClient } from "@repo/runtime-local/client";
 import { resolveRuntimeHome } from "@repo/runtime-local/home";
 
 import { help, parseCliArgs } from "./cli/args.ts";
-import { platformLogin } from "./cli/auth-login.ts";
+import { platformLogin, type CliLogin } from "./cli/auth-login.ts";
 import { selectSession, openSessionSelector } from "./cli/session-picker.ts";
 import { terminalInput } from "./cli/terminal-input.ts";
 import { AgentSession } from "./core/agent-session.ts";
@@ -24,30 +24,38 @@ export async function main(argv: string[]) {
   if (!options) return;
   const { values, command, args, interactive, terminal, useTui, pickSession, id, origin, workspace } = options;
   const exit = new AbortController();
-  const { authenticate, logout } = platformLogin(origin, exit.signal);
-  if (command === "logout") return await logout();
+  const events = new EventEmitter();
+  const queue = on(events, "event");
+  const grant = ({ accessToken, expiresAt }: CliLogin) => ({ origin, accessToken, expiresAt });
+  // Ignore late frames from the previous socket when navigating.
+  async function open(auth: CliLogin) {
+    const source = Symbol();
+    const opened = await LocalClient.open(
+      __dirname,
+      resolveRuntimeHome(),
+      grant(auth),
+      (event) => events.emit("event", { ...event, source }),
+      { expectedScope: auth.expectedScope, signal: exit.signal },
+    );
+    return { source, auth, opened };
+  }
+  type Connection = Awaited<ReturnType<typeof open>>;
+  let active: Connection | undefined;
+  async function syncAuthorization(connection: Connection, login: CliLogin) {
+    if (connection.auth.accessToken !== login.accessToken || connection.auth.expiresAt !== login.expiresAt) {
+      await connection.opened.authorize(grant(login));
+      connection.auth = login;
+    }
+  }
+  async function restore(auth: CliLogin) {
+    active = await open(auth);
+  }
+  const needsConnection = command === "exec" || command === "resume" || command === "list" || command === "stop";
+  const { authenticate, logout } = platformLogin(origin, exit.signal, needsConnection ? restore : undefined);
   const interrupt = () => {
     process.exitCode = 130;
     exit.abort();
   };
-  process.once("SIGINT", interrupt);
-  let initial;
-  try {
-    initial = await authenticate(terminal || command === "login");
-  } catch (error) {
-    if (exit.signal.aborted) return;
-    throw error;
-  } finally {
-    process.off("SIGINT", interrupt);
-  }
-  if (exit.signal.aborted) return;
-  if (command === "login") {
-    process.stderr.write("已登录 " + origin + "\n");
-    return;
-  }
-
-  const events = new EventEmitter();
-  const queue = on(events, "event");
   const enqueue = (action: Action | { type: "navigate"; destination: SessionDestination }) =>
     events.emit("event", { ...action, owner: ui });
   const quit = () => {
@@ -56,18 +64,13 @@ export async function main(argv: string[]) {
     events.emit("event", { type: "quit" });
   };
   let cancelSelection: (() => void) | undefined;
-  let client: LocalClient | undefined;
   let renewal: Promise<unknown> | undefined;
   let cancelRefresh: (() => void) | undefined;
   const submit = (line: string, mode?: LocalPendingInput["mode"]): void => {
     enqueue({ type: "input", line, target: output.activeTurn, mode });
   };
-  const Interactive = useTui ? (await import("./modes/interactive/interactive-mode.ts")).InteractiveMode : undefined;
-  const terminalSettings = { ...SETTINGS_DEFAULTS, tuiMode: options.tuiMode };
-  let ui: InteractiveMode | undefined = Interactive
-    ? new Interactive(submit, quit, undefined, terminalSettings)
-    : undefined;
-  const printer = !ui ? new PrintMode(Boolean(values.json)) : undefined;
+  let ui: InteractiveMode | undefined;
+  const printer = useTui ? undefined : new PrintMode(Boolean(values.json));
   function createSessionStream(view?: InteractiveMode): SessionStream {
     const next = new SessionStream(view ?? printer!);
     if (view) {
@@ -77,19 +80,40 @@ export async function main(argv: string[]) {
     }
     return next;
   }
-  let output = createSessionStream(ui);
-  const input = !useTui && interactive ? terminalInput(terminal, quit) : undefined;
+  let output: SessionStream;
+  let input: ReturnType<typeof terminalInput> | undefined;
   try {
+    if (command === "logout") return await logout();
+    process.once("SIGINT", interrupt);
+    let login: CliLogin;
+    try {
+      login = await authenticate(terminal || command === "login");
+    } catch (error) {
+      if (exit.signal.aborted) return;
+      throw error;
+    } finally {
+      process.off("SIGINT", interrupt);
+    }
+    if (exit.signal.aborted) return;
+    if (command === "login") {
+      process.stderr.write("已登录 " + origin + "\n");
+      return;
+    }
+    // A peer may have rotated the token while the handshake was in flight.
+    if (active) await syncAuthorization(active, login);
+    const Interactive = useTui ? (await import("./modes/interactive/interactive-mode.ts")).InteractiveMode : undefined;
+    const terminalSettings = { ...SETTINGS_DEFAULTS, tuiMode: options.tuiMode };
+    if (Interactive) ui = new Interactive(submit, quit, undefined, terminalSettings);
+    output = createSessionStream(ui);
+    if (!useTui && interactive) input = terminalInput(terminal, quit);
     if (terminal && workspace && !ui) process.stderr.write("本地项目 " + safeText(workspace) + "\n");
     ui?.start(workspace, command === "chat");
 
     if (exit.signal.aborted) return;
-    let source: symbol | undefined;
-    let login = initial;
     async function refresh(rejectedToken?: string) {
       cancelRefresh?.();
       const next = await authenticate(false, rejectedToken);
-      if (client && next.accessToken !== login.accessToken) await client.authorize(next);
+      if (active) await syncAuthorization(active, next);
       login = next;
       if (!exit.signal.aborted) renew();
       return login;
@@ -99,34 +123,19 @@ export async function main(argv: string[]) {
       if (login.accessToken !== rejectedToken) return login;
       return refresh(rejectedToken);
     }
-    // Discard late frames from the old socket when switching conversations.
-    async function connect() {
-      const source = Symbol();
-      return withAccessRecovery(
-        login,
-        async (auth) => ({
-          source,
-          auth,
-          opened: await LocalClient.open(__dirname, resolveRuntimeHome(), auth, (event) =>
-            events.emit("event", { ...event, source }),
-          ),
-        }),
-        recover,
-      );
-    }
+    const connect = () => withAccessRecovery(login, open, recover);
     // Commands are serialized. A blank composer needs neither a socket nor a worker.
     async function connection() {
-      if (client) return client;
-      const { auth, opened, source: nextSource } = await connect();
+      if (active) return active.opened;
+      const candidate = await connect();
       try {
         await renewal;
         exit.signal.throwIfAborted();
-        if (auth !== login) await opened.authorize(login);
-        source = nextSource;
-        client = opened;
-        return opened;
+        await syncAuthorization(candidate, login);
+        active = candidate;
+        return candidate.opened;
       } catch (error) {
-        await opened.close().catch(() => {});
+        await candidate.opened.close().catch(() => {});
         throw error;
       }
     }
@@ -197,7 +206,7 @@ export async function main(argv: string[]) {
         | (LocalEvent & { source?: symbol })
         | ((Action | { type: "navigate"; destination: SessionDestination }) & { owner?: InteractiveMode })
         | { type: "quit" };
-      if ("source" in event && event.source !== source) continue;
+      if ("source" in event && event.source !== active?.source) continue;
       if ("owner" in event && event.owner !== ui) continue;
       if (event.type === "navigate") {
         if (!ui || !Interactive || exit.signal.aborted) continue;
@@ -221,11 +230,10 @@ export async function main(argv: string[]) {
             next = candidate.opened;
             if (nextId) stream = await next.call<LocalStream>("openStream", nextId);
             await renewal;
-            if (candidate.auth !== login) await next.authorize(login);
+            await syncAuthorization(candidate, login);
             if (!next.connected || exit.signal.aborted) throw new Error("本地连接已关闭");
-            const previous = client;
-            client = next;
-            source = candidate.source;
+            const previous = active?.opened;
+            active = candidate;
             await previous?.close().catch(() => output.notice("旧会话连接已断开"));
           }
         } catch (error) {
@@ -302,6 +310,6 @@ export async function main(argv: string[]) {
     cancelRefresh?.();
     input?.close();
     await queue.return?.();
-    await client?.close();
+    await active?.opened.close();
   }
 }

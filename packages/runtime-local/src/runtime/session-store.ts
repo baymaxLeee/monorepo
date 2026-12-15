@@ -20,6 +20,7 @@ import type {
   LocalSessionPage,
   SessionListQuery,
 } from "../../contracts/bridge.generated";
+import type { InferenceConfig } from "../../contracts/inference.generated";
 import type { LocalJournal } from "./journal.js";
 
 export interface HostSession {
@@ -30,6 +31,10 @@ export interface HostSession {
   clientCapabilities?: LocalClientCapabilities;
   contextUsage: LocalContextUsage | null;
   updatedAt: string;
+}
+
+export interface DraftSession extends HostSession {
+  modelConfig?: InferenceConfig;
 }
 
 function json<T>(value: unknown): T {
@@ -183,7 +188,7 @@ export class LocalSessionStore {
         )
         .run(id, turnId, rating);
   }
-  defer(input: HostSession & { settings: CreateRuntimeSessionInput["settings"] }) {
+  defer(input: DraftSession & { settings: CreateRuntimeSessionInput["settings"] }) {
     const { settings, ...draft } = input;
     this.journal.deferSession({ sessionId: draft.id, settings, createdAt: draft.updatedAt }, draft, () =>
       this.insert(draft),

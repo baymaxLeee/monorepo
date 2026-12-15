@@ -9,8 +9,42 @@ import (
 	"github.com/example/monorepo/ai-gateway/internal/domain"
 )
 
+// First model output can precede the first visible assistant text.
+func responseOutput(kind string, event object) (output, text bool) {
+	nonempty := func(value any) bool {
+		s, _ := value.(string)
+		return s != ""
+	}
+	switch kind {
+	case "response.output_text.delta", "response.output_text.done":
+		present := nonempty(event["delta"]) || nonempty(event["text"])
+		return present, present
+	case "response.reasoning_text.delta", "response.reasoning_summary_text.delta":
+		return nonempty(event["delta"]), false
+	case "response.reasoning_text.done", "response.reasoning_summary_text.done":
+		return nonempty(event["text"]), false
+	case "response.output_item.added", "response.output_item.done":
+		item, _ := event["item"].(object)
+		switch item["type"] {
+		case "function_call", "custom_tool_call":
+			return true, false
+		case "message", "reasoning":
+			for _, field := range []string{"content", "summary"} {
+				parts, _ := item[field].([]any)
+				for _, raw := range parts {
+					part, _ := raw.(object)
+					if nonempty(part["text"]) {
+						return true, item["type"] == "message" && part["type"] == "output_text"
+					}
+				}
+			}
+		}
+	}
+	return false, false
+}
+
 // Frame a complete event before writing so heartbeats cannot split a JSON value.
-func forwardResponses(r io.Reader, w io.Writer) (domain.Usage, bool, error) {
+func forwardResponses(r io.Reader, w io.Writer, firstOutput, firstText func()) (domain.Usage, bool, error) {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(nil, ModelEventMaxBytes)
 	var data []byte
@@ -66,6 +100,17 @@ func forwardResponses(r io.Reader, w io.Writer) (domain.Usage, bool, error) {
 		clean, err := json.Marshal(event)
 		if err != nil || len(clean) > ModelEventMaxBytes {
 			return usage, exact, io.ErrShortBuffer
+		}
+		if firstOutput != nil || firstText != nil {
+			output, text := responseOutput(kind, event)
+			if output && firstOutput != nil {
+				firstOutput()
+				firstOutput = nil
+			}
+			if text && firstText != nil {
+				firstText()
+				firstText = nil
+			}
 		}
 		if _, err = w.Write(append(append([]byte("data: "), clean...), '\n', '\n')); err != nil {
 			return usage, exact, err

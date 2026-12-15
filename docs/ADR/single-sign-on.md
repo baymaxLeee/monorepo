@@ -72,7 +72,9 @@ sequenceDiagram
 
 **Web。** [Platform](../../apps/frontend/apps/platform/src/auth/session.ts)统一提交登录、注册、续期、退出和工作区切换。页面内合并并发续期，按操作代次丢弃迟到响应。各微前端通过 `@repo/shared/platform` 请求鉴权能力，不各自管理刷新任务或直接调用生成的登录接口。在支持 [Web Locks](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API) 的安全上下文中，同源标签页串行发送改变 Cookie 或申请授权码的请求。[传输层](../../apps/frontend/packages/api/src/http.ts)只锁 HTTP 交换，鉴权预检和 401 恢复在锁外执行，避免等待自身。
 
-**原生端。** [凭据管理器](../../packages/runtime-local/src/native-login.ts)按平台和运行目录协调两个进程。新进程恢复尚未临期的登录时先向 IAM `/me` 核实身份与工作区。三种操作各有独立的跨进程锁，进程退出后由操作系统释放。
+**原生端。** [凭据管理器](../../packages/runtime-local/src/native-login.ts)按平台和运行目录协调两个进程。新进程恢复尚未临期的登录时，必须通过 IAM `/me` 核实身份与工作区。CLI 的 `exec`、`resume`、`list`、`stop` 会立即连接[本机宿主](local-app-server.md#认证授权与转发)，由该次握手执行核验。客户端只接受与本机凭据预期分区相符的结果。独立登录、空白编辑器与 Desktop 恢复登录时自行向 IAM 核验，无需等待本机服务。两条路径均在核验后重读凭据，拒绝已退出或已更换的身份。同一代次内发生轮换时，已有连接须按新令牌重新授权。
+
+三种操作各有独立的跨进程锁，进程退出后由操作系统释放。
 
 | 操作 | 如何保证一致性 |
 | --- | --- |

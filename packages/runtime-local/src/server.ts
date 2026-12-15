@@ -1,4 +1,14 @@
-import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, realpathSync, rmSync, unlinkSync } from "node:fs";
+import {
+  constants,
+  copyFileSync,
+  existsSync,
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  realpathSync,
+  rmSync,
+  unlinkSync,
+} from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { join } from "node:path";
 
@@ -75,12 +85,14 @@ class Connection {
   private readonly drafts = new Set<string>();
   readonly delegated = new Set<string>();
   private expiry?: NodeJS.Timeout;
+  private readonly lifetime = new AbortController();
   private closed = false;
   private initializing = false;
   constructor(readonly socket: Socket) {}
 
   async close() {
     this.closed = true;
+    this.lifetime.abort();
     clearTimeout(this.expiry);
     this.grants.clear();
     const partition = this.partition;
@@ -116,7 +128,7 @@ class Connection {
       const origin = platformUrl(input.origin).origin;
       const auth = new LocalAuth(origin);
       try {
-        await auth.bind(input.accessToken, input.expiresAt);
+        await auth.bind(input.accessToken, input.expiresAt, this.lifetime.signal);
       } catch (error) {
         if (error instanceof AccessTokenRejected) this.auth?.reject(input.accessToken);
         throw error;
@@ -228,7 +240,7 @@ function start() {
     throw error;
   }
   // Pin the worker package under the same exclusive lock as the listener.
-  // Nothing can use a partial copy: listening publishes it, releasing retires it.
+  // Listening publishes it, releasing retires it.
   function retire() {
     process.off("exit", retire);
     try {
@@ -244,7 +256,20 @@ function start() {
   }
   rmSync(runtime, { recursive: true, force: true });
   mkdirSync(runtime, { mode: 0o700 });
-  for (const file of ["node", "supervisor", "runtime-worker.cjs", "file-worker.cjs"])
+  // Keep the running executable's inode alive across atomic upgrades and
+  // uninstall. Launching a fresh copy on every cold start is costly on macOS.
+  const node = join(runtime, "node");
+  try {
+    linkSync(process.execPath, node);
+  } catch (error) {
+    // Read-only installations and separate volumes may not allow a hard link.
+    if (
+      !["EXDEV", "EPERM", "EACCES", "EROFS", "ENOTSUP", "EMLINK"].includes((error as NodeJS.ErrnoException).code ?? "")
+    )
+      throw error;
+    copyFileSync(process.execPath, node, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+  }
+  for (const file of ["supervisor", "runtime-worker.cjs", "file-worker.cjs"])
     copyFileSync(join(__dirname, file), join(runtime, file), constants.COPYFILE_FICLONE);
   let connections = 0;
   function idle() {

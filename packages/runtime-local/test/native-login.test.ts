@@ -415,6 +415,20 @@ nativeTest("two clients share one browser consent and one native exchange", asyn
   }
 });
 
+nativeTest(
+  "a new login during the local handshake invalidates the old connection's grant",
+  async ({ onTestFinished }) => {
+    const { seed } = await fixture(onTestFinished);
+    await seed();
+    const verify = vi.fn(async () => {
+      await seed();
+    });
+    const login = nativeLogin(origin, new AbortController().signal, verify);
+    await expect(login.authenticate()).rejects.toThrow("登录身份已变更");
+    expect(verify).toHaveBeenCalledOnce();
+  },
+);
+
 nativeTest("a cached bearer cannot restore a revoked web login", async ({ onTestFinished }) => {
   const { create, seed, file } = await fixture(onTestFinished);
   await seed();

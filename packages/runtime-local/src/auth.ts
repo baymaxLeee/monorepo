@@ -81,6 +81,22 @@ export class AccessTokenRejected extends Error {
   }
 }
 
+export async function fetchIdentity(
+  origin: string,
+  token: string,
+  signal: AbortSignal,
+  request: (url: string, init?: RequestInit) => Promise<Response> = fetch,
+) {
+  const response = await authRequest(
+    origin + "/api/iam-server/me",
+    { headers: { Authorization: "Bearer " + token }, redirect: "error", signal },
+    request,
+  );
+  if (response.status === 401) throw new AccessTokenRejected();
+  if (!response.ok) throw new Error("平台身份验证失败，请重新登录");
+  return userSchema.parse(await authJson(response));
+}
+
 // Only for authentication and reads. Never replay a submitted turn or a tool.
 export async function withAccessRecovery<S, T>(
   current: S,
@@ -106,24 +122,18 @@ export class LocalAuth {
   identity() {
     return this.scope;
   }
-  async bind(token: string, expires: string) {
+  async bind(token: string, expires: string, signal?: AbortSignal) {
     if (this.valid() && token === this.token && Date.parse(expires) === this.expires) return;
     this.token = null;
     this.scope = null;
-    const response = await authRequest(
-      `${this.origin}/api/iam-server/me`,
-      {
-        headers: { Authorization: `Bearer ${token}` },
-        redirect: "error",
-        signal: AbortSignal.timeout(15_000),
-      },
+    const timeout = AbortSignal.timeout(15_000);
+    const user = await fetchIdentity(
+      this.origin,
+      token,
+      signal ? AbortSignal.any([signal, timeout]) : timeout,
       this.request,
     );
-    if (!response.ok) {
-      if (response.status === 401) throw new AccessTokenRejected();
-      throw new Error("平台身份验证失败，请重新登录");
-    }
-    this.scope = sessionScope(this.origin, userSchema.parse(await authJson(response)));
+    this.scope = sessionScope(this.origin, user);
     this.token = token;
     this.expires = Date.parse(expires);
   }

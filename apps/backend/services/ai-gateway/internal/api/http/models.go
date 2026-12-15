@@ -11,6 +11,7 @@ import (
 	"github.com/example/monorepo/ai-gateway/internal/application"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/trace"
 )
 
 func modelActor(c *gin.Context) (application.Actor, bool) {
@@ -109,11 +110,19 @@ func (h *Handler) statelessResponses(c *gin.Context) {
 		return
 	}
 	stream := &responseStream{writer: c.Writer}
+	span := trace.SpanFromContext(c.Request.Context())
 	id := uuid.NewString()
 	result, err := h.Service.ProxyResponses(application.ProxyInput{
 		Context: c.Request.Context(), Body: body, ExpectedBinding: strings.Trim(tag, "\""), Stateless: true,
 		ReserveInput: application.ReserveInput{UserID: actor.UserID, WorkspaceID: actor.WorkspaceID, TenantID: actor.TenantID, ProductKey: "local", ProviderID: c.Param("providerID"), CallKind: "responses", IdempotencyKey: id, AttemptID: id, OperationID: id, EstimatedTokens: estimateTokens(body, nil)},
-		Downstream:   stream, OnCapture: stream.start,
+		Downstream:   stream,
+		OnCapture: func() {
+			stream.start()
+			span.AddEvent("model.request")
+		},
+		StartResponse: func(int, http.Header) { span.AddEvent("model.headers") },
+		OnFirstOutput: func() { span.AddEvent("model.first_output") },
+		OnFirstText:   func() { span.AddEvent("model.first_text") },
 	})
 	stream.close()
 	if err != nil && !c.Writer.Written() {

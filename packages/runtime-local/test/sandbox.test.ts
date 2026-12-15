@@ -13,7 +13,7 @@ import {
   type PermissionProfile,
 } from "@repo/runtime-core";
 import { applyAdditionalPermissions } from "@repo/runtime-core/testing";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { LocalSandbox } from "../src/sandbox";
 import { seatbeltProfile } from "../src/sandboxing/seatbelt";
@@ -62,6 +62,23 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
   afterAll(async () => {
     sandbox?.cancel();
     if (directory) await rm(directory, { recursive: true, force: true });
+  });
+
+  it("checks isolation at startup but captures the shell only for commands and reuses a successful snapshot", async () => {
+    const fresh = new LocalSandbox(sandbox.options);
+    const execute = vi.spyOn(fresh, "execute");
+    try {
+      await fresh.initialize();
+      expect(execute.mock.calls.map(([, command]) => command)).toEqual(["/usr/bin/true"]);
+      const signal = new AbortController().signal;
+      execute.mockRejectedValueOnce(new Error("capture interrupted"));
+      await expect(fresh.prepareShell(signal)).rejects.toThrow("capture interrupted");
+      await fresh.prepareShell(signal);
+      await fresh.prepareShell(signal);
+      expect(execute.mock.calls.filter(([, , args]) => args[0] === "-ilc")).toHaveLength(2);
+    } finally {
+      fresh.cancel();
+    }
   });
 
   it("accepts desktop runtime resources inside the selected workspace", async () => {

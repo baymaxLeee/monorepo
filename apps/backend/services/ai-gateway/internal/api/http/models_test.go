@@ -12,6 +12,9 @@ import (
 
 	"github.com/example/monorepo/ai-gateway/internal/application"
 	"github.com/example/monorepo/ai-gateway/internal/domain"
+	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 type modelFixture struct {
@@ -57,7 +60,33 @@ func (f *modelFixture) Do(req *http.Request) (*http.Response, error) {
 }
 
 func TestStatelessModelBoundary(t *testing.T) {
-	t.Parallel()
+	recorder := tracetest.NewSpanRecorder()
+	previous := otel.GetTracerProvider()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	otel.SetTracerProvider(provider)
+	t.Cleanup(func() {
+		otel.SetTracerProvider(previous)
+		_ = provider.Shutdown(context.Background())
+	})
+	checkEvents := func(want string) {
+		t.Helper()
+		spans := recorder.Ended()
+		if len(spans) == 0 {
+			t.Fatal("missing model request span")
+		}
+		var names []string
+		for _, event := range spans[len(spans)-1].Events() {
+			if strings.HasPrefix(event.Name, "model.") {
+				if len(event.Attributes) != 0 {
+					t.Fatal("model milestones must not contain payloads")
+				}
+				names = append(names, event.Name)
+			}
+		}
+		if got := strings.Join(names, " "); got != want {
+			t.Fatalf("model milestones %q, want %q", got, want)
+		}
+	}
 	window, limit := 8192, 4096
 	f := &modelFixture{provider: domain.Provider{ID: "p", Kind: "chat", Model: "fixture", IsEnabled: true, ContextWindow: &window, MaxOutputTokens: &limit, BaseURL: "https://private.example/v1", APIKeyEncrypted: "hidden"}}
 	service := &application.Service{Repository: f, Cipher: providerCipherStub{}, Transport: f, Clock: f}
@@ -106,9 +135,11 @@ func TestStatelessModelBoundary(t *testing.T) {
 	if w := send(body, tag, "workspace"); w.Code != 429 || !strings.Contains(w.Body.String(), "USER_TOKEN_QUOTA_EXCEEDED") || f.calls != 0 || f.captures != 0 {
 		t.Fatal(w.Code)
 	}
+	checkEvents("")
 	f.quota = nil
 	f.stream = ": ping\n\ndata: " + `{"type":"response.output_text.delta","delta":"ok"}` + "\r\n\r\ndata: " + `{"type":"response.completed","response":{"status":"completed","instructions":"private","usage":{"input_tokens":10,"output_tokens":5}}}` + "\n\n"
 	w := send(body, tag, "workspace")
+	checkEvents("model.request model.headers model.first_output model.first_text")
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "response.completed") || strings.Contains(w.Body.String(), "private") || strings.Contains(f.upstream, "encrypted_content") || len(f.reserved) != 2 || f.reserved[1].UserID != "member" || f.reserved[1].ProductKey != "local" || f.calls != 1 || f.captures != 1 || f.settlements != 1 || !f.exact || f.usage.ChargedTokens() != 15 {
 		t.Fatalf("invalid stream or settlement %d %s usage=%+v", w.Code, w.Body.String(), f.usage)
 	}
@@ -116,4 +147,15 @@ func TestStatelessModelBoundary(t *testing.T) {
 	if w = send(body, tag, "workspace"); !strings.Contains(w.Body.String(), "partial") || strings.Contains(w.Body.String(), "private") || f.exact || f.settlements != 2 {
 		t.Fatal("interrupted stream must settle without emitting provider diagnostics")
 	}
+	checkEvents("model.request model.headers model.first_output model.first_text")
+	const metadata = ": ping\n\ndata: {\"type\":\"response.created\"}\n\ndata: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"message\",\"content\":[]}}\n\n"
+	f.stream = metadata + "data: {\"type\":\"response.failed\"}\n\n"
+	send(body, tag, "workspace")
+	checkEvents("model.request model.headers")
+	f.stream = metadata + "data: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"function_call\"}}\n\n"
+	send(body, tag, "workspace")
+	checkEvents("model.request model.headers model.first_output")
+	f.stream = metadata + strings.Repeat("data: {\"type\":\"response.reasoning_text.delta\",\"delta\":\"thought\"}\n\n", 2) + strings.Repeat("data: {\"type\":\"response.output_text.delta\",\"delta\":\"hello\"}\n\n", 2)
+	send(body, tag, "workspace")
+	checkEvents("model.request model.headers model.first_output model.first_text")
 }

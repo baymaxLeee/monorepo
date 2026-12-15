@@ -71,7 +71,8 @@ export class LocalSandbox {
   private readonly manager: SandboxManager<"macos-seatbelt">;
   private identity: { dev: number; ino: number } | null = null;
   private active = new Set<() => void>();
-  private environment: NodeJS.ProcessEnv = { ...process.env };
+  private readonly environment: NodeJS.ProcessEnv = { ...process.env };
+  private shellEnvironment?: NodeJS.ProcessEnv;
   readonly shell = userInfo().shell || process.env.SHELL || "/bin/zsh";
   readonly processes = new ProcessManager();
   constructor(readonly options: SandboxOptions) {
@@ -103,12 +104,20 @@ export class LocalSandbox {
     if (result.type !== "exit" || result.exitCode !== 0) {
       throw new Error(`Seatbelt 启动自检失败：${result.stderr || result.type}`);
     }
+  }
+
+  // Called under the workspace queue, after command authorization. Only a
+  // successful capture is shared by later commands in this workspace.
+  async prepareShell(signal: AbortSignal) {
+    signal.throwIfAborted();
+    if (this.shellEnvironment) return;
+    const profile = compilePermissionProfile(":workspace", { workspaceRoots: [this.options.root] }).profile;
     const marker = `COMER_ENV_${randomUUID().replaceAll("-", "")}`;
     const snapshot = await this.processes.run((process, abortSignal) =>
       this.execute(
         {
           attempt: 1,
-          environmentId: "local:initialize",
+          environmentId: "local:shell",
           permissionProfile: profile,
           process,
           abortSignal,
@@ -116,10 +125,11 @@ export class LocalSandbox {
         this.shell,
         ["-ilc", `/usr/bin/printf '\\0${marker}\\0'; /usr/bin/env -0; /usr/bin/printf '\\0${marker}\\0'`],
         undefined,
-        undefined,
+        signal,
         10_000,
       ),
     );
+    signal.throwIfAborted();
     if (snapshot.type !== "exit" || snapshot.exitCode !== 0) {
       throw new Error(`登录 shell 环境初始化失败：${snapshot.stderr || snapshot.type}`);
     }
@@ -138,7 +148,7 @@ export class LocalSandbox {
       if (this.environment[key] === undefined) delete loginEnvironment[key];
       else loginEnvironment[key] = this.environment[key];
     }
-    this.environment = {
+    this.shellEnvironment = {
       ...loginEnvironment,
       TMPDIR: this.environment.TMPDIR || tmpdir(),
     };
@@ -171,7 +181,7 @@ export class LocalSandbox {
     const wrapped = this.manager.transform(attempt.permissionProfile, {
       operation: attempt.operation ?? "command",
       command: [command, ...args],
-      env: this.environment,
+      env: attempt.operation === "file-system-helper" ? this.environment : (this.shellEnvironment ?? this.environment),
       cwd: workingDirectory,
     });
     const launch = wrapped.sandbox;

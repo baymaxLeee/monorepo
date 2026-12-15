@@ -306,7 +306,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
   });
 
   it("rolls back the journal when local metadata cannot be created", async () => {
-    const { runtime, sessionSnapshot } = await fixture(async () => reply(text()));
+    const { runtime, sessionSnapshot, options } = await fixture(async () => reply(text()));
     const db = runtime.journal.db;
     const sessions = db.prepare("SELECT id FROM sessions");
     const before = sessions.all();
@@ -314,9 +314,11 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       BEGIN SELECT RAISE(ABORT, 'metadata unavailable'); END;`);
     await expect(runtime.send(sessionSnapshot.id, user("first"), randomUUID())).rejects.toThrow("metadata unavailable");
     expect(sessions.all()).toEqual(before);
+    expect(options.config).toHaveBeenCalledTimes(1);
     db.exec("DROP TRIGGER fail_metadata");
     await runtime.send(sessionSnapshot.id, user("retry"), randomUUID());
     await done(runtime, sessionSnapshot.id);
+    expect(options.config).toHaveBeenCalledTimes(2);
     expect(sessions.all()).toHaveLength(1);
     expect(runtime.get(sessionSnapshot.id).messages[0]?.parts).toEqual(user("retry"));
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
@@ -1092,6 +1094,10 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
         instructions: "",
       });
     const f = await fixture(call, { config });
+    await f.runtime.send(f.sessionSnapshot.id, user("first"), randomUUID());
+    await done(f.runtime, f.sessionSnapshot.id);
+    expect(config).toHaveBeenCalledTimes(1);
+    const before = f.runtime.journal.loadProjection(f.sessionSnapshot.id);
 
     await expect(f.runtime.send(f.sessionSnapshot.id, user("must not reach transport"), randomUUID())).rejects.toThrow(
       "model settings changed before the Local Turn was admitted",
@@ -1099,9 +1105,9 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
 
     expect(f.runtime.get(f.sessionSnapshot.id).status).toBe("idle");
     expect(config).toHaveBeenCalledTimes(2);
-    expect(call).not.toHaveBeenCalled();
+    expect(call).toHaveBeenCalledTimes(1);
     expect(f.runtime.journal.settings(f.sessionSnapshot.id)).toMatchObject({ providerId: "provider", model: "test" });
-    expect(Object.values(f.runtime.journal.loadProjection(f.sessionSnapshot.id).view.modelRuns)).toHaveLength(0);
+    expect(f.runtime.journal.loadProjection(f.sessionSnapshot.id).position).toEqual(before.position);
   });
 
   it("switches the actual model, effort and tool policy at the next sample of the same Turn", async () => {
@@ -1220,10 +1226,10 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(toolResults).toContain("blocked.txt");
     expect(toolResults).not.toMatch(/denied|read.only|not permitted|not allowed/i);
     expect(f.runtime.journal.settings(id)).toMatchObject({ providerId: "provider-2", model: "provider-2" });
-    expect(f.options.config).toHaveBeenCalledTimes(4);
+    expect(f.options.config).toHaveBeenCalledTimes(3);
   });
 
-  it("reuses the in-memory model configuration across unchanged steps", async () => {
+  it("reuses the draft model through the first Turn and refreshes it on the next Turn", async () => {
     const requests: ModelCallInput[] = [];
     const f = await fixture(async (request) => {
       requests.push(request);
@@ -1245,6 +1251,26 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     await done(f.runtime, f.sessionSnapshot.id);
 
     expect(requests).toHaveLength(2);
+    expect(f.options.config).toHaveBeenCalledTimes(1);
+    await f.runtime.send(f.sessionSnapshot.id, user("continue"), randomUUID());
+    await done(f.runtime, f.sessionSnapshot.id);
+    expect(requests).toHaveLength(3);
+    expect(f.options.config).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses the replacement draft binding and never publishes its private configuration", async () => {
+    const call = vi.fn<LocalSessionOptions["call"]>(async () => reply(text()));
+    const f = await fixture(call);
+    const { id } = f.sessionSnapshot;
+    await f.runtime.setModelBinding(id, "provider-2", "high");
+    expect(JSON.stringify(f.runtime.get(id))).not.toContain("a".repeat(64));
+    await f.runtime.send(id, user("inspect"), randomUUID());
+    await done(f.runtime, id);
+    expect(call.mock.calls[0]?.[0]).toMatchObject({
+      providerId: "provider-2",
+      model: "provider-2",
+      reasoningEffort: "high",
+    });
     expect(f.options.config).toHaveBeenCalledTimes(2);
   });
 

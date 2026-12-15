@@ -42,7 +42,7 @@ import {
   type TurnRecovery,
 } from "@repo/runtime-core";
 
-import type { HostSession } from "./session-store";
+import type { DraftSession } from "./session-store";
 
 const SCHEMA_VERSION = 11;
 const APPLICATION_ID = 0x52545632;
@@ -243,11 +243,11 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
     {
       input: CreateRuntimeSessionInput;
       initialize: () => void;
-      host: HostSession;
+      host: DraftSession;
     }
   >();
 
-  deferSession(input: CreateRuntimeSessionInput, host: HostSession, initialize: () => void) {
+  deferSession(input: CreateRuntimeSessionInput, host: DraftSession, initialize: () => void) {
     this.deferred.set(input.sessionId, { input, host, initialize });
   }
 

@@ -116,7 +116,7 @@ func (service *Service) proxyTokenRequest(input ProxyInput, path, expectedKind s
 				copyErr = NewError(response.StatusCode, "AI_PROVIDER_REJECTED", "模型服务拒绝了请求")
 			}
 		} else {
-			usage, exact, copyErr = forwardResponses(response.Body, input.Downstream)
+			usage, exact, copyErr = forwardResponses(response.Body, input.Downstream, input.OnFirstOutput, input.OnFirstText)
 		}
 	} else {
 		usage, exact, copyErr = forwardAndObserve(response.Body, input.Downstream, input.Flush, response.Header.Get("Content-Type"))

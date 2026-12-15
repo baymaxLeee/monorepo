@@ -251,7 +251,7 @@ sequenceDiagram
     participant G as Gateway
     participant A as AI Gateway
     participant P as 外部模型
-    W->>H: 读取公开模型能力
+    W->>H: 创建草稿或开始后续 Turn 时读取公开模型能力
     H->>G: 用户授权
     G->>A: 已验证主体与作用域
     A-->>G: 非敏感模型绑定与限制
@@ -277,6 +277,7 @@ sequenceDiagram
 
 [共享 SDK 适配](../../packages/platform-client/src/index.ts)构造请求并处理厂商事件。用户接口只提供受限 Responses SSE。模型事件、客户端连接帧与 UI 流各自独立。AI Gateway 每次准入只发起一次上游请求。
 
+- [本地会话管理器](../../packages/runtime-local/src/runtime/session-manager.ts)在创建草稿时解析模型。首轮准备取走这份配置，变更草稿模型或推理强度会替换它。准备失败后重试、后续 Turn 和恢复均重新解析，配置不跨草稿、身份或工作区复用。已持久化的模型名与解析结果不符时，在本地准入前拒绝。如果读取后服务端配置已变化，AI Gateway 在预占额度前拒绝过期的 `If-Match`，即使本地已接纳该消息也不重放。
 - 用户入口要求 `stream:true`、`store:false`、同一模型绑定和受限的输出预算。支持文本、已启用的内联图片、推理选项、函数与补丁工具。拒绝未知扩展、远端文件与 URL、托管执行和历史引用。工具调用只作为数据交回本机。
 - [大小约束](../../schemas/desktop/inference.ts)由最终请求的 UTF-8 字节数决定，包含 Base64、工具声明、转义和历史。宿主发送前检查，服务端用受限 reader 独立检查。单个 SSE 事件的累计 data 和单行均受 8 MiB 约束，不能按网络分块计数。
 - 拒绝在写出响应前返回安全 HTTP 错误。捕获预占后到请求结束期间，每 15 秒可发送注释心跳。心跳不进入 journal。SDK 生成流起点。原始错误、请求头和供应商元数据不向 UI 透传。
@@ -286,7 +287,9 @@ sequenceDiagram
 
 ### 首发平台与 OS 强制机制
 
-原生 supervisor 和文件 helper 由宿主以绝对路径启动；这些运行资源可以位于所选工作目录内，并与源码、构建产物一样服从工作区写权限，不建立额外的不可修改运行时身份。这样自托管开发会话可以修改、重建并验证 Desktop 自身；修改只影响后续进程启动，不替换已经运行的 本机 App Server 或 worker。用户 shell 命令不在 `PATH` 前插入应用私有 Node shim，而是按登录 shell 快照解析 Homebrew、版本管理器和用户安装的 CLI。Managed 后代继承当前 attempt Seatbelt 边界；disabled 后代不继承 Seatbelt，supervisor 仅保留 process-group 归因、终止和父进程死亡清理。
+原生 supervisor 和文件 helper 由宿主以绝对路径启动。源码与构建产物服从工作区写权限，更新和卸载时的运行文件归[本机宿主](local-app-server.md#冷启动和排他)管理。
+
+[本地沙箱](../../packages/runtime-local/src/sandbox.ts)打开工作目录时核对目录身份并执行 Seatbelt 自检。首次获准启动命令时，[命令执行器](../../packages/runtime-local/src/runtime/execution-tools.ts)在工作区队列内采集登录 shell 快照。纯问答和内置文件操作不启动登录 shell。采集失败或取消时不启动目标命令，只有成功的快照能在同一工作区实例中复用。用户命令按快照解析 Homebrew、版本管理器和用户安装的 CLI，应用私有 Node 不加入 `PATH`。Managed 后代继承当前 attempt Seatbelt 边界。disabled 后代不继承 Seatbelt，supervisor 保留进程组归因、终止和父进程死亡清理。
 
 首发本地模式只支持 **macOS**。仓库已有 Electron main、独立的本机 App Server 和分区 worker、原生 supervisor、结构化 profile compiler，以及 managed Seatbelt/network proxy 与 disabled native launch 两条由同一 `PermissionProfile` 穷举选择的 enforcement 分支。正式签名打包与目标平台矩阵仍需实现或验收。
 

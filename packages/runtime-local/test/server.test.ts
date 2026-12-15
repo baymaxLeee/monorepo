@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, readdirSync } from "node:fs";
-import { cp, mkdtemp, rename, rm, symlink } from "node:fs/promises";
+import { cp, mkdtemp, rename, rm, stat, symlink } from "node:fs/promises";
 import { createServer } from "node:http";
 import { Socket, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -39,6 +39,7 @@ async function startIam() {
     state.attempts.push(req.headers.authorization ?? "");
     if (state.rejected && req.headers.authorization === "Bearer test") return void res.writeHead(401).end();
     if (req.headers.authorization === "Bearer offline") return void res.writeHead(503).end();
+    if (req.headers.authorization === "Bearer delayed") return;
     res.end(
       JSON.stringify({
         id: req.headers.authorization === "Bearer other" ? "other" : "user",
@@ -55,6 +56,32 @@ async function startIam() {
   };
   return { login, state, iam };
 }
+
+it.skipIf(process.platform !== "darwin")("cancels a pending IAM handshake without opening a partition", async () => {
+  const home = await mkdtemp(join(tmpdir(), "local-abort-"));
+  const target = endpoint(home);
+  const { login, state, iam } = await startIam();
+  const abort = new AbortController();
+  const events: unknown[] = [];
+  const opening = LocalClient.open(bundle, home, { ...login, accessToken: "delayed" }, (event) => events.push(event), {
+    signal: abort.signal,
+    expectedScope: "unused",
+  });
+  try {
+    await expect.poll(() => state.attempts.length, { timeout: 5000 }).toBe(1);
+    abort.abort();
+    const settled = opening.catch((error: unknown) => error);
+    await expect.poll(() => existsSync(target.path)).toBe(false);
+    expect(await settled).toBe(abort.signal.reason);
+    expect(existsSync(join(home, "sessions"))).toBe(false);
+    expect(events).toEqual([]);
+  } finally {
+    iam.closeAllConnections();
+    iam.close();
+    await opening.catch(() => {});
+    await rm(home, { recursive: true, force: true });
+  }
+});
 
 it.skipIf(process.platform !== "darwin")(
   "retires the last listener before reporting a failed handshake or acknowledging disconnect",
@@ -235,10 +262,14 @@ it.skipIf(process.platform !== "darwin")(
       await cp(bundle, installed, { recursive: true });
       const first = await LocalClient.open(installed, home, login, () => {});
       clients.push(first);
+      const node = await stat(join(installed, "node"));
+      const pinned = await stat(join(target.control, "runtime", "node"));
+      if (node.dev === pinned.dev) expect(pinned.ino).toBe(node.ino);
       const peer = await LocalClient.open(bundle, home, login, () => {});
       clients.push(peer);
       await first.close();
       await rename(installed, join(root, "retired"));
+      await rm(join(root, "retired"), { recursive: true });
       const other = await LocalClient.open(bundle, home, { ...login, accessToken: "other" }, () => {});
       clients.push(other);
       for (const active of [peer, other]) await expect(active.call("list", {})).resolves.toMatchObject({ items: [] });

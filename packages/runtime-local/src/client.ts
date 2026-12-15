@@ -22,7 +22,8 @@ function dial(path: string): Promise<Socket> {
   });
 }
 
-async function discover(directory: string, home: string) {
+async function discover(directory: string, home: string, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const target = endpoint(home);
   let started = false;
   let failed = false;
@@ -49,7 +50,7 @@ async function discover(directory: string, home: string) {
         });
         child.unref();
       }
-      await delay(50);
+      await delay(50, undefined, { signal });
     }
   }
 }
@@ -96,17 +97,27 @@ export class LocalClient {
     home: string,
     auth: Omit<LocalInitialize, "version">,
     emit: (event: LocalEvent) => void,
-    options?: { expectedScope: string },
+    options?: { expectedScope: string; signal?: AbortSignal },
   ) {
-    const socket = await discover(directory, home);
+    const signal = options?.signal;
+    const socket = await discover(directory, home, signal);
     const client = new LocalClient(socket, emit);
-    let scope: string;
-    try {
-      scope = await client.call<string>("initialize", { ...auth, version: localProtocol });
-    } catch (error) {
+    const cancel = () => {
       client.closing = true;
       socket.destroy();
+    };
+    let scope: string;
+    try {
+      signal?.throwIfAborted();
+      signal?.addEventListener("abort", cancel, { once: true });
+      scope = await client.call<string>("initialize", { ...auth, version: localProtocol });
+      signal?.throwIfAborted();
+    } catch (error) {
+      cancel();
+      signal?.throwIfAborted();
       throw error;
+    } finally {
+      signal?.removeEventListener("abort", cancel);
     }
     if (options && scope !== options.expectedScope) {
       await client.close().catch(() => {});

@@ -78,7 +78,10 @@ it.skipIf(process.platform !== "darwin")(
     let calls = 0,
       exchanges = 0;
     const unexpected: string[] = [];
+    const requests: string[] = [];
+    let identity: "valid" | "changed" | "revoked" = "valid";
     const server = createServer(async (req, res) => {
+      requests.push(req.method + " " + req.url);
       const user = {
         id: req.headers.authorization === "Bearer other" ? "user-b" : "user-a",
         activeWorkspace: { tenantId: "test", workspaceId: "workspace", status: "active" },
@@ -101,9 +104,12 @@ it.skipIf(process.platform !== "darwin")(
         return;
       }
       if (req.url === "/api/iam-server/me") {
+        if (identity === "revoked") return void res.writeHead(401).end();
+        if (identity === "changed") user.activeWorkspace.workspaceId = "different";
         json(user);
         return;
       }
+      if (req.url === "/api/iam-server/refresh" && identity === "revoked") return void res.writeHead(401).end();
       if (req.url === "/api/ai-gateway-server/providers") {
         json([{ id: "provider", model: "fixture", provider_kind: "chat", is_enabled: true, is_default: true }]);
         return;
@@ -296,12 +302,20 @@ it.skipIf(process.platform !== "darwin")(
       expect((await cli("resume", id, "--workspace", ".").done).code).toBe(1);
       expect((await cli("exec", "--workspace", "", "--provider", "provider", "hello").done).code).toBe(1);
       expect(calls).toBe(2);
+      requests.length = 0;
       const local = await cli("exec", "--provider", "provider", "hello").done;
       expect(local).toMatchObject({ code: 0, stdout: "开始**完成**\n" });
+      expect(requests).toEqual([
+        "GET /api/iam-server/me",
+        "GET /api/ai-gateway-server/models/provider",
+        "POST /api/ai-gateway-server/models/provider/responses",
+      ]);
       const localId = local.stderr.match(/会话 ([\da-f-]+)/)?.[1];
       expect(localId).toBeDefined();
+      requests.length = 0;
       const replay = await cli("resume", localId!, "--json").done;
       expect(replay.code).toBe(0);
+      expect(requests).toEqual(["GET /api/iam-server/me"]);
       expect(
         replay.stdout
           .trim()
@@ -331,6 +345,22 @@ it.skipIf(process.platform !== "darwin")(
         code: "USER_TOKEN_QUOTA_EXCEEDED",
         message: "当前可用 AI token 额度不足以预留本次请求。请缩短上下文或联系管理员调整额度。",
       });
+      expect(calls).toBe(4);
+      identity = "changed";
+      requests.length = 0;
+      const changed = await cli("exec", "--session", id, "must not run").done;
+      expect(changed).toMatchObject({ code: 1, stdout: "", stderr: expect.stringContaining("身份") });
+      expect(requests).toEqual(["GET /api/iam-server/me"]);
+      identity = "revoked";
+      requests.length = 0;
+      expect(await cli("list").done).toMatchObject({
+        code: 1,
+        stdout: "",
+        stderr: expect.stringContaining("comer login"),
+      });
+      expect(requests).toEqual(["GET /api/iam-server/me", "POST /api/iam-server/refresh"]);
+      expect((await cli("list").done).code).toBe(1);
+      expect(requests).toHaveLength(2);
       expect(calls).toBe(4);
       expect(exchanges).toBe(1);
       expect(unexpected).toEqual([]);

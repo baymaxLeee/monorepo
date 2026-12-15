@@ -4,9 +4,10 @@ import {
   AccessTokenRejected,
   authJson,
   authRequest,
+  fetchIdentity,
   refreshWindow,
   sessionSchema,
-  userSchema,
+  type Session,
   sessionScope,
   TransientAuthError,
   withAccessRecovery,
@@ -27,7 +28,11 @@ function changed(): never {
   throw new Error("登录身份已变更，请重新登录");
 }
 
-export function nativeLogin(origin: string, signal: AbortSignal) {
+export function nativeLogin(
+  origin: string,
+  signal: AbortSignal,
+  verifyWithLocalServer?: (session: Session, expectedScope: string) => Promise<void>,
+) {
   let binding: string | undefined;
   let rejected: string | undefined;
 
@@ -167,24 +172,28 @@ export function nativeLogin(origin: string, signal: AbortSignal) {
     if (!scope) throw new Error("请在网页选择有效团队后重新登录");
     if (current.session.accessToken === rejectedToken) rejected = rejectedToken;
     if (usable(current, refreshWindow)) {
-      // A fresh process must not trust a cached profile after a browser logout.
-      if (binding !== identity(current)) {
-        const response = await authRequest(origin + "/api/iam-server/me", {
-          headers: { Authorization: "Bearer " + current.session.accessToken },
-          redirect: "error",
-          signal: AbortSignal.any([requestSignal, AbortSignal.timeout(15_000)]),
-        });
-        if (response.status === 401) rejected = current.session.accessToken;
+      if (binding === identity(current)) return current.session;
+      // A new process must confirm the cached scope with IAM. An immediate
+      // local handshake already performs that check before opening the worker.
+      try {
+        let user = current.session.user;
+        if (verifyWithLocalServer) await verifyWithLocalServer(current.session, scope);
         else {
-          if (!response.ok) throw new Error("无法验证平台登录");
-          const user = userSchema.parse(await authJson(response));
+          user = await fetchIdentity(
+            origin,
+            current.session.accessToken,
+            AbortSignal.any([requestSignal, AbortSignal.timeout(15_000)]),
+          );
           if (sessionScope(origin, user) !== scope) changed();
-          const latest = await reload(store, current);
-          requestSignal.throwIfAborted();
-          binding = identity(latest);
-          return { ...latest.session, user };
         }
-      } else return current.session;
+        const latest = await reload(store, current);
+        requestSignal.throwIfAborted();
+        binding = identity(latest);
+        return { ...latest.session, user };
+      } catch (error) {
+        if (!(error instanceof AccessTokenRejected)) throw error;
+        rejected = current.session.accessToken;
+      }
     }
     const next = await rotate(store, current);
     requestSignal.throwIfAborted();

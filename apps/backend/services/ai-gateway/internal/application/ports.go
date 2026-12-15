@@ -75,6 +75,8 @@ type ProxyInput struct {
 	ExpectedBinding string
 	Stateless       bool
 	OnCapture       func()
+	OnFirstOutput   func()
+	OnFirstText     func()
 	ReserveInput
 	Body          []byte
 	RequestHeader http.Header

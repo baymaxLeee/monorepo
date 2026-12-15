@@ -244,8 +244,14 @@ export class LocalSessionManager {
     operation: "delivery" | "regenerate",
   ): Promise<LocalPreparedCapabilities> {
     const signal = new AbortController().signal;
+    // Consume the draft's binding once, even if preparation fails. The gateway
+    // checks this binding again on every physical model request.
+    const draft = this.journal.draft(sessionSnapshot.id);
+    const initial = draft?.modelConfig;
+    if (draft) delete draft.modelConfig;
     const [config, plugins] = await Promise.all([
-      this.options.config(settings.providerId, (settings.reasoningEffort ?? "none") as ReasoningEffort, signal),
+      initial ??
+        this.options.config(settings.providerId, (settings.reasoningEffort ?? "none") as ReasoningEffort, signal),
       resolveLocalPlugins(
         this.options.directory,
         null,
@@ -474,6 +480,7 @@ export class LocalSessionManager {
       historyCursor: null,
     };
     this.store.defer({
+      modelConfig: config,
       settings: { providerId, model: config.model, reasoningEffort, authorizationMode },
       id: sessionSnapshot.id,
       title: sessionSnapshot.title,
@@ -786,8 +793,10 @@ export class LocalSessionManager {
       reasoningEffort,
       authorizationMode: current.authorizationMode,
     };
-    if (this.admissions.has(id) && this.journal.draft(id)) throw new Error("正在提交首条消息");
+    const draft = this.journal.draft(id);
+    if (draft && this.admissions.has(id)) throw new Error("正在提交首条消息");
     const revision = this.journal.appendSettings(id, current.revision, settings);
+    if (draft) draft.modelConfig = config;
     this.save(updated);
     Object.assign(sessionSnapshot, updated);
     this.publishSettings(id, { ...settings, revision });
