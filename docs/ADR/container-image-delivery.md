@@ -39,6 +39,8 @@ commit 和 image tag，不使用可能已经前移的默认分支 HEAD。Compose
 组件级打包不会牺牲整套部署的原子 tag、审计或回滚。镜像仓库故障时可用同一 `sha-*` 切换回
 GHCR；mirror 或任一组件发布失败时不触发自动部署。
 
+[单机部署](../../infra/single-vps/deploy.sh)在公网和沙箱健康后按[发布标签](../../infra/single-vps/prune-images.sh)清理本项目的旧版本。同一镜像 ID 可对应多个发布标签，按 ID 保留镜像仍可能让沙箱找不到当前标签。清理保留 Compose 的实际引用、按需加载的沙箱镜像和已有容器引用，随后核验各标签的镜像 ID 并再次探测沙箱。任一步失败均不能报告发布成功。[回归测试](../../scripts/single-vps-image-prune.test.mjs)覆盖全部镜像复用与迁移镜像单独固定的场景。
+
 这条链只有 `build-images -> mirror-images -> deploy-single-vps` 三层，保持在 GitHub
 `workflow_run` 的链式触发限制内。
 

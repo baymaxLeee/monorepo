@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Deploy / update the single-VPS stack from a local checkout.
 #
-# Secrets model (docs/ADR/0031): the VPS assembles its own compose `.env`, so
+# The VPS assembles its own compose `.env` (see docs/ADR/operations.md), so
 # this script ships NO plaintext secrets. It only:
 #   - passes IMAGE_REGISTRY / IMAGE_TAG / PUBLIC_PORT / PUBLIC_GATEWAY_URL through the environment
 #   - rsyncs the ops files (compose + render-env.sh + the SOPS-encrypted
@@ -124,11 +124,12 @@ if ! ssh "${REMOTE}" "cd ${DEPLOY_DIR} && docker compose -f docker-compose.prod.
     exit 1
 fi
 
-echo "→ waiting for http://${REMOTE_HOST}:${PUBLIC_PORT}/healthz to return 200"
+echo "→ waiting for public health and sandbox readiness"
 deadline=$((SECONDS + 120))
 while [ ${SECONDS} -lt ${deadline} ]; do
-    if curl -fsS --max-time 3 "http://${REMOTE_HOST}:${PUBLIC_PORT}/healthz" >/dev/null 2>&1; then
-        echo "→ pruning images not used by the current deployment"
+    if curl -fsS --max-time 3 "http://${REMOTE_HOST}:${PUBLIC_PORT}/healthz" >/dev/null 2>&1 &&
+        [ "$(ssh "${REMOTE}" "docker inspect --format '{{.State.Health.Status}}' monorepo-runtime-sandbox")" = healthy ]; then
+        echo "→ removing superseded release tags and verifying the sandbox"
         ssh "${REMOTE}" "cd ${DEPLOY_DIR} && bash prune-images.sh '${IMAGE_REGISTRY}/sandbox-runtime:${IMAGE_TAG}'"
         echo ""
         echo "─────────────────────────────────────────────────────────"
@@ -149,7 +150,7 @@ while [ ${SECONDS} -lt ${deadline} ]; do
 done
 
 echo "" >&2
-echo "✗ /healthz didn't return 200 within 120s." >&2
+echo "✗ Public health or sandbox readiness failed within 120s." >&2
 echo "  Debug on the remote: ssh ${REMOTE}" >&2
 echo "    cd ${DEPLOY_DIR}" >&2
 echo "    docker compose -f docker-compose.prod.yml ps" >&2

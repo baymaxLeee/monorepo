@@ -227,16 +227,16 @@ For a release triggered by `just push origin main`, GitHub Actions runs the foll
 1. `build-images.yml` runs backend/frontend/tooling/contract gates, builds only affected images, retags unchanged digests, and verifies a complete immutable GHCR release.
 2. `mirror-images.yml` copies only rebuilt images to the optional operator registry and retags unchanged images without uploading their layers.
 3. `deploy-single-vps.yml` reads the exact commit and tag from the release artifact, then SSH's to the VPS and deploys only after publication succeeds.
-4. After the health check succeeds, the deploy removes images not referenced by any container.
+4. Deployment waits for public health and the sandbox health check, then
+   [cleans up superseded tags](prune-images.sh). It verifies that every current
+   tag still resolves to the same image ID and probes sandbox readiness again.
 
-Cleanup includes tagged images from superseded `sha-*` releases, not only
-dangling layers. The current on-demand `sandbox-runtime` image is temporarily
-pinned during pruning because it may not have created a sandbox container yet.
-Images referenced by any running or stopped container remain protected by Docker.
-
-Every component receives the same `sha-<short>` release tag even when its digest
-was reused, so Compose keeps one atomic `IMAGE_TAG`. The registry remains the
-rollback source of truth; the VPS keeps only images used by its current containers.
+The cleanup reads the exact image names from Compose and includes the on-demand
+`sandbox-runtime` even when no sandbox container exists. It removes only unused
+`sha-<eight hex digits>` tags of these application repositories. Current tags,
+a separately pinned `db-init`, references from running or stopped containers,
+other repositories and operator tags are preserved. Use the registry for rollback.
+A shared image ID alone cannot guarantee that Docker keeps a particular tag.
 
 ### Deploy a verified release manually
 
