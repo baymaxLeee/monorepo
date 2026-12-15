@@ -6,6 +6,7 @@ Web 请求从 Platform 经过 Gateway 进入产品服务。以对话为例，Cha
 | 查什么 | 事实源 |
 |---|---|
 | CLI、Desktop App 和云端服务如何划分 | [产品矩阵与资源边界](../ADR/client-resource-boundaries.md) |
+| 三端怎样复用登录，令牌存在哪里，退出影响哪些设备 | [单点登录（SSO）](../ADR/single-sign-on.md) |
 | 谁拥有资源、授权和持久状态 | [业务资源与所有权](../领域模型/index.md) |
 | 服务有哪些出站依赖、使用 HTTP 还是 RPC、持有哪些数据库 | [服务清单](../../services.yaml) |
 | 哪些内部接口使用 gRPC、哪些保留 HTTP、SSE 或 MCP | [内部 API 传输决策](../ADR/inner-api-transport.md) |

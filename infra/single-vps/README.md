@@ -3,7 +3,7 @@
 The VPS serves the Platform SPA and its remotes from nginx. The default browser
 entry for controlled tests is `http://<vps-ip>:8080`. `PUBLIC_PORT` selects the
 published port. Use HTTPS for real credentials and set `PUBLIC_GATEWAY_URL`
-to the public origin used for [browser sign-in](../../docs/ADR/identity-and-configuration.md#原生客户端浏览器授权).
+to the public origin used for [browser sign-in](../../docs/ADR/single-sign-on.md#原生客户端浏览器授权).
 Nginx forwards API traffic to Gateway. Chat reaches the internal Runtime server,
 which uses Sandbox for isolated execution. Tools owns search and durable media jobs.
 Telemetry stores RUM in PostgreSQL and reads traces from ClickHouse via the

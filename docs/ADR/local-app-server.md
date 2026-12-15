@@ -56,13 +56,13 @@ flowchart TB
 4. 握手后按身份复用分区。worker 在打开 SQLite 和扫描恢复任务前还要取得分区目录锁。App Server 崩溃、旧 worker 正在关闭的窗口内，新进程不能同时取得该分区执行权。
 5. 同分区初始化共享一项进行中的操作。关闭期间的新连接等上一个 worker 释放资源。开发重置入口也要先取得运行目录锁。进程异常退出由操作系统释放锁，端点遗留本身不授予接管权。
 
-采用 [Node 本地 IPC](https://nodejs.org/api/net.html#ipc-support) 和 [Darwin open 的独占锁语义](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/open.2.html)。部署范围是支持文件锁和 [SQLite WAL](https://www.sqlite.org/wal.html) 的本地文件系统。App Server 不监听 TCP，不支持跨机器共享目录或无锁运行。Desktop 与 CLI 浏览器授权期间临时监听本机回环地址，见[身份与配置](identity-and-configuration.md)。
+采用 [Node 本地 IPC](https://nodejs.org/api/net.html#ipc-support) 和 [Darwin open 的独占锁语义](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/open.2.html)。部署范围是支持文件锁和 [SQLite WAL](https://www.sqlite.org/wal.html) 的本地文件系统。App Server 不监听 TCP，不支持跨机器共享目录或无锁运行。Desktop 与 CLI 浏览器授权期间临时监听本机回环地址，见[单点登录](single-sign-on.md)。
 
 ## 认证、授权与转发
 
 - 同一操作系统用户是本机受信边界。套接字目录权限隔离其他用户，不能隔离故意冒充客户端的同 UID 原生程序。渲染页面只能调用 preload 暴露的特定能力。工具进程按[执行模式](sandbox-execution-modes.md)限制访问。
 - [Desktop 主进程](../../apps/desktop/electron/platform-session.ts)完成登录与续期时不等待本机服务。首次本地操作按身份建立连接，并发操作共用正在建立的连接。已有连接在续期后异步重新授权。握手或授权失败只关闭本地连接，后续本地操作可重新连接，已发请求不自动重放。退出或身份切换成功时立即隔离旧连接、事件、预览及对话框结果，迟到的握手只能关闭。
-- CLI 空启动和修改草稿不连接宿主。显式请求历史或发送消息时按需连接。两端共用[原生登录](identity-and-configuration.md#原生客户端浏览器授权)，每条连接独立提供平台根地址和短期凭据。服务通过 [IAM 身份核验](../../packages/runtime-local/src/auth.ts)读取用户和 active workspace，用 origin、用户、租户、平台工作区的有序组合计算分区标识。该标识也是本地用户操作的稳定主体。两端用不同 token 登录同一个身份仍可响应同一个 Interaction。
+- CLI 空启动和修改草稿不连接宿主。显式请求历史或发送消息时按需连接。两端共用[原生登录](single-sign-on.md#原生客户端浏览器授权)，每条连接独立提供平台根地址和短期凭据。服务通过 [IAM 身份核验](../../packages/runtime-local/src/auth.ts)读取用户和 active workspace，用 origin、用户、租户、平台工作区的有序组合计算分区标识。该标识也是本地用户操作的稳定主体。两端用不同 token 登录同一个身份仍可响应同一个 Interaction。
 - [本地协议](../../schemas/desktop/app-server.ts)区分临时核验失败与访问令牌被拒。首次握手失败即关闭连接。握手成功但分区与客户端预期不符时，客户端先按协议断开，再报告身份改变。续期核验遇到临时故障时，原连接可使用仍然有效的凭据。收到 401 立即停用对应令牌，允许在该连接上重新核验同一分区的新令牌。续期不能在原连接上更换分区。登录失效后停止该端请求和事件投递。另一端仍有有效凭据时，可以继续为同一分区的执行请求平台能力。令牌和刷新 Cookie 不写进 journal，不通过启动参数传递。
 - Desktop 通过原生选择器授权项目。CLI 首次发送新会话消息时授权启动目录或 `--workspace` 指定的目录，按实际路径提交，不向上查找仓库根目录。待使用授权只属于发起连接。创建时宿主复核实际路径。加入已有会话沿用分区内的项目记录，不为启动目录发放新授权。个人插件通过原生选择器授权导入。模型、文件和工具权限分别校验，目录授权不会替代工具审批。
 - [RuntimeHost](../../packages/runtime-local/src/host-runtime.ts)按[允许的操作](../../packages/runtime-local/src/auth.ts)选择平台路径与请求头。IAM 登录凭据只留在可信宿主。分区 worker 通过受限 IPC 请求配置、采样或工具操作，不获得通用网络代理。刷新凭据不进入命令环境、preload、renderer 或 journal。

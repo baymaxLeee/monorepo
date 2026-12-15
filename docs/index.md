@@ -10,6 +10,7 @@
 | 服务组成、端口、binding、数据库 | [services.yaml](../services.yaml)，拓扑与部署绑定由 [services 检查器](../scripts/check-services.py)核对 |
 | 后端分层与所有权 | [后端规则](../apps/backend/AGENTS.md)、[微服务](微服务/index.md) |
 | 前端边界与运行时 | [前端规则](../apps/frontend/AGENTS.md)、[微前端](微前端/index.md) |
+| Web、CLI 与 Desktop 的统一登录与退出 | [单点登录（SSO）](ADR/single-sign-on.md) |
 | CLI、桌面入口与打包发行 | [产品矩阵](ADR/client-resource-boundaries.md)、[CLI 使用说明](../apps/cli/README.md)、 [桌面运行说明](../apps/desktop/README.md)、[本地/云端执行模式](ADR/sandbox-execution-modes.md) |
 | UI 与交互设计 | [DESIGN.md](../DESIGN.md) |
 | API / 事件 / stream | [契约入口](../schemas/AGENTS.md) |

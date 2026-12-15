@@ -24,6 +24,7 @@
 | Asset、Knowledge、Canvas 与文件生命周期 | [files-and-assets](files-and-assets.md) |
 | 会话文件原文件编辑、同 Asset Revision 保存与跨 run 恢复 | [editable-conversation-files](editable-conversation-files.md) |
 | Canvas 快照、增量事件与断线恢复 | [Canvas 事件投影](0077-canvas-event-projection.md) |
+| Web、CLI 与 Desktop 单点登录（SSO）、浏览器授权、凭据存储、续期与退出 | [single-sign-on](single-sign-on.md) |
 | IAM、scope、caller identity 与 Admin 配置 | [identity-and-configuration](identity-and-configuration.md) |
 | MFE、路由、包、AI UI 与设计边界 | [frontend](frontend.md) |
 | 数据基线、部署、密钥与观测 | [operations](operations.md) |
