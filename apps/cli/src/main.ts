@@ -23,11 +23,33 @@ export async function main(argv: string[]) {
   const options = await parseCliArgs(argv);
   if (!options) return;
   const { values, command, args, interactive, terminal, useTui, pickSession, id, origin, workspace } = options;
+  const exit = new AbortController();
+  const { authenticate, logout } = platformLogin(origin, exit.signal);
+  if (command === "logout") return await logout();
+  const interrupt = () => {
+    process.exitCode = 130;
+    exit.abort();
+  };
+  process.once("SIGINT", interrupt);
+  let initial;
+  try {
+    initial = await authenticate(terminal || command === "login");
+  } catch (error) {
+    if (exit.signal.aborted) return;
+    throw error;
+  } finally {
+    process.off("SIGINT", interrupt);
+  }
+  if (exit.signal.aborted) return;
+  if (command === "login") {
+    process.stderr.write("已登录 " + origin + "\n");
+    return;
+  }
+
   const events = new EventEmitter();
   const queue = on(events, "event");
   const enqueue = (action: Action | { type: "navigate"; destination: SessionDestination }) =>
     events.emit("event", { ...action, owner: ui });
-  const exit = new AbortController();
   const quit = () => {
     exit.abort();
     cancelSelection?.();
@@ -59,27 +81,6 @@ export async function main(argv: string[]) {
   const input = !useTui && interactive ? terminalInput(terminal, quit) : undefined;
   try {
     if (terminal && workspace && !ui) process.stderr.write("本地项目 " + safeText(workspace) + "\n");
-    const { authenticate, logout } = platformLogin(origin, exit.signal);
-    if (command === "logout") return await logout();
-    const interrupt = () => {
-      process.exitCode = 130;
-      quit();
-    };
-    process.once("SIGINT", interrupt);
-    let initial;
-    try {
-      initial = await authenticate(terminal || command === "login");
-    } catch (error) {
-      if (exit.signal.aborted) return;
-      throw error;
-    } finally {
-      process.off("SIGINT", interrupt);
-    }
-    if (exit.signal.aborted) return;
-    if (command === "login") {
-      process.stderr.write("已登录 " + origin + "\n");
-      return;
-    }
     ui?.start(workspace, command === "chat");
 
     if (exit.signal.aborted) return;

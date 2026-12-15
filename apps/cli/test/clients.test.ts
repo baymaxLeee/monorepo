@@ -15,12 +15,12 @@ const bundle = resolve(import.meta.dirname, "../dist");
 const expiresAt = "2099-01-01T00:00:00Z";
 
 // Exercise the packaged browser callback without starting an actual browser.
-async function login(home: string, origin: string, interrupt = false) {
+async function login(home: string, origin?: string) {
   await mkdir(home, { recursive: true, mode: 0o700 });
   await writeFile(join(home, "open"), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
-  const child = spawn(join(bundle, "comer"), ["login", "--origin", origin], {
+  const child = spawn(join(bundle, "comer"), ["login"], {
     cwd: home,
-    env: { COMER_HOME: home, PATH: home + ":/usr/bin:/bin" },
+    env: { COMER_HOME: home, COMER_PLATFORM_URL: origin, PATH: home + ":/usr/bin:/bin" },
     timeout: 10000,
   });
   const done = once(child, "close");
@@ -33,15 +33,16 @@ async function login(home: string, origin: string, interrupt = false) {
       .poll(() => output.includes("/oauth/authorize?") || child.exitCode !== null, { timeout: 9000 })
       .toBe(true);
     const url = new URL(output.trim().split("\n").at(-1)!);
-    expect(url.origin).toBe(origin);
+    expect(url.origin).toBe(origin ?? "http://124.222.245.5:8080");
     const params = url.searchParams;
     const callback = new URL(params.get("redirect_uri")!);
-    if (interrupt) {
+    if (!origin) {
       child.kill("SIGINT");
       expect((await done)[0]).toBe(130);
-      const key = createHash("sha256").update(origin).digest("hex");
+      const key = createHash("sha256").update(url.origin).digest("hex");
       await expect(stat(join(home, "auth", key, "session.json"))).rejects.toMatchObject({ code: "ENOENT" });
       await expect(fetch(callback)).rejects.toThrow();
+      await expect(stat(join(home, "sessions"))).rejects.toMatchObject({ code: "ENOENT" });
       return;
     }
     callback.searchParams.set("state", params.get("state")!);
@@ -53,14 +54,17 @@ async function login(home: string, origin: string, interrupt = false) {
   }
 }
 
-it.skipIf(process.platform !== "darwin")("cancels the pending browser sign-in on Ctrl+C", async () => {
-  const home = await mkdtemp(join(tmpdir(), "comer-login-"));
-  try {
-    await login(home, "https://platform.test", true);
-  } finally {
-    await rm(home, { recursive: true, force: true });
-  }
-});
+it.skipIf(process.platform !== "darwin")(
+  "opens the default Web login without setup and cancels cleanly on Ctrl+C",
+  async () => {
+    const home = await mkdtemp(join(tmpdir(), "comer-login-"));
+    try {
+      await login(home);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  },
+);
 
 it.skipIf(process.platform !== "darwin")(
   "standalone CLI and a second client share admission, projection, cancellation and durable history",
@@ -175,9 +179,9 @@ it.skipIf(process.platform !== "darwin")(
       return conn;
     };
     function withInput(input: string, ...args: string[]) {
-      const proc = spawn(join(bundle, "comer"), [...args, "--origin", origin], {
+      const proc = spawn(join(bundle, "comer"), args, {
         cwd: root,
-        env: { COMER_HOME: home, PATH: "/usr/bin:/bin" },
+        env: { COMER_HOME: home, COMER_PLATFORM_URL: origin, PATH: "/usr/bin:/bin" },
         timeout: 12_000,
       });
       let stdout = "",
@@ -364,9 +368,9 @@ it.skipIf(process.platform !== "darwin")(
     if (!address || typeof address === "string") throw new Error("missing test address");
     const origin = "http://127.0.0.1:" + address.port;
     await login(home, origin);
-    const cli = spawn(join(bundle, "comer"), ["chat", "--provider", "provider", "--json", "--origin", origin], {
+    const cli = spawn(join(bundle, "comer"), ["chat", "--provider", "provider", "--json"], {
       cwd: home,
-      env: { COMER_HOME: home, PATH: "/usr/bin:/bin" },
+      env: { COMER_HOME: home, COMER_PLATFORM_URL: origin, PATH: "/usr/bin:/bin" },
       timeout: 11000,
     });
     const done = once(cli, "close");

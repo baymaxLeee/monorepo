@@ -1,27 +1,25 @@
 # Comer 桌面应用
 
-Desktop 与 Web 渲染同一套 Platform 和 Chat 组件。开发启动加载指定站点，安装包加载内置资源。普通 Web 开发仍使用根目录 `just dev`；不会顺带启动 Electron。只启动单个前端时，在 `apps/frontend` 目录使用 `just dev platform` / `just dev chat`。
+Desktop 与 Web 渲染同一套 Platform 和 Chat 组件。开发入口加载平台站点，安装包加载内置资源。两者都能独立启动，登录统一通过系统浏览器访问 Comer Web。
 
-从仓库根目录运行：
+在仓库根目录选择所需命令。
 
 ```sh
-just app                 # 默认 local：启动 just dev，等待 Platform 就绪后打开 Electron
-just app vps             # 使用默认单 VPS Platform，不启动本地 Web 服务
-COMER_PLATFORM_URL=https://platform.example.com just app vps
-# 当前单 VPS 为 HTTP；仅用于受控开发验证，连接没有传输加密。
-COMER_PLATFORM_URL=http://124.222.245.5:8080/ just app vps
-COMER_PLATFORM_URL=http://124.222.245.5:8080/ just desktop-package
-# 可指定独立的输出目录，避免覆盖已有的本地发行包。
+just app
+just desktop-package
+# 如需联调，在另一个终端单独运行 just dev，再指定开发站点
+COMER_PLATFORM_URL=http://localhost:3000 just app
+# 构建时可指定部署站点和输出目录
 COMER_PLATFORM_URL=https://platform.example.com just desktop-package /absolute/path/to/output
-# 可选：让 App 和同机 CLI 使用指定的稳定本地运行时目录
+# 指定与同机 CLI 共享的运行目录
 COMER_HOME=/absolute/path/to/comer just app
 ```
 
-开发和打包都需要 macOS、Xcode Command Line Tools 与 `just install`。开发启动会在系统临时缓存中从当前 Electron 版本生成 `Comer.app`，因此窗口和 Dock 都使用产品名，不修改依赖中的 `Electron.app`。打包产物位于 `release/comer-darwin-<arch>/Comer.app`，同时生成可下载的 `release/comer-darwin-<arch>.zip`。正式打包会生产构建 Platform、Chat、Admin、Canvas，把资源写入 ASAR，并从受限 `app://platform` 协议加载；打包时指定的 `COMER_PLATFORM_URL` 同时决定浏览器登录站点和 API 网关，必须是 Platform 根地址。安装包忽略开发启动参数，包内站点配置缺失或无效时停止启动。自定义协议只把 `/api/*` 流式转发给固定网关，MFE 和其余资源只能从安装包读取。
+`just app` 只启动桌面应用。启动和退出均不影响 `just dev` 管理的开发环境。Desktop 与 CLI 默认使用 `http://124.222.245.5:8080`，仅供受控测试，连接没有传输加密，请勿使用正式账号。开发启动和打包时可用 `COMER_PLATFORM_URL` 指定 Platform 根地址，其他远程站点必须使用 HTTPS。
 
-`just app` 本地模式托管根目录 `just dev` 的完整 Web 栈，在 Platform 可访问后启动 Electron；关闭 Electron 或按 Ctrl+C 会停止该次启动的开发栈。`just dev` 仍只启动 Web。`just app vps` 默认连接 `http://124.222.245.5:8080/`，也可通过 `COMER_PLATFORM_URL` 指定其他 Platform 根地址；远程 HTTP 只在显式选择 VPS 模式时允许。应用不提供浏览器通用文件或命令接口。当前包会做完整 ad-hoc 签名和签名校验，但未使用 Developer ID、hardened runtime 或 Apple 公证，因此是可安装的内部正式构建，不是可对外无提示分发的 macOS 公证版本。
+开发和打包需要 macOS、Xcode Command Line Tools 与 `just install`。开发启动会在系统临时缓存中从当前 Electron 版本生成 `Comer.app`，窗口和 Dock 使用产品名，依赖中的 `Electron.app` 保持原样。打包产物位于 `release/comer-darwin-<arch>/Comer.app` 和 `release/comer-darwin-<arch>.zip`。安装包内置 Platform、Chat、Admin、Canvas，从受限的 `app://platform` 协议加载 ASAR 资源，仅将 `/api/*` 流式转发给构建时固定的网关。登录和 API 使用同一站点，运行时环境变量与参数不能修改它。站点配置缺失或无效时停止启动。当前包通过 ad-hoc 签名校验，尚未使用 Developer ID、hardened runtime 或 Apple 公证，仅供内部安装验证。
 
-首次登录点击“使用浏览器登录”，在系统浏览器核对账号和团队后允许本机访问。已在 Web 登录可直接确认。Desktop 和 CLI 在同一 macOS 用户、运行目录及平台地址下共用[本机登录](../../docs/ADR/single-sign-on.md#原生客户端浏览器授权)。关闭应用保留登录。CLI 通过 `comer login --vps` 可选择同一测试站点。原生客户端退出会清除本机凭据。Web 或原生客户端退出都会请求撤销这次登录，关联客户端在核验或续期时发现失效。其他独立登录和会话历史保留。通过桌面菜单退出时，若平台撤销请求失败，页面会提示检查登录状态。
+首次登录点击“使用浏览器登录”，在系统浏览器核对账号和团队后允许本机访问。已在 Web 登录可直接确认。Desktop 和 CLI 在同一 macOS 用户、运行目录及平台地址下[共用原生凭据](../../docs/ADR/single-sign-on.md#原生客户端浏览器授权)。关闭应用保留登录。原生客户端退出会清除本机凭据。Web 或原生客户端退出都会请求撤销这次登录，关联客户端在核验或续期时发现失效。其他独立登录和会话历史保留。通过桌面菜单退出时，若平台撤销请求失败，页面会提示检查登录状态。
 
 主动续期遇到临时网络故障时，仍有效且未被拒绝的令牌可以继续使用。团队切换被拒后，原团队的有效登录仍可查看历史、发送消息和停止执行。
 

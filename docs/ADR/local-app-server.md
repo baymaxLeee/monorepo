@@ -46,14 +46,14 @@ flowchart TB
 | [worker](../../packages/runtime-local/src/runtime-worker.ts)、[会话管理器](../../packages/runtime-local/src/runtime/session-manager.ts) | 校验参数、投影、恢复、工作区、子任务、插件与执行句柄 | 仅通过[内核公共入口](../../packages/runtime-core/src/index.ts)取得 Turn 执行权 |
 | [执行适配](../../packages/runtime-local/src/runtime/local-kernel-host.ts) | 为每次执行提供模型、上下文、工具和文件环境 | 不维护另一套 Turn、审批或调度规则 |
 
-两端使用[同一构建入口](../../packages/runtime-local/scripts/build.mjs)产出私有 Node、服务、worker、文件 helper、原生监督程序及授权声明。可以分别发行，两份安装包共用同一套发现规则。安装目录只决定本次启动使用哪套可执行文件。
+两端使用[同一构建入口](../../packages/runtime-local/scripts/build.mjs)产出私有 Node、服务、worker、文件 helper、原生监督程序及授权声明。可以分别发行，两份安装包共用同一套发现规则。客户端版本与[协议版本](../../schemas/desktop/app-server.ts)独立。变更方法或数据结构导致旧端无法正常调用时，必须提升协议版本。
 
 ## 冷启动和排他
 
 1. [解析运行目录](../../packages/runtime-local/src/runtime-home.ts)，默认 `~/.comer`，允许用绝对路径 `COMER_HOME` 覆盖。使用实际目录，排除文件系统根目录、其他用户拥有或可写的目录。Electron 启动前将用户配置和浏览器会话数据放在根目录的 `desktop/` 下。无论哪一端先启动，宿主都保护整个运行目录，无需从客户端接收额外的配置路径。
 2. [端点解析器](../../packages/runtime-local/src/socket.ts)以目录的设备号和 inode 生成短摘要，在当前用户专属的 `/private/tmp/comer-<uid>-<摘要>/` 下提供 Unix 域套接字，目录权限为 `0700`。路径别名定位同一实例。客户端只在端点不存在或拒绝连接时拉起候选进程，握手失败、权限错误、版本不符都不能触发接管。
-3. 候选进程先取得运行目录上的 Darwin 独占锁。失败者退出成功路径，不清理端点，不打开数据库。胜者核验遗留端点类型后替换失效套接字并开始监听。并发启动不靠 PID 文件或约定启动顺序。
-4. 握手后按身份复用分区。worker 在打开 SQLite 和扫描恢复任务前还要取得分区目录锁。App Server 崩溃、旧 worker 正在关闭的窗口内，新进程不能同时取得该分区执行权。
+3. 候选进程先取得运行目录上的 Darwin 独占锁。失败者退出成功路径，不清理端点，不打开数据库。胜者核验并清理失效套接字。在端点私有目录下重建 `runtime/`，从自己的安装包复制 Node、监督程序以及两个独立打包的 worker，全部就绪才监听。后续新建或恢复 worker 使用这份文件，任一客户端更新或卸载都不影响现有宿主。受管文件助手只额外获得自身脚本的读取权限，命令仍不能读写控制目录。
+4. 握手先核对协议版本，再向 IAM 核验身份。版本不符只拒绝新连接，已有连接继续工作。待所有本地连接关闭后，下一端按需启动自己携带的宿主。握手成功后按身份复用分区。worker 在打开 SQLite 和扫描恢复任务前还要取得分区目录锁。App Server 崩溃、旧 worker 正在关闭的窗口内，新进程不能同时取得该分区执行权。
 5. 同分区初始化共享一项进行中的操作。关闭期间的新连接等上一个 worker 释放资源。开发重置入口也要先取得运行目录锁。进程异常退出由操作系统释放锁，端点遗留本身不授予接管权。
 
 采用 [Node 本地 IPC](https://nodejs.org/api/net.html#ipc-support) 和 [Darwin open 的独占锁语义](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/open.2.html)。部署范围是支持文件锁和 [SQLite WAL](https://www.sqlite.org/wal.html) 的本地文件系统。App Server 不监听 TCP，不支持跨机器共享目录或无锁运行。Desktop 与 CLI 浏览器授权期间临时监听本机回环地址，见[单点登录](single-sign-on.md)。
@@ -88,9 +88,9 @@ flowchart TB
 | --- | --- |
 | 重载窗口、退出 CLI、断开一个连接 | 移除本端观察与目录授权，释放委派订阅。还有同分区连接时原任务继续 |
 | 分区最后一个客户端退出 | 停止接纳、走 `host-shutdown`，关闭工作区与数据库。等待中的持久交互按内核恢复规则处理。各分区互不影响 |
-| 所有客户端都退出 | App Server 在最后一个连接完成清理后关闭监听并释放目录锁。首次握手失败、续期要求切换身份或主动断开时，先完成本端清理，再发终结响应，收到响应即可重新连接。冷启动后从未接入客户端的候选也会退出 |
+| 所有客户端都退出 | App Server 在最后一个连接完成清理后关闭监听、删除本次运行文件并释放目录锁。首次握手失败、续期要求切换身份或主动断开时，先完成本端清理，再发终结响应，收到响应即可重新连接。冷启动后从未接入客户端的候选也会退出 |
 | worker 崩溃 | 拒绝在途请求，取消 HTTP 传输。服务尝试替换并重开分区，恢复事件通知客户端重读。替换失败停止，不循环启动 |
-| App Server 崩溃 | 客户端报告断开。worker 观察父进程 IPC 断开并清理。重新连接时重新核验身份、锁与 journal，没有业务请求自动重发 |
+| App Server 崩溃 | 客户端报告断开。worker 观察父进程 IPC 断开并清理。下次持锁启动时清理遗留运行文件。重新连接时重新核验身份、锁与 journal，没有业务请求自动重发 |
 | 工具已执行、结果未提交 | 依[执行证据](tool-execution-and-interactions.md#物理-execution-evidence)和[恢复分类](../../packages/runtime-core/src/harness/interrupted-attempt.ts)裁决。锁和 attempt 只能证明当前执行权，无法证明外部副作用是否发生 |
 
 [客户端联调](../../apps/cli/test/clients.test.ts)、[Electron 原生联调](../../apps/desktop/test/electron-smoke.mjs)、[宿主异常退出与并发重连](../../packages/runtime-local/test/server.test.ts)、[worker 恢复](../../packages/runtime-local/test/host-runtime.test.ts)、[目录锁](../../packages/runtime-local/test/runtime-home.test.ts)及[本地运行时测试](../../packages/runtime-local/test/runtime.test.ts)分别覆盖这些边界中的关键路径。开发包、模拟平台、真实进程与正式发行的验收范围不同。正式签名、公证和生产平台接入见[桌面发行说明](../../apps/desktop/README.md)。

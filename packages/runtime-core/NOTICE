@@ -7,7 +7,7 @@ This product includes modified software from Vercel, Inc. (session protocol,
 projection, kernel, model and tool ports) and OpenAI (execution policy,
 multi-agent instructions and execution capacity, guardian review,
 command execution, output buffering, deferred history,
-native browser authorization, credential refresh and sandboxing,
+native browser authorization, credential refresh, runtime installation and sandboxing,
 including the Desktop Seatbelt policies).
 
 The agent loop, generation, context and immutable JSON utilities include

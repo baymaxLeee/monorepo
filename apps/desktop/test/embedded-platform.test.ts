@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import {
   APP_ORIGIN,
@@ -13,29 +13,43 @@ import {
 
 const root = path.resolve("/bundle/renderer");
 
-it("pins the installed renderer and login origin even with development flags", async ({ onTestFinished }) => {
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+it("pins the installed renderer and login origin even with a development environment override", async ({
+  onTestFinished,
+}) => {
   const directory = await mkdtemp(path.join(tmpdir(), "comer-platform-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const config = path.join(directory, "platform.json");
-  const args = ["--platform-url=http://localhost:3000", "--allow-http"];
-  await expect(desktopPlatform(directory, false, args)).rejects.toThrow();
-  for (const invalid of ["{", "{}", '{"url":"https://site.test/path"}', '{"url":"https://site.test","prompt":true}']) {
+  vi.stubEnv("COMER_PLATFORM_URL", "http://localhost:3000");
+  await expect(desktopPlatform(directory, false)).rejects.toThrow();
+  for (const invalid of [
+    "{",
+    "{}",
+    '{"url":"https://site.test/path"}',
+    '{"url":"https://site.test","prompt":true}',
+    '{"url":"http://other.test:8080"}',
+  ]) {
     await writeFile(config, invalid);
-    await expect(desktopPlatform(directory, false, args)).rejects.toThrow();
+    await expect(desktopPlatform(directory, false)).rejects.toThrow();
   }
-  await writeFile(config, JSON.stringify({ url: "http://vps.test:8080/" }));
-  const launch = await desktopPlatform(directory, false, args);
+  await writeFile(config, JSON.stringify({ url: "https://site.test/" }));
+  const launch = await desktopPlatform(directory, false);
   expect(launch.embedded).toBe(true);
-  expect(launch.url.origin).toBe("http://vps.test:8080");
+  expect(launch.url.origin).toBe("https://site.test");
 });
 
-it("accepts development URLs only through the Electron development launcher", async () => {
-  const args = ["--platform-url=http://vps.test:8080/"];
-  await expect(desktopPlatform(root, true, args)).rejects.toThrow("HTTPS");
-  const launch = await desktopPlatform(root, true, [...args, "--allow-http"]);
+it("launches directly on the deployed platform and permits a development environment override", async () => {
+  vi.stubEnv("COMER_PLATFORM_URL", undefined);
+  const launch = await desktopPlatform(root, true);
   expect(launch.embedded).toBe(false);
-  expect(launch.url.origin).toBe("http://vps.test:8080");
-  expect((await desktopPlatform(root, true, [])).url.origin).toBe("http://localhost:3000");
+  expect(launch.url.origin).toBe("http://124.222.245.5:8080");
+  vi.stubEnv("COMER_PLATFORM_URL", "http://localhost:3000/");
+  expect((await desktopPlatform(root, true)).url.origin).toBe("http://localhost:3000");
+  vi.stubEnv("COMER_PLATFORM_URL", "http://vps.test:8080/");
+  await expect(desktopPlatform(root, true)).rejects.toThrow("HTTPS");
 });
 
 it("routes the packaged host shell and MFE resources inside the signed bundle", () => {

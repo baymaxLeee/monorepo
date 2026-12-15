@@ -24,7 +24,7 @@ export class WorkspaceDenied extends Error {
 }
 
 function changed(): never {
-  throw new Error("本机登录已变更，请重新登录");
+  throw new Error("登录身份已变更，请重新登录");
 }
 
 export function nativeLogin(origin: string, signal: AbortSignal) {

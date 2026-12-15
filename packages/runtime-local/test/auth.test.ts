@@ -77,11 +77,12 @@ it("allows only signed Storage upload-session paths for local media bytes", asyn
     auth.fetch("/api/storage-server/upload-sessions/019b1234-1234-7123-8123-123456789abc/content"),
   ).rejects.toThrow("未授权");
 });
-it("pins a root Platform origin and explicitly opts in to remote HTTP", () => {
+it("accepts HTTP only for loopback and the deployed test origin", () => {
   expect(platformUrl("http://localhost:3000").origin).toBe("http://localhost:3000");
   expect(platformUrl("https://platform.test").origin).toBe("https://platform.test");
   expect(() => platformUrl("http://vps.test")).toThrow();
-  expect(platformUrl("http://vps.test", true).hostname).toBe("vps.test");
+  expect(platformUrl("http://124.222.245.5:8080/").origin).toBe("http://124.222.245.5:8080");
+  expect(() => platformUrl("http://124.222.245.5:8081")).toThrow();
   for (const value of ["file:///tmp/index.html", "https://a:b@host", "https://host/path", "https://host?token=x"])
     expect(() => platformUrl(value)).toThrow();
 });

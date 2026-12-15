@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, realpathSync, unlinkSync } from "node:fs";
+import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, realpathSync, rmSync, unlinkSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { join } from "node:path";
 
@@ -21,6 +21,7 @@ import { WorkspaceGrants } from "./workspace-grants";
 
 const target = endpoint(process.argv[2]!);
 const controls = [target.directory, target.control];
+const runtime = join(target.control, "runtime");
 
 class Partition {
   readonly clients = new Set<Connection>();
@@ -31,7 +32,7 @@ class Partition {
     principalId: string,
   ) {
     this.runtime = new RuntimeHost(
-      __dirname,
+      runtime,
       (path, init) => {
         const client = Array.from(this.clients).find((candidate) => candidate.auth?.valid());
         if (!client?.auth) throw new Error("请先登录并选择工作区");
@@ -43,9 +44,9 @@ class Partition {
       directory,
       principalId,
       controlDirectories: controls,
-      supervisor: join(__dirname, "supervisor"),
-      executable: process.execPath,
-      fileWorker: join(__dirname, "file-worker.cjs"),
+      supervisor: join(runtime, "supervisor"),
+      executable: join(runtime, "node"),
+      fileWorker: join(runtime, "file-worker.cjs"),
     });
   }
   publish(event: LocalEvent, except?: Connection) {
@@ -112,7 +113,7 @@ class Connection {
     this.initializing = true;
     try {
       const input = localInitialize.parse(params);
-      const origin = platformUrl(input.origin, true).origin;
+      const origin = platformUrl(input.origin).origin;
       const auth = new LocalAuth(origin);
       try {
         await auth.bind(input.accessToken, input.expiresAt);
@@ -226,16 +227,31 @@ function start() {
     if ((error as NodeJS.ErrnoException).code === "EAGAIN") return;
     throw error;
   }
+  // Pin the worker package under the same exclusive lock as the listener.
+  // Nothing can use a partial copy: listening publishes it, releasing retires it.
+  function retire() {
+    process.off("exit", retire);
+    try {
+      rmSync(runtime, { recursive: true, force: true });
+    } finally {
+      release();
+    }
+  }
+  process.once("exit", retire);
   if (existsSync(target.path)) {
     if (!lstatSync(target.path).isSocket()) throw new Error("本地端点异常");
     unlinkSync(target.path);
   }
+  rmSync(runtime, { recursive: true, force: true });
+  mkdirSync(runtime, { mode: 0o700 });
+  for (const file of ["node", "supervisor", "runtime-worker.cjs", "file-worker.cjs"])
+    copyFileSync(join(__dirname, file), join(runtime, file), constants.COPYFILE_FICLONE);
   let connections = 0;
   function idle() {
     if (connections) return;
     // A peer can reconnect as soon as it sees the final response.
     server.close();
-    release();
+    retire();
   }
   const startup = setTimeout(idle, 15_000);
   const server = createServer((socket) => {
@@ -273,7 +289,9 @@ function start() {
           authFailure,
           error:
             error instanceof z.ZodError
-              ? "本地请求无效或版本不兼容"
+              ? error.issues.some((issue) => issue.path[0] === "version")
+                ? "本地运行时版本不兼容，请关闭正在使用本地会话的客户端后重试"
+                : "本地请求无效"
               : error instanceof Error
                 ? error.message
                 : "本地请求失败",

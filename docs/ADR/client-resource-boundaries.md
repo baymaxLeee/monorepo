@@ -81,11 +81,11 @@ flowchart LR
 
 三个入口使用产品标识 `comer`，界面显示 Comer。桌面应用名为 `Comer.app`，标识为 `com.comer.desktop`。桌面应用与 CLI 共用[本机运行目录](local-app-server.md)。
 
-[Desktop 启动](../../apps/desktop/electron/embedded-platform.ts)按 [Electron 的启动方式](https://www.electronjs.org/docs/latest/api/process#processdefaultapp-readonly)确定站点来源。仅通过 Electron 开发入口启动时读取命令行中的平台地址。[安装包](../../apps/desktop/scripts/package.mjs)从 `app://platform` 读取内置页面，浏览器授权、凭据分区与 API 使用包内同一个固定站点。缺失或无效的包内配置会阻止启动，避免意外接入开发站点。
+[Desktop 启动](../../apps/desktop/electron/embedded-platform.ts)按 [Electron 的启动方式](https://www.electronjs.org/docs/latest/api/process#processdefaultapp-readonly)确定站点来源。`just app` 只启动 Desktop，与 CLI 共用[平台配置](single-sign-on.md#用户切换入口时会发生什么)。本机开发环境由 `just dev` 独立管理。[安装包](../../apps/desktop/scripts/package.mjs)从 `app://platform` 读取内置页面，浏览器授权、凭据分区与 API 使用包内同一个固定站点。缺失或无效的包内配置会阻止启动，避免意外接入开发站点。
 
 CLI 的 [npm 包名](../../apps/cli/package.json)为 `@comer-ai/cli`，命令为 `comer`。本地开发用 `just install-cli` 将 `~/.local/bin/comer` 链接到构建产物。`just cli-package` 在[独立临时目录](../../apps/cli/scripts/package.mjs)复用相同构建，生成限定 macOS 和当前 CPU 架构的 npm 压缩包。安装包自带运行时，安装时无需下载内部 workspace 依赖。
 
-CLI 与 Desktop 各自产出完整的本地执行资源。[CLI 构建](../../apps/cli/scripts/build.mjs)将当前 macOS 架构的原生剪贴板组件随独立 Node 发行，终端按需加载，脚本命令不读取系统剪贴板。安装路径、启动顺序、窗口和进程 ID 不参与会话寻址。发行方式可以调整，不维护两种运行协议。只允许使用同一版本的[本地协议](../../schemas/desktop/app-server.ts)。
+CLI 与 Desktop 各自产出完整的本地执行资源。[CLI 构建](../../apps/cli/scripts/build.mjs)将当前 macOS 架构的原生剪贴板组件随独立 Node 发行，终端按需加载，脚本命令不读取系统剪贴板。安装路径、启动顺序、窗口和进程 ID 不参与会话寻址。两端可以分别发布、更新和卸载。客户端版本可不同，共用运行中的宿主要求[本地协议](../../schemas/desktop/app-server.ts)版本一致。[本机宿主](local-app-server.md#冷启动和排他)在持锁期间独立保留工作进程需要的文件。
 
 排除按入口各建一套本地历史再同步的做法。这会产生两个审批与执行来源，也无法让后加入的一端看到正在运行的工具。同机共享的代价是必须协调宿主启动、身份、版本和故障恢复。跨设备接续本地会话、远程访问本机和本地云端双写不在本设计范围内。
 

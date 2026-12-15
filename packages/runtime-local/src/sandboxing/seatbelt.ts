@@ -2,7 +2,7 @@ import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
-import { protectedMetadataNames, type SandboxFileSystem, type SandboxOperation } from "@repo/runtime-core";
+import { protectedMetadataNames, type SandboxFileSystem } from "@repo/runtime-core";
 
 import basePolicy from "../../native/seatbelt/seatbelt_base_policy.sbpl?raw";
 import networkPolicy from "../../native/seatbelt/seatbelt_network_policy.sbpl?raw";
@@ -69,7 +69,7 @@ export async function seatbeltProfile(
   marker = "com.comer.local.test",
   attachmentRoot?: string,
   networkProxyPort?: number,
-  operation: SandboxOperation = "command",
+  fileWorker?: string,
 ): Promise<string> {
   const ownershipDenial = `${marker}.ownership-denied`;
   const protectedRules = protectedPaths.flatMap((path) => {
@@ -164,7 +164,7 @@ export async function seatbeltProfile(
   return [
     basePolicy,
     ...(fullRead && !protectedPaths.length ? [preferencesPolicy] : []),
-    ...(!fullRead && operation === "file-system-helper" ? [platformDefaults] : []),
+    ...(!fullRead && fileWorker ? [platformDefaults] : []),
     ...(networkProxyPort === undefined
       ? []
       : [
@@ -186,6 +186,8 @@ export async function seatbeltProfile(
     '(deny mach-lookup (xpc-service-name-prefix ""))',
     ...(!fullWrite || protectedPaths.length ? ["(deny system-fcntl (fcntl-command 80 110))"] : []),
     ...protectedRules,
+    // Only the file helper needs to load its script inside the private control directory.
+    ...(fileWorker ? [`(allow file-read* (literal ${quote(fileWorker)}))`] : []),
     ...Array.from(anchors, (path) => `(deny file-write-unlink (literal ${quote(path)}))`),
   ].join("\n");
 }

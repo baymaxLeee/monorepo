@@ -121,7 +121,7 @@ export class LocalAuth {
     );
     if (!response.ok) {
       if (response.status === 401) throw new AccessTokenRejected();
-      throw new Error("本地登录身份验证失败，请重新登录");
+      throw new Error("平台身份验证失败，请重新登录");
     }
     this.scope = sessionScope(this.origin, userSchema.parse(await authJson(response)));
     this.token = token;

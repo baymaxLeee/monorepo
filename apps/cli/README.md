@@ -1,6 +1,6 @@
 # Comer CLI
 
-在 macOS 上用终端执行一次任务，或加入 Desktop 已打开的会话。需要平台账号、活跃工作区、网络和一个有权使用的模型。独立发行目录自带 Node、App Server、worker、文件 helper、supervisor 和 macOS 剪贴板组件，运行时无需 Electron。
+在 macOS 终端独立使用 Comer，也可以接续 Desktop 打开的本地会话。登录只需要能访问 Comer Web 平台。执行任务还需要有效的工作区和有权使用的模型。发行包自带 Node、App Server、worker、文件助手、supervisor 和 macOS 剪贴板组件。
 
 ## 在任意目录启动
 
@@ -8,7 +8,7 @@
 
 CLI 的 npm 包名是 `@comer-ai/cli`，安装后的命令是 `comer`。运行 `just cli-package [输出目录]` 可在本地打包，默认输出到 `apps/cli/release/`。生成的 `.tgz` 仅适用于与构建机相同架构的 macOS。把文件复制到目标机器后，运行 `npm install -g ./comer-ai-cli-<版本>.tgz`，将文件名替换为实际包名。打包命令不会发布到 npm。
 
-本地调试使用 `just dev` 启动平台。已有 `just app` 在运行时，直接复用它启动的平台。另开终端，进入希望助手处理的目录。
+进入希望助手处理的目录即可启动。无需安装 Desktop 或运行本地 Web 和后端服务。
 
 ```sh
 cd /path/to/project
@@ -32,9 +32,9 @@ comer stop SESSION_ID --turn TURN_ID
 comer logout
 ```
 
-开发默认连接 `http://localhost:3000`。可设置 `COMER_PLATFORM_URL` 指向统一的 HTTPS 站点，或用 `--origin URL` 为本次命令指定根地址。CLI 无需启动 Desktop。首次在终端运行 `comer` 或 `comer login` 会打开系统浏览器。已有 Web 登录时，核对账号和团队后点击“允许登录”。否则先登录网页并选择团队。浏览器未打开时，在同一台电脑访问终端显示的链接。链接等待五分钟，Ctrl+C 可取消。
+首次在终端运行 `comer` 或 `comer login` 会打开系统浏览器。已有 Web 登录时，核对账号和团队后点击“允许登录”。否则先登录网页并选择团队。浏览器未打开时，在同一台电脑访问终端显示的链接。链接等待五分钟，Ctrl+C 可取消。
 
-`comer login --vps` 和 `comer --vps` 对应 `just app vps`，未设置环境变量时指向 `http://124.222.245.5:8080`。远程 HTTP 无传输加密，仅供受控测试，切勿使用正式账号。其他远程 HTTP 地址须显式传 `--allow-http`。登录、日常命令和退出请使用同一个站点。
+登录、续期、业务请求和退出都使用同一个 [Comer 平台](../../docs/ADR/single-sign-on.md)。当前默认地址为 `http://124.222.245.5:8080`，仅供受控测试，连接没有传输加密，请勿使用正式账号。开发联调时可在开发终端设置 `COMER_PLATFORM_URL`。例如，另行启动 `just dev` 后执行 `export COMER_PLATFORM_URL=http://localhost:3000`。其他远程站点必须使用 HTTPS。
 
 Desktop 和 CLI 在同一 macOS 用户、运行目录及平台地址下[共用登录](../../docs/ADR/single-sign-on.md)。默认运行目录为 `~/.comer`，可用 `COMER_HOME` 指定。访问令牌、用户信息和续期 Cookie 保存在 `auth/<平台地址摘要>/session.json`，权限为 `0600`。同一系统用户可读取明文，请勿分享或提交。再次启动复用有效登录，到期前自动续期。若主动续期时网络中断或服务暂时不可用，CLI 会在原令牌仍有效且未被拒绝时继续运行并重试。
 

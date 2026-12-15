@@ -44,6 +44,7 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
     await mkdir(root);
     await mkdir(join(root, "control"));
     await writeFile(join(root, "control", "secret"), "control state");
+    await copyFile(resolve(import.meta.dirname, "../dist/file-worker.cjs"), join(root, "control", "file-worker.cjs"));
     await mkdir(scratch);
     await writeFile(join(directory, "secret"), "must stay outside tools");
     sandbox = new LocalSandbox({
@@ -51,7 +52,7 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
       scratch: await import("node:fs/promises").then((fs) => fs.realpath(scratch)),
       executable: process.execPath,
       supervisor: resolve(import.meta.dirname, "../dist/supervisor"),
-      fileWorker: resolve(import.meta.dirname, "../dist/file-worker.cjs"),
+      fileWorker: await realpath(join(root, "control", "file-worker.cjs")),
       protectedPaths: [await realpath(join(root, "control")), await realpath(join(directory, "secret"))],
       runtimePaths: [dirname(process.execPath)],
     });
@@ -595,6 +596,7 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
     if (result.type !== "exit") throw new Error(`unexpected result: ${result.type}`);
     expect(result.exitCode).not.toBe(0);
     expect(result.stdout).not.toContain("control state");
+    expect(await run("/bin/cat", [sandbox.options.fileWorker])).toMatchObject({ type: "exit", exitCode: 1 });
     await expect(sandbox.file(profile, { operation: "read", path: "control/secret" })).rejects.toThrow();
   });
 

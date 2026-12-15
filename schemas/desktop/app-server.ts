@@ -1,7 +1,8 @@
 import { z } from "zod";
 
 // Private local socket. A connection has exactly one authenticated platform scope.
-export const localProtocol = 3;
+// Bump on incompatible method or payload changes, independently of client releases.
+export const localProtocol = 4;
 export type LocalAuthFailure = "rejected" | "transient";
 export const localInitialize = z.strictObject({
   version: z.literal(localProtocol),

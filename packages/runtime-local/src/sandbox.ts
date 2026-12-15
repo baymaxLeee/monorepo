@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { createWriteStream, type WriteStream } from "node:fs";
 import { mkdir, realpath, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir, userInfo } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { finished } from "node:stream/promises";
 import { StringDecoder } from "node:string_decoder";
 
@@ -191,13 +191,13 @@ export class LocalSandbox {
           ? NATIVE_EXECUTION
           : await seatbeltProfile(
               this.options.scratch,
-              [this.options.executable, dirname(this.options.fileWorker), ...(this.options.runtimePaths ?? [])],
+              [this.options.executable, ...(this.options.runtimePaths ?? [])],
               attempt.permissionProfile.type === "disabled" ? [] : this.options.protectedPaths,
               launch.fileSystem,
               marker,
               attempt.attachmentRoot,
               networkProxy?.port,
-              attempt.operation ?? "command",
+              attempt.operation === "file-system-helper" ? this.options.fileWorker : undefined,
             );
       let retainedOutput: WriteStream | undefined;
       let retainedOutputDone: Promise<void> | undefined;

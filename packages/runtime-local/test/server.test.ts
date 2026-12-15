@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, readdirSync } from "node:fs";
-import { mkdtemp, rm, symlink } from "node:fs/promises";
+import { cp, mkdtemp, rename, rm, symlink } from "node:fs/promises";
 import { createServer } from "node:http";
 import { Socket, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -166,4 +166,90 @@ it.skipIf(process.platform !== "darwin")(
     }
   },
   30_000,
+);
+
+it.skipIf(process.platform !== "darwin")(
+  "rejects the incompatible feedback protocol at initialization, before IAM or worker access",
+  async () => {
+    const home = await mkdtemp(join(tmpdir(), "local-protocol-"));
+    const target = endpoint(home);
+    const { login, state, iam } = await startIam();
+    const first = await LocalClient.open(bundle, home, login, () => {});
+    const socket = new Socket();
+    try {
+      socket.connect(target.path);
+      await once(socket, "connect");
+      const reply = Promise.withResolvers<unknown>();
+      readFrames(socket, reply.resolve);
+      const id = randomUUID();
+      writeFrame(socket, { id, method: "initialize", params: { ...login, version: 3 } });
+      await expect(reply.promise).resolves.toMatchObject({ id, error: expect.stringContaining("版本不兼容") });
+      expect(state.attempts).toEqual(["Bearer test"]);
+      await expect(first.call("list", {})).resolves.toMatchObject({ items: [] });
+    } finally {
+      socket.destroy();
+      await first.close();
+      iam.close();
+      iam.closeAllConnections();
+      await rm(home, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform !== "darwin")(
+  "an incomplete installation releases the lock and removes partial files before another product starts",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "local-incomplete-"));
+    const home = join(root, "home");
+    const target = endpoint(home);
+    const { login, state, iam } = await startIam();
+    let client: LocalClient | undefined;
+    try {
+      await symlink(join(bundle, "node"), join(root, "node"));
+      await cp(join(bundle, "app-server.cjs"), join(root, "app-server.cjs"));
+      await expect(LocalClient.open(root, home, login, () => {})).rejects.toThrow("未能启动");
+      expect(readdirSync(target.control)).toEqual([]);
+      expect(state.attempts).toEqual([]);
+      client = await LocalClient.open(bundle, home, login, () => {});
+      await expect(client.call("list", {})).resolves.toMatchObject({ items: [] });
+    } finally {
+      await client?.close();
+      iam.close();
+      iam.closeAllConnections();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  20_000,
+);
+
+it.skipIf(process.platform !== "darwin")(
+  "the surviving client can open a worker after replacing the first product installation",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "local-upgrade-"));
+    const home = join(root, "home");
+    const installed = join(root, "first-product");
+    const target = endpoint(home);
+    const { login, iam } = await startIam();
+    const clients: LocalClient[] = [];
+    try {
+      await cp(bundle, installed, { recursive: true });
+      const first = await LocalClient.open(installed, home, login, () => {});
+      clients.push(first);
+      const peer = await LocalClient.open(bundle, home, login, () => {});
+      clients.push(peer);
+      await first.close();
+      await rename(installed, join(root, "retired"));
+      const other = await LocalClient.open(bundle, home, { ...login, accessToken: "other" }, () => {});
+      clients.push(other);
+      for (const active of [peer, other]) await expect(active.call("list", {})).resolves.toMatchObject({ items: [] });
+      await Promise.all([peer.close(), other.close()]);
+      expect(readdirSync(target.control)).toEqual([]);
+    } finally {
+      await Promise.allSettled(clients.map((client) => client.close()));
+      iam.close();
+      iam.closeAllConnections();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  15_000,
 );

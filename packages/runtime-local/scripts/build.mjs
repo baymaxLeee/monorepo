@@ -21,9 +21,10 @@ export async function buildLocalApp(output, entries = {}) {
     ],
     entry: {
       ...entries,
-      "runtime-worker": "./src/runtime-worker.ts",
-      "file-worker": "./src/file-worker.ts",
-      "app-server": "./src/server.ts",
+      // A live App Server must never load chunks from a replaced client installation.
+      "runtime-worker": { import: "./src/runtime-worker.ts", asyncChunks: false },
+      "file-worker": { import: "./src/file-worker.ts", asyncChunks: false },
+      "app-server": { import: "./src/server.ts", asyncChunks: false },
     },
     output: { path: output, filename: "[name].cjs", library: { type: "commonjs2" } },
     resolve: { extensions: [".ts", ".js", ".json"], extensionAlias: { ".js": [".ts", ".js"] } },

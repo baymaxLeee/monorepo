@@ -7,9 +7,11 @@ import { fileURLToPath } from "node:url";
 import electron from "electron";
 
 import manifest from "../package.json" with { type: "json" };
+import { buildDesktop } from "./build.mjs";
 import { createDevelopmentElectronBundle } from "./development-bundle.mjs";
 
-await import("./build.mjs");
+if (process.argv.length > 2) throw new Error("Usage: just app");
+await buildDesktop();
 const root = fileURLToPath(new URL("..", import.meta.url));
 const cacheKey = createHash("sha256")
   .update([electron, manifest.productName, manifest.version, process.arch].join("\0"))
@@ -24,7 +26,7 @@ const executable =
         cacheDirectory: path.join(tmpdir(), "comer-desktop-development", cacheKey),
       })
     : electron;
-const child = spawn(executable, [root, ...process.argv.slice(2)], {
+const child = spawn(executable, [root], {
   stdio: "inherit",
   env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined },
 });

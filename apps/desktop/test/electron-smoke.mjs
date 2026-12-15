@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { app, BrowserWindow, dialog, shell } from "electron";
@@ -263,7 +264,7 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
   });
   const port = server.address().port;
   process.env.COMER_HOME = join(await realpath(directory), ".comer");
-  process.argv.push(`--platform-url=http://127.0.0.1:${port}`);
+  process.env.COMER_PLATFORM_URL = "http://127.0.0.1:" + port;
   dialog.showOpenDialog = async (_window, options) => ({
     canceled: false,
     filePaths: [options?.title === "导入本地插件" ? plugin : workspace],
@@ -273,7 +274,7 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
     if (message.type === "error") throw new Error(message.detail ?? message.message);
     return { response: 1, checkboxChecked: false };
   };
-  shell.openExternal = async (href) => {
+  const approveLogin = async (href) => {
     const url = new URL(href);
     assert.equal(url.origin, "http://127.0.0.1:" + port);
     assert.equal(url.pathname, "/oauth/authorize");
@@ -285,6 +286,7 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
     callback.search = new URLSearchParams({ state: grant.get("state"), code: "a".repeat(43) }).toString();
     assert.ok((await fetch(callback)).ok);
   };
+  shell.openExternal = approveLogin;
   const require = createRequire(import.meta.url);
   require(resolve(import.meta.dirname, "../dist/main.cjs"));
   try {
@@ -402,8 +404,13 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
     assert.equal(feedback.ratings[state.turnId], "up");
     const parentId = JSON.stringify(sessionSnapshot.id);
     const agent = process.argv.find((arg) => arg.startsWith("--cli=")).slice(6);
-    const terminal = spawn(agent, ["resume", sessionSnapshot.id, "--json", "--origin", "http://127.0.0.1:" + port], {
-      env: { COMER_HOME: process.env.COMER_HOME, PATH: "/usr/bin:/bin" },
+    const cliEnv = {
+      COMER_HOME: process.env.COMER_HOME,
+      COMER_PLATFORM_URL: process.env.COMER_PLATFORM_URL,
+      PATH: "/usr/bin:/bin",
+    };
+    const terminal = spawn(agent, ["resume", sessionSnapshot.id, "--json"], {
+      env: cliEnv,
       timeout: 15_000,
     });
     const exited = once(terminal, "close");
@@ -570,6 +577,25 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
     assert.equal(revocations, 1);
     assert.equal((await execute("desktop.refreshSession()")).status, "signed-out");
     await assert.rejects(execute("desktop.listSessions()"));
+
+    // Reverse the order. Only the CLI may open a browser for this authorization.
+    rejectToken = false;
+    await writeFile(join(directory, "open"), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+    const signIn = spawn(agent, ["login"], {
+      env: { ...cliEnv, PATH: directory + ":" + cliEnv.PATH },
+      timeout: 10_000,
+    });
+    const signedIn = once(signIn, "close");
+    for await (const line of createInterface({ input: signIn.stderr })) {
+      if (line.startsWith(process.env.COMER_PLATFORM_URL + "/oauth/authorize?")) await approveLogin(line);
+    }
+    assert.equal((await signedIn)[0], 0);
+    assert.equal((await execute("desktop.refreshSession()")).session.accessToken, "fixture-token");
+    assert.deepEqual(
+      (await execute("desktop.listSessions()")).items.map((item) => item.id),
+      [sessionSnapshot.id],
+    );
+    assert.equal(exchanges, 2);
     process.stdout.write("ELECTRON_LOCAL_E2E_PASS\n");
   } catch (error) {
     process.stderr.write(String(error.stack ?? error));

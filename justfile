@@ -93,10 +93,9 @@ dev-urls:
 build target="":
     @./scripts/build-target.sh "{{ target }}"
 
-# Start Electron with the local dev stack (default), or with the deployed Platform.
-[positional-arguments]
-app *args:
-    @node scripts/app.mjs "$@"
+# Launch Desktop only. The development stack has its own lifecycle under just dev.
+app:
+    @pnpm --dir apps/desktop launch
 
 # Install the local CLI for this user. Subsequent builds update the same executable.
 install-cli: (build "cli")

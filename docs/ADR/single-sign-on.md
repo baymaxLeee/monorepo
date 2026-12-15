@@ -8,12 +8,14 @@
 
 | 起点 | 打开另一个入口 | 用户看到的行为 |
 | --- | --- | --- |
-| 系统浏览器已登录 Web | 首次运行 `comer login` 或在 Desktop 登录 | 浏览器展示账号和团队。确认允许后即可使用，两端共用这次授权 |
+| 系统浏览器已登录 Web | 首次运行 `comer`、`comer login` 或在 Desktop 登录 | 浏览器展示账号和团队。确认允许后即可使用，两端共用这次授权 |
 | 只安装了 CLI，浏览器尚未登录 | 从终端进入平台 | 在系统浏览器登录并选择有效团队，确认后返回终端。同一浏览器保留 Web 登录，全程无需 Desktop |
 | CLI 或 Desktop 已获授权 | 在同一用户、运行目录和平台下打开另一端 | 核验或续期现有凭据，无需再次打开浏览器。非交互 CLI 没有凭据时提示先登录 |
 | 换浏览器配置文件、设备、系统用户、运行目录或平台 | 打开 Web 或原生端 | 浏览器按自己的 Cookie 恢复，原生端按本机凭据恢复。缺少相应凭据时，需在该环境登录或授权 |
 
-登录与续期只依赖平台。Desktop 加载内置页面时仍通过系统浏览器登录，站点由[安装包配置](../../apps/desktop/electron/embedded-platform.ts)确定。[本地 App Server](local-app-server.md)仅在使用本机能力时按需连接。登录不会把本机历史上传到云端，也不会授予项目目录、模型或资源权限，详见[产品矩阵](client-resource-boundaries.md)与[作用域和服务授权](identity-and-configuration.md)。
+Web 使用正在访问的 Platform。CLI、Desktop 开发入口和安装包构建共用[站点配置](../../packages/runtime-local/src/platform-url.ts)，默认连接同一 Comer Web 平台。开发联调用 `COMER_PLATFORM_URL` 指定站点根地址。[安装包](../../apps/desktop/electron/embedded-platform.ts)在构建时固定站点。原生客户端无需启动对方或本机开发栈即可登录、续期和退出。站点不可达时报告失败，避免将凭据发往其他站点。
+
+“此计算机”和“云端”仅决定会话由谁执行，切换执行位置沿用当前身份。[本地 App Server](local-app-server.md)仅在使用本机能力时按需连接。登录不会把本机历史上传到云端，也不会授予项目目录、模型或资源权限，详见[产品矩阵](client-resource-boundaries.md)与[作用域和服务授权](identity-and-configuration.md)。
 
 ## 登录标识与凭据存储
 
@@ -95,7 +97,7 @@ sequenceDiagram
 
 - 系统浏览器可以复用平台登录，用户仍能核对即将授予本机的团队权限。代价是首次授权需要可交互的浏览器和本机回环回调。原生端不收集密码、不读取浏览器 Cookie，也无需常驻 Desktop 代办登录。
 - 共用原生凭据让两个独立安装包复用一次授权，代价是信任同一系统用户下的本机进程。共享刷新凭据的范围止于本机，Web 保持独立轮换。IAM 负责统一撤销，避免把可重用的客户端凭据同步到各业务服务。
-- 正式站点使用 HTTPS 和安全 Cookie。回环地址的 HTTP 例外仅限本机。[单 VPS](../../infra/single-vps/README.md) 当前的远程 HTTP 入口仅供受控测试，无传输加密，也缺少 Web Locks 的跨标签页保护。并发刷新同一 Cookie 可能触发重放撤销。[部署配置](../../infra/single-vps/docker-compose.prod.yml)指定访问令牌有效期 5 分钟，每次签发的刷新凭据有效期 720 小时。
+- 正式站点使用 HTTPS 和安全 Cookie。除本机回环地址外，原生客户端只允许当前[单 VPS](../../infra/single-vps/README.md) 测试入口 `http://124.222.245.5:8080` 使用 HTTP。该默认站点仅供受控测试，无传输加密，也缺少 Web Locks 的跨标签页保护。并发刷新同一 Cookie 可能触发重放撤销。[部署配置](../../infra/single-vps/docker-compose.prod.yml)指定访问令牌有效期 5 分钟，每次签发的刷新凭据有效期 720 小时。
 
 ## 验证入口
 

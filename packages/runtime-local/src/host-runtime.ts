@@ -43,6 +43,7 @@ export class RuntimeHost {
   private readonly tools: ToolsTransport = (path, init) => this.fetchApi("/api/tools-server" + path, init);
   private spawn() {
     const child = fork(join(this.directory, "runtime-worker.cjs"), [], {
+      execPath: join(this.directory, "node"),
       serialization: "advanced",
       stdio: "ignore",
       env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },

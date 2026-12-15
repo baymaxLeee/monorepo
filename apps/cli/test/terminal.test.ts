@@ -215,14 +215,13 @@ finally:
 sys.exit(child.wait())`,
           "comer",
           ...args,
-          "--origin",
-          origin,
         ],
         {
           cwd: workspace,
           env: {
             EDITOR: "/bin/sh " + editor,
             COMER_HOME: home,
+            COMER_PLATFORM_URL: origin,
             PATH: root + ":" + process.env.PATH,
             TERM: "xterm-256color",
           },

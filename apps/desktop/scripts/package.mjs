@@ -6,20 +6,18 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { packager } from "@electron/packager";
-import { platformUrl } from "@repo/runtime-local/platform-url";
+import { configuredPlatform } from "@repo/runtime-local/platform-url";
 
 import manifest from "../package.json" with { type: "json" };
+import { buildDesktop } from "./build.mjs";
 
 const execute = promisify(execFile);
 
 if (process.platform !== "darwin") throw new Error("The local execution package must be built and verified on macOS");
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repository = path.resolve(root, "../..");
-if (!process.env.COMER_PLATFORM_URL)
-  throw new Error("Set COMER_PLATFORM_URL to the deployed single-VPS Comer root URL");
-const url = platformUrl(process.env.COMER_PLATFORM_URL, true);
-if (process.argv.length > 3)
-  throw new Error("Usage: COMER_PLATFORM_URL=<single-vps-root> just desktop-package [output-directory]");
+if (process.argv.length > 3) throw new Error("Usage: just desktop-package [output-directory]");
+const url = configuredPlatform();
 const release = process.argv[2] ? path.resolve(process.argv[2]) : path.join(root, "release");
 
 for (const application of ["platform", "chat", "admin", "canvas"])
@@ -28,10 +26,9 @@ for (const application of ["platform", "chat", "admin", "canvas"])
     stdio: "inherit",
     env: { ...process.env, NODE_ENV: "production", API_BASE_URL: "" },
   });
-await import("./build.mjs");
 const staging = await mkdtemp(path.join(tmpdir(), "comer-desktop-package-"));
 try {
-  await cp(path.join(root, "dist"), path.join(staging, "dist"), { recursive: true });
+  await buildDesktop(path.join(staging, "dist"));
   const renderer = path.join(staging, "dist/renderer");
   for (const [application, directory] of [
     ["platform", "platform"],

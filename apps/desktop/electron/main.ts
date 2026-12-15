@@ -35,7 +35,7 @@ async function start() {
   app.setPath("sessionData", profile);
   app.setAppLogsPath(join(profile, "logs"));
 
-  const { url, embedded } = await desktopPlatform(directory, process.defaultApp === true, process.argv);
+  const { url, embedded } = await desktopPlatform(directory, process.defaultApp === true);
   await app.whenReady();
   const rendererOrigin = embedded ? APP_ORIGIN : url.origin;
   const rendererUrl = embedded ? APP_URL : url.href;
@@ -262,7 +262,7 @@ async function start() {
         message: "无法打开 Comer",
         detail: embedded
           ? `无法读取安装包内前端资源；API 后端为 ${url.origin}。`
-          : `请确认 ${url.origin} 已启动，然后通过菜单重新加载。`,
+          : `无法连接 ${url.origin}，请检查网络后通过菜单重新加载。`,
       });
       window?.show();
     });
