@@ -19,29 +19,36 @@ const (
 const devAccessTokenSecret = "dev-only-change-me"
 
 type Config struct {
-	Environment              string
-	Port                     string
-	AdminServiceURL          string
-	AIGatewayServiceURL      string
-	AssetServiceURL          string
-	ChatServiceURL           string
-	CanvasServiceURL         string
-	IAMServiceURL            string
-	KnowledgeServiceURL      string
-	TelemetryServiceURL      string
-	AllowedOrigins           []string
-	RedisURL                 string
-	AccessTokenSecret        string
-	InternalAPIToken         string
-	OptionalAuthPathPrefixes []string
-	PublicPathPrefixes       []string
-	PublicExactPaths         []string
-	MaxRequestBodyBytes      int64
-	DefaultTimeout           time.Duration
-	IdleTimeout              time.Duration
-	RateLimitEnabled         bool
-	RateLimitRequests        int
-	RateLimitWindow          time.Duration
+	Environment              string        `env:"ENVIRONMENT" envDefault:"development"`
+	Port                     string        `env:"PORT" envDefault:"8000"`
+	AdminServiceURL          string        `env:"ADMIN_SERVICE_URL" envDefault:"http://localhost:8001"`
+	ToolsServiceURL          string        `env:"TOOLS_SERVICE_URL" envDefault:"http://localhost:8011"`
+	AIGatewayServiceURL      string        `env:"AI_GATEWAY_SERVICE_URL" envDefault:"http://localhost:8017"`
+	AssetServiceURL          string        `env:"STORAGE_SERVICE_URL" envDefault:"http://localhost:8013"`
+	ChatServiceURL           string        `env:"CHAT_SERVICE_URL" envDefault:"http://localhost:8009"`
+	CanvasServiceURL         string        `env:"CANVAS_SERVICE_URL" envDefault:"http://localhost:8012"`
+	IAMServiceURL            string        `env:"IAM_SERVICE_URL" envDefault:"http://localhost:8002"`
+	KnowledgeServiceURL      string        `env:"KNOWLEDGE_SERVICE_URL" envDefault:"http://localhost:8010"`
+	TelemetryServiceURL      string        `env:"TELEMETRY_SERVICE_URL" envDefault:"http://localhost:8008"`
+	AllowedOrigins           []string      `env:"ALLOWED_FRONTEND_ORIGINS" envSeparator:"," envDefault:"http://localhost:3000,http://localhost:3001"`
+	RedisHost                string        `env:"REDIS_HOST" envDefault:"localhost"`
+	RedisPort                string        `env:"REDIS_PORT" envDefault:"6379"`
+	RedisDB                  string        `env:"REDIS_DB" envDefault:"1"`
+	AccessTokenSecret        string        `env:"ACCESS_TOKEN_SECRET" envDefault:"dev-only-change-me"`
+	InternalAPIToken         string        `env:"INTERNAL_API_TOKEN" envDefault:"dev-gateway-internal-token"`
+	OptionalAuthPathPrefixes []string      `env:"OPTIONAL_AUTH_PATH_PREFIXES" envSeparator:"," envDefault:"/api/telemetry-server/rum"`
+	PublicPathPrefixes       []string      `env:"PUBLIC_PATH_PREFIXES" envSeparator:"," envDefault:"/,/healthz,/livez,/readyz,/api/storage-server/media,/api/iam-server/account-availability,/api/iam-server/login,/api/iam-server/register,/api/iam-server/refresh,/api/iam-server/logout"`
+	PublicExactPaths         []string      `env:"PUBLIC_EXACT_PATHS" envSeparator:"," envDefault:"GET /api/iam-server/workspaces"`
+	MaxRequestBodyBytes      int64         `env:"MAX_REQUEST_BODY_BYTES" envDefault:"536870912"`
+	DefaultTimeout           time.Duration `env:"HTTP_DEFAULT_TIMEOUT" envDefault:"60s"`
+	IdleTimeout              time.Duration `env:"HTTP_IDLE_TIMEOUT" envDefault:"120s"`
+	RateLimitEnabled         bool          `env:"RATE_LIMIT_ENABLED" envDefault:"true"`
+	RateLimitRequests        int           `env:"RATE_LIMIT_REQUESTS" envDefault:"600"`
+	RateLimitWindow          time.Duration `env:"RATE_LIMIT_WINDOW" envDefault:"1m"`
+}
+
+func (c Config) RedisURL() string {
+	return fmt.Sprintf("redis://%s:%s/%s", c.RedisHost, c.RedisPort, c.RedisDB)
 }
 
 func (c Config) IsProduction() bool  { return c.Environment == EnvProduction }
@@ -49,51 +56,14 @@ func (c Config) IsDevelopment() bool { return c.Environment == EnvDevelopment }
 
 func Load() (Config, error) {
 	_ = godotenv.Overload()
-	raw, err := envconfig.ParseAs[struct {
-		Environment              string        `env:"ENVIRONMENT" envDefault:"development"`
-		Port                     string        `env:"PORT" envDefault:"8000"`
-		AdminServiceURL          string        `env:"ADMIN_SERVICE_URL" envDefault:"http://localhost:8001"`
-		AIGatewayServiceURL      string        `env:"AI_GATEWAY_SERVICE_URL" envDefault:"http://localhost:8017"`
-		AssetServiceURL          string        `env:"STORAGE_SERVICE_URL" envDefault:"http://localhost:8013"`
-		ChatServiceURL           string        `env:"CHAT_SERVICE_URL" envDefault:"http://localhost:8009"`
-		CanvasServiceURL         string        `env:"CANVAS_SERVICE_URL" envDefault:"http://localhost:8012"`
-		IAMServiceURL            string        `env:"IAM_SERVICE_URL" envDefault:"http://localhost:8002"`
-		KnowledgeServiceURL      string        `env:"KNOWLEDGE_SERVICE_URL" envDefault:"http://localhost:8010"`
-		TelemetryServiceURL      string        `env:"TELEMETRY_SERVICE_URL" envDefault:"http://localhost:8008"`
-		AllowedOrigins           []string      `env:"ALLOWED_FRONTEND_ORIGINS" envSeparator:"," envDefault:"http://localhost:3000,http://localhost:3001"`
-		RedisHost                string        `env:"REDIS_HOST" envDefault:"localhost"`
-		RedisPort                string        `env:"REDIS_PORT" envDefault:"6379"`
-		RedisDB                  string        `env:"REDIS_DB" envDefault:"1"`
-		AccessTokenSecret        string        `env:"ACCESS_TOKEN_SECRET" envDefault:"dev-only-change-me"`
-		InternalAPIToken         string        `env:"INTERNAL_API_TOKEN" envDefault:"dev-gateway-internal-token"`
-		OptionalAuthPathPrefixes []string      `env:"OPTIONAL_AUTH_PATH_PREFIXES" envSeparator:"," envDefault:"/api/telemetry-server/rum"`
-		PublicPathPrefixes       []string      `env:"PUBLIC_PATH_PREFIXES" envSeparator:"," envDefault:"/,/healthz,/livez,/readyz,/api/storage-server/media,/api/iam-server/account-availability,/api/iam-server/login,/api/iam-server/register,/api/iam-server/refresh,/api/iam-server/logout"`
-		PublicExactPaths         []string      `env:"PUBLIC_EXACT_PATHS" envSeparator:"," envDefault:"GET /api/iam-server/workspaces"`
-		MaxRequestBodyBytes      int64         `env:"MAX_REQUEST_BODY_BYTES" envDefault:"536870912"`
-		DefaultTimeout           time.Duration `env:"HTTP_DEFAULT_TIMEOUT" envDefault:"60s"`
-		IdleTimeout              time.Duration `env:"HTTP_IDLE_TIMEOUT" envDefault:"120s"`
-		RateLimitEnabled         bool          `env:"RATE_LIMIT_ENABLED" envDefault:"true"`
-		RateLimitRequests        int           `env:"RATE_LIMIT_REQUESTS" envDefault:"600"`
-		RateLimitWindow          time.Duration `env:"RATE_LIMIT_WINDOW" envDefault:"1m"`
-	}]()
+	cfg, err := envconfig.ParseAs[Config]()
 	if err != nil {
 		return Config{}, fmt.Errorf("parse environment: %w", err)
 	}
-	cfg := Config{
-		Environment: raw.Environment, Port: raw.Port,
-		AdminServiceURL: raw.AdminServiceURL, AIGatewayServiceURL: raw.AIGatewayServiceURL, AssetServiceURL: raw.AssetServiceURL,
-		ChatServiceURL: raw.ChatServiceURL, CanvasServiceURL: raw.CanvasServiceURL,
-		IAMServiceURL: raw.IAMServiceURL, KnowledgeServiceURL: raw.KnowledgeServiceURL,
-		TelemetryServiceURL: raw.TelemetryServiceURL, AllowedOrigins: clean(raw.AllowedOrigins),
-		RedisURL:          fmt.Sprintf("redis://%s:%s/%s", raw.RedisHost, raw.RedisPort, raw.RedisDB),
-		InternalAPIToken:  raw.InternalAPIToken,
-		AccessTokenSecret: raw.AccessTokenSecret, OptionalAuthPathPrefixes: clean(raw.OptionalAuthPathPrefixes),
-		PublicPathPrefixes: clean(raw.PublicPathPrefixes), PublicExactPaths: clean(raw.PublicExactPaths),
-		MaxRequestBodyBytes: raw.MaxRequestBodyBytes, DefaultTimeout: raw.DefaultTimeout,
-		IdleTimeout:      raw.IdleTimeout,
-		RateLimitEnabled: raw.RateLimitEnabled, RateLimitRequests: raw.RateLimitRequests,
-		RateLimitWindow: raw.RateLimitWindow,
-	}
+	cfg.AllowedOrigins = clean(cfg.AllowedOrigins)
+	cfg.OptionalAuthPathPrefixes = clean(cfg.OptionalAuthPathPrefixes)
+	cfg.PublicPathPrefixes = clean(cfg.PublicPathPrefixes)
+	cfg.PublicExactPaths = clean(cfg.PublicExactPaths)
 	if err := cfg.validate(); err != nil {
 		return Config{}, err
 	}

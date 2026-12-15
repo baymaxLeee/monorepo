@@ -1,6 +1,7 @@
 package domain
 
 type InvocationGrant struct {
+	Binding             string `json:"binding"`
 	Version             string `json:"version"`
 	ProviderID          string `json:"provider_id"`
 	UserID              string `json:"user_id"`

@@ -1,0 +1,6 @@
+**/.env
+**/.env.*
+**/.output
+**/.swc
+**/dist
+**/node_modules

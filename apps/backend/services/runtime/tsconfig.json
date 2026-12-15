@@ -12,12 +12,5 @@
     "declaration": true,
     "lib": ["ES2024"]
   },
-  "include": [
-    "src/**/*",
-    "workflows/**/*",
-    "scripts/**/*",
-    "sandbox-assets/runtime/*.mts",
-    "sandbox-assets/integration/*.ts",
-    "nitro.config.ts"
-  ]
+  "include": ["src/**/*", "scripts/**/*", "sandbox-assets/runtime/*.mts", "sandbox-assets/integration/*.ts"]
 }

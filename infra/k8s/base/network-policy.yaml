@@ -32,7 +32,7 @@ spec:
     matchExpressions:
       - key: app
         operator: In
-        values: [iam, admin, ai-gateway, chat, canvas, knowledge, telemetry, storage]
+        values: [iam, admin, ai-gateway, chat, canvas, knowledge, telemetry, storage, tools]
   policyTypes:
     - Ingress
   ingress:
@@ -59,7 +59,7 @@ spec:
             matchExpressions:
               - key: app
                 operator: In
-                values: [runtime-server, runtime-worker, canvas, canvas-worker, knowledge]
+                values: [runtime-server, tools, canvas, canvas-worker, knowledge]
       ports:
         - { protocol: TCP, port: 8017 }
     - from:
@@ -67,7 +67,7 @@ spec:
             matchExpressions:
               - key: app
                 operator: In
-                values: [admin, chat, canvas, canvas-worker, knowledge]
+                values: [admin, chat, canvas, canvas-worker, knowledge, tools]
       ports:
         - { protocol: TCP, port: 9017 }
 ---
@@ -86,10 +86,17 @@ spec:
             matchExpressions:
               - key: app
                 operator: In
-                values: [admin, knowledge, runtime-server, runtime-worker, canvas, canvas-worker]
+                values: [admin, knowledge, runtime-server, tools, canvas, canvas-worker]
       ports:
         - protocol: TCP
           port: 9013
+    - from:
+        - podSelector:
+            matchLabels:
+              app: runtime-server
+      ports:
+        - protocol: TCP
+          port: 8013
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -152,11 +159,11 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: allow-runtime-server-to-worker
+  name: allow-runtime-server-to-tools
 spec:
   podSelector:
     matchLabels:
-      app: runtime-worker
+      app: tools
   policyTypes: [Ingress]
   ingress:
     - from:

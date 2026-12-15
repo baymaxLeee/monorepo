@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { mediaCapabilitiesSchema } from "../../../infrastructure/provider/capability.js";
+import { toolGrantSchema } from "../../../infrastructure/provider/capability.js";
 
 export const delegationToolContextSchema = z.object({
   runId: z.string(),
@@ -17,6 +17,6 @@ export type ArtifactToolContext = z.infer<typeof artifactToolContextSchema>;
 export const mediaToolContextSchema = z.object({
   runId: z.string(),
   sessionId: z.string(),
-  media: mediaCapabilitiesSchema,
+  toolGrant: toolGrantSchema,
 });
 export type MediaToolContext = z.infer<typeof mediaToolContextSchema>;

@@ -49,11 +49,32 @@ type internalPathGuard struct {
 }
 
 func (g *internalPathGuard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if isInternalPath(stripServicePrefix(r.URL.Path, g.externalPrefix)) {
+	path := stripServicePrefix(r.URL.Path, g.externalPrefix)
+	if isInternalPath(path) || !publicPlatformOperation(g.externalPrefix, r.Method, path) {
 		writeProblem(w, http.StatusNotFound, "not_found", "the requested resource was not found")
 		return
 	}
 	g.inner.ServeHTTP(w, r)
+}
+
+// Workload credentials are only attached to public operations. The Workflow
+// handler and model invocation API have their own internal authenticators.
+func publicPlatformOperation(prefix, method, path string) bool {
+	switch prefix {
+	case "/api/tools-server":
+		if method != http.MethodPost {
+			return false
+		}
+		switch path {
+		case "/search", "/generations", "/generations/references", "/generations/cancel":
+			return true
+		}
+		return false
+	case "/api/ai-gateway-server":
+		return path == "/providers" || strings.HasPrefix(path, "/providers/") || strings.HasPrefix(path, "/quotas/users/") || strings.HasPrefix(path, "/models/")
+	default:
+		return true
+	}
 }
 
 func isInternalPath(path string) bool {
@@ -136,16 +157,15 @@ func (t *routeAwareTransport) RoundTrip(request *http.Request) (*http.Response, 
 }
 
 func isLongLivedRequest(service, method, path string) bool {
-	return (service == "chat-server" &&
-		(strings.HasSuffix(path, "/stream") ||
-			method == http.MethodPost && (path == "/local-inference/stream" || path == "/local-inference/media"))) ||
+	return (service == "chat-server" && strings.HasPrefix(path, "/conversations/") && strings.HasSuffix(path, "/stream")) ||
+		(method == http.MethodPost && ((service == "ai-gateway-server" && strings.HasPrefix(path, "/models/") && strings.HasSuffix(path, "/responses")) || (service == "tools-server" && path == "/generations"))) ||
 		(service == "canvas-server" && method == http.MethodGet && strings.HasSuffix(path, "/events"))
 }
 
 func isLargeTransferRequest(service, method, path string) bool {
 	return (service == "storage-server" &&
 		(method == http.MethodPut || method == http.MethodPost || method == http.MethodGet || method == http.MethodHead)) ||
-		(service == "chat-server" && method == http.MethodPost && path == "/local-inference/media")
+		(service == "tools-server" && method == http.MethodPost && path == "/generations")
 }
 
 type deadlineAwareProxy struct {

@@ -121,47 +121,20 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
       );
       return;
     }
-    if (request.url === "/api/chat-server/local-inference/config?provider_id=provider&reasoning_effort=medium") {
+    if (request.url === "/api/ai-gateway-server/models/provider") {
       response.end(
         JSON.stringify({
           providerId: "provider",
-          providerName: "test",
-          reasoningEffort: "medium",
+          binding: "a".repeat(64),
+          supportsImageInput: true,
           model: "fixture",
-          instructions: "",
           contextWindow: 100000,
           maxOutputTokens: 4096,
         }),
       );
       return;
     }
-    if (request.url === "/api/chat-server/local-inference/plugins/resolve") {
-      assert.equal(request.method, "POST");
-      assert.equal(request.headers.authorization, "Bearer fixture-token");
-      let body = "";
-      request.setEncoding("utf8");
-      request.on("data", (chunk) => {
-        body += chunk;
-      });
-      request.on("end", () => {
-        assert.deepEqual(JSON.parse(body), { activations: [] });
-        response.end(
-          JSON.stringify({
-            schemaVersion: 1,
-            snapshotId: "empty",
-            snapshotDigest: `sha256:${"0".repeat(64)}`,
-            workspaceRevision: 1,
-            tenantId: "test",
-            workspaceId: "workspace",
-            resolvedAt: "2026-01-01T00:00:00.000Z",
-            plugins: [],
-            connectionGrants: [],
-          }),
-        );
-      });
-      return;
-    }
-    if (request.url === "/api/chat-server/local-inference/stream") {
+    if (request.url === "/api/ai-gateway-server/models/provider/responses") {
       assert.equal(request.headers.authorization, "Bearer fixture-token");
       let body = "";
       request.setEncoding("utf8");
@@ -170,19 +143,17 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
       });
       request.on("end", () => {
         const inference = JSON.parse(body);
-        const prompt = JSON.stringify(inference.options.prompt);
+        const prompt = JSON.stringify(inference.input);
         const child = prompt.includes("<agent_assignment task_id=");
-        const tool = (toolCallId, toolName, input) => ({
-          type: "tool-call",
-          toolCallId,
-          toolName,
-          input: JSON.stringify(input),
+        const tool = (id, name, input) => ({
+          type: "function_call",
+          status: "completed",
+          id: "fc_" + id,
+          call_id: id,
+          name,
+          arguments: JSON.stringify(input),
         });
-        const final = [
-          { type: "text-start", id: "text" },
-          { type: "text-delta", id: "text", delta: "done" },
-          { type: "text-end", id: "text" },
-        ];
+        const final = [{ type: "message", id: "msg", role: "assistant" }];
         let content;
         if (reviewNext) {
           reviewNext = false;
@@ -198,7 +169,7 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
             tool("delegate", "spawn_agent", { task_name: "smoke_child", message: assignment, fork_turns: "none" }),
           ];
         } else if (child) {
-          assert.ok(!inference.options.tools.some((entry) => entry.name === "ask_user"));
+          assert.ok(!inference.tools.some((entry) => entry.name === "ask_user"));
           if (!childAsked) {
             assert.ok(prompt.includes(assignment), "the first worker turn must receive the requested reporting terms");
             childAsked = true;
@@ -230,12 +201,11 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
         } else if (
           rootAsked &&
           !rootFollowedUp &&
-          inference.options.prompt.some(
-            (message) =>
-              message.role === "tool" &&
-              message.content.some(
-                (part) => part.toolCallId === "root-question" && JSON.stringify(part).includes(choice),
-              ),
+          inference.input.some(
+            (part) =>
+              part.type === "function_call_output" &&
+              part.call_id === "root-question" &&
+              JSON.stringify(part.output).includes(choice),
           )
         ) {
           rootFollowedUp = true;
@@ -246,20 +216,40 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
         } else {
           content = calls++ === 0 ? [tool("write", "bash", { command: "node nested-node.cjs > demo.js" })] : final;
         }
+        const item = content[0];
         const parts = [
-          { type: "stream-start", warnings: [] },
-          ...content,
           {
-            type: "finish",
-            finishReason: { unified: "stop", raw: "stop" },
-            usage: {
-              inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
-              outputTokens: { total: 5, text: 5, reasoning: 0 },
+            type: "response.output_item.added",
+            output_index: 0,
+            item: item.type === "function_call" ? { ...item, arguments: "" } : item,
+          },
+          item.type === "function_call"
+            ? {
+                type: "response.function_call_arguments.delta",
+                output_index: 0,
+                item_id: item.id,
+                delta: item.arguments,
+              }
+            : {
+                type: "response.output_text.delta",
+                item_id: item.id,
+                output_index: 0,
+                content_index: 0,
+                delta: "done",
+              },
+          { type: "response.output_item.done", output_index: 0, item },
+          {
+            type: "response.completed",
+            response: {
+              id: "r",
+              model: "fixture",
+              status: "completed",
+              usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
             },
           },
         ];
-        response.setHeader("Content-Type", "application/x-ndjson");
-        response.end(parts.map((part) => JSON.stringify(part)).join("\n") + "\n");
+        response.setHeader("Content-Type", "text/event-stream");
+        response.end(parts.map((part) => "data: " + JSON.stringify(part) + "\n\n").join(""));
       });
       return;
     }
@@ -396,10 +386,11 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
     });
     const restored = await execute(`desktop.getSession(${JSON.stringify(sessionSnapshot.id)})`);
     assert.equal(restored.messages.length, state.messages.length);
-    const feedback = await execute(
-      `desktop.getFeedbackTarget(${JSON.stringify(sessionSnapshot.id)}, ${JSON.stringify(state.turnId)})`,
+    await execute(
+      "desktop.setFeedback(" + JSON.stringify(sessionSnapshot.id) + "," + JSON.stringify(state.turnId) + ',"up")',
     );
-    assert.equal(feedback.turn_id, state.turnId);
+    const feedback = await execute("desktop.listFeedback(" + JSON.stringify(sessionSnapshot.id) + ")");
+    assert.equal(feedback.ratings[state.turnId], "up");
     const parentId = JSON.stringify(sessionSnapshot.id);
     const agent = process.argv.find((arg) => arg.startsWith("--cli=")).slice(6);
     const terminal = spawn(agent, ["resume", sessionSnapshot.id, "--json", "--origin", "http://127.0.0.1:" + port], {

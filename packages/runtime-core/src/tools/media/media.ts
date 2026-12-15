@@ -1,49 +1,25 @@
+import {
+  generateImagesInputSchema,
+  generateVideoInputSchema,
+  type GenerateImagesInput,
+  type GenerateVideoInput,
+} from "@repo/platform-client/contracts";
 import { tool, type FlexibleSchema, type ToolExecutionOptions } from "ai";
 import { z } from "zod";
 
 import { publishedWorkspaceFileSchema } from "../../protocol/generated/chat-ui.js";
 import { defineAgentTool, withToolExposure } from "../core/manifest.js";
 import { shouldRethrowToolError, toolPartial, type ToolEmission } from "../core/outcome.js";
-
-export const imageResolutionSchema = z.enum(["1K", "1.5K", "2K"]);
-export const imageAspectRatioSchema = z.enum(["1:1", "4:3", "3:4", "16:9", "9:16", "3:2", "2:3", "21:9"]);
-export const videoResolutionSchema = z.enum(["480p", "720p", "1080p", "4k"]);
-export const videoAspectRatioSchema = z.enum(["adaptive", "16:9", "4:3", "1:1", "3:4", "9:16", "21:9"]);
-
-const imageReferencePathsSchema = z
-  .array(z.string().min(1).max(4096))
-  .max(10)
-  .describe(
-    "Every user-designated image workspace path, in the user's intended order. Use the exact workspace_path returned by generated files or the path shown for an uploaded file.",
-  );
-
-const videoReferencePathsSchema = z
-  .array(z.string().min(1).max(4096))
-  .max(50)
-  .describe(
-    "Every user-designated image, video, or audio workspace path, preserving order within each media type. Use the exact workspace_path returned by generated files or the path shown for an uploaded file; the prompt should refer to same-type items as 图片1/视频1/音频1, etc.",
-  );
-
-export const generateImagesInputSchema = z.object({
-  prompts: z
-    .array(z.string().min(1).max(4_000))
-    .min(1)
-    .max(6)
-    .describe("One complete visual prompt per requested image."),
-  resolution: imageResolutionSchema.describe("Confirmed output resolution tier."),
-  aspect_ratio: imageAspectRatioSchema.describe("Confirmed output aspect ratio."),
-  reference_paths: imageReferencePathsSchema,
-});
-
-export const generateVideoInputSchema = z.object({
-  prompt: z.string().min(1).max(4_000).describe("Complete visual, motion, camera, lighting, and audio direction."),
-  reference_paths: videoReferencePathsSchema,
-  duration_seconds: z.number().int().min(4).max(30).describe("Confirmed clip duration in seconds."),
-  resolution: videoResolutionSchema.describe("Confirmed video resolution."),
-  ratio: videoAspectRatioSchema.describe("Confirmed video aspect ratio, or adaptive for reference-guided generation."),
-  generate_audio: z.boolean().describe("Whether the generated video must contain synchronized audio."),
-  filename: z.string().min(1).max(160).optional(),
-});
+export {
+  imageResolutionSchema,
+  imageAspectRatioSchema,
+  videoResolutionSchema,
+  videoAspectRatioSchema,
+  generateImagesInputSchema,
+  generateVideoInputSchema,
+  type GenerateImagesInput,
+  type GenerateVideoInput,
+} from "@repo/platform-client/contracts";
 
 export const generatedMediaFileSchema = publishedWorkspaceFileSchema.extend({
   size_bytes: z.number().int().nonnegative(),
@@ -53,8 +29,6 @@ export const generatedMediaOutputSchema = z.object({
   files: z.array(generatedMediaFileSchema).min(1),
 });
 
-export type GenerateImagesInput = z.infer<typeof generateImagesInputSchema>;
-export type GenerateVideoInput = z.infer<typeof generateVideoInputSchema>;
 export type GeneratedMediaOutput = z.infer<typeof generatedMediaOutputSchema>;
 
 // Reserve names in prompt order, before concurrent downloads can overwrite a

@@ -5132,6 +5132,144 @@
           }
         }
       }
+    },
+    "/agent-plugins/resolve": {
+      "post": {
+        "tags": [
+          "agent-plugins"
+        ],
+        "operationId": "resolveAgentPlugins",
+        "summary": "Resolve explicit workspace plugins for a user execution host",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "activations"
+                ],
+                "properties": {
+                  "activations": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "pluginId"
+                      ],
+                      "properties": {
+                        "pluginId": {
+                          "type": "string"
+                        },
+                        "bindings": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Ephemeral execution grants",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "schemaVersion",
+                    "snapshotId",
+                    "snapshotDigest",
+                    "workspaceRevision",
+                    "catalogGeneration",
+                    "tenantId",
+                    "workspaceId",
+                    "resolvedAt",
+                    "plugins",
+                    "connectionGrants"
+                  ],
+                  "properties": {
+                    "schemaVersion": {
+                      "type": "integer"
+                    },
+                    "snapshotId": {
+                      "type": "string"
+                    },
+                    "snapshotDigest": {
+                      "type": "string"
+                    },
+                    "workspaceRevision": {
+                      "type": "integer"
+                    },
+                    "catalogGeneration": {
+                      "type": "integer"
+                    },
+                    "tenantId": {
+                      "type": "string"
+                    },
+                    "workspaceId": {
+                      "type": "string"
+                    },
+                    "resolvedAt": {
+                      "type": "string"
+                    },
+                    "plugins": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "activation",
+                          "manifest"
+                        ],
+                        "properties": {
+                          "activation": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "pluginId"
+                            ],
+                            "properties": {
+                              "pluginId": {
+                                "type": "string"
+                              },
+                              "bindings": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          },
+                          "manifest": {
+                            "$ref": "#/components/schemas/AgentPluginManifest"
+                          }
+                        }
+                      }
+                    },
+                    "connectionGrants": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {

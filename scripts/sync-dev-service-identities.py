@@ -25,6 +25,7 @@ DEFAULT_CALLER_TOKENS = {
     "chat": "dev-chat-internal-token",
     "knowledge": "dev-knowledge-internal-token",
     "runtime": "dev-runtime-internal-token",
+    "tools": "dev-tools-internal-token",
 }
 LEGACY_CALLER_TOKENS = {
     "gateway": {LEGACY_SHARED_TOKEN},
@@ -32,18 +33,19 @@ LEGACY_CALLER_TOKENS = {
     "canvas": {LEGACY_SHARED_TOKEN},
     "chat": {LEGACY_SHARED_TOKEN},
     "knowledge": {LEGACY_SHARED_TOKEN},
+    "tools": {LEGACY_SHARED_TOKEN},
     "runtime": {LEGACY_SHARED_TOKEN, "dev-chat-internal-token"},
 }
 RECEIVER_CALLERS = {
-    "ai-gateway": ("admin", "canvas", "chat", "gateway", "knowledge"),
+    "ai-gateway": ("admin", "canvas", "chat", "gateway", "knowledge", "tools"),
     "chat": ("runtime",),
     "admin": ("canvas", "chat"),
     "canvas": ("runtime",),
     "knowledge": ("runtime",),
     "runtime": ("chat",),
-    "runtime-worker": ("runtime",),
+    "tools": ("gateway", "runtime"),
     "runtime-sandbox": ("runtime",),
-    "storage": ("admin", "canvas", "knowledge", "runtime"),
+    "storage": ("admin", "canvas", "knowledge", "runtime", "tools"),
 }
 ASSIGNMENT = re.compile(r"^([A-Z][A-Z0-9_]*)=(.*)$")
 LOCAL_CONNECTION_DEFAULTS = {
@@ -60,7 +62,9 @@ LOCAL_CONNECTION_DEFAULTS = {
         "ADMIN_RPC_TARGET": "localhost:9001",
         "AI_GATEWAY_RPC_TARGET": "localhost:9017",
     },
+    "runtime": {"TOOLS_SERVICE_URL": "http://localhost:8011", "STORAGE_SERVICE_URL": "http://localhost:8013"},
     "gateway": {
+        "TOOLS_SERVICE_URL": "http://localhost:8011",
         "AI_GATEWAY_SERVICE_URL": "http://localhost:8017",
         "INTERNAL_API_TOKEN": DEFAULT_CALLER_TOKENS["gateway"],
     },
@@ -70,6 +74,7 @@ LOCAL_CONNECTION_DEFAULTS = {
     },
 }
 RETIRED_LOCAL_KEYS = {
+    "runtime": {"RUNTIME_WORKER_URL"},
     "admin": {"ARK_API_KEY", "STORAGE_SERVICE_URL"},
     "canvas": {"ADMIN_SERVICE_URL", "STORAGE_SERVICE_URL"},
     "knowledge": {"ADMIN_SERVICE_URL", "STORAGE_SERVICE_URL"},
@@ -104,9 +109,36 @@ def remove_keys(lines: list[str], keys: set[str]) -> list[str]:
 
 def local_envs() -> dict[str, Path]:
     paths = {service: SERVICE_ROOT / service / ".env" for service in set(DEFAULT_CALLER_TOKENS) | set(RECEIVER_CALLERS)}
-    for role in ("worker", "sandbox"):
-        paths[f"runtime-{role}"] = SERVICE_ROOT / "runtime" / f".env.{role}"
+    paths["runtime-sandbox"] = SERVICE_ROOT / "runtime" / ".env.sandbox"
     return paths
+
+
+def migrate_tools_configuration(paths: dict[str, Path]) -> list[str]:
+    tools = paths["tools"]
+    runtime = paths["runtime"]
+    if not tools.is_file():
+        template = tools.with_name(".env.example")
+        if not template.is_file():
+            return [f"{template.relative_to(ROOT)} is required for the local Tools environment"]
+        shutil.copyfile(template, tools)
+        print(f"  created {tools.relative_to(ROOT)} from its development template")
+    if not runtime.is_file():
+        return []
+    source, old = read_env(runtime)
+    target, new = read_env(tools)
+    if any(env.get("ENVIRONMENT", "development") != "development" for env in (old, new)):
+        return []
+    keys = {"EXA_API_KEY", "TAVILY_API_KEY"} & old.keys()
+    for key in sorted(keys):
+        if old[key] and new.get(key) and old[key] != new[key]:
+            return [f"Runtime and Tools have conflicting local values for {key}"]
+        if old[key]:
+            set_value(target, key, old[key])
+    if keys:
+        tools.write_text("\n".join(target) + "\n", encoding="utf-8")
+        runtime.write_text("\n".join(remove_keys(source, keys)) + "\n", encoding="utf-8")
+        print("  moved development search configuration to Tools")
+    return []
 
 
 def migrate_ai_gateway_configuration(paths: dict[str, Path]) -> list[str]:
@@ -197,19 +229,6 @@ def current_caller_tokens(paths: dict[str, Path]) -> tuple[dict[str, str], list[
     return tokens, errors
 
 
-def migrate_runtime_worker_token(path: Path, expected: str) -> None:
-    if not path.is_file():
-        return
-    lines, values = read_env(path)
-    if values.get("ENVIRONMENT", "development") != "development":
-        return
-    if values.get("INTERNAL_API_TOKEN") != "dev-chat-internal-token":
-        return
-    set_value(lines, "INTERNAL_API_TOKEN", expected)
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"  migrated {path.relative_to(ROOT)} to the Runtime workload credential")
-
-
 def sync_receiver_maps(paths: dict[str, Path], caller_tokens: dict[str, str], fix: bool) -> list[str]:
     errors: list[str] = []
     for receiver, callers in RECEIVER_CALLERS.items():
@@ -277,10 +296,39 @@ def main() -> int:
         action="store_true",
         help="migrate legacy caller credentials and synchronize local receiver maps",
     )
+    parser.add_argument(
+        "--sync-examples", action="store_true", help="generate workload bindings in development templates only"
+    )
     args = parser.parse_args()
     paths = local_envs()
+    if args.sync_examples:
+        templates = {service: path.with_name(path.name + ".example") for service, path in paths.items()}
+        for service, settings in {
+            "gateway": {"TOOLS_SERVICE_URL": "http://localhost:8011"},
+            "runtime": {"TOOLS_SERVICE_URL": "http://localhost:8011", "STORAGE_SERVICE_URL": "http://localhost:8013"},
+            "tools": {
+                "AI_GATEWAY_RPC_TARGET": "localhost:9017",
+                "POSTGRES_USER": "tools",
+                "POSTGRES_PASSWORD": "tools",
+                "POSTGRES_DATABASE": "tools",
+                "INTERNAL_API_TOKEN": DEFAULT_CALLER_TOKENS["tools"],
+                "EXA_API_KEY": "",
+                "TAVILY_API_KEY": "",
+            },
+        }.items():
+            path = templates[service]
+            lines, _ = read_env(path)
+            if service == "tools":
+                lines[0] = "# Platform media and search"
+            if service == "runtime":
+                lines[0] = "# Runtime server (sandbox: .env.sandbox)"
+                lines = remove_keys(lines, {"RUNTIME_WORKER_URL", "EXA_API_KEY", "TAVILY_API_KEY"})
+            for key, value in settings.items():
+                set_value(lines, key, value)
+            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return int(bool(sync_receiver_maps(templates, DEFAULT_CALLER_TOKENS, True)))
     if args.fix:
-        errors = migrate_ai_gateway_configuration(paths)
+        errors = migrate_tools_configuration(paths) or migrate_ai_gateway_configuration(paths)
         if errors:
             for error in errors:
                 print(f"✗ {error}", file=sys.stderr)
@@ -288,15 +336,6 @@ def main() -> int:
         migrate_legacy_tokens(paths)
     caller_tokens, errors = current_caller_tokens(paths)
     errors.extend(sync_sandbox_gateway(paths["runtime-sandbox"], args.fix))
-    worker = paths["runtime-worker"]
-    if args.fix:
-        migrate_runtime_worker_token(worker, caller_tokens["runtime"])
-    if worker.is_file():
-        _, values = read_env(worker)
-        if values.get("ENVIRONMENT", "development") == "development" and values.get(
-            "INTERNAL_API_TOKEN", DEFAULT_CALLER_TOKENS["runtime"]
-        ) != caller_tokens.get("runtime"):
-            errors.append(f"{worker.relative_to(ROOT)} INTERNAL_API_TOKEN must match the Runtime workload credential")
     errors.extend(sync_receiver_maps(paths, caller_tokens, args.fix))
     if errors:
         for error in errors:

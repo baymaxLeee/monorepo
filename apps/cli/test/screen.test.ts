@@ -25,6 +25,7 @@ const snapshot: LocalSessionSnapshot = {
   id: "session",
   title: "",
   workspace: "/tmp/旅行计划",
+  model: "test-model",
   providerId: "ark-chat-deepseek-v4-flash",
   reasoningEffort: "medium",
   authorizationMode: "ask-for-approval",

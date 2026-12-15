@@ -410,6 +410,18 @@ func (s AgentPluginService) Resolve(ctx context.Context, actor Actor, activation
 }
 
 func (s AgentPluginService) ResolveAtRevision(ctx context.Context, actor Actor, activations []domain.AgentPluginActivation, expectedWorkspaceRevision, expectedCatalogGeneration int64) (domain.ResolvedAgentPluginSnapshot, error) {
+	return s.resolve(ctx, actor, activations, expectedWorkspaceRevision, expectedCatalogGeneration, false)
+}
+
+// ResolveForDevice never materializes a workload grant or decrypts an installation secret.
+func (s AgentPluginService) ResolveForDevice(ctx context.Context, actor Actor, activations []domain.AgentPluginActivation) (domain.ResolvedAgentPluginSnapshot, error) {
+	if len(activations) == 0 {
+		return domain.ResolvedAgentPluginSnapshot{}, BadRequest("explicit plugin selection required")
+	}
+	return s.resolve(ctx, actor, activations, 0, 0, true)
+}
+
+func (s AgentPluginService) resolve(ctx context.Context, actor Actor, activations []domain.AgentPluginActivation, expectedWorkspaceRevision, expectedCatalogGeneration int64, device bool) (domain.ResolvedAgentPluginSnapshot, error) {
 	if err := requireAgentPluginScope(actor, true); err != nil {
 		return domain.ResolvedAgentPluginSnapshot{}, err
 	}
@@ -469,6 +481,16 @@ func (s AgentPluginService) ResolveAtRevision(ctx context.Context, actor Actor, 
 			}
 			if err = validateActivation(manifest, activation); err != nil {
 				return err
+			}
+			if device {
+				if manifest.Source == domain.AgentPluginSourceSystem || manifest.Trust == domain.AgentPluginTrustSystem || len(installation.EncryptedSecrets) != 0 {
+					return Forbidden("plugin requires server-side authorization")
+				}
+				for _, server := range manifest.MCPServers {
+					if len(server.SecretHeaders) != 0 {
+						return Forbidden("plugin requires server-side authorization")
+					}
+				}
 			}
 			secrets, err := s.decryptSecrets(installation.EncryptedSecrets)
 			if err != nil {

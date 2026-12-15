@@ -36,6 +36,8 @@ spec:
               valueFrom: { secretKeyRef: { name: canvas-secrets, key: POSTGRES_PASSWORD } }
             - name: CHAT_POSTGRES_PASSWORD
               valueFrom: { secretKeyRef: { name: chat-secrets, key: POSTGRES_PASSWORD } }
+            - name: TOOLS_POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: tools-secrets, key: POSTGRES_PASSWORD } }
             - name: RUNTIME_POSTGRES_PASSWORD
               valueFrom: { secretKeyRef: { name: runtime-server-secrets, key: POSTGRES_PASSWORD } }
             - name: KNOWLEDGE_POSTGRES_PASSWORD

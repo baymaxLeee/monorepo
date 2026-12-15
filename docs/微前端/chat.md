@@ -25,6 +25,8 @@
 - 两端的生成媒体、Cloud 的 `upload_artifacts` 和 Desktop 的工作区原生写入都使用同一种[正文文件标签](../ADR/chat-ui-protocol.md#91-文件身份与正文引用)。模型可在段落、列表或表格里写 Markdown 链接。消息内明确的路径或唯一文件名也可用行内代码引用。工具详情保留执行状态，部分成功的批次仍可打开已发布的文件。未引用的文件在末尾各显示一次。子任务沿用根会话的文件打开入口，各条回复独立匹配。云端分支使用自己的文件 ID，Desktop 分支继续使用选定工作区，并复制会话附件。图片打开 ImagePreview，其他文件在对应宿主的 ArtifactPanel 中预览、下载或按权限编辑。Desktop 的 shell 产物可用 `./` 工作区相对链接打开。
 - 右侧面板按需取得会话文件。已存储的 HTML 加载为沙箱 iframe 的 `srcDoc`，签名资源 URL 用作相对路径的基准。预览允许脚本执行，隔离宿主页面的同源权限。具体边界由[预览组件](../../apps/frontend/packages/ai-elements/src/AiChat/artifact.tsx)和[预览测试](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatArtifactPreview.test.tsx)约束。
 
-- 图片和视频 Workflow 只返回内部 Ark 临时 URL；Cloud 在生成工具内写入 active sandbox 并走一次统一 artifact publication，Desktop 原子写入 workspace。URL 不进入会话，文件发布后投影统一文件引用，模型可引用该文件继续生成其他媒体。
+- [Tools](../ADR/durable-execution.md#媒体生成) 返回媒体结果，云端在沙箱内写入并登记会话文件，本机原子写入工作区。临时地址不进入会话，已发布文件共用展示组件。
+- [本地页面](../ADR/local-session-clients.md)的模型标签取自宿主快照，评分由本地 bridge 读写。`?location=local` 指定新会话的执行位置。本机桥不可用时保留执行位置并拒绝本地发送，只有用户主动切换才能向云端提交。配置、评分、历史与重连不向 Chat 请求本地数据。
+- [会话侧栏](../../apps/frontend/apps/chat/src/components/ChatConversationSidebar.tsx)在 Web 只调用云端列表。在 Desktop，云端列表和本机 `listSessions` 分别分页，先返回的先显示。「最近」按更新时间合并，使用各自路由区分相同 ID，云端记录显示云标。「项目」只包含本机记录。两边都已返回空列表才显示「暂无会话」。失败时可单独重试，切换执行位置保留两边的记录。
 
 普通 CRUD 使用 `@repo/api`；禁止跨 MFE import，跨域通信使用 `@repo/shared/platform` 事件总线。

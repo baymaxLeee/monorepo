@@ -58,7 +58,7 @@ it("distinguishes missing or invalid installed files from a plugin resolver outa
     resolveLocalPlugins(
       state,
       null,
-      [activation],
+      [{ pluginId: "writer@marketplace" }],
       async () => {
         throw unavailable;
       },
@@ -92,7 +92,7 @@ it("imports a portable package atomically, isolates accounts and pins skill refe
   await writeFile(join(state, "plugins/writer/skills/edit/references/style.md"), "Drift");
   await expect(read("references/style.md")).rejects.toThrow("已变更");
   await expect(resolveLocalPlugins(state, frozen, [], resolvePlatform, signal)).rejects.toThrow("已变更");
-  expect(JSON.stringify(resolvePlatform.mock.calls)).not.toContain("writer");
+  expect(resolvePlatform).not.toHaveBeenCalled();
 });
 
 it("requires a supported root manifest and ignores nested manifests", async () => {

@@ -1,6 +1,8 @@
 import { type PromptInputRef, type PromptInputValue, type PromptSlashCommand } from "@repo/ai-elements/prompt-input";
 import { listSkills } from "@repo/api/admin";
 import {
+  listMessageFeedback,
+  setMessageFeedback,
   callConversationAppTool,
   getConversationHistory,
   type ConversationFile,
@@ -379,6 +381,12 @@ export function ChatSession({
       resume={!loading && detail?.id === id && resumeOnLoad}
       runActive={runActive}
       conversationId={id}
+      feedbackStore={{
+        list: (signal) => listMessageFeedback(id, { signal, skipErrorNotify: true }),
+        set: async (messageId, rating) => {
+          await setMessageFeedback(id, { message_id: messageId, rating: rating ?? "clear" }, { skipErrorNotify: true });
+        },
+      }}
       loading={loading}
       branches={detail?.branches ?? []}
       historyCursor={detail?.history_cursor}

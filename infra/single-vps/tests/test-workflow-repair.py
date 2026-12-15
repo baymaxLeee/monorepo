@@ -14,7 +14,7 @@ import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-PACKAGE = ROOT / "apps/backend/services/runtime/node_modules/@workflow/world-postgres"
+PACKAGE = ROOT / "apps/backend/services/tools/node_modules/@workflow/world-postgres"
 SCRIPT = ROOT / "infra/single-vps/repair-workflow-4-to-5.sh"
 
 
@@ -170,7 +170,7 @@ class WorkflowRepairTest(unittest.TestCase):
         self.assertEqual(upgraded.returncode, 0, upgraded.stderr)
         self.assertEqual(
             sql("SELECT count(*) FROM workflow_drizzle.workflow_migrations;").stdout.strip(),
-            "28",
+            "34",
         )
         self.assertEqual(
             sql("SELECT id FROM workflow.workflow_runs WHERE id='repair-sentinel';").stdout.strip(),

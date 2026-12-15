@@ -5,89 +5,23 @@ import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 
-import { classifyModelNetworkFailure, modelTransportFailure, requestTooLarge } from "@repo/runtime-core";
+import {
+  remoteMediaRequestSchema,
+  mediaRequestIdentitySchema,
+  submitMedia,
+  cancelMedia,
+  rejectedResponseMessage,
+} from "@repo/platform-client/tools";
+import { classifyModelNetworkFailure } from "@repo/runtime-core";
 import { z } from "zod";
 
 import type { LocalEvent } from "../contracts/bridge.generated";
-import {
-  inferenceRecordMaxBytes,
-  inferenceRequestMaxBytes,
-  type InferenceRelayError,
-} from "../contracts/inference.generated";
-import { remoteMediaRequestSchema } from "./runtime/media-tools";
-
-class IncompleteRelayStreamError extends Error {}
-
-const mediaRequestIdentitySchema = z.object({
-  tool: z.enum(["generate_images", "generate_video"]),
-  ownerRef: z.string().regex(/^[a-f0-9]{64}$/),
-});
-
+import { modelRequestMaxBytes } from "../contracts/inference.generated";
 type ActiveRequest = {
   controller: AbortController;
+  read?: () => Promise<void>;
   cancel?: () => Promise<void>;
 };
-
-async function rejectedResponseMessage(response: Response) {
-  let message = `模型请求失败（HTTP ${response.status}）`;
-  try {
-    const body: unknown = await response.json();
-    if (
-      body &&
-      typeof body === "object" &&
-      !Array.isArray(body) &&
-      typeof (body as { message?: unknown }).message === "string"
-    ) {
-      const candidate = (body as { message: string }).message.trim();
-      if (candidate && candidate.length <= 200) message = candidate;
-    }
-  } catch {
-    // The status remains authoritative when a proxy returns a non-JSON error body.
-  }
-  return message;
-}
-
-async function rejectedInferenceError(response: Response): Promise<InferenceRelayError> {
-  // HTTP errors from the relay precede model output. The Session owns retries.
-  if (response.status === 413) return requestTooLarge;
-  if ([502, 503, 504].includes(response.status)) return modelTransportFailure(classifyModelNetworkFailure(response));
-  return {
-    code: "model_request_rejected",
-    message: await rejectedResponseMessage(response),
-    retryable: false,
-    reason: "request",
-  };
-}
-
-function waitForMediaReconnect(delayMs: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const finish = () => {
-      signal.removeEventListener("abort", abort);
-      resolve();
-    };
-    const abort = () => {
-      clearTimeout(timer);
-      reject(signal.reason);
-    };
-    const timer = setTimeout(finish, delayMs);
-    signal.addEventListener("abort", abort, { once: true });
-  });
-}
-
-async function isRetryableMediaResponse(response: Response): Promise<boolean> {
-  if (![502, 503, 504].includes(response.status)) return false;
-  try {
-    const body: unknown = await response.clone().json();
-    return !(
-      body &&
-      typeof body === "object" &&
-      !Array.isArray(body) &&
-      (body as { code?: unknown }).code === "media_generation_failed"
-    );
-  } catch {
-    return true;
-  }
-}
 
 export class RuntimeHost {
   private child: ChildProcess | null = null;
@@ -168,21 +102,19 @@ export class RuntimeHost {
         const mediaIdentity = parsedMediaIdentity?.data;
         this.requests.set(id, {
           controller: abort,
-          ...(mediaIdentity ? { cancel: () => this.cancelMedia(mediaIdentity) } : {}),
+          ...(mediaIdentity ? { cancel: () => cancelMedia(this.fetchApi, mediaIdentity) } : {}),
         });
         const request =
           method === "config"
             ? this.fetchApi(
-                `/api/chat-server/local-inference/config?provider_id=${encodeURIComponent((message.payload as { providerId: string }).providerId)}&reasoning_effort=${encodeURIComponent((message.payload as { reasoningEffort: string }).reasoningEffort)}`,
+                `/api/ai-gateway-server/models/${encodeURIComponent((message.payload as { providerId: string }).providerId)}`,
                 { signal: AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)]) },
               )
             : method === "media"
               ? this.fetchMedia(message.payload, abort.signal)
               : method === "web-search" || method === "plugins"
                 ? this.fetchApi(
-                    method === "plugins"
-                      ? "/api/chat-server/local-inference/plugins/resolve"
-                      : "/api/chat-server/local-inference/web-search",
+                    method === "plugins" ? "/api/admin-server/agent-plugins/resolve" : "/api/tools-server/search",
                     {
                       method: "POST",
                       headers: { "Content-Type": "application/json" },
@@ -213,8 +145,9 @@ export class RuntimeHost {
               });
           })
           .finally(() => this.requests.delete(id));
-      } else if (message.type === "inference") void this.inference(child, id, message.body);
-      else if (message.type === "inference-cancel") {
+      } else if (message.type === "model-start") void this.openModel(child, id, message);
+      else if (message.type === "model-read") void this.requests.get(id)?.read?.();
+      else if (message.type === "request-cancel") {
         const request = this.requests.get(id);
         if (request?.cancel) {
           void request.cancel().catch((error: unknown) => {
@@ -230,74 +163,26 @@ export class RuntimeHost {
   }
   private async fetchMedia(payload: unknown, signal: AbortSignal): Promise<Response> {
     const request = remoteMediaRequestSchema.parse(payload);
-    const requestedPaths = [...new Set(request.input.reference_paths)];
-    if (requestedPaths.length !== request.references.length) {
-      throw new Error("本地媒体引用与模型请求不一致");
-    }
-    const references: Array<(typeof request.references)[number] & { uploadId: string }> = [];
-    for (const [index, reference] of request.references.entries()) {
-      const requestedPath = requestedPaths[index]!;
-      const planned = await this.fetchApi("/api/chat-server/local-inference/media/references", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ownerRef: request.ownerRef, index, ...reference, path: requestedPath }),
-        signal,
-      });
-      if (!planned.ok) throw new Error(await rejectedResponseMessage(planned));
-      const plan = z
-        .object({ uploadId: z.uuid(), uploadUrl: z.string().min(1), completed: z.boolean() })
-        .parse(await planned.json());
-      if (!plan.completed) {
-        const handle = await open(reference.path, constants.O_RDONLY | constants.O_NOFOLLOW);
-        try {
-          const stat = await handle.stat();
-          if (!stat.isFile() || stat.size !== reference.sizeBytes) {
-            throw new Error(`本地参考媒体 ${reference.path} 在上传前发生变化`);
-          }
-          const stream = Readable.toWeb(handle.createReadStream({ autoClose: false })) as ReadableStream<Uint8Array>;
-          const uploaded = await this.fetchApi(plan.uploadUrl, {
-            method: "PUT",
-            headers: { "Content-Type": reference.mediaType },
-            body: stream,
-            duplex: "half",
-            signal,
-          });
-          if (!uploaded.ok) throw new Error(await rejectedResponseMessage(uploaded));
-        } finally {
-          await handle.close().catch(() => undefined);
-        }
-      }
-      references.push({ ...reference, path: requestedPath, uploadId: plan.uploadId });
-    }
-    const body = JSON.stringify({ ...request, references });
-    let delayMs = 250;
-    for (;;) {
-      signal.throwIfAborted();
+    return submitMedia(this.fetchApi, request, signal, async (reference, _index, url, signal) => {
+      const handle = await open(reference.path, constants.O_RDONLY | constants.O_NOFOLLOW);
       try {
-        const response = await this.fetchApi("/api/chat-server/local-inference/media", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body,
+        const stat = await handle.stat();
+        if (!stat.isFile() || stat.size !== reference.sizeBytes) {
+          throw new Error(`本地参考媒体 ${reference.path} 在上传前发生变化`);
+        }
+        const stream = Readable.toWeb(handle.createReadStream({ autoClose: false })) as ReadableStream<Uint8Array>;
+        const uploaded = await this.fetchApi(url, {
+          method: "PUT",
+          headers: { "Content-Type": reference.mediaType },
+          body: stream,
+          duplex: "half",
           signal,
         });
-        if (!(await isRetryableMediaResponse(response))) return response;
-        await response.body?.cancel().catch(() => undefined);
-      } catch (error) {
-        if (signal.aborted) throw signal.reason;
-        if (!classifyModelNetworkFailure(error)) throw error;
+        if (!uploaded.ok) throw new Error(await rejectedResponseMessage(uploaded));
+      } finally {
+        await handle.close().catch(() => undefined);
       }
-      await waitForMediaReconnect(delayMs, signal);
-      delayMs = Math.min(delayMs * 2, 5_000);
-    }
-  }
-  private async cancelMedia(identity: z.infer<typeof mediaRequestIdentitySchema>): Promise<void> {
-    const response = await this.fetchApi("/api/chat-server/local-inference/media/cancel", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(identity),
-      signal: AbortSignal.timeout(15_000),
     });
-    if (!response.ok) throw new Error(await rejectedResponseMessage(response));
   }
   private async reopen() {
     this.spawn();
@@ -340,78 +225,75 @@ export class RuntimeHost {
       child.send({ type: "call", id, method, payload });
     });
   }
-  private async inference(child: ChildProcess, id: string, body: unknown) {
-    const abort = new AbortController();
-    this.requests.set(id, { controller: abort });
+  private async openModel(child: ChildProcess, id: string, message: Record<string, unknown>) {
+    const controller = new AbortController();
+    const active: ActiveRequest = { controller };
+    this.requests.set(id, active);
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    const finish = () => {
+      if (this.requests.get(id) === active) this.requests.delete(id);
+      void reader?.cancel().catch(() => undefined);
+    };
+    controller.signal.addEventListener("abort", finish, { once: true });
+    const send = (result: object) => {
+      if (this.child === child && !controller.signal.aborted) child.send({ type: "model-response", id, ...result });
+    };
+    const fail = (error: unknown) => {
+      send({ failure: classifyModelNetworkFailure(error) ?? "incomplete_stream" });
+      finish();
+    };
     try {
-      const serialized = JSON.stringify(body);
-      const response =
-        Buffer.byteLength(serialized) > inferenceRequestMaxBytes
-          ? null
-          : await this.fetchApi("/api/chat-server/local-inference/stream", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: serialized,
-              signal: abort.signal,
-            });
-      if (!response?.ok) {
-        const error = response ? await rejectedInferenceError(response) : requestTooLarge;
-        if (this.child === child) {
-          child.send({ type: "inference-part", id, part: { type: "error", error } });
-          child.send({ type: "inference-end", id });
-        }
+      const { body, providerId, binding } = z
+        .object({
+          body: z.string(),
+          providerId: z.string().regex(/^[a-zA-Z0-9_-]{1,32}$/),
+          binding: z.string().regex(/^[a-f0-9]{64}$/),
+        })
+        .parse(message);
+      if (Buffer.byteLength(body) > modelRequestMaxBytes) {
+        send({ status: 413 });
+        finish();
         return;
       }
-      if (!response.body) throw new IncompleteRelayStreamError("模型响应没有内容");
+      const response = await this.fetchApi(`/api/ai-gateway-server/models/${providerId}/responses`, {
+        method: "POST",
+        body,
+        headers: { "Content-Type": "application/json", "If-Match": `"${binding}"` },
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) {
+        await response.body?.cancel();
+        return;
+      }
+      if (!response.body) {
+        send({ status: response.ok ? 502 : response.status });
+        finish();
+        return;
+      }
       reader = response.body.getReader();
-      const decoder = new TextDecoder("utf-8", { fatal: true });
-      let line = "";
-      let lineBytes = 0;
-      records: for (;;) {
-        const next = await reader.read();
-        if (next.done) throw new IncompleteRelayStreamError("模型响应中断，请重新发起请求");
-        const chunk = next.value;
-        for (let offset = 0; offset < chunk.length;) {
-          const newline = chunk.indexOf(10, offset);
-          const end = newline < 0 ? chunk.length : newline;
-          lineBytes += end - offset;
-          if (lineBytes >= inferenceRecordMaxBytes) throw new Error("模型响应记录超过大小限制");
-          line += decoder.decode(chunk.subarray(offset, end), { stream: newline < 0 });
-          if (newline < 0) break;
-          if (line.trim()) {
-            const part: { type: string } = JSON.parse(line);
-            if (this.child === child) child.send({ type: "inference-part", id, part });
-            if (part.type === "finish" || part.type === "error") break records;
-          }
-          line = "";
-          lineBytes = 0;
-          offset = newline + 1;
+      const source = reader;
+      let reading = false;
+      active.read = async () => {
+        if (reading) return;
+        reading = true;
+        try {
+          const { done, value } = await source.read();
+          send({ done, value });
+          if (done) finish();
+        } catch (error) {
+          fail(error);
+        } finally {
+          reading = false;
         }
-      }
-      if (this.child === child) child.send({ type: "inference-end", id });
+      };
+      send({
+        status: response.status,
+        body: true,
+        contentType: response.headers.get("content-type"),
+        retryAfter: response.headers.get("retry-after"),
+      });
     } catch (error) {
-      if (this.child === child) {
-        child.send({
-          type: "inference-part",
-          id,
-          part: {
-            type: "error",
-            error: modelTransportFailure(
-              abort.signal.aborted
-                ? null
-                : error instanceof IncompleteRelayStreamError
-                  ? "incomplete_stream"
-                  : classifyModelNetworkFailure(error),
-            ),
-          },
-        });
-        child.send({ type: "inference-end", id });
-      }
-    } finally {
-      abort.abort();
-      await reader?.cancel().catch(() => undefined);
-      this.requests.delete(id);
+      fail(error);
     }
   }
   async close() {

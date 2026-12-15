@@ -31,9 +31,7 @@ it("refresh is single-flight and logout fences a late refresh result", async () 
   expect((await outcome).every((result) => result.status === "rejected")).toBe(true);
   expect(fetch).toHaveBeenCalledTimes(2);
   expect(scopes.at(-1)).toBe(null);
-  await expect(
-    auth.fetch("/api/chat-server/local-inference/config?provider_id=provider&reasoning_effort=medium"),
-  ).rejects.toThrow("登录");
+  await expect(auth.fetch("/api/ai-gateway-server/models/provider")).rejects.toThrow("登录");
 });
 it("unapproved accounts keep Web auth but receive no local scope", async () => {
   const change = vi.fn(async () => {}),
@@ -43,9 +41,7 @@ it("unapproved accounts keep Web auth but receive no local scope", async () => {
   );
   expect((await auth.refresh(load)).accessToken).toBe("new");
   expect(change).not.toHaveBeenCalled();
-  await expect(
-    auth.fetch("/api/chat-server/local-inference/config?provider_id=provider&reasoning_effort=medium"),
-  ).rejects.toThrow("工作区");
+  await expect(auth.fetch("/api/ai-gateway-server/models/provider")).rejects.toThrow("工作区");
 });
 it("cannot act as a generic authenticated proxy", async () => {
   const auth = new LocalAuth("https://platform.test", async () => {});
@@ -62,7 +58,7 @@ it("returns a rejected model response after refreshing an expired bearer", async
 
   await auth.bind("expired", "2000-01-01T00:00:00Z");
   await auth.refresh(load);
-  const response = await auth.fetch("/api/chat-server/local-inference/stream", { method: "POST" });
+  const response = await auth.fetch("/api/ai-gateway-server/models/provider/responses", { method: "POST" });
 
   expect(response).toBe(rejected);
   expect(response.status).toBe(409);
@@ -75,7 +71,7 @@ it("lets the caller own local inference stream cancellation", async () => {
   await auth.bind("token", expires);
   const abort = new AbortController();
 
-  await auth.fetch("/api/chat-server/local-inference/stream", {
+  await auth.fetch("/api/ai-gateway-server/models/provider/responses", {
     method: "POST",
     signal: abort.signal,
   });
@@ -88,7 +84,7 @@ it("lets the caller own long-running media cancellation", async () => {
   await auth.bind("token", expires);
   const abort = new AbortController();
 
-  await auth.fetch("/api/chat-server/local-inference/media", {
+  await auth.fetch("/api/tools-server/generations", {
     method: "POST",
     signal: abort.signal,
   });
@@ -147,4 +143,15 @@ it("uses bundled renderer resources only for a packaged launch", () => {
   expect(
     platformLaunch("http://localhost:3000", { url: "http://vps.test:8080", embedded: true, allowHttp: true }, false),
   ).toEqual({ url: "http://localhost:3000", allowHttp: false, prompt: false, embedded: false });
+});
+it("only permits platform model operations and rejects cloud session relays", async () => {
+  const auth = new LocalAuth("https://platform.test", async () => {});
+  fetch.mockResolvedValueOnce(Response.json(user)).mockResolvedValueOnce(new Response());
+  await auth.bind("token", expires);
+  await expect(auth.fetch("/api/ai-gateway-server/models/provider/responses")).rejects.toThrow("未授权");
+  await expect(auth.fetch("/api/tools-server/generations", { method: "DELETE" })).rejects.toThrow("未授权");
+  await expect(auth.fetch("/api/chat-server/local-inference/stream", { method: "POST" })).rejects.toThrow("未授权");
+  await expect(
+    auth.fetch("/api/ai-gateway-server/models/provider/responses", { method: "POST" }),
+  ).resolves.toBeInstanceOf(Response);
 });

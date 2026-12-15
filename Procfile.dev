@@ -18,7 +18,7 @@ canvas: cd apps/backend/services/canvas && PORT=8012 ADMIN_RPC_TARGET=localhost:
 canvas-worker: cd apps/backend/services/canvas && PORT=8016 ADMIN_RPC_TARGET=localhost:9001 AI_GATEWAY_RPC_TARGET=localhost:9017 STORAGE_RPC_TARGET=localhost:9013 go run ./cmd/worker
 storage: cd apps/backend/services/storage && PORT=8013 RPC_PORT=9013 go run ./cmd/server
 runtime-server: cd apps/backend/services/runtime && PORT=8015 STORAGE_RPC_TARGET=localhost:9013 pnpm dev:server
-runtime-worker: cd apps/backend/services/runtime && PORT=8011 STORAGE_RPC_TARGET=localhost:9013 pnpm dev:worker
+tools: cd apps/backend/services/tools && PORT=8011 STORAGE_RPC_TARGET=localhost:9013 pnpm dev
 runtime-sandbox: cd apps/backend/services/runtime && PORT=8014 pnpm dev:sandbox
 mfe-admin: cd apps/frontend && PORT=3001 pnpm -F admin dev
 mfe-chat:  cd apps/frontend && PORT=3005 pnpm -F chat dev

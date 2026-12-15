@@ -290,10 +290,16 @@ export async function resolveLocalPlugins(
   if (new Set(activations.map((p) => p.pluginId)).size !== activations.length)
     throw new TurnPreparationRejectedError("重复的插件标识");
   const snapshot = await resolveTurnPluginSnapshot(frozen, activations, async (selection) => {
-    const platform = await resolvePlatform(
-      selection.filter((p) => !localIds.has(p.pluginId)),
-      signal,
-    );
+    const selected = selection.filter((p) => !localIds.has(p.pluginId));
+    const platform: ResolvedTurnPluginSnapshot = selected.length
+      ? await resolvePlatform(selected, signal)
+      : {
+          schemaVersion: 1,
+          snapshotId: digest("empty"),
+          snapshotDigest: "sha256:" + digest("[]"),
+          plugins: [],
+          connectionGrants: [],
+        };
     if (platform.plugins.some((p) => p.manifest.source === "local" || localIds.has(p.manifest.id)))
       throw new TurnPreparationRejectedError("平台与本地插件来源冲突");
     const plugins = [...platform.plugins];

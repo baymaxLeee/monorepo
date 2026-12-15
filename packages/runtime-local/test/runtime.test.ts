@@ -16,7 +16,7 @@ import { afterEach, describe, expect, expectTypeOf, it, onTestFinished, vi } fro
 import { z } from "zod";
 
 import type { LocalEvent, LocalContextUsage, LocalPluginActivation } from "../contracts/bridge.generated";
-import type { InferenceRequest } from "../contracts/inference.generated";
+import type { ModelCallInput } from "../src/runtime/local-model";
 import { importLocalPlugin, listLocalPlugins } from "../src/runtime/local-plugins";
 import { LocalSessionManager, type LocalSessionOptions } from "../src/runtime/session-manager";
 
@@ -73,7 +73,8 @@ async function fixture(
     fileWorker: resolve(import.meta.dirname, "../dist/file-worker.cjs"),
     config: vi.fn<LocalSessionOptions["config"]>(async (providerId, reasoningEffort) => ({
       providerId,
-      providerName: "test",
+      binding: "a".repeat(64),
+      supportsImageInput: true,
       reasoningEffort,
       model: providerId === "provider" ? "test" : providerId,
       contextWindow: 100_000,
@@ -321,6 +322,32 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   });
 
+  it("keeps completed assistant ratings in the local partition and deletes them with the session", async () => {
+    const {
+      runtime,
+      sessionSnapshot: { id },
+      options,
+    } = await fixture(async () => reply(text()));
+    await runtime.send(id, user("rate"), randomUUID());
+    const snapshot = await done(runtime, id);
+    const assistant = snapshot.messages.find((m) => m.role === "assistant")!;
+    expect(assistant).toBeDefined();
+    expect(() => runtime.setFeedback(id, snapshot.messages[0]!.id, "up")).toThrow();
+    runtime.setFeedback(id, assistant.id, "up");
+    expect(runtime.listFeedback(id)).toEqual({ ratings: { [assistant.id]: "up" } });
+    runtimes.splice(runtimes.indexOf(runtime), 1);
+    await runtime.close();
+    const reopened = new LocalSessionManager(options);
+    runtimes.push(reopened);
+    expect(reopened.listFeedback(id)).toEqual({ ratings: { [assistant.id]: "up" } });
+    reopened.setFeedback(id, assistant.id, "down");
+    expect(reopened.listFeedback(id)).toEqual({ ratings: { [assistant.id]: "down" } });
+    reopened.setFeedback(id, assistant.id, null);
+    expect(reopened.listFeedback(id)).toEqual({ ratings: {} });
+    reopened.setFeedback(id, assistant.id, "up");
+    await reopened.remove(id);
+    expect(reopened.store.listFeedback(id)).toEqual({ ratings: {} });
+  });
   it("recovers after deletion committed before attachment and metadata cleanup", async () => {
     const f = await fixture(async () => reply(text()));
     const id = f.sessionSnapshot.id;
@@ -822,14 +849,24 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(calls).toBe(1);
   });
 
-  it("fits the actual SDK prompt and tool declarations before sending long local history to the relay", async () => {
+  it("fits the actual SDK prompt and tool declarations before sending long local history to the model", async () => {
     const ceiling = 131_072;
     const window = 307_200;
     let calls = 0;
     const f = await fixture(
       async (request) => {
         calls++;
-        const { prompt, ...options } = request.options;
+        const { prompt, tools, toolChoice, responseFormat, reasoning, temperature, topP, maxOutputTokens } =
+          request.options;
+        const options = {
+          tools,
+          toolChoice,
+          responseFormat,
+          reasoning,
+          temperature,
+          topP,
+          maxOutputTokens: maxOutputTokens!,
+        };
         const input = estimateModelContextTokens(prompt) + estimateTextTokens(JSON.stringify(options));
         expect(input + ceiling).toBeGreaterThan(window);
         expect(input + options.maxOutputTokens).toBeLessThanOrEqual(window);
@@ -839,7 +876,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       {
         config: async (providerId, reasoningEffort) => ({
           providerId,
-          providerName: "test",
+          binding: "a".repeat(64),
+          supportsImageInput: true,
           reasoningEffort,
           model: "test",
           contextWindow: window,
@@ -960,7 +998,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       {
         config: async () => ({
           providerId: "provider",
-          providerName: "test",
+          binding: "a".repeat(64),
+          supportsImageInput: true,
           reasoningEffort: "medium",
           model: "test",
           contextWindow: 48_000,
@@ -1034,7 +1073,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       .fn<LocalSessionOptions["config"]>()
       .mockResolvedValueOnce({
         providerId: "provider",
-        providerName: "test",
+        binding: "a".repeat(64),
+        supportsImageInput: true,
         reasoningEffort: "medium",
         model: "test",
         contextWindow: 100_000,
@@ -1043,7 +1083,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       })
       .mockResolvedValue({
         providerId: "provider",
-        providerName: "test",
+        binding: "a".repeat(64),
+        supportsImageInput: true,
         reasoningEffort: "medium",
         model: "drifted-model",
         contextWindow: 100_000,
@@ -1064,7 +1105,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
   });
 
   it("switches the actual model, effort and tool policy at the next sample of the same Turn", async () => {
-    const requests: InferenceRequest[] = [];
+    const requests: ModelCallInput[] = [];
     const events: LocalEvent[] = [];
     let settingsAppliedBeforeSecondRequest = false;
     let markEntered!: () => void;
@@ -1183,7 +1224,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
   });
 
   it("reuses the in-memory model configuration across unchanged steps", async () => {
-    const requests: InferenceRequest[] = [];
+    const requests: ModelCallInput[] = [];
     const f = await fixture(async (request) => {
       requests.push(request);
       return reply(
@@ -1210,7 +1251,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
   it("loads an installed portable local skill alongside the Admin selection in one frozen turn", async () => {
     const platform = docsSnapshot();
     const resolvePlatform = vi.fn(async () => platform);
-    const requests: InferenceRequest[] = [];
+    const requests: ModelCallInput[] = [];
     const f = await fixture(
       async (request) => {
         requests.push(request);
@@ -1256,7 +1297,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
   });
 
   it("freezes plugin tools for the Turn, persists only the audit snapshot and disposes resources", async () => {
-    const requests: InferenceRequest[] = [];
+    const requests: ModelCallInput[] = [];
     const dispose = vi.fn(async () => {});
     const snapshot = docsSnapshot();
     const manifest = snapshot.plugins[0].manifest;
@@ -1319,7 +1360,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
   });
 
   it("does not invent workspace changes for a capability question", async () => {
-    const requests: InferenceRequest[] = [];
+    const requests: ModelCallInput[] = [];
     const f = await fixture(async (request) => {
       requests.push(request);
       return reply(text());
@@ -1434,7 +1475,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
         {
           config: async (providerId, reasoningEffort) => ({
             providerId,
-            providerName: "test",
+            binding: "a".repeat(64),
+            supportsImageInput: true,
             reasoningEffort,
             model: drifted ? "changed" : "test",
             contextWindow: 100_000,
@@ -1541,7 +1583,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
 
   it("resumes the same development agent after a silent completion and receives its explicit report", async () => {
     const events: LocalEvent[] = [];
-    const childRequests: InferenceRequest[] = [];
+    const childRequests: ModelCallInput[] = [];
     let parentStep = 0;
     let childStep = 0;
     const f = await fixture(
@@ -1857,7 +1899,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
   });
 
   it("discovers the same deferred media tools in a local turn", async () => {
-    const requests: InferenceRequest[] = [];
+    const requests: ModelCallInput[] = [];
     const f = await fixture(async (request) => {
       requests.push(request);
       return reply(
@@ -1897,7 +1939,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const bytes = new TextEncoder().encode("png");
     const referenceBytes = new TextEncoder().encode("reference");
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(bytes));
-    const requests: InferenceRequest[] = [];
+    const requests: ModelCallInput[] = [];
     const media = vi.fn<LocalSessionOptions["media"]>().mockResolvedValueOnce({
       kind: "image",
       files: [
@@ -2115,7 +2157,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
   });
 
   it("exposes ask_user on every root turn and resumes from a validated answer", async () => {
-    const requests: InferenceRequest[] = [];
+    const requests: ModelCallInput[] = [];
     const f = await fixture(async (request) => {
       requests.push(request);
       return requests.length === 1
@@ -2159,7 +2201,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
   });
 
   it("exposes Agent UI tools only for an opted-in turn and resumes that same turn from a validated page result", async () => {
-    const requests: InferenceRequest[] = [];
+    const requests: ModelCallInput[] = [];
     const f = await fixture(async (request) => {
       requests.push(request);
       return requests.length === 1
@@ -2222,7 +2264,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
   });
 
   it("delivers a real workspace change once across read-only model steps", async () => {
-    const requests: InferenceRequest[] = [];
+    const requests: ModelCallInput[] = [];
     const f = await fixture(async (request) => {
       requests.push(request);
       return reply(
@@ -2256,7 +2298,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
   });
 
   it("keeps later tool calls valid after an earlier call mutates the same workspace", async () => {
-    const requests: InferenceRequest[] = [];
+    const requests: ModelCallInput[] = [];
     const f = await fixture(async (request) => {
       requests.push(request);
       return reply(
@@ -2500,7 +2542,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
   });
 
   it("executes shared sandbox tools, persists history and supplies external changes to the next turn", async () => {
-    const requests: InferenceRequest[] = [];
+    const requests: ModelCallInput[] = [];
     const f = await fixture(async (request) => {
       requests.push(request);
       return reply(
@@ -2547,7 +2589,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
   });
 
   it("executes model-visible read, CAS overwrite, and patch tools through the Seatbelt file worker", async () => {
-    const requests: InferenceRequest[] = [];
+    const requests: ModelCallInput[] = [];
     const events: LocalEvent[] = [];
     const alphaHash = createHash("sha256").update("alpha\n").digest("hex");
     const f = await fixture(
@@ -3005,7 +3047,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
   it("reads selected files in Seatbelt, preserves the reference across restart and isolates other sessions", async () => {
     let source = "";
     const token = randomUUID();
-    const requests: InferenceRequest[] = [];
+    const requests: ModelCallInput[] = [];
     const f = await fixture(async (request) => {
       requests.push(request);
       const toolName = requests.length === 1 ? "read_file" : "bash";
@@ -3050,7 +3092,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
   });
 
   it("does not expose cloud artifact publication in the local workspace", async () => {
-    const requests: InferenceRequest[] = [];
+    const requests: ModelCallInput[] = [];
     const f = await fixture(async (request) => {
       requests.push(request);
       return reply(text());
@@ -3066,7 +3108,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
   });
 
   it("admits a running supplement into the next SDK step and persists the official part", async () => {
-    const requests: InferenceRequest[] = [];
+    const requests: ModelCallInput[] = [];
     const events: LocalEvent[] = [];
     let pendingAtNextSample: string[] | undefined;
     const f = await fixture(
@@ -3205,7 +3247,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
   it("redirects a model before its first reply without waiting for the old provider", async () => {
     const entered = gate();
     const release = gate();
-    const requests: InferenceRequest[] = [];
+    const requests: ModelCallInput[] = [];
     let originalSignal: AbortSignal | undefined;
     const f = await fixture(async (request, signal) => {
       requests.push(request);
@@ -3240,7 +3282,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
   it("steers the current sample before output even if an earlier step already published text", async () => {
     const entered = gate();
     const release = gate();
-    const requests: InferenceRequest[] = [];
+    const requests: ModelCallInput[] = [];
     let secondSignal: AbortSignal | undefined;
     const f = await fixture(async (request, signal) => {
       requests.push(request);
@@ -3270,7 +3312,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
   it("keeps the streaming reply when a follow-up arrives after its first text", async () => {
     const output = gate();
     const release = gate();
-    const requests: InferenceRequest[] = [];
+    const requests: ModelCallInput[] = [];
     let originalSignal: AbortSignal | undefined;
     const f = await fixture(
       async (request, signal) => {
@@ -3310,7 +3352,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
   });
 
   it("claims a queued next-turn as a fresh physical attempt after the current Turn settles", async () => {
-    const requests: InferenceRequest[] = [];
+    const requests: ModelCallInput[] = [];
     const f = await fixture(async (request) => {
       requests.push(request);
       return reply(
@@ -3375,7 +3417,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
 
   it.each(["live", "restart"])("steering supersedes a parked approval on the same Turn (%s)", async (mode) => {
     const reviewed = reviewedBashCall();
-    const prompts: InferenceRequest[] = [];
+    const prompts: ModelCallInput[] = [];
     const f = await fixture(async (request, signal) => {
       prompts.push(request);
       return reviewed(request, signal);

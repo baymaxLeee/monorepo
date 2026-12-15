@@ -7,7 +7,7 @@ import { z } from "zod";
 
 import type { RuntimeProviderCapability, TurnCapabilities } from "../../application/agent/runs/capabilities.js";
 import { getServerSettings } from "../../config/server.js";
-import { mediaCapabilitiesSchema, providerCapabilitySchema } from "../provider/capability.js";
+import { toolGrantSchema, providerCapabilitySchema } from "../provider/capability.js";
 
 const skillFileSchema = z.union([
   z.object({ storageKind: z.literal("inline"), mimeType: z.string().nullable(), content: z.string() }).strict(),
@@ -27,7 +27,7 @@ const skillFileSchema = z.union([
 const renewedTurnCapabilitiesSchema = z
   .object({
     provider: providerCapabilitySchema,
-    media: mediaCapabilitiesSchema,
+    toolGrant: toolGrantSchema,
     plugins: z.unknown().transform((value, context): ResolvedTurnPluginSnapshot => {
       try {
         validateResolvedSnapshot(value as ResolvedTurnPluginSnapshot);

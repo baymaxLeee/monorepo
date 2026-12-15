@@ -17,15 +17,14 @@
 #                                     ├─ ai-gateway:8017
 #                                     ├─ chat:8009
 #                                     ├─ canvas:8012
-#                                     ├─ runtime-server:8015 (internal only)
+#                                     ├─ tools:8011
 #                                     ├─ knowledge:8010
 #                                     └─ telemetry:8008
 #                                         ↓
 #                                    postgres + redis (internal)
 #
-# One shared Postgres instance (pgvector image) holds every service database
-# (iam / admin / ai_gateway / canvas / chat / runtime / telemetry business schemas, knowledge rows +
-# RAG vectors, and Runtime worker's Workflow World) — see docs/ADR/0029.
+# Chat calls the internal Runtime server on 8015. Runtime uses Sandbox for
+# workspace execution and calls Tools for search and media operations.
 #
 # Image source: ghcr.io/<owner>/<repo>/<service>:<tag>
 # Images are built and pushed by .github/workflows/build-images.yml.
@@ -71,12 +70,8 @@ services:
       retries: 10
     <<: *restart_policy
 
-  # Single shared Postgres instance (pgvector superset image). Holds:
-  #   - `workflow`  → Runtime worker's Workflow World (@workflow/world-postgres)
-  #   - `knowledge` → knowledge service rows + RAG vectors (CREATE EXTENSION vector)
-  #   - `iam` / `admin` / `chat` / `runtime` / `telemetry` → business schemas
-  # All migrated off MySQL (docs/ADR/0029). Local dev runs the same container
-  # (root docker-compose.yml) for dev/prod parity — see docs/微服务/runtime.md.
+  # Each service owns its database and role. Only Knowledge enables vector.
+  # Tools uses the dedicated Workflow World as well as its task database.
   postgres:
     image: pgvector/pgvector:pg16
     container_name: monorepo-postgres
@@ -166,6 +161,7 @@ services:
       ADMIN_POSTGRES_PASSWORD: ${ADMIN_POSTGRES_PASSWORD:?ADMIN_POSTGRES_PASSWORD is required}
       AI_GATEWAY_POSTGRES_PASSWORD: ${AI_GATEWAY_POSTGRES_PASSWORD:?AI_GATEWAY_POSTGRES_PASSWORD is required}
       CHAT_POSTGRES_PASSWORD: ${CHAT_POSTGRES_PASSWORD:?CHAT_POSTGRES_PASSWORD is required}
+      TOOLS_POSTGRES_PASSWORD: ${TOOLS_POSTGRES_PASSWORD:?TOOLS_POSTGRES_PASSWORD is required}
       RUNTIME_POSTGRES_PASSWORD: ${RUNTIME_POSTGRES_PASSWORD:?RUNTIME_POSTGRES_PASSWORD is required}
       CANVAS_POSTGRES_PASSWORD: ${CANVAS_POSTGRES_PASSWORD:?CANVAS_POSTGRES_PASSWORD is required}
       STORAGE_POSTGRES_PASSWORD: ${STORAGE_POSTGRES_PASSWORD:?STORAGE_POSTGRES_PASSWORD is required}
@@ -174,13 +170,11 @@ services:
     restart: "no"
 
   workflow-db-init:
-    image: ${IMAGE_REGISTRY:?IMAGE_REGISTRY is required}/runtime:${IMAGE_TAG:-main}
+    image: ${IMAGE_REGISTRY:?IMAGE_REGISTRY is required}/tools:${IMAGE_TAG:-main}
     container_name: monorepo-workflow-db-init
     depends_on:
       postgres: { condition: service_healthy }
-    # The runtime image intentionally ends in the service workdir. Use the
-    # image-root dependency path so this one-shot job does not resolve against
-    # the service-local node_modules tree, which does not contain the World CLI.
+    # Run the same packaged World and migrations used by Tools.
     command: ["node", "/app/node_modules/@workflow/world-postgres/bin/setup.js"]
     environment:
       WORKFLOW_POSTGRES_URL: postgres://workflow:${WORKFLOW_POSTGRES_PASSWORD}@postgres:5432/workflow
@@ -245,6 +239,7 @@ services:
       ACCESS_TOKEN_SECRET: ${ACCESS_TOKEN_SECRET:?ACCESS_TOKEN_SECRET is required}
       INTERNAL_API_TOKEN: ${GATEWAY_INTERNAL_API_TOKEN:?GATEWAY_INTERNAL_API_TOKEN is required}
       ADMIN_SERVICE_URL: http://admin:8001
+      TOOLS_SERVICE_URL: http://tools:8011
       AI_GATEWAY_SERVICE_URL: http://ai-gateway:8017
       STORAGE_SERVICE_URL: http://storage:8013
       CHAT_SERVICE_URL: http://chat:8009
@@ -270,7 +265,7 @@ services:
       ENVIRONMENT: single-vps
       PORT: "8013"
       RPC_PORT: "9013"
-      INTERNAL_SERVICE_TOKENS: '{"admin":"${ADMIN_INTERNAL_API_TOKEN:?ADMIN_INTERNAL_API_TOKEN is required}","canvas":"${CANVAS_INTERNAL_API_TOKEN:?CANVAS_INTERNAL_API_TOKEN is required}","knowledge":"${KNOWLEDGE_INTERNAL_API_TOKEN:?KNOWLEDGE_INTERNAL_API_TOKEN is required}","runtime":"${RUNTIME_INTERNAL_API_TOKEN:?RUNTIME_INTERNAL_API_TOKEN is required}"}'
+      INTERNAL_SERVICE_TOKENS: '{"tools":"${TOOLS_INTERNAL_API_TOKEN:?TOOLS_INTERNAL_API_TOKEN is required}","admin":"${ADMIN_INTERNAL_API_TOKEN:?ADMIN_INTERNAL_API_TOKEN is required}","canvas":"${CANVAS_INTERNAL_API_TOKEN:?CANVAS_INTERNAL_API_TOKEN is required}","knowledge":"${KNOWLEDGE_INTERNAL_API_TOKEN:?KNOWLEDGE_INTERNAL_API_TOKEN is required}","runtime":"${RUNTIME_INTERNAL_API_TOKEN:?RUNTIME_INTERNAL_API_TOKEN is required}"}'
       REDIS_URL: redis://redis:6379/0
       STORAGE_DELIVERY_URL_TTL: ${STORAGE_DELIVERY_URL_TTL:-6h}
       POSTGRES_HOST: postgres
@@ -324,7 +319,7 @@ services:
       AI_GATEWAY_INTERNAL_URL: http://ai-gateway:8017
       AI_GATEWAY_DEFAULT_USER_TOKEN_LIMIT: ${AI_GATEWAY_DEFAULT_USER_TOKEN_LIMIT:-100000000}
       AI_GATEWAY_SECRET_KEY: ${AI_GATEWAY_SECRET_KEY:?AI_GATEWAY_SECRET_KEY is required}
-      INTERNAL_SERVICE_TOKENS: '{"admin":"${ADMIN_INTERNAL_API_TOKEN:?ADMIN_INTERNAL_API_TOKEN is required}","canvas":"${CANVAS_INTERNAL_API_TOKEN:?CANVAS_INTERNAL_API_TOKEN is required}","chat":"${CHAT_INTERNAL_API_TOKEN:?CHAT_INTERNAL_API_TOKEN is required}","gateway":"${GATEWAY_INTERNAL_API_TOKEN:?GATEWAY_INTERNAL_API_TOKEN is required}","knowledge":"${KNOWLEDGE_INTERNAL_API_TOKEN:?KNOWLEDGE_INTERNAL_API_TOKEN is required}"}'
+      INTERNAL_SERVICE_TOKENS: '{"tools":"${TOOLS_INTERNAL_API_TOKEN:?TOOLS_INTERNAL_API_TOKEN is required}","admin":"${ADMIN_INTERNAL_API_TOKEN:?ADMIN_INTERNAL_API_TOKEN is required}","canvas":"${CANVAS_INTERNAL_API_TOKEN:?CANVAS_INTERNAL_API_TOKEN is required}","chat":"${CHAT_INTERNAL_API_TOKEN:?CHAT_INTERNAL_API_TOKEN is required}","gateway":"${GATEWAY_INTERNAL_API_TOKEN:?GATEWAY_INTERNAL_API_TOKEN is required}","knowledge":"${KNOWLEDGE_INTERNAL_API_TOKEN:?KNOWLEDGE_INTERNAL_API_TOKEN is required}"}'
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
       POSTGRES_USER: ai_gateway
@@ -486,13 +481,12 @@ services:
       KNOWLEDGE_SERVICE_URL: http://knowledge:8010
       CANVAS_SERVICE_URL: http://canvas:8012
       STORAGE_RPC_TARGET: storage:9013
-      RUNTIME_WORKER_URL: http://runtime-worker:8011
+      TOOLS_SERVICE_URL: http://tools:8011
+      STORAGE_SERVICE_URL: http://storage:8013
       RUNTIME_SANDBOX_URL: http://runtime-sandbox:8014
       INTERNAL_API_TOKEN: ${RUNTIME_INTERNAL_API_TOKEN:?RUNTIME_INTERNAL_API_TOKEN is required}
       INTERNAL_SERVICE_TOKENS: '{"chat":"${CHAT_INTERNAL_API_TOKEN:?CHAT_INTERNAL_API_TOKEN is required}"}'
       TOOL_APPROVAL_SECRET: ${TOOL_APPROVAL_SECRET:?TOOL_APPROVAL_SECRET is required}
-      EXA_API_KEY: ${EXA_API_KEY:?EXA_API_KEY is required}
-      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
       RUNTIME_AGENT_LEASE_SECONDS: "30"
     <<: *restart_policy
 
@@ -546,24 +540,23 @@ services:
     security_opt: [no-new-privileges:true]
     <<: *restart_policy
 
-  runtime-worker:
-    image: ${IMAGE_REGISTRY:?IMAGE_REGISTRY is required}/runtime:${IMAGE_TAG:-main}
-    container_name: monorepo-runtime-worker
-    command: ["node", "--import", "tsx", "src/cmd/worker/production.ts"]
+  tools:
+    image: ${IMAGE_REGISTRY:?IMAGE_REGISTRY is required}/tools:${IMAGE_TAG:-main}
+    container_name: monorepo-tools
     depends_on:
       postgres: { condition: service_healthy }
       db-init: { condition: service_completed_successfully }
       workflow-db-init: { condition: service_completed_successfully }
     environment:
       ENVIRONMENT: single-vps
-      OTEL_SERVICE_NAME: runtime-worker
+      OTEL_SERVICE_NAME: tools
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       PORT: "8011"
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
-      POSTGRES_USER: runtime
-      POSTGRES_PASSWORD: ${RUNTIME_POSTGRES_PASSWORD:?RUNTIME_POSTGRES_PASSWORD is required}
-      POSTGRES_DATABASE: runtime
+      POSTGRES_USER: tools
+      POSTGRES_PASSWORD: ${TOOLS_POSTGRES_PASSWORD:?TOOLS_POSTGRES_PASSWORD is required}
+      POSTGRES_DATABASE: tools
       # A deployed environment MUST use the durable Postgres
       # World, never the filesystem-backed Local World (it isn't shared
       # across replicas or container restarts).
@@ -572,10 +565,11 @@ services:
       WORKFLOW_POSTGRES_WORKER_CONCURRENCY: "20"
       WORKFLOW_POSTGRES_MAX_POOL_SIZE: "24"
       WORKFLOW_POSTGRES_APPLICATION_MANAGED_SHUTDOWN: "1"
-      FILE_TASK_CONCURRENCY: "8"
-      INTERNAL_API_TOKEN: ${RUNTIME_INTERNAL_API_TOKEN:?RUNTIME_INTERNAL_API_TOKEN is required}
-      INTERNAL_SERVICE_TOKENS: '{"runtime":"${RUNTIME_INTERNAL_API_TOKEN:?RUNTIME_INTERNAL_API_TOKEN is required}"}'
-      # Frozen provider capabilities are supplied by the Runtime server.
+      AI_GATEWAY_RPC_TARGET: ai-gateway:9017
+      INTERNAL_API_TOKEN: ${TOOLS_INTERNAL_API_TOKEN:?TOOLS_INTERNAL_API_TOKEN is required}
+      INTERNAL_SERVICE_TOKENS: '{"gateway":"${GATEWAY_INTERNAL_API_TOKEN:?GATEWAY_INTERNAL_API_TOKEN is required}","runtime":"${RUNTIME_INTERNAL_API_TOKEN:?RUNTIME_INTERNAL_API_TOKEN is required}"}'
+      EXA_API_KEY: ${EXA_API_KEY:?EXA_API_KEY is required}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
       PUBLIC_GATEWAY_URL: ${PUBLIC_GATEWAY_URL:?PUBLIC_GATEWAY_URL is required}
       STORAGE_RPC_TARGET: storage:9013
     <<: *restart_policy

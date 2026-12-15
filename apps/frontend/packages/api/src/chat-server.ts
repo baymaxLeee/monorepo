@@ -93,44 +93,6 @@ export const AgentRunRequestTrigger = {
   "regenerate-message": "regenerate-message",
 } as const;
 
-export type RuntimeMediaProviderCapabilityProviderKind =
-  (typeof RuntimeMediaProviderCapabilityProviderKind)[keyof typeof RuntimeMediaProviderCapabilityProviderKind];
-
-export const RuntimeMediaProviderCapabilityProviderKind = {
-  image: "image",
-  video: "video",
-} as const;
-
-/**
- * @nullable
- */
-export type RuntimeMediaProviderCapabilityPricing = {
-  currency: string;
-  unit: "generated_item" | "generated_second";
-  /** @minimum 0 */
-  unitPriceMicros: number;
-} | null;
-
-export interface RuntimeMediaProviderCapability {
-  accessToken: string;
-  baseUrl: string;
-  /** @minimum 0 */
-  contextWindow: number;
-  id: string;
-  isDefault: boolean;
-  /** @minimum 0 */
-  maxOutputTokens: number;
-  model: string;
-  /** @nullable */
-  pricing: RuntimeMediaProviderCapabilityPricing;
-  providerKind: RuntimeMediaProviderCapabilityProviderKind;
-}
-
-export interface RuntimeMediaCapabilities {
-  /** @maxItems 32 */
-  providers: RuntimeMediaProviderCapability[];
-}
-
 export interface MemoryDatum {
   /**
    * @minLength 1
@@ -233,7 +195,6 @@ export interface FrozenSkillSnapshot {
 export type TurnCapabilitiesPlugins = { [key: string]: unknown };
 
 export interface TurnCapabilities {
-  media: RuntimeMediaCapabilities;
   /** @maxItems 64 */
   memories: MemoryDatum[];
   /** Validated immutable plugin snapshot with ephemeral opaque connection grants */
@@ -241,6 +202,8 @@ export interface TurnCapabilities {
   provider: RuntimeProviderCapability;
   /** @maxItems 64 */
   skills: FrozenSkillSnapshot[];
+  /** @minLength 1 */
+  toolGrant: string;
 }
 
 export interface AgentRunRequest {
@@ -780,340 +743,6 @@ export interface InteractionResponseResult {
   revision: number;
 }
 
-export interface LocalInferenceConfigRequest {
-  provider: RuntimeProviderCapability;
-  reasoningEffort: ReasoningEffort;
-}
-
-export type LocalInferenceSchema0 =
-  | string
-  | number
-  | boolean
-  | null
-  | (LocalInferenceSchema0 | null)[]
-  | { [key: string]: LocalInferenceSchema0 | null };
-
-export type LocalInferenceSchema1 =
-  | string
-  | number
-  | boolean
-  | null
-  | (LocalInferenceSchema1 | null)[]
-  | { [key: string]: LocalInferenceSchema1 | null };
-
-export type LocalInferenceStreamRequestRequestOptionsPromptItem =
-  | {
-      content: string;
-      role: "system";
-    }
-  | {
-      content: (
-        | {
-            text: string;
-            type: "text";
-          }
-        | {
-            data:
-              | {
-                  /** @pattern ^[A-Za-z0-9+/]*={0,2}$ */
-                  data: string;
-                  type: "data";
-                }
-              | {
-                  text: string;
-                  type: "text";
-                };
-            /** @maxLength 255 */
-            filename?: string;
-            /** @maxLength 200 */
-            mediaType: string;
-            type: "file";
-          }
-      )[];
-      role: "user";
-    }
-  | {
-      content: (
-        | {
-            text: string;
-            type: "text";
-          }
-        | {
-            text: string;
-            type: "reasoning";
-          }
-        | {
-            data:
-              | {
-                  /** @pattern ^[A-Za-z0-9+/]*={0,2}$ */
-                  data: string;
-                  type: "data";
-                }
-              | {
-                  text: string;
-                  type: "text";
-                };
-            /** @maxLength 255 */
-            filename?: string;
-            /** @maxLength 200 */
-            mediaType: string;
-            type: "file";
-          }
-        | {
-            input: LocalInferenceSchema0 | null;
-            providerExecuted?: false;
-            toolCallId: string;
-            toolName: string;
-            type: "tool-call";
-          }
-        | {
-            output:
-              | {
-                  type: "text" | "error-text";
-                  value: string;
-                }
-              | {
-                  type: "json" | "error-json";
-                  value: LocalInferenceSchema1 | null;
-                }
-              | {
-                  reason?: string;
-                  type: "execution-denied";
-                }
-              | {
-                  type: "content";
-                  value: (
-                    | {
-                        text: string;
-                        type: "text";
-                      }
-                    | {
-                        data:
-                          | {
-                              /** @pattern ^[A-Za-z0-9+/]*={0,2}$ */
-                              data: string;
-                              type: "data";
-                            }
-                          | {
-                              text: string;
-                              type: "text";
-                            };
-                        /** @maxLength 255 */
-                        filename?: string;
-                        /** @maxLength 200 */
-                        mediaType: string;
-                        type: "file";
-                      }
-                  )[];
-                };
-            toolCallId: string;
-            toolName: string;
-            type: "tool-result";
-          }
-      )[];
-      role: "assistant";
-    }
-  | {
-      content: {
-        output:
-          | {
-              type: "text" | "error-text";
-              value: string;
-            }
-          | {
-              type: "json" | "error-json";
-              value: LocalInferenceSchema1 | null;
-            }
-          | {
-              reason?: string;
-              type: "execution-denied";
-            }
-          | {
-              type: "content";
-              value: (
-                | {
-                    text: string;
-                    type: "text";
-                  }
-                | {
-                    data:
-                      | {
-                          /** @pattern ^[A-Za-z0-9+/]*={0,2}$ */
-                          data: string;
-                          type: "data";
-                        }
-                      | {
-                          text: string;
-                          type: "text";
-                        };
-                    /** @maxLength 255 */
-                    filename?: string;
-                    /** @maxLength 200 */
-                    mediaType: string;
-                    type: "file";
-                  }
-              )[];
-            };
-        toolCallId: string;
-        toolName: string;
-        type: "tool-result";
-      }[];
-      role: "tool";
-    };
-
-export type LocalInferenceStreamRequestRequestOptionsReasoning =
-  (typeof LocalInferenceStreamRequestRequestOptionsReasoning)[keyof typeof LocalInferenceStreamRequestRequestOptionsReasoning];
-
-export const LocalInferenceStreamRequestRequestOptionsReasoning = {
-  "provider-default": "provider-default",
-  none: "none",
-  minimal: "minimal",
-  low: "low",
-  medium: "medium",
-  high: "high",
-  xhigh: "xhigh",
-  max: "max",
-} as const;
-
-export type LocalInferenceSchema2 =
-  | string
-  | number
-  | boolean
-  | null
-  | (LocalInferenceSchema2 | null)[]
-  | { [key: string]: LocalInferenceSchema2 | null };
-
-export type LocalInferenceStreamRequestRequestOptionsResponseFormat =
-  | {
-      type: "text";
-    }
-  | {
-      /** @maxLength 1000 */
-      description?: string;
-      /**
-       * @maxLength 128
-       * @pattern ^[a-zA-Z0-9_-]+$
-       */
-      name?: string;
-      schema?: { [key: string]: LocalInferenceSchema2 | null };
-      type: "json";
-    };
-
-export type LocalInferenceStreamRequestRequestOptionsToolChoice =
-  | {
-      type: "auto" | "none" | "required";
-    }
-  | {
-      toolName: string;
-      type: "tool";
-    };
-
-export type LocalInferenceSchema4 =
-  | string
-  | number
-  | boolean
-  | null
-  | (LocalInferenceSchema4 | null)[]
-  | { [key: string]: LocalInferenceSchema4 | null };
-
-export type LocalInferenceSchema3 =
-  | string
-  | number
-  | boolean
-  | null
-  | (LocalInferenceSchema3 | null)[]
-  | { [key: string]: LocalInferenceSchema3 | null };
-
-export type LocalInferenceStreamRequestRequestOptionsToolsItem =
-  | {
-      description?: string;
-      inputExamples?: {
-        input: { [key: string]: LocalInferenceSchema4 | null };
-      }[];
-      inputSchema: { [key: string]: LocalInferenceSchema3 | null };
-      /**
-       * @maxLength 128
-       * @pattern ^[a-zA-Z0-9_-]+$
-       */
-      name: string;
-      strict?: boolean;
-      type: "function";
-    }
-  | {
-      args: {
-        description: string;
-        format: {
-          /** @maxLength 4096 */
-          definition: string;
-          syntax: "lark";
-          type: "grammar";
-        };
-      };
-      id: "openai.custom";
-      name: "apply_patch";
-      type: "provider";
-    };
-
-export type LocalInferenceStreamRequestRequestOptions = {
-  /**
-   * @maximum 9007199254740991
-   * @exclusiveMinimum 0
-   */
-  maxOutputTokens: number;
-  /** @minItems 1 */
-  prompt: LocalInferenceStreamRequestRequestOptionsPromptItem[];
-  reasoning?: LocalInferenceStreamRequestRequestOptionsReasoning;
-  responseFormat?: LocalInferenceStreamRequestRequestOptionsResponseFormat;
-  /**
-   * @minimum 0
-   * @maximum 2
-   */
-  temperature?: number;
-  toolChoice?: LocalInferenceStreamRequestRequestOptionsToolChoice;
-  /** @maxItems 128 */
-  tools?: LocalInferenceStreamRequestRequestOptionsToolsItem[];
-  /**
-   * @minimum 0
-   * @maximum 1
-   */
-  topP?: number;
-};
-
-export type LocalInferenceStreamRequestRequestReasoningEffort =
-  (typeof LocalInferenceStreamRequestRequestReasoningEffort)[keyof typeof LocalInferenceStreamRequestRequestReasoningEffort];
-
-export const LocalInferenceStreamRequestRequestReasoningEffort = {
-  none: "none",
-  minimal: "minimal",
-  low: "low",
-  medium: "medium",
-  high: "high",
-  xhigh: "xhigh",
-  max: "max",
-} as const;
-
-export type LocalInferenceStreamRequestRequest = {
-  /**
-   * @minLength 1
-   * @maxLength 200
-   */
-  model: string;
-  options: LocalInferenceStreamRequestRequestOptions;
-  /**
-   * @minLength 1
-   * @maxLength 32
-   */
-  providerId: string;
-  reasoningEffort: LocalInferenceStreamRequestRequestReasoningEffort;
-  /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
-  requestId: string;
-};
-
-export interface LocalInferenceStreamRequest {
-  provider: RuntimeProviderCapability;
-  request: LocalInferenceStreamRequestRequest;
-}
-
 export type MCPAppCallInputArguments = { [key: string]: unknown };
 
 export interface MCPAppCallInput {
@@ -1329,24 +958,6 @@ export type StartConversationStream409 = {
   message: string;
 };
 
-export type SetMessageFeedbackBodyLocalTarget = {
-  /**
-   * @maxLength 200
-   * @nullable
-   */
-  model?: string | null;
-  /**
-   * @maxLength 32
-   * @nullable
-   */
-  provider_id?: string | null;
-  /**
-   * @maxLength 128
-   * @nullable
-   */
-  turn_id?: string | null;
-};
-
 export type SetMessageFeedbackBodyRating =
   (typeof SetMessageFeedbackBodyRating)[keyof typeof SetMessageFeedbackBodyRating];
 
@@ -1357,333 +968,12 @@ export const SetMessageFeedbackBodyRating = {
 } as const;
 
 export type SetMessageFeedbackBody = {
-  local_target?: SetMessageFeedbackBodyLocalTarget;
   /**
    * @minLength 1
    * @maxLength 128
    */
   message_id: string;
   rating: SetMessageFeedbackBodyRating;
-};
-
-export type GetLocalInferenceConfigParams = {
-  provider_id: string;
-  reasoning_effort: ReasoningEffort;
-};
-
-export type GetLocalInferenceConfig200ReasoningEffort =
-  (typeof GetLocalInferenceConfig200ReasoningEffort)[keyof typeof GetLocalInferenceConfig200ReasoningEffort];
-
-export const GetLocalInferenceConfig200ReasoningEffort = {
-  none: "none",
-  minimal: "minimal",
-  low: "low",
-  medium: "medium",
-  high: "high",
-  xhigh: "xhigh",
-  max: "max",
-} as const;
-
-export type GetLocalInferenceConfig200 = {
-  /**
-   * @maximum 9007199254740991
-   * @exclusiveMinimum 0
-   */
-  contextWindow: number;
-  instructions: string;
-  /**
-   * @maximum 9007199254740991
-   * @exclusiveMinimum 0
-   */
-  maxOutputTokens: number;
-  model: string;
-  providerId: string;
-  providerName: string;
-  reasoningEffort: GetLocalInferenceConfig200ReasoningEffort;
-};
-
-export type StreamLocalInferenceBodyOptionsPromptItem =
-  | {
-      content: string;
-      role: "system";
-    }
-  | {
-      content: (
-        | {
-            text: string;
-            type: "text";
-          }
-        | {
-            data:
-              | {
-                  /** @pattern ^[A-Za-z0-9+/]*={0,2}$ */
-                  data: string;
-                  type: "data";
-                }
-              | {
-                  text: string;
-                  type: "text";
-                };
-            /** @maxLength 255 */
-            filename?: string;
-            /** @maxLength 200 */
-            mediaType: string;
-            type: "file";
-          }
-      )[];
-      role: "user";
-    }
-  | {
-      content: (
-        | {
-            text: string;
-            type: "text";
-          }
-        | {
-            text: string;
-            type: "reasoning";
-          }
-        | {
-            data:
-              | {
-                  /** @pattern ^[A-Za-z0-9+/]*={0,2}$ */
-                  data: string;
-                  type: "data";
-                }
-              | {
-                  text: string;
-                  type: "text";
-                };
-            /** @maxLength 255 */
-            filename?: string;
-            /** @maxLength 200 */
-            mediaType: string;
-            type: "file";
-          }
-        | {
-            input: LocalInferenceSchema0 | null;
-            providerExecuted?: false;
-            toolCallId: string;
-            toolName: string;
-            type: "tool-call";
-          }
-        | {
-            output:
-              | {
-                  type: "text" | "error-text";
-                  value: string;
-                }
-              | {
-                  type: "json" | "error-json";
-                  value: LocalInferenceSchema1 | null;
-                }
-              | {
-                  reason?: string;
-                  type: "execution-denied";
-                }
-              | {
-                  type: "content";
-                  value: (
-                    | {
-                        text: string;
-                        type: "text";
-                      }
-                    | {
-                        data:
-                          | {
-                              /** @pattern ^[A-Za-z0-9+/]*={0,2}$ */
-                              data: string;
-                              type: "data";
-                            }
-                          | {
-                              text: string;
-                              type: "text";
-                            };
-                        /** @maxLength 255 */
-                        filename?: string;
-                        /** @maxLength 200 */
-                        mediaType: string;
-                        type: "file";
-                      }
-                  )[];
-                };
-            toolCallId: string;
-            toolName: string;
-            type: "tool-result";
-          }
-      )[];
-      role: "assistant";
-    }
-  | {
-      content: {
-        output:
-          | {
-              type: "text" | "error-text";
-              value: string;
-            }
-          | {
-              type: "json" | "error-json";
-              value: LocalInferenceSchema1 | null;
-            }
-          | {
-              reason?: string;
-              type: "execution-denied";
-            }
-          | {
-              type: "content";
-              value: (
-                | {
-                    text: string;
-                    type: "text";
-                  }
-                | {
-                    data:
-                      | {
-                          /** @pattern ^[A-Za-z0-9+/]*={0,2}$ */
-                          data: string;
-                          type: "data";
-                        }
-                      | {
-                          text: string;
-                          type: "text";
-                        };
-                    /** @maxLength 255 */
-                    filename?: string;
-                    /** @maxLength 200 */
-                    mediaType: string;
-                    type: "file";
-                  }
-              )[];
-            };
-        toolCallId: string;
-        toolName: string;
-        type: "tool-result";
-      }[];
-      role: "tool";
-    };
-
-export type StreamLocalInferenceBodyOptionsReasoning =
-  (typeof StreamLocalInferenceBodyOptionsReasoning)[keyof typeof StreamLocalInferenceBodyOptionsReasoning];
-
-export const StreamLocalInferenceBodyOptionsReasoning = {
-  "provider-default": "provider-default",
-  none: "none",
-  minimal: "minimal",
-  low: "low",
-  medium: "medium",
-  high: "high",
-  xhigh: "xhigh",
-  max: "max",
-} as const;
-
-export type StreamLocalInferenceBodyOptionsResponseFormat =
-  | {
-      type: "text";
-    }
-  | {
-      /** @maxLength 1000 */
-      description?: string;
-      /**
-       * @maxLength 128
-       * @pattern ^[a-zA-Z0-9_-]+$
-       */
-      name?: string;
-      schema?: { [key: string]: LocalInferenceSchema2 | null };
-      type: "json";
-    };
-
-export type StreamLocalInferenceBodyOptionsToolChoice =
-  | {
-      type: "auto" | "none" | "required";
-    }
-  | {
-      toolName: string;
-      type: "tool";
-    };
-
-export type StreamLocalInferenceBodyOptionsToolsItem =
-  | {
-      description?: string;
-      inputExamples?: {
-        input: { [key: string]: LocalInferenceSchema4 | null };
-      }[];
-      inputSchema: { [key: string]: LocalInferenceSchema3 | null };
-      /**
-       * @maxLength 128
-       * @pattern ^[a-zA-Z0-9_-]+$
-       */
-      name: string;
-      strict?: boolean;
-      type: "function";
-    }
-  | {
-      args: {
-        description: string;
-        format: {
-          /** @maxLength 4096 */
-          definition: string;
-          syntax: "lark";
-          type: "grammar";
-        };
-      };
-      id: "openai.custom";
-      name: "apply_patch";
-      type: "provider";
-    };
-
-export type StreamLocalInferenceBodyOptions = {
-  /**
-   * @maximum 9007199254740991
-   * @exclusiveMinimum 0
-   */
-  maxOutputTokens: number;
-  /** @minItems 1 */
-  prompt: StreamLocalInferenceBodyOptionsPromptItem[];
-  reasoning?: StreamLocalInferenceBodyOptionsReasoning;
-  responseFormat?: StreamLocalInferenceBodyOptionsResponseFormat;
-  /**
-   * @minimum 0
-   * @maximum 2
-   */
-  temperature?: number;
-  toolChoice?: StreamLocalInferenceBodyOptionsToolChoice;
-  /** @maxItems 128 */
-  tools?: StreamLocalInferenceBodyOptionsToolsItem[];
-  /**
-   * @minimum 0
-   * @maximum 1
-   */
-  topP?: number;
-};
-
-export type StreamLocalInferenceBodyReasoningEffort =
-  (typeof StreamLocalInferenceBodyReasoningEffort)[keyof typeof StreamLocalInferenceBodyReasoningEffort];
-
-export const StreamLocalInferenceBodyReasoningEffort = {
-  none: "none",
-  minimal: "minimal",
-  low: "low",
-  medium: "medium",
-  high: "high",
-  xhigh: "xhigh",
-  max: "max",
-} as const;
-
-export type StreamLocalInferenceBody = {
-  /**
-   * @minLength 1
-   * @maxLength 200
-   */
-  model: string;
-  options: StreamLocalInferenceBodyOptions;
-  /**
-   * @minLength 1
-   * @maxLength 32
-   */
-  providerId: string;
-  reasoningEffort: StreamLocalInferenceBodyReasoningEffort;
-  /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
-  requestId: string;
 };
 
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
@@ -2061,25 +1351,20 @@ export const startConversationStream = (
 };
 
 export const listMessageFeedback = (
-  mode: "cloud" | "local",
   sessionId: string,
   options?: SecondParameter<typeof apiMutator<MessageFeedbackList>>,
 ) => {
-  return apiMutator<MessageFeedbackList>(
-    { url: `/api/chat-server/feedback/${mode}/${sessionId}`, method: "GET" },
-    options,
-  );
+  return apiMutator<MessageFeedbackList>({ url: `/api/chat-server/feedback/${sessionId}`, method: "GET" }, options);
 };
 
 export const setMessageFeedback = (
-  mode: "cloud" | "local",
   sessionId: string,
   setMessageFeedbackBody: SetMessageFeedbackBody,
   options?: SecondParameter<typeof apiMutator<void>>,
 ) => {
   return apiMutator<void>(
     {
-      url: `/api/chat-server/feedback/${mode}/${sessionId}`,
+      url: `/api/chat-server/feedback/${sessionId}`,
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       data: setMessageFeedbackBody,
@@ -2090,34 +1375,6 @@ export const setMessageFeedback = (
 
 export const chatHealthz = (options?: SecondParameter<typeof apiMutator<void>>) => {
   return apiMutator<void>({ url: `/api/chat-server/healthz`, method: "GET" }, options);
-};
-
-export const getLocalInferenceConfig = (
-  params: GetLocalInferenceConfigParams,
-  options?: SecondParameter<typeof apiMutator<GetLocalInferenceConfig200>>,
-) => {
-  return apiMutator<GetLocalInferenceConfig200>(
-    { url: `/api/chat-server/local-inference/config`, method: "GET", params },
-    options,
-  );
-};
-
-/**
- * Constrained AI SDK LanguageModelV4 inference relay. Native provider stream parts as NDJSON; no tool execution or session persistence. See schemas/desktop/README.md.
- */
-export const streamLocalInference = (
-  streamLocalInferenceBody: StreamLocalInferenceBody,
-  options?: SecondParameter<typeof apiMutator<string>>,
-) => {
-  return apiMutator<string>(
-    {
-      url: `/api/chat-server/local-inference/stream`,
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      data: streamLocalInferenceBody,
-    },
-    options,
-  );
 };
 
 export const listActiveMemories = (options?: SecondParameter<typeof apiMutator<UserMemoryList>>) => {
@@ -2213,8 +1470,6 @@ export type StartConversationStreamResult = NonNullable<Awaited<ReturnType<typeo
 export type ListMessageFeedbackResult = NonNullable<Awaited<ReturnType<typeof listMessageFeedback>>>;
 export type SetMessageFeedbackResult = NonNullable<Awaited<ReturnType<typeof setMessageFeedback>>>;
 export type ChatHealthzResult = NonNullable<Awaited<ReturnType<typeof chatHealthz>>>;
-export type GetLocalInferenceConfigResult = NonNullable<Awaited<ReturnType<typeof getLocalInferenceConfig>>>;
-export type StreamLocalInferenceResult = NonNullable<Awaited<ReturnType<typeof streamLocalInference>>>;
 export type ListActiveMemoriesResult = NonNullable<Awaited<ReturnType<typeof listActiveMemories>>>;
 export type ListMemoryCandidatesResult = NonNullable<Awaited<ReturnType<typeof listMemoryCandidates>>>;
 export type UpdateMemoryCandidateResult = NonNullable<Awaited<ReturnType<typeof updateMemoryCandidate>>>;

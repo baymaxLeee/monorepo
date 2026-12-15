@@ -37,7 +37,7 @@ function openDesktopLink(event: MouseEvent<HTMLDivElement>) {
 
 export function ConversationSessionView({
   host,
-  verifyFeedbackReply,
+  feedbackStore,
   title,
   headerAction,
   runtimeStatus,
@@ -50,7 +50,7 @@ export function ConversationSessionView({
   ...stream
 }: Omit<ComponentProps<typeof ChatStream>, "onFeedback" | "ratings" | "runtimeFeedback"> & {
   host: ConversationHost;
-  verifyFeedbackReply?: Parameters<typeof useMessageFeedback>[2];
+  feedbackStore: Parameters<typeof useMessageFeedback>[2];
   title: string;
   headerAction?: ReactNode;
   runtimeStatus?: ComponentProps<typeof ChatRuntimeStatus>;
@@ -71,7 +71,7 @@ export function ConversationSessionView({
   useEffect(() => {
     if (pendingInputs?.some((input) => deliveredIds.has(input.id))) onPendingInputsDelivered?.(deliveredIds);
   }, [pendingInputs, deliveredIds, onPendingInputsDelivered]);
-  const feedback = useMessageFeedback(host.kind, conversationId, verifyFeedbackReply);
+  const feedback = useMessageFeedback(host.kind, conversationId, feedbackStore);
   const onActivePlanChange = useCallback(
     (plan: ActiveTodoList | null) => {
       setActivePlan((current) => {

@@ -22,6 +22,7 @@
   },
   "dependencies": {
     "@ai-sdk/provider": "catalog:",
+    "@repo/platform-client": "workspace:*",
     "@repo/runtime-core": "workspace:*",
     "ai": "catalog:",
     "guarded-fetch": "catalog:",

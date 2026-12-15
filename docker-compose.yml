@@ -9,20 +9,6 @@ services:
       timeout: 3s
       retries: 5
 
-  # Single shared Postgres instance (one instance, many databases):
-  #   - `workflow`  → Runtime worker's Workflow World (@workflow/world-postgres)
-  #   - `knowledge` → knowledge service business rows + RAG vectors (pgvector)
-  #   - `iam` / `admin` / `chat` / `runtime` / `telemetry` → each service's own
-  #     business schema (all migrated off MySQL — see docs/ADR/0029)
-  # Image is pgvector/pgvector (a superset of the official postgres image) so the
-  # knowledge DB can `CREATE EXTENSION vector`; the other DBs are unaffected.
-  #
-  # Dev/prod parity (see docs/微服务/runtime.md): every deployed environment
-  # runs Runtime worker against the self-hosted Postgres
-  # World, so local dev runs the same container rather than defaulting to the
-  # filesystem-backed Local World. This is also how the missing
-  # `getWorld().start()` lifecycle is exercised locally as well; Local World
-  # would hide that class of deployment failure.
   sandbox-proxy:
     image: local/sandbox-proxy:latest
     build:
@@ -41,6 +27,9 @@ services:
     pids_limit: 128
     security_opt: [no-new-privileges:true]
 
+  # Each database-backed service connects with its own role. Tools additionally
+  # uses the Postgres Workflow World in development and in deployed environments.
+  # Only Knowledge enables the vector extension.
   postgres:
     image: pgvector/pgvector:pg16
     container_name: monorepo-postgres

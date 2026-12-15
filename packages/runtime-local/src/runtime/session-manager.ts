@@ -4,6 +4,7 @@ import { cp, realpath, rm, stat } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import type { RemoteMediaRequest, RemoteMediaResult } from "@repo/platform-client/tools";
 import {
   ActiveStreamProjection,
   SessionUIStream,
@@ -63,10 +64,9 @@ import { within } from "../sandboxing/path";
 import { attachmentDirectory, resolveAttachmentReference, selectedWorkspacePath, storeAttachment } from "./attachments";
 import { LocalJournal } from "./journal";
 import { assertLocalProviderConfig, LocalKernelHost, type LocalPreparedCapabilities } from "./local-kernel-host";
+import type { ModelCall } from "./local-model";
 import { resolveLocalPlugins } from "./local-plugins";
-import type { RemoteMediaRequest, RemoteMediaResult } from "./media-tools";
 import { localRecoverySnapshot } from "./recovery-snapshot";
-import type { RelayCall } from "./relay-model";
 import { projectPendingInputs, LocalSessionStore } from "./session-store";
 import { LocalWorkspaces } from "./workspace";
 
@@ -81,7 +81,7 @@ export interface LocalSessionOptions {
   resolvePlugins(activations: readonly PluginActivation[], signal: AbortSignal): Promise<ResolvedTurnPluginSnapshot>;
   webSearch(input: WebSearchInput, signal?: AbortSignal): Promise<WebSearchOutput>;
   media(input: RemoteMediaRequest, signal?: AbortSignal): Promise<RemoteMediaResult>;
-  call: RelayCall;
+  call: ModelCall;
   emit(event: LocalEvent): void;
   reportTaskError(
     error: unknown,
@@ -360,15 +360,15 @@ export class LocalSessionManager {
       controller.abort();
     }
   }
-  getFeedbackTarget(id: string, messageId: string): Awaited<ReturnType<LocalSessionCommands["getFeedbackTarget"]>> {
+  listFeedback(id: string) {
+    this.get(id);
+    return this.store.listFeedback(id);
+  }
+  setFeedback(id: string, messageId: string, rating: "up" | "down" | null) {
     const { view } = this.journal.loadProjection(id);
     const turn = view.turns[messageId];
     if (!turn || turn.status !== "settled") throw new Error("只能评价此会话中已结束的回复");
-    const model = Object.values(view.modelRuns)
-      .filter((run) => "turnId" in run.owner && run.owner.turnId === turn.turnId)
-      .sort((a, b) => b.introducedAt - a.introducedAt)[0];
-    const settings = model && this.journal.settings(id, model.settingsRevision);
-    return { turn_id: turn.turnId, provider_id: settings?.providerId ?? null, model: settings?.model ?? null };
+    this.store.setFeedback(id, turn.turnId, rating);
   }
   get(id: string) {
     return this.active.get(id)?.sessionSnapshot ?? this.store.snapshot(id);
@@ -458,6 +458,7 @@ export class LocalSessionManager {
       title: "本地会话",
       workspace: await realpath(workspace),
       providerId,
+      model: config.model,
       reasoningEffort,
       authorizationMode,
       pluginActivations: structuredClone(pluginActivations),
@@ -777,7 +778,7 @@ export class LocalSessionManager {
     if (current.providerId === providerId && current.reasoningEffort === reasoningEffort) return;
     const config = await this.options.config(providerId, reasoningEffort, new AbortController().signal);
     assertLocalProviderConfig(providerId, config);
-    const updated = { ...sessionSnapshot, providerId, reasoningEffort };
+    const updated = { ...sessionSnapshot, providerId, model: config.model, reasoningEffort };
     if (!this.active.has(id) && sessionSnapshot.status !== "waiting") updated.contextUsage = null;
     const settings = {
       providerId,

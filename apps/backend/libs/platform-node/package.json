@@ -1,0 +1,35 @@
+{
+  "name": "@backend/platform-node",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./foundation": "./src/foundation/index.ts",
+    "./storage": "./src/storage.ts",
+    "./provider-url": "./src/provider-url.ts",
+    "./env": "./src/env.ts",
+    "./database": "./src/database.ts"
+  },
+  "scripts": {
+    "typecheck": "node node_modules/@typescript/native/bin/tsc -p tsconfig.json --noEmit",
+    "test": "node --import tsx --test"
+  },
+  "dependencies": {
+    "@ai-sdk/otel": "catalog:",
+    "@backend/inner-api": "workspace:*",
+    "@opentelemetry/api": "^1.9.1",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.220.0",
+    "@opentelemetry/resources": "^2.9.0",
+    "@opentelemetry/sdk-trace-base": "^2.9.0",
+    "@opentelemetry/sdk-trace-node": "^2.9.0",
+    "hono": "catalog:",
+    "pino": "^9.5.0",
+    "postgres": "^3.4.5"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@typescript/native": "catalog:",
+    "ai": "catalog:",
+    "tsx": "^4.19.0"
+  }
+}

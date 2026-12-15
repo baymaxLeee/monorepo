@@ -4,14 +4,10 @@ import {
   type ReasoningEffort,
 } from "#runtime/provider-model";
 
-export function createInferenceModel(
-  provider: LanguageProviderSnapshot,
-  reasoningEffort?: ReasoningEffort,
-  mode: "stored" | "stateless" = "stored",
-) {
+export function createInferenceModel(provider: LanguageProviderSnapshot, reasoningEffort?: ReasoningEffort) {
   return createProviderModelBinding(provider, {
     parallelToolCalls: true,
     reasoningEffort,
-    store: mode === "stored",
+    store: true,
   });
 }

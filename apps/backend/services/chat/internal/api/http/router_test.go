@@ -133,10 +133,6 @@ func (capabilityResolverStub) ResolveProvider(context.Context, application.AuthC
 	return application.RuntimeProviderCapability{ID: "provider-1", Model: "model-1"}, nil
 }
 
-func (capabilityResolverStub) ResolveMedia(context.Context, application.AuthContext) (application.RuntimeMediaCapabilities, error) {
-	return application.RuntimeMediaCapabilities{Providers: []application.RuntimeMediaProviderCapability{}}, nil
-}
-
 func (capabilityResolverStub) ResolvePlugins(context.Context, application.AuthContext, []application.ConversationPluginSelection) (map[string]any, error) {
 	return map[string]any{"snapshotId": "snapshot-1", "plugins": []any{}}, nil
 }
@@ -179,7 +175,7 @@ func TestMissingGatewayScopeIsRejected(t *testing.T) {
 	}
 }
 
-func TestLocalFeedbackAcceptsAdminModelIdentifierLimit(t *testing.T) {
+func TestLocalFeedbackIsNotRouted(t *testing.T) {
 	feedback := &feedbackRepositoryStub{}
 	handler := New(application.NewService(repositoryStub{FeedbackRepository: feedback}, &runtimeStub{}, capabilityResolverStub{}), "runtime-test")
 	for index := 0; index < 100; index++ {
@@ -194,11 +190,8 @@ func TestLocalFeedbackAcceptsAdminModelIdentifierLimit(t *testing.T) {
 	body := strings.NewReader(`{"message_id":"assistant","rating":"up","local_target":{"turn_id":"turn","provider_id":"provider","model":"` + model + `"}}`)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, scopedRequest(http.MethodPut, "/feedback/local/session", body))
-	if response.Code != http.StatusNoContent {
-		t.Fatalf("response = %d %s", response.Code, response.Body.String())
-	}
-	if feedback.target.Model == nil || *feedback.target.Model != model {
-		t.Fatalf("saved model = %v, want 200-character identifier", feedback.target.Model)
+	if response.Code != http.StatusNotFound || feedback.target.Model != nil {
+		t.Fatal("unexpected local rating")
 	}
 }
 
@@ -613,128 +606,14 @@ func TestCreateInputRejectsClientPluginSelection(t *testing.T) {
 	}
 }
 
-func TestLocalInferenceDeliversFirstRecordBeforeStreamEnds(t *testing.T) {
-	reader, upstream := io.Pipe()
-	handler, runtime := testRouter(&http.Response{
-		StatusCode: http.StatusOK,
-		Header:     http.Header{"Content-Type": []string{"application/x-ndjson; charset=utf-8"}},
-		Body:       reader,
-	})
-	server := httptest.NewServer(handler)
-	defer server.Close()
-	defer upstream.Close()
-	const first = "{\"type\":\"text-start\",\"id\":\"answer\"}\n"
-	go func() { _, _ = io.WriteString(upstream, first) }()
-	req, err := http.NewRequest(http.MethodPost, server.URL+"/local-inference/stream", strings.NewReader(`{"providerId":"provider-1","messages":[]}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header = scopedRequest(http.MethodPost, "/", nil).Header
-	client := server.Client()
-	client.Timeout = 2 * time.Second
-	response, err := client.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer response.Body.Close()
-	got := make([]byte, len(first))
-	if _, err := io.ReadFull(response.Body, got); err != nil || string(got) != first {
-		t.Fatalf("first live record = %q, err = %v", got, err)
-	}
-	if runtime.request.Method != http.MethodPost || runtime.request.Path != "/local-inference/stream" {
-		t.Fatalf("runtime request = %s %s", runtime.request.Method, runtime.request.Path)
-	}
-	forwarded, err := io.ReadAll(runtime.request.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := `{"provider":{"id":"provider-1","model":"model-1","baseUrl":"","accessToken":"","contextWindow":0,"maxOutputTokens":0,"supportsImageInput":false},"request":{"messages":[],"providerId":"provider-1"}}`
-	if string(forwarded) != want {
-		t.Fatalf("runtime request body = %s", forwarded)
-	}
-}
-
-func TestLocalMediaInjectsTheAuthorizedCapabilitySnapshot(t *testing.T) {
-	handler, runtime := testRouter(&http.Response{
-		StatusCode: http.StatusOK,
-		Header:     http.Header{"Content-Type": []string{"application/json"}},
-		Body:       io.NopCloser(strings.NewReader(`{"kind":"image","files":[]}`)),
-	})
-	request := scopedRequest(
-		http.MethodPost,
-		"/local-inference/media",
-		strings.NewReader(`{"tool":"generate_images","ownerRef":"owner","input":{"prompts":["sunset"]}}`),
-	)
-	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, request)
-	if response.Code != http.StatusOK {
-		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
-	}
-	if runtime.request.Path != "/local-inference/media" {
-		t.Fatalf("runtime path = %s", runtime.request.Path)
-	}
-	var forwarded struct {
-		Media   application.RuntimeMediaCapabilities `json:"media"`
-		Request map[string]any                       `json:"request"`
-	}
-	if err := json.NewDecoder(runtime.request.Body).Decode(&forwarded); err != nil {
-		t.Fatal(err)
-	}
-	if forwarded.Media.Providers == nil {
-		t.Fatal("resolved media capability was not injected")
-	}
-	if forwarded.Request["tool"] != "generate_images" || forwarded.Request["ownerRef"] != "owner" {
-		t.Fatalf("forwarded request = %#v", forwarded.Request)
-	}
-}
-
-func TestLocalMediaReferencePreparationPassesSmallMetadataWithoutResolvingCapabilities(t *testing.T) {
-	handler, runtime := testRouter(&http.Response{
-		StatusCode: http.StatusOK,
-		Header:     http.Header{"Content-Type": []string{"application/json"}},
-		Body:       io.NopCloser(strings.NewReader(`{"uploadId":"upload"}`)),
-	})
-	body := `{"ownerRef":"` + strings.Repeat("a", 64) + `","index":0,"path":"reference.png","filename":"reference.png","mediaType":"image/png","sizeBytes":4,"sha256":"` + strings.Repeat("b", 64) + `"}`
-	request := scopedRequest(http.MethodPost, "/local-inference/media/references", strings.NewReader(body))
-	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, request)
-	if response.Code != http.StatusOK {
-		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
-	}
-	if runtime.request.Method != http.MethodPost || runtime.request.Path != "/local-inference/media/references" {
-		t.Fatalf("runtime request = %s %s", runtime.request.Method, runtime.request.Path)
-	}
-	var forwarded map[string]any
-	if err := json.NewDecoder(runtime.request.Body).Decode(&forwarded); err != nil {
-		t.Fatal(err)
-	}
-	if _, injected := forwarded["media"]; injected || forwarded["path"] != "reference.png" || forwarded["ownerRef"] != strings.Repeat("a", 64) {
-		t.Fatalf("forwarded request = %#v", forwarded)
-	}
-}
-
-func TestLocalMediaCancellationPassesThroughWithoutResolvingCapabilities(t *testing.T) {
-	handler, runtime := testRouter(&http.Response{
-		StatusCode: http.StatusOK,
-		Header:     http.Header{"Content-Type": []string{"application/json"}},
-		Body:       io.NopCloser(strings.NewReader(`{"status":"cancelled"}`)),
-	})
-	body := `{"tool":"generate_video","ownerRef":"` + strings.Repeat("a", 64) + `"}`
-	request := scopedRequest(http.MethodPost, "/local-inference/media/cancel", strings.NewReader(body))
-	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, request)
-	if response.Code != http.StatusOK {
-		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
-	}
-	if runtime.request.Method != http.MethodPost || runtime.request.Path != "/local-inference/media/cancel" {
-		t.Fatalf("runtime request = %s %s", runtime.request.Method, runtime.request.Path)
-	}
-	forwarded, err := io.ReadAll(runtime.request.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(forwarded) != body {
-		t.Fatalf("runtime request body = %s", forwarded)
+func TestChatHasNoLocalExecutionRoutes(t *testing.T) {
+	handler, _ := testRouter(nil)
+	for _, path := range []string{"config", "stream", "media", "web-search", "plugins/resolve"} {
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, scopedRequest(http.MethodPost, "/local-inference/"+path, nil))
+		if rr.Code != http.StatusNotFound {
+			t.Fatalf("%s: %d", path, rr.Code)
+		}
 	}
 }
 

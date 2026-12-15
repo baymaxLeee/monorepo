@@ -2,7 +2,7 @@
 
 本文描述 Runtime 的云端隔离执行能力。本地模式的完整目标见 [Sandbox 双模式 ADR](../ADR/sandbox-execution-modes.md)。
 
-`runtime-sandbox` 是 Runtime image 的独立权限角色，不是独立业务服务。`runtime-server` 拥有 run、附件授权与发布；sandbox role 只管理临时容器/Pod、命令监督、配额和回收； `runtime-worker` 承载 detached durable Job。sandbox role 没有业务数据库、模型凭据或公网路由，内部契约由 `schemas/openapi/runtime-sandbox.json` 生成。
+`runtime-sandbox` 是 Runtime 镜像的独立权限角色。server 拥有 Turn、附件授权与发布。sandbox 只管理临时容器、Pod、命令监督、配额和回收，没有业务数据库、模型凭据或公网路由。[Tools](tools.md) 不持有 sandbox 控制权限。内部契约见 `schemas/openapi/runtime-sandbox.json`。
 
 ## 文件与工具
 

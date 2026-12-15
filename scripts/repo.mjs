@@ -15,7 +15,7 @@ function wireContext(root, path, projects) {
   const { parse } = createRequire(import.meta.url)("yaml");
   const read = (file) => readFileSync(join(root, file), "utf8");
   const { services } = parse(read("services.yaml"));
-  const role = /^schemas\/openapi\/runtime-(worker|sandbox)\.json$/.exec(path)?.[1];
+  const role = /^schemas\/openapi\/runtime-(sandbox)\.json$/.exec(path)?.[1];
   const service = rpc
     ? rpc[1].replaceAll("_", "-")
     : role

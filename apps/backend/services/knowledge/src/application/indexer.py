@@ -1,4 +1,4 @@
-"""Idempotent document indexing invoked by Runtime worker durable Workflows."""
+"""Idempotent document indexing owned by Knowledge."""
 
 from __future__ import annotations
 
@@ -25,9 +25,8 @@ def _lock_key(document_id: str) -> int:
 async def index_document_by_id(document_id: str) -> str:
     """Replace one document's searchable chunks under a cluster-wide lock.
 
-    The lock blocks instead of opportunistically dropping duplicate work. Runtime worker
-    may replay or concurrently dispatch a newer document version; every accepted
-    Workflow therefore reaches an authoritative state transition.
+    Concurrent ingest and edit requests wait for the preceding index update
+    so that each caller checks the current document version under the lock.
     """
     key = _lock_key(document_id)
     async with get_engine().connect() as lock_conn:

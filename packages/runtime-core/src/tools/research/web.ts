@@ -1,42 +1,22 @@
 import { DownloadError } from "@ai-sdk/provider-utils";
 import { createWebFetchTool } from "@ai-sdk/tool-web-fetch";
+import {
+  webSearchInputSchema,
+  webSearchOutputSchema,
+  type WebSearchInput,
+  type WebSearchOutput,
+} from "@repo/platform-client/contracts";
 import { tool, type ToolSet } from "ai";
 import { createGuardedFetch, GuardedFetchErrorCode, isGuardedFetchError } from "guarded-fetch";
-import { z } from "zod";
 
 import { defineAgentTool, transformToolPreservingCaller } from "../core/manifest.js";
 import { toolCompleted, toolFailed, type ToolIssue } from "../core/outcome.js";
-
-export const webSearchInputSchema = z.object({
-  query: z.string().min(1).max(2_000).describe("Focused natural-language search query."),
-  max_results: z.number().int().min(1).max(8).default(5).describe("Maximum sources to return."),
-  category: z.enum(["news", "research_paper"]).optional(),
-  time_range: z.enum(["day", "week", "month", "year"]).optional(),
-  start_date: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
-    .optional(),
-  end_date: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
-    .optional(),
-});
-export const webSearchOutputSchema = z.object({
-  query: z.string(),
-  untrusted: z.literal(true),
-  results: z.array(
-    z.object({
-      title: z.string(),
-      url: z.string(),
-      snippet: z.string(),
-      published_date: z.string().nullable(),
-      score: z.number().nullable(),
-    }),
-  ),
-});
-export type WebSearchInput = z.infer<typeof webSearchInputSchema>;
-export type WebSearchOutput = z.infer<typeof webSearchOutputSchema>;
-
+export {
+  webSearchInputSchema,
+  webSearchOutputSchema,
+  type WebSearchInput,
+  type WebSearchOutput,
+} from "@repo/platform-client/contracts";
 type WebFetchError = { type: "error"; errorCode: string; message: string; statusCode?: number };
 
 export function webFetchIssue(result: WebFetchError): ToolIssue {

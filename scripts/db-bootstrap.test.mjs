@@ -46,8 +46,8 @@ test("local startup waits, sets up Workflow and migrates once without dropping d
     cpSync(resolve(root, file), resolve(cwd, file));
   }
   const services = resolve(cwd, "apps/backend/services");
-  mkdirSync(resolve(services, "runtime"), { recursive: true });
-  writeFileSync(resolve(services, "runtime/.env.worker"), "");
+  mkdirSync(resolve(services, "tools"), { recursive: true });
+  writeFileSync(resolve(services, "tools/.env"), "");
   mkdirSync(resolve(services, "ai-gateway/migrations/v1"), { recursive: true });
   writeFileSync(resolve(services, "ai-gateway/migrations/v1/schema.up.sql"), "");
   for (const [name, command] of Object.entries({

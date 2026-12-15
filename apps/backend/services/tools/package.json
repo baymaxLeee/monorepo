@@ -1,0 +1,36 @@
+{
+  "name": "@backend/tools",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx scripts/build-workflows.ts && tsx src/cmd/worker/main.ts",
+    "build": "nitro build && node scripts/verify-worker-output.mjs",
+    "start": "node src/cmd/worker/production.ts",
+    "gen-openapi": "tsx src/gen-openapi.ts",
+    "typecheck": "node node_modules/@typescript/native/bin/tsc -p tsconfig.json --noEmit",
+    "test": "node --import tsx --test",
+    "lint": "pnpm --dir ../../../.. lint:ts apps/backend/services/tools && pnpm --dir ../../../.. exec oxfmt --check 'apps/backend/services/tools/**/*.{js,mjs,cjs,jsx,ts,tsx,mts,cts,json,jsonc}' && node node_modules/@typescript/native/bin/tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@backend/inner-api": "workspace:*",
+    "@backend/platform-node": "workspace:*",
+    "@hono/node-server": "catalog:",
+    "@repo/platform-client": "workspace:*",
+    "@workflow/world-postgres": "catalog:",
+    "drizzle-orm": "^0.44.0",
+    "hono": "catalog:",
+    "postgres": "^3.4.5",
+    "tsx": "^4.19.0",
+    "workflow": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@typescript/native": "catalog:",
+    "@workflow/builders": "catalog:",
+    "nitro": "catalog:",
+    "rollup": "^4.62.2",
+    "typescript": "^5.8.0"
+  }
+}

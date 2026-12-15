@@ -2,9 +2,18 @@
 
 状态：当前。以服务数据模型和路由为依据，不沿用旧 Org 命名或虚构审计服务。
 
-本地 Agent 的推理与凭据边界见 [Sandbox 执行模式](sandbox-execution-modes.md)：本地运行循环、
-AI Gateway 提供受约束的 inference relay，provider secret 留在服务端；Chat 只代理 Web 产品 wire surface。
-本地模式不改变 IAM/AI Gateway 所有权。Relay 按平台用户 token quota fail closed。
+## 模型调用的两种主体
+
+[AI Gateway 路由](../../apps/backend/services/ai-gateway/internal/api/http/router.go)分离 Gateway 用户请求与内部推理请求。读取模型目录不能访问内部接口。Chat 签发给 Runtime 的能力只适用于受信服务链。
+
+| 主体 | 授权路径 | 不可传递的权限 |
+| --- | --- | --- |
+| 本机 App Server | Gateway 核验 IAM 用户及当前作用域，覆盖外部身份头。AI Gateway 认证 Gateway，使用可信归因和固定本地产品用途，在受限入口逐次检查模型与参数 | 不下发 workload token、内部 invocation grant、上游密钥或可指定的上游地址。用户不能选择计费主体 |
+| 云端产品和 Runtime | 产品完成资源授权，按 scope 向 AI Gateway 解析能力。内部调用须校验 workload 与 grant 的受众、主体、用途、provider 和有效期 | 用户令牌不能替代内部调用方身份。云端授权不能进入设备 |
+
+两种入口在 AI Gateway 汇入同一准入与结算实现。本地用 `If-Match`，内部调用用加密授权里的配置摘要。AI Gateway 从同一条 Provider 记录核验版本、参数和额度，配置漂移时拒绝发往上游。公开能力不含密钥或供应商地址。详见[单次推理](sandbox-execution-modes.md#本地推理与-provider-凭据)。
+
+[Tools](durable-execution.md) 持有搜索凭据。Gateway 用工作负载身份和覆盖后的作用域头调用。Runtime 使用自身工作负载身份和独立的 `X-Tool-Grant`。AI Gateway 只向 Tools 解析这份一小时授权。授权不带 Provider ID，不能用于模型调用。搜索不计模型 token。媒体任务另行获取模型能力，素材授权见[文件规则](files-and-assets.md)。
 
 ## 身份边界
 
@@ -20,9 +29,9 @@ tenant/user/workspace/roles。服务必须检查作用域与资源权限，资�
 类型化内部 RPC 使用显式 Proto/gRPC binding。client runtime 注入不可覆盖的固定 caller
 与 workload credential，接收方先认证 workload，再按精确 caller-method matrix 授权。
 Gateway 不公开代理 RPC 端口；
-Runtime server、worker、sandbox 都没有公共 Gateway route。内部 API 的解密配置不能原样返回浏览器。
+Runtime server 和 sandbox 都没有公共 Gateway 路由。内部 API 的解密配置不能原样返回浏览器。
 
-Runtime 是 tenant-neutral 的执行服务例外：Chat/Desktop/Canvas 等产品宿主先完成 tenant、workspace、
+Runtime 是 tenant-neutral 的执行服务例外：Chat/Canvas 等云端产品宿主先完成 tenant、workspace、
 user membership、资源权限、模型与插件选择，再向 Runtime 传递冻结的 Session capability 或去密 snapshot。
 Runtime 只校验 workload caller、Session/Turn 关联及 capability 的 audience、operation、resource、expiry 与
 attempt binding；它的 API、数据库、恢复 envelope 和 plugin context 不接收或持久化产品身份，也不承担

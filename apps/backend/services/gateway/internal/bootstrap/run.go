@@ -36,7 +36,7 @@ func Run(ctx context.Context) error {
 	}()
 
 	connectCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	st, err := store.Connect(connectCtx, cfg.RedisURL)
+	st, err := store.Connect(connectCtx, cfg.RedisURL())
 	cancel()
 	if err != nil {
 		return fmt.Errorf("connect dependencies: %w", err)
@@ -92,6 +92,7 @@ func buildRouter(cfg config.Config, st *store.Store) http.Handler {
 	for _, upstream := range []struct{ path, target, name string }{
 		{"/api/iam-server", cfg.IAMServiceURL, "iam-server"},
 		{"/api/admin-server", cfg.AdminServiceURL, "admin-server"},
+		{"/api/tools-server", cfg.ToolsServiceURL, "tools-server"},
 		{"/api/ai-gateway-server", cfg.AIGatewayServiceURL, "ai-gateway-server"},
 		{"/api/storage-server", cfg.AssetServiceURL, "storage-server"},
 		{"/api/canvas-server", cfg.CanvasServiceURL, "canvas-server"},
@@ -100,7 +101,7 @@ func buildRouter(cfg config.Config, st *store.Store) http.Handler {
 		{"/api/telemetry-server", cfg.TelemetryServiceURL, "telemetry-server"},
 	} {
 		var proxy http.Handler
-		if upstream.name == "ai-gateway-server" {
+		if upstream.name == "ai-gateway-server" || upstream.name == "tools-server" {
 			proxy = handlers.NewAuthenticatedServiceProxy(upstream.target, upstream.name, upstream.path, cfg.DefaultTimeout, "gateway", cfg.InternalAPIToken)
 		} else {
 			proxy = handlers.NewServiceProxy(upstream.target, upstream.name, upstream.path, cfg.DefaultTimeout)

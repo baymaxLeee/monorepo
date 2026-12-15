@@ -49,16 +49,15 @@ func (q *Queries) ClaimFeedbackEvents(ctx context.Context) ([]ClaimFeedbackEvent
 }
 
 const clearMessageFeedback = `-- name: ClearMessageFeedback :exec
-DELETE FROM message_feedback WHERE tenant_id = $1 AND workspace_id = $2 AND user_id = $3 AND mode = $4 AND session_id = $5 AND message_id = $6
+DELETE FROM message_feedback WHERE tenant_id = $1 AND workspace_id = $2 AND user_id = $3 AND conversation_id = $4 AND message_id = $5
 `
 
 type ClearMessageFeedbackParams struct {
-	TenantID    string
-	WorkspaceID string
-	UserID      string
-	Mode        string
-	SessionID   string
-	MessageID   string
+	TenantID       string
+	WorkspaceID    string
+	UserID         string
+	ConversationID string
+	MessageID      string
 }
 
 func (q *Queries) ClearMessageFeedback(ctx context.Context, arg ClearMessageFeedbackParams) error {
@@ -66,23 +65,21 @@ func (q *Queries) ClearMessageFeedback(ctx context.Context, arg ClearMessageFeed
 		arg.TenantID,
 		arg.WorkspaceID,
 		arg.UserID,
-		arg.Mode,
-		arg.SessionID,
+		arg.ConversationID,
 		arg.MessageID,
 	)
 	return err
 }
 
 const listMessageFeedback = `-- name: ListMessageFeedback :many
-SELECT message_id, rating FROM message_feedback WHERE tenant_id = $1 AND workspace_id = $2 AND user_id = $3 AND mode = $4 AND session_id = $5
+SELECT message_id, rating FROM message_feedback WHERE tenant_id = $1 AND workspace_id = $2 AND user_id = $3 AND conversation_id = $4
 `
 
 type ListMessageFeedbackParams struct {
-	TenantID    string
-	WorkspaceID string
-	UserID      string
-	Mode        string
-	SessionID   string
+	TenantID       string
+	WorkspaceID    string
+	UserID         string
+	ConversationID string
 }
 
 type ListMessageFeedbackRow struct {
@@ -95,8 +92,7 @@ func (q *Queries) ListMessageFeedback(ctx context.Context, arg ListMessageFeedba
 		arg.TenantID,
 		arg.WorkspaceID,
 		arg.UserID,
-		arg.Mode,
-		arg.SessionID,
+		arg.ConversationID,
 	)
 	if err != nil {
 		return nil, err
@@ -117,17 +113,15 @@ func (q *Queries) ListMessageFeedback(ctx context.Context, arg ListMessageFeedba
 }
 
 const setMessageFeedback = `-- name: SetMessageFeedback :exec
-INSERT INTO message_feedback (tenant_id, workspace_id, user_id, mode, session_id, conversation_id, message_id, rating, turn_id, provider_id, model)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-ON CONFLICT (tenant_id, workspace_id, user_id, mode, session_id, message_id) DO UPDATE
+INSERT INTO message_feedback (tenant_id, workspace_id, user_id, conversation_id, message_id, rating, turn_id, provider_id, model)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+ON CONFLICT (tenant_id, workspace_id, user_id, conversation_id, message_id) DO UPDATE
 SET rating = excluded.rating,
-    conversation_id = COALESCE(message_feedback.conversation_id, excluded.conversation_id),
     turn_id = COALESCE(message_feedback.turn_id, excluded.turn_id),
     provider_id = COALESCE(message_feedback.provider_id, excluded.provider_id),
     model = COALESCE(message_feedback.model, excluded.model),
     updated_at = now()
 WHERE message_feedback.rating <> excluded.rating
-   OR (message_feedback.conversation_id IS NULL AND excluded.conversation_id IS NOT NULL)
    OR (message_feedback.turn_id IS NULL AND excluded.turn_id IS NOT NULL)
    OR (message_feedback.provider_id IS NULL AND excluded.provider_id IS NOT NULL)
    OR (message_feedback.model IS NULL AND excluded.model IS NOT NULL)
@@ -137,9 +131,7 @@ type SetMessageFeedbackParams struct {
 	TenantID       string
 	WorkspaceID    string
 	UserID         string
-	Mode           string
-	SessionID      string
-	ConversationID *string
+	ConversationID string
 	MessageID      string
 	Rating         string
 	TurnID         *string
@@ -152,8 +144,6 @@ func (q *Queries) SetMessageFeedback(ctx context.Context, arg SetMessageFeedback
 		arg.TenantID,
 		arg.WorkspaceID,
 		arg.UserID,
-		arg.Mode,
-		arg.SessionID,
 		arg.ConversationID,
 		arg.MessageID,
 		arg.Rating,

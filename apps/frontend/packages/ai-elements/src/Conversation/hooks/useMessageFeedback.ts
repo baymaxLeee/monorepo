@@ -1,19 +1,14 @@
-import {
-  listMessageFeedback,
-  setMessageFeedback,
-  type MessageFeedbackList,
-  type SetMessageFeedbackBody,
-  type MessageRating,
-} from "@repo/api/chat";
+type MessageRating = "up" | "down";
+type MessageFeedbackList = { ratings: Record<string, MessageRating> };
+export interface FeedbackStore {
+  list(signal: AbortSignal): Promise<MessageFeedbackList>;
+  set(messageId: string, rating: MessageRating | null): Promise<void>;
+}
 import { usePlatformStore } from "@repo/shared/platform";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
 
-export function useMessageFeedback(
-  mode: "cloud" | "local",
-  sessionId: string,
-  verifyReply?: (id: string) => Promise<SetMessageFeedbackBody["local_target"] | void>,
-) {
+export function useMessageFeedback(mode: "cloud" | "local", sessionId: string, store: FeedbackStore) {
   const user = usePlatformStore((state) => state.user);
   const workspace = user?.activeWorkspace;
   const key = useMemo(
@@ -23,19 +18,13 @@ export function useMessageFeedback(
   const client = useQueryClient();
   const query = useQuery({
     queryKey: key,
-    queryFn: ({ signal }) => listMessageFeedback(mode, sessionId, { signal, skipErrorNotify: true }),
+    queryFn: ({ signal }) => store.list(signal),
     staleTime: 0,
     refetchOnWindowFocus: true,
   });
   const { mutateAsync } = useMutation({
     mutationFn: async ({ messageId, rating }: { messageId: string; rating: MessageRating | null }) => {
-      const localTarget = await verifyReply?.(messageId);
-      await setMessageFeedback(
-        mode,
-        sessionId,
-        { message_id: messageId, rating: rating ?? "clear", ...(localTarget ? { local_target: localTarget } : {}) },
-        { skipErrorNotify: true },
-      );
+      await store.set(messageId, rating);
     },
     onSuccess: async (_data, { messageId, rating }) => {
       await client.cancelQueries({ queryKey: key, exact: true });

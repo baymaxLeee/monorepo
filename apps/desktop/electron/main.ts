@@ -238,7 +238,8 @@ async function start() {
       case "changeHistory":
       case "openDelegatedTaskStream":
       case "closeDelegatedTaskStream":
-      case "getFeedbackTarget":
+      case "listFeedback":
+      case "setFeedback":
       case "forkSession":
       case "send":
       case "submitInteractionResponse":

@@ -71,6 +71,18 @@ func Authorizer() innerruntime.Authorizer {
 		storagev1.AssetService_ReadImageVariant_FullMethodName: true,
 	}
 	return innerruntime.AuthorizeFunc(func(caller string, method string) bool {
+		if caller == "tools" {
+			switch method {
+			case storagev1.UploadSessionService_CreateUploadSession_FullMethodName,
+				storagev1.UploadSessionService_DescribeUploadSession_FullMethodName,
+				storagev1.AssetService_DescribeRevision_FullMethodName,
+				storagev1.AssetService_ReadImageVariant_FullMethodName,
+				storagev1.DeliveryService_MintCapabilities_FullMethodName:
+				return true
+			default:
+				return false
+			}
+		}
 		if caller != "admin" && caller != "canvas" && caller != "knowledge" && caller != "runtime" {
 			return false
 		}

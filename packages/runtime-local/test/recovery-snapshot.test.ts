@@ -43,6 +43,8 @@ const plugins: PersistedTurnPluginSnapshot = {
 const capabilities = {
   provider: {
     providerId: "provider",
+    binding: "a".repeat(64),
+    supportsImageInput: true,
     model: "model",
     contextWindow: 128_000,
     maxOutputTokens: 8_000,

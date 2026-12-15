@@ -57,13 +57,13 @@ class DeploymentSecretsTest(unittest.TestCase):
             ):
                 checker.validate_binding_environment(services)
 
-    def test_service_check_rejects_missing_worker_rpc_target(self):
+    def test_service_check_rejects_missing_tools_rpc_target(self):
         spec = importlib.util.spec_from_file_location("check_services", ROOT / "scripts/check-services.py")
         checker = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(checker)
         services = checker.load_services()
         compose = yaml.safe_load((VPS / "docker-compose.prod.yml").read_text())
-        del compose["services"]["runtime-worker"]["environment"]["STORAGE_RPC_TARGET"]
+        del compose["services"]["tools"]["environment"]["STORAGE_RPC_TARGET"]
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "compose.yml"
             path.write_text(yaml.safe_dump(compose))
@@ -94,7 +94,7 @@ class DeploymentSecretsTest(unittest.TestCase):
         ):
             checker.validate_service_identities(services)
 
-    def test_service_check_rejects_missing_worker_network_policy(self):
+    def test_service_check_rejects_missing_tools_network_policy(self):
         spec = importlib.util.spec_from_file_location("check_services", ROOT / "scripts/check-services.py")
         checker = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(checker)
@@ -102,7 +102,7 @@ class DeploymentSecretsTest(unittest.TestCase):
         policies = list(yaml.safe_load_all((ROOT / "infra/k8s/base/network-policy.yaml").read_text()))
         storage_policy = next(item for item in policies if item["metadata"]["name"] == "allow-storage-consumers")
         values = storage_policy["spec"]["ingress"][0]["from"][0]["podSelector"]["matchExpressions"][0]["values"]
-        values.remove("runtime-worker")
+        values.remove("tools")
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "network-policy.yaml"
             path.write_text(yaml.safe_dump_all(policies))
@@ -253,8 +253,20 @@ class DeploymentSecretsTest(unittest.TestCase):
                 json.loads(services["ai-gateway"]["environment"]["INTERNAL_SERVICE_TOKENS"])["gateway"],
                 values["GATEWAY_INTERNAL_API_TOKEN"],
             )
-        with self.subTest(service="runtime-worker"):
-            self.assertEqual(services["runtime-worker"]["environment"]["STORAGE_RPC_TARGET"], "storage:9013")
+        with self.subTest(service="tools"):
+            tools = services["tools"]["environment"]
+            self.assertEqual(tools["STORAGE_RPC_TARGET"], "storage:9013")
+            self.assertEqual(tools["POSTGRES_USER"], "tools")
+            self.assertEqual(tools["POSTGRES_DATABASE"], "tools")
+            self.assertEqual(
+                json.loads(tools["INTERNAL_SERVICE_TOKENS"]),
+                {"gateway": values["GATEWAY_INTERNAL_API_TOKEN"], "runtime": values["RUNTIME_INTERNAL_API_TOKEN"]},
+            )
+            self.assertEqual(services["workflow-db-init"]["image"], services["tools"]["image"])
+            self.assertNotIn("WORKFLOW_POSTGRES_URL", services["runtime"]["environment"])
+            for receiver in ("ai-gateway", "storage"):
+                credentials = json.loads(services[receiver]["environment"]["INTERNAL_SERVICE_TOKENS"])
+                self.assertEqual(credentials["tools"], tools["INTERNAL_API_TOKEN"])
         for service in ("canvas", "knowledge"):
             with self.subTest(service=service):
                 self.assertEqual(
@@ -289,11 +301,19 @@ class DeploymentSecretsTest(unittest.TestCase):
         gateway = yaml.safe_load((base / "gateway/secret.yaml").read_text())["stringData"]
         ai_gateway = yaml.safe_load((base / "ai-gateway/secret.yaml").read_text())["stringData"]
         knowledge = yaml.safe_load((base / "knowledge/secret.yaml").read_text())["stringData"]
+        with self.subTest(service="tools"):
+            tools = yaml.safe_load((base / "tools/secret.yaml").read_text())["stringData"]
+            self.assertEqual(
+                json.loads(tools["INTERNAL_SERVICE_TOKENS"]),
+                {"gateway": gateway["INTERNAL_API_TOKEN"], "runtime": "REPLACE_RUNTIME_TOKEN"},
+            )
+            for receiver in (ai_gateway, storage):
+                self.assertEqual(json.loads(receiver["INTERNAL_SERVICE_TOKENS"])["tools"], tools["INTERNAL_API_TOKEN"])
         with self.subTest(service="storage"):
             self.assertIn("STORAGE_SIGNING_KEY", storage)
             self.assertEqual(
                 set(json.loads(storage["INTERNAL_SERVICE_TOKENS"])),
-                {"admin", "canvas", "knowledge", "runtime"},
+                {"admin", "canvas", "knowledge", "runtime", "tools"},
             )
         with self.subTest(service="gateway"):
             self.assertEqual(gateway["INTERNAL_API_TOKEN"], "REPLACE_GATEWAY_TOKEN")
@@ -304,7 +324,7 @@ class DeploymentSecretsTest(unittest.TestCase):
             self.assertIn("AI_GATEWAY_SECRET_KEY", ai_gateway)
             self.assertEqual(
                 set(json.loads(ai_gateway["INTERNAL_SERVICE_TOKENS"])),
-                {"admin", "canvas", "chat", "gateway", "knowledge"},
+                {"admin", "canvas", "chat", "gateway", "knowledge", "tools"},
             )
 
 

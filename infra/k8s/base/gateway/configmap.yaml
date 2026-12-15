@@ -9,6 +9,7 @@ data:
   ENVIRONMENT: "development"
   # In-cluster DNS — services talk to each other via Service name.
   ADMIN_SERVICE_URL: "http://admin:8001"
+  TOOLS_SERVICE_URL: "http://tools:8011"
   AI_GATEWAY_SERVICE_URL: "http://ai-gateway:8017"
   STORAGE_SERVICE_URL: "http://storage:8013"
   CHAT_SERVICE_URL: "http://chat:8009"

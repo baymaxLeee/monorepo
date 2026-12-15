@@ -9,6 +9,7 @@ resources:
   - ../../base/storage
   - ../../base/canvas
   - ../../base/chat
+  - ../../base/tools
   - ../../base/runtime
   - ../../base/knowledge
   - ../../base/telemetry
@@ -32,6 +33,9 @@ images:
     newTag: latest
   - name: ghcr.io/example/chat
     newTag: dev
+  - name: ghcr.io/example/tools
+    newName: local/tools
+    newTag: latest
   - name: ghcr.io/example/runtime
     newName: local/runtime
     newTag: latest
@@ -42,6 +46,11 @@ images:
   - name: ghcr.io/example/web
     newTag: dev
 patches:
+  - target: { kind: ConfigMap, name: tools-config }
+    patch: |-
+      - op: replace
+        path: /data/ENVIRONMENT
+        value: development
   - target: { kind: ConfigMap, name: runtime-sandbox-config }
     patch: |-
       - op: replace

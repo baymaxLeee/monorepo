@@ -1,15 +1,13 @@
 import { timingSafeEqual } from "node:crypto";
 
+import { requestLogger, traceMiddleware } from "@backend/platform-node/foundation";
 import { Hono } from "hono";
 import { defineHandler, defineMiddleware } from "hono/handler";
 import { HTTPException } from "hono/http-exception";
 import type { Logger } from "pino";
 
-import { requestLogger, traceMiddleware } from "#runtime/foundation";
-
 import { problemJson } from "../api/http/problem.js";
 import { createAgentsRoutes } from "../api/http/routes/agents.js";
-import { localInferenceRoutes } from "../api/http/routes/local-inference.js";
 import { createSessionsRoutes } from "../api/http/routes/sessions.js";
 import { ToolCatalog } from "../application/agent/tools/catalog.js";
 import { getServerSettings } from "../config/server.js";
@@ -83,7 +81,6 @@ export function createApp(dependencies: { toolCatalog?: ToolCatalog; logger?: Lo
   );
   api.route("/v1/sessions", createSessionsRoutes({ toolCatalog }));
   api.route("/v1/sessions", createAgentsRoutes({ toolCatalog }));
-  api.route("/local-inference", localInferenceRoutes);
   app.route("/", api);
 
   return app;

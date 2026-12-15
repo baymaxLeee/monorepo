@@ -274,7 +274,7 @@ Repository commands enforce pass/fail; the agent diagnoses and repairs failures.
 
 - `install-deps.sh`: installs tool-managed dependencies, frontend packages,
   backend Python workspace packages, Go service modules, and local `.env` files.
-- `db-bootstrap.sh`: waits for PostgreSQL, runs Workflow setup when the worker env exists,
+- `db-bootstrap.sh` waits for PostgreSQL, runs Workflow setup with the Tools environment,
   creates every service-owned PostgreSQL database/role,
   applies pending versioned SQL without discarding data, seeds Admin configuration, and
   bootstraps the IAM super-admin.
@@ -362,9 +362,4 @@ Repository commands enforce pass/fail; the agent diagnoses and repairs failures.
 - `new-service.sh`: creates a Python service skeleton.
 - `new-mfe.sh`: creates a Module Federation remote skeleton.
 
-Runtime local roles use independent files: server loads `apps/backend/services/runtime/.env`,
-worker loads `.env.worker`, and sandbox loads `.env.sandbox` in the same directory.
-`just install` creates missing files from their respective examples. Workflow database
-bootstrap uses `.env.worker`. Keep the worker outbound Runtime credential and the
-worker/sandbox receiver maps consistent with the server caller credential;
-`just dev-preflight` validates these identities without rewriting configuration.
+Runtime server loads `apps/backend/services/runtime/.env` and sandbox loads `.env.sandbox` in the same directory. Tools and Workflow setup use `apps/backend/services/tools/.env`. `just install` creates missing development files. Run `python3 scripts/sync-dev-service-identities.py --fix` to move local search configuration and synchronize receiver maps. `just dev-preflight` validates these identities without rewriting configuration.

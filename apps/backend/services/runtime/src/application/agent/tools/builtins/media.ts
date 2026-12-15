@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import { secureProviderFetch } from "@backend/platform-node/provider-url";
 import {
   publishMediaBatch,
   createMediaToolManifests as createSharedMediaToolManifests,
@@ -9,23 +10,11 @@ import {
 } from "@repo/runtime-core";
 import type { ToolExecutionOptions } from "ai";
 
+import { runMedia, type GeneratedTaskFile } from "../../../../infrastructure/clients/tools.js";
 import { logger } from "../../../../infrastructure/observability/logger.js";
-import { secureProviderFetch } from "../../../../infrastructure/provider/provider-url.js";
 import { workspaceFilename } from "../../../workspace-paths.js";
 import { RunSandbox } from "../../adapters/cloud-sandbox.js";
-import { runImageMediaTask, runVideoMediaTask, type GeneratedTaskFile } from "../../tasks/media-task.js";
 import { mediaToolContextSchema, type MediaToolContext } from "../context.js";
-
-function mediaFilename(prompt: string, extension: string): string {
-  const slug =
-    prompt
-      .toLowerCase()
-      .replace(/[^a-z0-9\u4e00-\u9fa5]+/g, "-")
-      .replace(/-{2,}/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 40) || "media";
-  return `${slug}.${extension}`;
-}
 
 function durableOwnerRef(sessionId: string, toolCallId: string): string {
   return createHash("sha256")
@@ -113,15 +102,13 @@ async function generateImages(
     const references = await resolveReferences(input.reference_paths, options, (mediaType) =>
       mediaType.startsWith("image/"),
     );
-    const { task, result } = await runImageMediaTask({
-      ownerRef,
-      media: context.media,
-      request: input,
+    const result = await runMedia(
+      context.toolGrant,
+      { ownerRef, tool: "generate_images", input },
       references,
-      sessionId: context.sessionId,
-      signal: abortSignal,
-    });
-    return await publishGeneratedFiles(options, task.id, result.images);
+      abortSignal,
+    );
+    return await publishGeneratedFiles(options, ownerRef, result.files);
   } catch (error) {
     if (abortSignal?.aborted || (error instanceof Error && error.name === "AbortError")) throw error;
     logger.error({ toolCallId, err: error }, "generate_images failed");
@@ -139,17 +126,13 @@ async function generateVideo(
     const references = await resolveReferences(input.reference_paths, options, (mediaType) =>
       ["image/", "video/", "audio/"].some((prefix) => mediaType.startsWith(prefix)),
     );
-    const filename = workspaceFilename(input.filename ?? mediaFilename(input.prompt, "mp4")) ?? "generated-video.mp4";
-    const { task, result } = await runVideoMediaTask({
-      ownerRef,
-      media: context.media,
-      request: input,
+    const result = await runMedia(
+      context.toolGrant,
+      { ownerRef, tool: "generate_video", input },
       references,
-      filename,
-      sessionId: context.sessionId,
-      signal: abortSignal,
-    });
-    return await publishGeneratedFiles(options, task.id, [result.video]);
+      abortSignal,
+    );
+    return await publishGeneratedFiles(options, ownerRef, result.files);
   } catch (error) {
     if (abortSignal?.aborted || (error instanceof Error && error.name === "AbortError")) throw error;
     logger.error({ toolCallId, err: error }, "generate_video failed");

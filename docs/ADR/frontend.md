@@ -4,11 +4,11 @@
 
 Platform 是 Web 与 Electron 共用的渲染入口、RouterProvider 和身份/应用准入边界。Remotes 暴露相对 `RouteObject[]`，页面 lazy module 导出 Component，不另建 Router。Admin 应用注册中心提供 base path、remote name、expose key 和 manifest entry；Platform 按导航发现/挂载路由，不静态导入 remote 业务代码。
 
-认证和 workspace/app 策略在 host router 执行，可见页面外壳由各 remote 自己拥有。拓扑按页面生命周期缓存；scope 切换重新判断访问权，不重复注册 remote。新增应用和可见性扩大在刷新后生效。
+认证和 workspace/app 策略在 host router 执行，可见页面外壳由各 remote 自己拥有。[Platform 入口](../../apps/frontend/apps/platform/src/router/index.tsx)与 [Chat 首页](../../apps/frontend/apps/chat/src/router/index.tsx)在路由加载阶段重定向。初次导航等待身份恢复和远程页面就绪时持续显示宿主加载视图，Chat 布局与新会话页面并行加载。拓扑按页面生命周期缓存；scope 切换重新判断访问权，不重复注册 remote。新增应用和可见性扩大在刷新后生效。
 
 ## 包与运行时
 
-`app`、`feature`、`ui`、`data`、`runtime`、`util` 的允许依赖由 [turbo.json](../../turbo.json) 管理，每包声明标签；应用无源码消费者。共享包使用 package exports，不从另包的 src 深入导入。
+`app`、`feature`、`ui`、`data`、`runtime`、`util` 的允许依赖由 [turbo.json](../../turbo.json) 管理，每包声明标签；应用无源码消费者。共享包使用 package exports，不从另包的 src 深入导入。[平台客户端](../../packages/platform-client/turbo.json)只依赖外部库。原生客户端、本地宿主和运行时内核可以使用它，浏览器应用通过自己的数据包访问平台。
 
 前端通用资源由 `@repo/shared` 发布。根入口只包含浏览器安全的运行时工具。[`/typescript-config`](../../apps/frontend/packages/shared/typescript-config.json) 为[浏览器构建](../../apps/frontend/packages/shared/config/rspack.mjs)定义 ES2024 基线。`/rspack` 与 `/mf-shared` 仅供 Node 构建配置使用。Desktop、CLI 和本机服务共用[独立的 Node 类型配置](../../packages/runtime-local/typescript-config.json)与[构建脚本](../../packages/runtime-local/scripts/build.mjs)，编译目标也是 ES2024。仅浏览器启用 DOM 类型。[编译探针](../../scripts/typescript-environments.test.mjs)同时验证原生数组方法、分组、Promise 以及环境隔离。
 
@@ -52,7 +52,9 @@ Cloud 与 Desktop Local 共用 `@repo/ai-elements` 的 `ChatTranscript`。宿主
 
 Streamdown 使用 sanitize + harden，禁止模型 Markdown 图片自动发起网络请求；真正媒体走已有受权文件预览。原生 sources 只在明确 URL 匹配时生成行内引用。宿主 Tailwind 同时扫描 Streamdown/plugin 分发文件，保持上游控件样式。 `@shadcn/helpers/ai-sdk` 仅用于确定性测试传输，测试真实 `useChat` 的授权拒绝和历史加载；生产传输仍由 feature 层持有。
 
-创建会话分支时，Chat 校验产品权限并映射新会话，Runtime 执行 Session fork。见 [Chat 分支用例](../../apps/backend/services/chat/internal/application/service.go)。UI 组合不创建运行时：Subagent 依赖实际工具 outcome，FileTree 打开受权资源，TestResults 只识别完整 TAP 13 标准输出。
+Desktop 复用 Platform 与 Chat 的界面资源。新会话直接加载[输入框](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatPromptInput.tsx)，进入会话后由 [ChatPrompt](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatPrompt.tsx)接入审批、子任务和计划。[侧栏](../../apps/frontend/apps/chat/src/components/ChatConversationSidebar.tsx)在 Web 只查云端，在 Desktop 并行展示云端和本机摘要，任一端可独立加载、失败和重试。正文、模型设置、评分与文件操作按会话所属位置注入。详见[客户端边界](client-resource-boundaries.md)。
+
+创建云端会话分支时，Chat 校验产品权限并映射新会话，Runtime 执行 Session fork。见 [Chat 分支用例](../../apps/backend/services/chat/internal/application/service.go)。UI 组合不创建运行时：Subagent 依赖实际工具 outcome，FileTree 打开受权资源，TestResults 只识别完整 TAP 13 标准输出。
 
 高频内容继续遵守单一订阅、单一滚动 owner 与有界 DOM。每个会话 UI 只有 `ChatStream` 中一个带 SDK throttle 的 `useChat` 订阅者；Local 页面工具调用由它投影给页面执行器，不另挂无节流订阅。展开的 delegated transcript 复用最近的会话滚动 viewport 做窗口化，不创建嵌套滚动区；working 正文 frame 以 50 ms 短批次发布，审批、错误和状态变化即时发布。展开的 Bash 日志在自己的既有滚动区窗口化行 DOM，完整原文仍供复制。右侧 Artifact 检查器不代理内部滚动，预览或编辑器是唯一纵向滚动 owner，只显示其细滚动条。
 

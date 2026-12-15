@@ -46,13 +46,13 @@ Admin 随发行包提供 `knowledge@platform` 与 `canvas@platform` 两个系统
 
 桌面端通过原生目录选择器导入单个插件包。[本机导入器](../../packages/runtime-local/src/runtime/local-plugins.ts) 只读取包根的 Agent Plugins 1.0.0 `plugin.json`。Skill 正文位于 `skills/<name>/SKILL.md`，可附带 `references/` 文本。可选的 `mcp.json` 通过同版本的 `mcpServers` 声明 `streamable-http` 服务。两个清单均需指定相应的 `$schema`。导入时只校验本地文件，全部通过后才把副本发布到当前身份的安装目录。命令 Hooks、Apps 和 stdio MCP 不受支持。
 
-新会话可以独立勾选个人插件和可在本机运行的平台插件。云端请求只携带平台选择。用户选中插件后，本机宿主才获取工具清单。委派启动前发现已选个人插件缺失或清单无效时，按[启动拒绝](session-runtime.md#sandbox-边界)结算本次委派。读取文件的临时故障、平台解析服务暂不可用和远程 MCP 发现失败走宿主恢复路径。外部工具按未知副作用处理，插件目录和 MCP headers 只供本机宿主读取。
+新会话可以独立勾选个人插件和可在本机运行的平台插件。发往平台的请求只携带平台选择。用户选中插件后，本机宿主才获取工具清单。委派启动前发现已选个人插件缺失或清单无效时，按[启动拒绝](session-runtime.md#sandbox-边界)结算本次委派。读取文件的临时故障、平台解析服务暂不可用和远程 MCP 发现失败走宿主恢复路径。外部工具按未知副作用处理，插件目录和 MCP headers 只供本机宿主读取。
 
 ## Turn resolve 与执行生命周期
 
 每个 Turn 在模型调用前执行以下顺序：
 
-1. 云端 Chat BFF 校验当前产品会话访问权，从 workspace 配置缓存合成无绑定插件和宿主资源插件的 activation。缓存未命中或 revision 冲突才重新读取配置投影。本地 worker 读取个人本地插件，通过 App Server 和 Chat BFF 解析所选平台插件。系统 release 的执行凭据仅交给云 Runtime。
+1. 云端 Chat BFF 校验当前产品会话访问权，从 workspace 配置缓存合成无绑定插件和宿主资源插件的 activation。缓存未命中或 revision 冲突才重新读取配置投影。系统 release 的执行凭据仅交给云 Runtime。本机按[本地边界](#本地持久化与安全边界)合并个人插件和允许在设备执行的平台选择。
 2. Chat 每个新 Turn 按缓存 revision 向 Admin resolve 已知 activation。Admin 按 actor 的租户、工作区和角色再次检查 installation、enabled release 与资源绑定。对于 Knowledge 和 Canvas，Admin 以目标服务的 workload 密钥派生独立 Fernet key，将身份和资源绑定封存在有效期 30 分钟的 `X-MCP-Resource-Grant` 中。Runtime 校验固定 endpoint 和系统信任，仅在内存中追加 workload token 及执行签名。资源服务校验签名、解封授权并执行本域授权。普通执行绑定真实 Turn ID 和 epoch，受支持的 MCP App 卡片调用绑定独立请求 ID；历史记录只保留无凭据的调用来源。资源服务兼容已有在途的 v1 Turn 签名。卡片调用单独记录请求 ID、会话、插件、工具及结果状态。
 3. 宿主先持久化去除 grants 的 immutable snapshot，再让 shared `PluginManager` 校验 release、tool policy 与每个 server 恰好一个 grant；workspace 归属已由宿主在投影前校验。
 4. MCP tool 以 `mcp__<server>__<tool>` 进入 Turn-frozen capability catalog。每次采样前，[ModelCatalog.project](../../packages/runtime-core/src/tools/core/loadout.ts) 读取所选路径已提交的 `tool_search` 成功结果，包括导入历史中已有的发现记录。只有当前目录允许且已发现的延迟工具才进入本次请求。共享 Runtime 将模型调用记为 Call 并控制执行。用户选择 `full-access`（「完全访问权限」）时，共享 Runtime executor 直接执行本轮已激活且不触发显式 forbidden 的 MCP 工具；`ask-for-approval` 对开放目标写入、破坏性动作和未分类调用创建人工 `Interaction`，`risk-based-approval` 对同类调用发起独立 reviewer ModelRun，人工专属风险仍请求用户。已分类且信任范围已知的只读或无副作用工具，以及明确标记 closed 的非破坏性写入可直接执行。审批依据包括 Turn 冻结的 manifest policy 与签发 Call 时的授权模式，远端 annotations 不能提升权限。
@@ -64,6 +64,8 @@ Admin 随发行包提供 `knowledge@platform` 与 `canvas@platform` 两个系统
 云端插件 Skill 通过 Admin/Storage 的 immutable asset revision 和 SHA-256 装载，initial instructions 只披露限定名和描述。限定名使用 `name@marketplace:skill`，避免不同来源发布同名 Skill 时冲突。首次加载与审批恢复都从本次快照和工作区组成的同一目录取正文。Desktop 从本机安装副本装载个人 Skill 并校验引用资源的内容摘要。含平台 Skill 的 release 仍需受认证的云端 asset loader。Knowledge/Canvas 系统插件只在云 Runtime 执行；未来若支持本地调用，必须先建立 user/device-bound credential broker，不能复用 Runtime service credential。
 
 ## 本地持久化与安全边界
+
+[本地合并器](../../packages/runtime-local/src/runtime-worker.ts)在本机处理空选择和纯个人选择。显式平台选择通过 Gateway 调用 Admin 的 `POST /agent-plugins/resolve`。Admin 复用相同策略解析可用版本并在解密前拒绝系统插件和需要工作区密钥的插件。连接授权只留在受信执行端。解析失败不能丢弃已选择的插件、继承云端默认项或改为云端执行。
 
 桌面端原生选择器取得导入授权，App Server 按经过核验的身份安装和列举插件，窗口只接收 ID 与显示名。会话创建时由本机 worker 校验选择和 bindings，平台签发的 endpoint、headers 和 grants 只在宿主内使用。调用模型前，宿主在本地 journal 中冻结本轮去密快照。应用重启或从另一端回答审批时沿用原批次。重建 MCP 连接需要在同一身份下重新申请临时 grant，核验租户、工作区、完整清单与绑定。发生漂移就结束本轮，新轮次才能使用新配置。
 

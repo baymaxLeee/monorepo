@@ -30,7 +30,7 @@ Turn capability，并透明转发响应流和取消信号。proxy adapter 不向
 Chat PostgreSQL 保存产品会话及其 Runtime 映射（`conversations`）和用户记忆（`user_memories`）。当前 fresh baseline
 为 `v1.0.0.0`，不包含 messages、runs、files 或 durable tasks。
 
-本地和云端助手回复共享已鉴权的 `GET/PUT /feedback/{mode}/{session_id}`。GET 批量返回当前用户的评分，PUT 按消息 ID 写入 `up`、`down` 或 `clear`。Chat 的 PostgreSQL 表 `message_feedback` 以租户、工作区、用户、执行模式、会话和消息定位一票。云端先检查会话所有权，再通过 Runtime 校验已结束的助手回复并读取生成时的模型与 Turn。本地由 Electron journal 核对消息，Chat 将其作为该用户上报的本地评价，收集标识、评分及生成时 journal 记录的 Turn、provider 和模型。旧记录缺少的归因字段为空。云端分支和本地重新生成的候选均独立计票。
+云端助手评分使用已鉴权的 `GET/PUT /feedback/{session_id}`。本地评分由 App Server 存放在本机 SQLite，不创建产品 conversation 或访问 Chat 数据库。Chat 的[反馈表迁移](../../apps/backend/services/chat/migrations/v1.0.0/v1.0.0.12.up.sql)将历史设备评分与待投递事件归档。在线表只引用云端 conversation，分析事件由云端产品直接标记来源。
 
 写票、改票和撤销在同一事务中更新 `message_feedback_outbox`。配置 ClickHouse 导出的环境由 Chat 后台批量投递；不可用时保留待发送记录。分析读取 `chat_analytics.message_feedback`，该视图按版本取最新评分并排除撤销，含投票的云端会话删除后也会移除相应评分。该表独立于 OTel trace 保留策略。
 
@@ -39,7 +39,7 @@ Chat PostgreSQL 保存产品会话及其 Runtime 映射（`conversations`）和�
 - `DELETE /conversations/{id}`：先保存删除意图，Runtime 确认成功或返回 404 后才移除映射。失败保留意图，重试仍定位同一 Session；
 - `/conversations/{id}/*` 执行路由：把 product id 映射为 Runtime Session id 后流式代理；
 - `/memories/*`：由 Chat 保存 tenant/workspace/user-scoped 产品 Memory，并在 Turn 开始时投影为冻结内容；
-- `/local-inference/*`：保留 Web wire surface，Chat 完成业务授权与 provider/plugin capability 解析，Desktop Runtime 只消费 tenant-neutral 结果。
+- Chat 只代理云端产品会话。原生本地执行沿[本机平台路径](../ADR/local-app-server.md)访问各资源所有者。
 
 Chat 对外保留 `/conversations` 契约；Runtime 内部契约使用 `/v1/sessions`。边界、生命周期和三角色
 部署见 [Session Runtime ADR](../ADR/session-runtime.md)。

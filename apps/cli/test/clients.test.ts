@@ -52,61 +52,54 @@ it.skipIf(process.platform !== "darwin")(
         json([{ id: "provider", model: "fixture", provider_kind: "chat", is_enabled: true, is_default: true }]);
         return;
       }
-      if (req.url === "/api/chat-server/local-inference/config?provider_id=provider&reasoning_effort=medium") {
+      if (req.url === "/api/ai-gateway-server/models/provider") {
         json({
           providerId: "provider",
-          providerName: "test",
-          reasoningEffort: "medium",
+          binding: "a".repeat(64),
+          supportsImageInput: true,
           model: "fixture",
-          instructions: "",
           contextWindow: 100000,
           maxOutputTokens: 4096,
         });
         return;
       }
-      if (req.url === "/api/chat-server/local-inference/plugins/resolve") {
-        json({
-          schemaVersion: 1,
-          snapshotId: "empty",
-          snapshotDigest: "sha256:" + "0".repeat(64),
-          workspaceRevision: 1,
-          tenantId: "test",
-          workspaceId: "workspace",
-          resolvedAt: "2026-01-01T00:00:00.000Z",
-          plugins: [],
-          connectionGrants: [],
-        });
-        return;
-      }
-      if (req.url === "/api/chat-server/local-inference/stream") {
-        req.resume();
+      if (req.url === "/api/ai-gateway-server/models/provider/responses") {
+        let raw = "";
+        for await (const chunk of req) raw += chunk;
+        const request = JSON.parse(raw);
+        expect(request).toMatchObject({ model: "fixture", stream: true, store: false });
+        expect(req.headers["if-match"]).toBe('"' + "a".repeat(64) + '"');
         ++calls;
-        res.setHeader("content-type", "application/x-ndjson");
-        const send = (part: unknown) => res.write(JSON.stringify(part) + "\n");
         if (calls === 4) {
-          send({
-            type: "error",
-            error: { code: "USER_TOKEN_QUOTA_EXCEEDED", message: "额度不足", retryable: false, reason: "quota" },
-          });
-          res.end();
+          res.statusCode = 429;
+          json({ code: "USER_TOKEN_QUOTA_EXCEEDED", message: "额度不足" });
           return;
         }
-        send({ type: "stream-start", warnings: [] });
-        send({ type: "text-start", id: "text" });
-        send({ type: "text-delta", id: "text", delta: "开始" });
+        res.setHeader("content-type", "text/event-stream");
+        const send = (part: unknown) => res.write("data: " + JSON.stringify(part) + "\n\n");
+        const item = { id: "msg", type: "message", role: "assistant" };
+        send({ type: "response.output_item.added", output_index: 0, item });
+        send({ type: "response.output_text.delta", item_id: "msg", output_index: 0, content_index: 0, delta: "开始" });
         if (calls === 1) {
           entered.resolve();
           await release.promise;
         }
         if (calls === 2) return;
-        send({ type: "text-delta", id: "text", delta: calls === 3 ? "**完成**" : "完成" });
-        send({ type: "text-end", id: "text" });
         send({
-          type: "finish",
-          finishReason: { unified: "stop", raw: "stop" },
-          usage: {
-            inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
-            outputTokens: { total: 5, text: 5, reasoning: 0 },
+          type: "response.output_text.delta",
+          item_id: "msg",
+          output_index: 0,
+          content_index: 0,
+          delta: calls === 3 ? "**完成**" : "完成",
+        });
+        send({ type: "response.output_item.done", output_index: 0, item });
+        send({
+          type: "response.completed",
+          response: {
+            id: "r",
+            model: "fixture",
+            status: "completed",
+            usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
           },
         });
         res.end();
@@ -264,7 +257,7 @@ it.skipIf(process.platform !== "darwin")(
       const refused = await cli("exec", "--provider", "provider", "quota").done;
       expect(refused.code).toBe(1);
       expect(refused.stdout.trim()).toBe("");
-      expect(refused.stderr.match(/Warning: 额度不足/g)).toHaveLength(1);
+      expect(refused.stderr.match(/Warning: 当前可用 AI token 额度不足/g)).toHaveLength(1);
       const refusedId = refused.stderr.match(/会话 ([\da-f-]+)/)?.[1];
       expect(refusedId).toBeDefined();
       const restored = await cli("resume", refusedId!, "--json").done;
@@ -277,7 +270,7 @@ it.skipIf(process.platform !== "darwin")(
         type: "notice",
         level: "warning",
         code: "USER_TOKEN_QUOTA_EXCEEDED",
-        message: "额度不足",
+        message: "当前可用 AI token 额度不足以预留本次请求。请缩短上下文或联系管理员调整额度。",
       });
       expect(calls).toBe(4);
     } finally {

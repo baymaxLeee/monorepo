@@ -217,6 +217,6 @@ test("schema context routes a new RPC and design-first HTTP contract to their ma
   assert.equal(admin.source, admin.path);
   assert.ok(admin.consumers.includes("frontend/@repo/api"));
   assert.ok(
-    contextFor(root, "schemas/openapi/runtime-worker.json").generated.some((p) => p.endsWith("/runtime-worker.ts")),
+    contextFor(root, "schemas/openapi/runtime-sandbox.json").generated.some((p) => p.endsWith("/runtime-sandbox.ts")),
   );
 });

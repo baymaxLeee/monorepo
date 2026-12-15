@@ -1,16 +1,11 @@
-import { parseDatabaseSettings } from "./database.js";
-import { envOr, nonNegativeInt, parseEnvironment, positiveInt, type Environment } from "./env.js";
+import { parseDatabaseSettings, type DatabaseSettings } from "@backend/platform-node/database";
+import { envOr, nonNegativeInt, parseEnvironment, positiveInt, type Environment } from "@backend/platform-node/env";
 
 const DEV_INTERNAL_TOKEN = "dev-runtime-internal-token";
 
-export interface ServerSettings {
+export interface ServerSettings extends DatabaseSettings {
   environment: Environment;
   port: number;
-  postgresHost: string;
-  postgresPort: number;
-  postgresUser: string;
-  postgresPassword: string;
-  postgresDatabase: string;
   redisHost: string;
   redisPort: number;
   redisDb: number;
@@ -18,13 +13,12 @@ export interface ServerSettings {
   knowledgeServiceUrl: string;
   chatServiceUrl: string;
   canvasServiceUrl: string;
-  workerServiceUrl: string;
+  toolsServiceUrl: string;
+  storageServiceUrl: string;
   sandboxRoleUrl: string;
   internalApiToken: string;
   chatCallerToken: string;
   toolApprovalSecret: string;
-  exaApiKey: string;
-  tavilyApiKey: string;
 }
 
 function serviceUrl(env: NodeJS.ProcessEnv, key: string, fallback: string): string {
@@ -49,7 +43,7 @@ function serviceUrl(env: NodeJS.ProcessEnv, key: string, fallback: string): stri
 
 export function parseServerSettings(env: NodeJS.ProcessEnv): ServerSettings {
   const environment = parseEnvironment(env);
-  const database = parseDatabaseSettings(environment, env);
+  const database = parseDatabaseSettings("runtime", environment, env);
   const redisHost = envOr(env, "REDIS_HOST", "localhost");
   if (environment !== "development" && ["localhost", "127.0.0.1"].includes(redisHost)) {
     throw new Error("REDIS_HOST must be set explicitly outside development");
@@ -93,13 +87,12 @@ export function parseServerSettings(env: NodeJS.ProcessEnv): ServerSettings {
     knowledgeServiceUrl: serviceUrl(env, "KNOWLEDGE_SERVICE_URL", "http://localhost:8010"),
     chatServiceUrl: serviceUrl(env, "CHAT_SERVICE_URL", "http://localhost:8009"),
     canvasServiceUrl: serviceUrl(env, "CANVAS_SERVICE_URL", "http://localhost:8012"),
-    workerServiceUrl: envOr(env, "RUNTIME_WORKER_URL", "http://localhost:8011"),
+    toolsServiceUrl: serviceUrl(env, "TOOLS_SERVICE_URL", "http://localhost:8011"),
+    storageServiceUrl: serviceUrl(env, "STORAGE_SERVICE_URL", "http://localhost:8013"),
     sandboxRoleUrl: envOr(env, "RUNTIME_SANDBOX_URL", "http://localhost:8014"),
     internalApiToken,
     chatCallerToken,
     toolApprovalSecret: toolApprovalSecret || DEV_INTERNAL_TOKEN,
-    exaApiKey: envOr(env, "EXA_API_KEY", ""),
-    tavilyApiKey: envOr(env, "TAVILY_API_KEY", ""),
   };
 }
 

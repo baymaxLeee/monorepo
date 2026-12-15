@@ -80,7 +80,7 @@ for pair in \
   "apps/backend/services/storage/.env.example:apps/backend/services/storage/.env" \
   "apps/backend/services/iam/.env.example:apps/backend/services/iam/.env" \
   "apps/backend/services/runtime/.env.example:apps/backend/services/runtime/.env" \
-  "apps/backend/services/runtime/.env.worker.example:apps/backend/services/runtime/.env.worker" \
+  "apps/backend/services/tools/.env.example:apps/backend/services/tools/.env" \
   "apps/backend/services/runtime/.env.sandbox.example:apps/backend/services/runtime/.env.sandbox"; do
   src="${pair%%:*}"
   dst="${pair##*:}"

@@ -1,8 +1,10 @@
 import { loadRemote } from "@module-federation/enhanced/runtime";
+import { render, screen, waitFor } from "@testing-library/react";
+import { createMemoryRouter, replace, RouterProvider } from "react-router-dom";
 import { expect, test, vi } from "vitest";
 
 import { type App, loadApps } from "./app-registry";
-import { loadRemoteRoutes, router } from "./index";
+import { loadRemoteRoutes, router, routes as platformRoutes } from "./index";
 
 vi.mock("@module-federation/enhanced/runtime", () => ({ loadRemote: vi.fn() }));
 
@@ -77,4 +79,33 @@ test("mounts the remote when returning after an interrupted discovery", async ()
   expect(router.state.matches.at(-1)?.route.path).toBe("dashboard");
   expect(router.state.errors).toBeNull();
   expect(loadRemote).toHaveBeenCalledOnce();
+});
+
+test("the signed-in root keeps the loading view until the Chat homepage is ready", async () => {
+  const root = platformRoutes[0]!;
+  const pending = Promise.withResolvers<null>();
+  const loadChat = vi.fn(() => pending.promise);
+  const entry = createMemoryRouter([
+    {
+      path: root.path,
+      HydrateFallback: root.HydrateFallback,
+      children: [
+        root.children!.find((child) => child.index)!,
+        { path: "login", loader: () => replace("/platform/chat") },
+        { path: "platform/chat", loader: loadChat, Component: () => <div>新建会话</div> },
+      ],
+    },
+  ]);
+  const view = render(<RouterProvider router={entry} />);
+  try {
+    await waitFor(() => expect(loadChat).toHaveBeenCalledOnce());
+    expect(screen.getByRole("status", { name: "正在加载 Comer" })).toBeTruthy();
+    pending.resolve(null);
+    expect(await screen.findByText("新建会话")).toBeTruthy();
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(entry.state.historyAction).toBe("REPLACE");
+  } finally {
+    entry.dispose();
+    view.unmount();
+  }
 });

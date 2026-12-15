@@ -1,8 +1,11 @@
 package bootstrap
 
 import (
+	"maps"
 	"os"
 	"testing"
+
+	"github.com/joho/godotenv"
 )
 
 func TestLoadDefaultUserTokenLimit(t *testing.T) {
@@ -33,24 +36,45 @@ func TestLoadDefaultUserTokenLimit(t *testing.T) {
 	}
 }
 
-func TestLoadDevelopmentCallerMapIncludesAuthenticatedManagementGateway(t *testing.T) {
-	t.Chdir(t.TempDir())
-	t.Setenv("ENVIRONMENT", "development")
-	_ = os.Unsetenv("INTERNAL_SERVICE_TOKENS")
-	config, err := Load()
+func TestDevelopmentCallerCredentialsMatchExample(t *testing.T) {
+	example, err := godotenv.Read("../../.env.example")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.InternalServiceTokens["gateway"] != "dev-gateway-internal-token" || len(config.InternalServiceTokens) != 5 {
-		t.Fatalf("caller map = %#v", config.InternalServiceTokens)
+	t.Chdir(t.TempDir())
+	t.Setenv("ENVIRONMENT", "development")
+	t.Setenv("INTERNAL_SERVICE_TOKENS", example["INTERNAL_SERVICE_TOKENS"])
+	configured, err := Load()
+	if err != nil {
+		t.Fatalf("load caller credentials from .env.example: %v", err)
+	}
+	if configured.InternalServiceTokens["tools"] == "" {
+		t.Fatal("missing Tools caller credential")
+	}
+	if err := os.Unsetenv("INTERNAL_SERVICE_TOKENS"); err != nil {
+		t.Fatal(err)
+	}
+	defaults, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(configured.InternalServiceTokens, defaults.InternalServiceTokens) {
+		t.Fatal("development caller defaults differ from .env.example")
 	}
 }
 
-func TestLoadRejectsCallerMapWithoutManagementGateway(t *testing.T) {
+func TestLoadRejectsInvalidCallerMap(t *testing.T) {
 	t.Chdir(t.TempDir())
 	t.Setenv("ENVIRONMENT", "development")
-	t.Setenv("INTERNAL_SERVICE_TOKENS", `{"admin":"a","canvas":"c","chat":"h","knowledge":"k"}`)
-	if _, err := Load(); err == nil {
-		t.Fatal("expected incomplete caller map to be rejected")
+	for _, value := range []string{
+		`{"admin":"a","canvas":"c","chat":"h","knowledge":"k","tools":"t"}`,
+		`{"admin":"a","canvas":"c","chat":"h","gateway":"g","knowledge":"k"}`,
+		`{"admin":"a","canvas":"c","chat":"h","gateway":"g","knowledge":"k","other":"o"}`,
+		`{"admin":"a","canvas":"c","chat":"h","gateway":"g","knowledge":"k","tools":""}`,
+	} {
+		t.Setenv("INTERNAL_SERVICE_TOKENS", value)
+		if _, err := Load(); err == nil {
+			t.Fatal("accepted an incomplete or invalid caller map")
+		}
 	}
 }

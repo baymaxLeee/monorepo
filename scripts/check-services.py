@@ -416,6 +416,7 @@ def validate_service_identities(services: dict[str, dict[str, Any]]) -> None:
     rpc_consumers["chat"].add("runtime")
     rpc_consumers["runtime"].add("chat")
     rpc_consumers["ai-gateway"].add("gateway")
+    rpc_consumers["tools"].update(("gateway", "runtime"))
     credentialed_callers = {source for callers in rpc_consumers.values() for source in callers}
     surfaces = {
         ".env.example": {service_id: env_from_example(service_id) for service_id in services},
@@ -593,6 +594,19 @@ def validate_single_vps_environment(services: dict[str, dict[str, Any]]) -> None
         fail(f"single-vps compose requires variables with no render-env source: {sorted(missing_sources)}")
 
 
+def validate_k8s_overlays(services: dict[str, dict[str, Any]]) -> None:
+    for environment in ("dev", "prod"):
+        directory = K8S_BASE.parent / "overlays" / environment
+        overlay = load_yaml(directory / "kustomization.yaml")
+        resources = {(directory / item).resolve() for item in overlay["resources"]}
+        images = {item["name"] for item in overlay["images"]}
+        for service_id in services:
+            if K8S_BASE / service_id not in resources:
+                fail(f"{service_id}: K8s {environment} overlay missing service")
+            if f"ghcr.io/example/{service_id}" not in images:
+                fail(f"{service_id}: K8s {environment} overlay missing image mapping")
+
+
 def validate_k8s_ports(services: dict[str, dict[str, Any]]) -> None:
     for service_id, config in services.items():
         port = config["port"]
@@ -645,6 +659,7 @@ def main() -> None:
     validate_service_identities(services)
     validate_k8s_network_bindings(services)
     validate_single_vps_environment(services)
+    validate_k8s_overlays(services)
     validate_k8s_ports(services)
     validate_gateway_routes(services)
     print(

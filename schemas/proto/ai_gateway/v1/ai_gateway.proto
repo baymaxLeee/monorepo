@@ -11,6 +11,7 @@ option go_package = "github.com/example/monorepo/inner-api-go/gen/ai_gateway/v1;
 service CapabilityService {
   rpc IssueProviderCapability(IssueProviderCapabilityRequest) returns (IssueProviderCapabilityResponse);
   rpc ListProviderCapabilities(ListProviderCapabilitiesRequest) returns (ListProviderCapabilitiesResponse);
+  rpc ResolveToolGrant(ResolveToolGrantRequest) returns (common.v1.ActorContext);
   rpc ListProviderCatalog(ListProviderCatalogRequest) returns (ListProviderCatalogResponse);
 }
 
@@ -72,8 +73,14 @@ message IssueProviderCapabilityRequest {
   bool media_task_management = 6;
 }
 
+message ResolveToolGrantRequest {
+  string grant = 1;
+}
+
 message IssueProviderCapabilityResponse {
   ProviderCapability provider = 1;
+  // Opaque, short-lived authorization for tools, separate from model access.
+  string tool_grant = 2;
 }
 
 message ListProviderCapabilitiesRequest {

@@ -35,7 +35,7 @@ test("storage uploads bound each RPC message independently of the source chunk s
         },
       }),
   );
-  const client = new StorageClient("localhost:1", "test");
+  const client = new StorageClient("localhost:1", "test", "runtime");
   for (const body of [source, new Blob([source]), new Blob([source]).stream()]) {
     chunks.length = 0;
     await client.upload({

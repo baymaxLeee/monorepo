@@ -70,8 +70,8 @@ func New(service *application.Service, runtimeToken string) http.Handler {
 
 	api := router.Group("")
 	api.Use(transport.requireReady, requireAuth)
-	api.GET("/feedback/:mode/:session", transport.listFeedback)
-	api.PUT("/feedback/:mode/:session", transport.setFeedback)
+	api.GET("/feedback/:session", transport.listFeedback)
+	api.PUT("/feedback/:session", transport.setFeedback)
 	api.GET("/conversations", transport.listConversations)
 	api.POST("/conversations", transport.createConversation)
 	api.POST("/conversations/canvas", transport.createCanvasConversation)
@@ -85,7 +85,6 @@ func New(service *application.Service, runtimeToken string) http.Handler {
 	api.POST("/memories/candidates/:id/approve", transport.approveMemoryCandidate)
 	api.POST("/memories/candidates/:id/reject", transport.rejectMemoryCandidate)
 	api.DELETE("/memories/:id", transport.deleteMemory)
-	api.Any("/local-inference/*path", transport.proxyRuntime)
 	return router
 }
 
@@ -144,7 +143,7 @@ func requireAuth(c *gin.Context) {
 }
 
 func feedbackSession(c *gin.Context) application.FeedbackSession {
-	return application.FeedbackSession{AuthContext: auth(c.Request), Mode: c.Param("mode"), SessionID: c.Param("session")}
+	return application.FeedbackSession{AuthContext: auth(c.Request), SessionID: c.Param("session")}
 }
 func (router *Router) listFeedback(c *gin.Context) {
 	ratings, err := router.service.ListFeedback(c.Request.Context(), feedbackSession(c))
@@ -153,15 +152,14 @@ func (router *Router) listFeedback(c *gin.Context) {
 }
 func (router *Router) setFeedback(c *gin.Context) {
 	var body struct {
-		MessageID   string                      `json:"message_id"`
-		Rating      string                      `json:"rating"`
-		LocalTarget *application.FeedbackTarget `json:"local_target"`
+		MessageID string `json:"message_id"`
+		Rating    string `json:"rating"`
 	}
 	if err := decodeJSON(c.Request, &body); err != nil {
 		writeInvalidRequest(c.Writer)
 		return
 	}
-	if err := router.service.SetFeedback(c.Request.Context(), feedbackSession(c), body.MessageID, body.Rating, body.LocalTarget); err != nil {
+	if err := router.service.SetFeedback(c.Request.Context(), feedbackSession(c), body.MessageID, body.Rating); err != nil {
 		writeError(c.Writer, c.Request, err)
 		return
 	}
@@ -299,12 +297,6 @@ func (router *Router) conversationSubroute(c *gin.Context) {
 		}
 	}
 	router.proxyConversation(c)
-}
-
-func (router *Router) proxyRuntime(c *gin.Context) {
-	writer, request := c.Writer, c.Request
-	response, err := router.service.ProxyRuntime(request.Context(), auth(request), request.Header, request.Method, request.URL.Path, request.URL.RawQuery, request.Body)
-	writeProxyResponse(writer, request, response, err)
 }
 
 func (router *Router) listActiveMemories(c *gin.Context) {

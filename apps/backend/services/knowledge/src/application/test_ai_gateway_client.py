@@ -37,6 +37,9 @@ class CapabilityService(ai_gateway_pb2_grpc.CapabilityServiceServicer):
     async def ListProviderCapabilities(self, request, context):  # type: ignore[no-untyped-def]
         await context.abort(grpc.StatusCode.UNIMPLEMENTED, "not used by this test")
 
+    async def ResolveToolGrant(self, request, context):  # type: ignore[no-untyped-def]
+        await context.abort(grpc.StatusCode.PERMISSION_DENIED, "tool grants are private to Tools")
+
     async def ListProviderCatalog(self, request, context):  # type: ignore[no-untyped-def]
         await context.abort(grpc.StatusCode.UNIMPLEMENTED, "not used by this test")
 

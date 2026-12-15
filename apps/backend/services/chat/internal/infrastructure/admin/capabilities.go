@@ -98,12 +98,8 @@ func (resolver *CapabilityResolver) ResolveTurn(
 	if err != nil {
 		return application.TurnCapabilities{}, err
 	}
-	media, err := resolver.ResolveMedia(ctx, scope)
-	if err != nil {
-		return application.TurnCapabilities{}, err
-	}
 	return application.TurnCapabilities{
-		Provider: provider, Media: media, Plugins: plugins, Skills: skills, Memories: []application.UserMemory{},
+		Provider: provider, ToolGrant: provider.ToolGrant, Plugins: plugins, Skills: skills, Memories: []application.UserMemory{},
 	}, nil
 }
 
@@ -138,53 +134,10 @@ func (resolver *CapabilityResolver) ResolveProvider(
 	}
 	return application.RuntimeProviderCapability{
 		ID: provider.GetId(), Model: provider.GetModel(), BaseURL: provider.GetGatewayBaseUrl(),
-		AccessToken: provider.GetAccessToken(), ContextWindow: int(provider.GetContextWindow()),
+		ToolGrant: response.GetToolGrant(), AccessToken: provider.GetAccessToken(), ContextWindow: int(provider.GetContextWindow()),
 		MaxOutputTokens: int(provider.GetMaxOutputTokens()), SupportsImageInput: provider.GetSupportsImageInput(),
 		ProviderKind: "chat",
 	}, nil
-}
-
-func (resolver *CapabilityResolver) ResolveMedia(
-	ctx context.Context,
-	scope application.AuthContext,
-) (application.RuntimeMediaCapabilities, error) {
-	audience := "runtime"
-	listed, err := resolver.providers.ListProviderCapabilities(ctx, &aigatewayv1.ListProviderCapabilitiesRequest{
-		Actor: actor(scope), Kinds: []aigatewayv1.ProviderKind{aigatewayv1.ProviderKind_PROVIDER_KIND_IMAGE, aigatewayv1.ProviderKind_PROVIDER_KIND_VIDEO},
-		ProductKey: "chat", Audience: &audience,
-	})
-	if err != nil {
-		return application.RuntimeMediaCapabilities{}, adminRPCError("list Runtime media providers", err)
-	}
-	providers := make([]application.RuntimeMediaProviderCapability, 0, len(listed.GetProviders()))
-	for _, summary := range listed.GetProviders() {
-		kind := summary.GetProviderKind()
-		if !summary.GetIsEnabled() || (kind != aigatewayv1.ProviderKind_PROVIDER_KIND_IMAGE && kind != aigatewayv1.ProviderKind_PROVIDER_KIND_VIDEO) {
-			continue
-		}
-		provider := summary
-		var pricing *application.RuntimeProviderPricing
-		if value := provider.GetPricing(); value != nil {
-			unit := "generated_item"
-			if value.GetUnit() == aigatewayv1.PricingUnit_PRICING_UNIT_GENERATED_SECOND {
-				unit = "generated_second"
-			}
-			pricing = &application.RuntimeProviderPricing{
-				Currency: value.GetCurrency(), Unit: unit, UnitPriceMicros: value.GetUnitPriceMicros(),
-			}
-		}
-		providerKind := "image"
-		if kind == aigatewayv1.ProviderKind_PROVIDER_KIND_VIDEO {
-			providerKind = "video"
-		}
-		providers = append(providers, application.RuntimeMediaProviderCapability{
-			ID: provider.GetId(), Model: provider.GetModel(), BaseURL: provider.GetGatewayBaseUrl(),
-			AccessToken: provider.GetAccessToken(), ContextWindow: int(provider.GetContextWindow()),
-			MaxOutputTokens: int(provider.GetMaxOutputTokens()), Pricing: pricing, ProviderKind: providerKind,
-			IsDefault: provider.GetIsDefault(),
-		})
-	}
-	return application.RuntimeMediaCapabilities{Providers: providers}, nil
 }
 
 func (resolver *CapabilityResolver) resolveSkills(ctx context.Context, scope application.AuthContext) ([]map[string]any, error) {

@@ -1,9 +1,13 @@
 package bootstrap
 
 import (
+	"maps"
+	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/joho/godotenv"
 )
 
 func TestDeliveryConfiguration(t *testing.T) {
@@ -41,21 +45,46 @@ func TestDevelopmentDatabaseIdentityDefaultsToStorage(t *testing.T) {
 	}
 }
 
-func TestInternalServiceCredentialsAreExact(t *testing.T) {
-	t.Setenv("ENVIRONMENT", "development")
-	t.Setenv("INTERNAL_SERVICE_TOKENS", `{"admin":"a","canvas":"c","knowledge":"k","runtime":"r"}`)
-	cfg, err := Load()
+func TestDevelopmentCallerCredentialsMatchExample(t *testing.T) {
+	example, err := godotenv.Read("../../.env.example")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.InternalServiceTokens) != 4 || cfg.InternalServiceTokens["runtime"] != "r" {
-		t.Fatalf("internal service tokens = %#v", cfg.InternalServiceTokens)
+	t.Chdir(t.TempDir())
+	t.Setenv("ENVIRONMENT", "development")
+	t.Setenv("INTERNAL_SERVICE_TOKENS", example["INTERNAL_SERVICE_TOKENS"])
+	configured, err := Load()
+	if err != nil {
+		t.Fatalf("load caller credentials from .env.example: %v", err)
 	}
+	if configured.InternalServiceTokens["tools"] == "" {
+		t.Fatal("missing Tools caller credential")
+	}
+	if err := os.Unsetenv("INTERNAL_SERVICE_TOKENS"); err != nil {
+		t.Fatal(err)
+	}
+	defaults, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(configured.InternalServiceTokens, defaults.InternalServiceTokens) {
+		t.Fatal("development caller defaults differ from .env.example")
+	}
+}
 
-	for _, value := range []string{`{"runtime":"r"}`, `{"admin":"a","canvas":"c","knowledge":"k","runtime":"r","other":"o"}`, `{`} {
+func TestLoadRejectsInvalidCallerMap(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("ENVIRONMENT", "development")
+	for _, value := range []string{
+		`{`,
+		`{"runtime":"r"}`,
+		`{"admin":"a","canvas":"c","knowledge":"k","runtime":"r"}`,
+		`{"admin":"a","canvas":"c","knowledge":"k","runtime":"r","other":"o"}`,
+		`{"admin":"a","canvas":"c","knowledge":"k","runtime":"r","tools":""}`,
+	} {
 		t.Setenv("INTERNAL_SERVICE_TOKENS", value)
-		if _, err = Load(); err == nil {
-			t.Fatalf("accepted invalid internal service credentials %q", value)
+		if _, err := Load(); err == nil {
+			t.Fatal("accepted an incomplete or invalid caller map")
 		}
 	}
 }
@@ -71,7 +100,7 @@ func TestDeploymentRequiresStrongInternalServiceCredentials(t *testing.T) {
 	}
 
 	strong := strings.Repeat("x", 32)
-	t.Setenv("INTERNAL_SERVICE_TOKENS", `{"admin":"`+strong+`","canvas":"`+strong+`","knowledge":"`+strong+`","runtime":"`+strong+`"}`)
+	t.Setenv("INTERNAL_SERVICE_TOKENS", `{"admin":"`+strong+`","canvas":"`+strong+`","knowledge":"`+strong+`","runtime":"`+strong+`","tools":"`+strong+`"}`)
 	if _, err := Load(); err != nil {
 		t.Fatalf("valid deployment configuration: %v", err)
 	}

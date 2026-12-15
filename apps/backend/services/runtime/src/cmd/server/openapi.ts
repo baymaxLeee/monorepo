@@ -1,18 +1,6 @@
 import { z } from "zod";
 
 import { prepareAttachmentSchema, completeAttachmentSchema } from "../../api/http/attachment-schemas.js";
-import { inferenceConfigSchema, inferenceRequestSchema } from "../../application/inference/generated/inference.js";
-
-const inferenceJson = JSON.parse(
-  JSON.stringify(z.toJSONSchema(inferenceRequestSchema, { target: "openapi-3.0", cycles: "ref" }), (key, value) =>
-    key === "enum" && Array.isArray(value) && value.length === 1 && value[0] === null ? undefined : value,
-  ).replaceAll("#/definitions/", "#/components/schemas/LocalInference"),
-) as Record<string, unknown> & { definitions?: Record<string, object> };
-const inferenceDefinitions = Object.fromEntries(
-  Object.entries(inferenceJson.definitions ?? {}).map(([name, schema]) => [`LocalInference${name}`, schema]),
-);
-delete inferenceJson.definitions;
-
 const authenticatedUserParam = {
   name: "X-Authenticated-User-ID",
   in: "header",
@@ -69,39 +57,6 @@ const openapi = {
     description: "Durable Session Kernel runtime with AI SDK message, model, and tool protocols",
   },
   paths: {
-    "/local-inference/config": {
-      post: {
-        operationId: "resolveLocalInferenceConfig",
-        requestBody: {
-          required: true,
-          content: { "application/json": { schema: ref("LocalInferenceConfigRequest") } },
-        },
-        responses: {
-          "200": jsonResponse(
-            "Authorized local model configuration, without provider secrets",
-            z.toJSONSchema(inferenceConfigSchema, { target: "openapi-3.0" }),
-          ),
-        },
-      },
-    },
-    "/local-inference/stream": {
-      post: {
-        operationId: "streamLocalInference",
-        description:
-          "Constrained AI SDK LanguageModelV4 inference relay. Native provider stream parts as NDJSON; no tool execution or session persistence. See schemas/desktop/README.md.",
-        requestBody: {
-          required: true,
-          content: { "application/json": { schema: ref("LocalInferenceStreamRequest") } },
-        },
-        responses: {
-          "413": { description: "Serialized inference request exceeds the relay byte limit" },
-          "200": {
-            description: "AI SDK LanguageModelV4StreamPart NDJSON",
-            content: { "application/x-ndjson": { schema: { type: "string" } } },
-          },
-        },
-      },
-    },
     "/healthz": { get: { operationId: "runtimeHealthz", responses: { "200": { description: "ok" } } } },
     "/sessions": {
       post: {
@@ -560,7 +515,6 @@ const openapi = {
         },
       },
 
-      ...inferenceDefinitions,
       RuntimeProviderCapability: {
         type: "object",
         additionalProperties: false,
@@ -574,24 +528,6 @@ const openapi = {
           maxOutputTokens: { type: "integer", minimum: 0 },
           supportsImageInput: { type: "boolean" },
           providerKind: { type: "string", maxLength: 64 },
-        },
-      },
-      LocalInferenceConfigRequest: {
-        type: "object",
-        additionalProperties: false,
-        required: ["provider", "reasoningEffort"],
-        properties: {
-          provider: ref("RuntimeProviderCapability"),
-          reasoningEffort: ref("ReasoningEffort"),
-        },
-      },
-      LocalInferenceStreamRequest: {
-        type: "object",
-        additionalProperties: false,
-        required: ["provider", "request"],
-        properties: {
-          provider: ref("RuntimeProviderCapability"),
-          request: inferenceJson,
         },
       },
       CreateSessionInput: {
@@ -793,10 +729,10 @@ const openapi = {
       TurnCapabilities: {
         type: "object",
         additionalProperties: false,
-        required: ["provider", "media", "plugins", "skills", "memories"],
+        required: ["provider", "toolGrant", "plugins", "skills", "memories"],
         properties: {
           provider: ref("RuntimeProviderCapability"),
-          media: ref("RuntimeMediaCapabilities"),
+          toolGrant: { type: "string", minLength: 1 },
           plugins: {
             type: "object",
             description: "Validated immutable plugin snapshot with ephemeral opaque connection grants",
@@ -804,49 +740,6 @@ const openapi = {
           },
           skills: { type: "array", maxItems: 64, items: ref("FrozenSkillSnapshot") },
           memories: { type: "array", maxItems: 64, items: ref("MemoryDatum") },
-        },
-      },
-      RuntimeMediaCapabilities: {
-        type: "object",
-        additionalProperties: false,
-        required: ["providers"],
-        properties: {
-          providers: { type: "array", maxItems: 32, items: ref("RuntimeMediaProviderCapability") },
-        },
-      },
-      RuntimeMediaProviderCapability: {
-        type: "object",
-        additionalProperties: false,
-        required: [
-          "id",
-          "model",
-          "baseUrl",
-          "accessToken",
-          "contextWindow",
-          "maxOutputTokens",
-          "pricing",
-          "providerKind",
-          "isDefault",
-        ],
-        properties: {
-          id: { type: "string" },
-          model: { type: "string" },
-          baseUrl: { type: "string", format: "uri" },
-          accessToken: { type: "string" },
-          contextWindow: { type: "integer", minimum: 0 },
-          maxOutputTokens: { type: "integer", minimum: 0 },
-          pricing: {
-            type: "object",
-            nullable: true,
-            required: ["currency", "unit", "unitPriceMicros"],
-            properties: {
-              currency: { type: "string" },
-              unit: { type: "string", enum: ["generated_item", "generated_second"] },
-              unitPriceMicros: { type: "integer", minimum: 0 },
-            },
-          },
-          providerKind: { type: "string", enum: ["image", "video"] },
-          isDefault: { type: "boolean" },
         },
       },
       MemoryDatum: {

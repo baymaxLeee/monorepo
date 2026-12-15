@@ -6,7 +6,11 @@
 
 业务服务各自拥有 PostgreSQL database/role，禁止使用 Workflow bootstrap 超级用户
 运行应用。Knowledge 使用 pgvector；Workflow 使用独立 Postgres World，官方 setup
-在 Runtime worker 接流量前完成，业务库与执行库保持不同所有权。
+在 Tools 接流量前完成，业务库与执行库保持不同所有权。
+
+[Tools 切换](durable-execution.md#部署与切换)要求独立任务库、应用账号与 World 部署权限。先停旧受理，核对已付费任务、外部 ID 与未完成清理。只允许一个任务执行者接流量。Runtime 不加载 World 凭据。Kubernetes 与 Single-VPS 对应同一服务图、探针和工作负载授权。
+
+[Chat 评分迁移](../../apps/backend/services/chat/migrations/v1.0.0/v1.0.0.12.up.sql)前停止旧写入和发布进程。迁移将历史设备评分和待发布事件移出在线表，云端事件保持原标识。停机切换后只启动新服务。开发环境同样要排空任务、停止旧进程，执行 `just up` 初始化 World 并应用服务迁移，再用 `just app` 拉起完整开发栈和桌面端。已运行 `just dev` 时两者不能同时启动。
 
 本地与部署数据库都保存历史数据。schema 和小规模数据转换采用不可变、按版本排序的
 SQL；复杂事务内数据转换使用编译注册的 Go 函数。发布版本目录聚合连续步骤，每步拥有 UP/DOWN，
@@ -29,7 +33,7 @@ Storage 的 PostgreSQL database/role 与服务同名为 `storage`。字节卷使
 旧迁移器。大规模回填由数据所属服务实现可重入批处理，不占用发布 DDL 长事务。
 具体协议、恢复边界及验证入口见 [数据库迁移规范](../开发规范/database-migrations.md)。
 
-Admin、Canvas、Chat、Knowledge、Runtime、Storage 的 v1 重构以 `v1.0.0.0` 建立基线。此后按服务追加步骤，部署以该服务版本目录中的 `checksums.yaml` 为准。例如 [Chat](../../apps/backend/services/chat/migrations/v1.0.0/checksums.yaml) 已追加评价和会话数据变更，[Runtime](../../apps/backend/services/runtime/migrations/v1.0.0/checksums.yaml) 已追加 Session 删除约束。
+Admin、Canvas、Chat、Knowledge、Runtime、Storage、Tools 的 v1 重构以 `v1.0.0.0` 建立基线。此后按服务追加步骤，部署以该服务版本目录中的 `checksums.yaml` 为准。例如 [Chat](../../apps/backend/services/chat/migrations/v1.0.0/checksums.yaml) 已追加评价和会话数据变更，[Runtime](../../apps/backend/services/runtime/migrations/v1.0.0/checksums.yaml) 已追加历史生成任务归档。
 
 ## 部署与密钥
 

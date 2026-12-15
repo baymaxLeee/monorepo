@@ -17,6 +17,7 @@ services:
       telemetry: [http]
       storage: [http]
       ai-gateway: [http]
+      tools: [http]
     databases: []
     openapi: null
 
@@ -84,15 +85,33 @@ services:
       chat: [http]
       knowledge: [http]
       canvas: [http]
+      storage: [rpc, http]
+      tools: [http]
+    capabilityBindings:
+      ai-gateway: [http]
+    capabilityBindingWorkloads: [runtime-server]
+    databases:
+      - runtime
+    openapi: schemas/openapi/runtime-server.json
+    openapiVersion: 3.0.3
+
+  tools:
+    root: apps/backend/services/tools
+    runtime: node
+    port: 8011
+    publicRoutes:
+      - /api/tools-server/*
+    bindings:
+      ai-gateway: [rpc]
       storage: [rpc]
     capabilityBindings:
       ai-gateway: [http]
-    capabilityBindingWorkloads: [runtime-server, runtime-worker]
+    capabilityBindingWorkloads: [tools]
     databases:
-      - runtime
+      - tools
       - workflow
-    openapi: schemas/openapi/runtime-server.json
-    openapiVersion: 3.0.3
+    openapi: schemas/openapi/tools-server.json
+    openapiVersion: 3.1.0
 
   knowledge:
     root: apps/backend/services/knowledge

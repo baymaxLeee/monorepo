@@ -157,6 +157,7 @@ type InteractionResponseInput struct {
 }
 
 type RuntimeProviderCapability struct {
+	ToolGrant          string `json:"-"`
 	ID                 string `json:"id"`
 	Model              string `json:"model"`
 	BaseURL            string `json:"baseUrl"`
@@ -167,39 +168,16 @@ type RuntimeProviderCapability struct {
 	ProviderKind       string `json:"providerKind,omitempty"`
 }
 
-type RuntimeProviderPricing struct {
-	Currency        string `json:"currency"`
-	Unit            string `json:"unit"`
-	UnitPriceMicros int64  `json:"unitPriceMicros"`
-}
-
-type RuntimeMediaProviderCapability struct {
-	ID              string                  `json:"id"`
-	Model           string                  `json:"model"`
-	BaseURL         string                  `json:"baseUrl"`
-	AccessToken     string                  `json:"accessToken"`
-	ContextWindow   int                     `json:"contextWindow"`
-	MaxOutputTokens int                     `json:"maxOutputTokens"`
-	Pricing         *RuntimeProviderPricing `json:"pricing"`
-	ProviderKind    string                  `json:"providerKind"`
-	IsDefault       bool                    `json:"isDefault"`
-}
-
-type RuntimeMediaCapabilities struct {
-	Providers []RuntimeMediaProviderCapability `json:"providers"`
-}
-
 type TurnCapabilities struct {
-	Provider RuntimeProviderCapability `json:"provider"`
-	Media    RuntimeMediaCapabilities  `json:"media"`
-	Plugins  map[string]any            `json:"plugins"`
-	Skills   []map[string]any          `json:"skills"`
-	Memories []UserMemory              `json:"memories"`
+	Provider  RuntimeProviderCapability `json:"provider"`
+	ToolGrant string                    `json:"toolGrant"`
+	Plugins   map[string]any            `json:"plugins"`
+	Skills    []map[string]any          `json:"skills"`
+	Memories  []UserMemory              `json:"memories"`
 }
 
 type TurnCapabilityResolver interface {
 	ResolveTurn(context.Context, AuthContext, *string, []ConversationPluginSelection) (TurnCapabilities, error)
 	ResolveProvider(context.Context, AuthContext, *string) (RuntimeProviderCapability, error)
-	ResolveMedia(context.Context, AuthContext) (RuntimeMediaCapabilities, error)
 	ResolvePlugins(context.Context, AuthContext, []ConversationPluginSelection) (map[string]any, error)
 }

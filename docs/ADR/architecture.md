@@ -17,7 +17,7 @@
 [services.yaml](../../services.yaml) 是后端 runtime、端口、公开路径、binding、数据库和 OpenAPI 产物的唯一组合声明。每个 binding 显式列出 `http`/`rpc` transport，同一依赖可以同时使用两者；校验器据此核对本地、Kubernetes 与 Single-VPS 的 `*_SERVICE_URL`/`*_RPC_TARGET`，不再按调用方名称猜 transport。公开业务服务必须声明可离线重建的 OpenAPI artifact；IAM 也属于该契约链，不再由前端复制身份 DTO。目录发现只能发现代码项目，不能推导服务权限或网络连接。`check-services.py` 验证本地与部署面一致，不生成第二套部署配置。
 
 Gateway 是唯一公共 API 边缘，承担认证、CORS、限流、反向代理与 trace 传播，不承担业务聚合。
-Runtime 三个角色都保持内部访问，浏览器只经 Chat 产品 API 进入 Runtime。Platform 是唯一浏览器业务入口，通过 Module Federation 加载 remote。独立部署不等于可以任意改变共享契约。
+Runtime server 与 sandbox 只提供内部接口。云端会话从 Chat 进入 Runtime。本地会话从原生客户端进入本机 App Server。Platform 通过 Module Federation 加载界面资源。
 
 ## 所有权与依赖
 
@@ -82,9 +82,17 @@ TypeScript 使用 `src/cmd/<role>` 与 `src/{bootstrap,api,application,domain,in
 | 原件流式读取 | Runtime server 的 sandbox bridge → Storage | 扩展既有 Storage transport client，沿用 scope 鉴权 |
 | 进程监督/文件传输 | Runtime sandbox role | Runtime 私有，不抽取通用业务库 |
 
-Runtime sandbox role 单独持有容器/Pod 控制权限，runtime-server 只持调用凭据，runtime-worker
+Runtime sandbox 独占容器和 Pod 控制权限。Runtime server 持有调用凭据，Tools
 无此权限。这隔开了模型/业务凭据与高权限执行控制面；部署与故障语义见 [Sandbox](../微服务/sandbox.md)。
 
+## 公共工具能力
+
+[Tools](durable-execution.md) 承载网络搜索和图片、视频生成。它使用自己的工作负载身份、任务库和 Workflow World，只调用 AI Gateway、Storage 及配置的搜索供应商。任务进程没有控制沙箱的权限。Gateway 和 Runtime 分别通过已认证的 HTTP 入口访问同一个服务。
+
 ## Agent harness 的共享判断
+
+[两条业务路径](client-resource-boundaries.md)分别拥有会话、恢复和副作用。无状态的模型 SDK、请求与错误处理归 `@repo/platform-client`，共享执行语义归 `@repo/runtime-core`，服务端通用传输归 `@backend/platform-node`。身份、授权配置、计量和文件由对应平台服务管理。平台层不得回调任一业务服务。
+
+落地时同时检查包依赖和运行时出口。现有依赖图只能证明声明关系，不能发现经 Gateway 发往 Chat 的本地请求。验收需要分别移除另一侧进程并记录全部出口。
 
 [云端服务](../../apps/backend/services/runtime/src/application/agent/runs/run.ts)与[本机宿主](../../packages/runtime-local/src/runtime/session-manager.ts)通过 `@repo/runtime-core` 的 `createSessionRuntime` 注入持久化、模型和执行环境。本地会话由 CLI 和 Desktop 通过本机 App Server 共享。Web 和 Desktop 通过 Gateway 和 Chat 访问云端会话。[依赖图测试](../../scripts/repository.test.mjs)核对两个宿主对内核的直接依赖，以及两个本地客户端对宿主包的直接依赖。见[产品边界](client-resource-boundaries.md)和[内核契约](agent-runtime.md)。

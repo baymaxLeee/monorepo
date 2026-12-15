@@ -116,9 +116,9 @@ logger 只自动注入低基数字段,避免把完整用户/profile 快照变成
 唯一入口,注入前先 `Del` 客户端可能伪造的同名头,只写从 JWT/授权来源解析出的值,
 下游无条件信任。日志上下文只消费其中的低基数字段。
 
-### Runtime worker 的特例(Workflow DevKit)
+### Tools 工作流
 
-Runtime worker 的 `"use workflow"`/`"use step"` 运行在会持久化/重放的沙箱里:
+Tools 的 `"use workflow"` 和 `"use step"` 在会持久化与重放的沙箱里执行。
 `AsyncLocalStorage` **不跨 step 边界**,且沙箱禁止静态 import Node 依赖
 (见 `services/runtime/AGENTS.md`)。因此:
 

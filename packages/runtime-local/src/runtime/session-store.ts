@@ -158,11 +158,31 @@ export class LocalSessionStore {
         updated_at TEXT NOT NULL
       );`);
     this.host.exec(`
+      CREATE TABLE IF NOT EXISTS host_feedback(
+        session_id TEXT NOT NULL REFERENCES host_sessions(session_id) ON DELETE CASCADE,
+        turn_id TEXT NOT NULL,
+        rating TEXT NOT NULL CHECK(rating IN ('up','down')),
+        PRIMARY KEY(session_id,turn_id)
+      );
       CREATE TEMP VIEW interactive_sessions AS
       SELECT h.*, s.title AS runtime_title FROM host_sessions h JOIN sessions s ON s.id=h.session_id
       WHERE NOT EXISTS (SELECT 1 FROM session_child_sessions c WHERE c.id=h.session_id)`);
   }
 
+  listFeedback(id: string) {
+    const rows = this.host.prepare("SELECT turn_id,rating FROM host_feedback WHERE session_id=?").all(id);
+    return { ratings: Object.fromEntries(rows.map((row) => [String(row.turn_id), row.rating as "up" | "down"])) };
+  }
+  setFeedback(id: string, turnId: string, rating: "up" | "down" | null) {
+    if (rating === null)
+      this.host.prepare("DELETE FROM host_feedback WHERE session_id=? AND turn_id=?").run(id, turnId);
+    else
+      this.host
+        .prepare(
+          "INSERT INTO host_feedback(session_id,turn_id,rating) VALUES(?,?,?) ON CONFLICT(session_id,turn_id) DO UPDATE SET rating=excluded.rating",
+        )
+        .run(id, turnId, rating);
+  }
   defer(input: HostSession & { settings: CreateRuntimeSessionInput["settings"] }) {
     const { settings, ...draft } = input;
     this.journal.deferSession({ sessionId: draft.id, settings, createdAt: draft.updatedAt }, draft, () =>
@@ -256,6 +276,7 @@ export class LocalSessionStore {
       title: host.title,
       workspace: host.workspace,
       providerId: settings.providerId,
+      model: settings.model,
       reasoningEffort: (settings.reasoningEffort ?? "none") as LocalSessionSnapshot["reasoningEffort"],
       authorizationMode: settings.authorizationMode,
       pluginActivations: host.pluginActivations,

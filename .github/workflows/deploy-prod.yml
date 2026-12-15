@@ -17,7 +17,7 @@ name: deploy-prod
 #     - Secrets: gateway-secrets, iam-secrets, admin-secrets, ai-gateway-secrets,
 #       ai-gateway-provider-seed-secrets, knowledge-secrets,
 #       telemetry-secrets, chat-secrets, runtime-server-secrets,
-#       runtime-worker-secrets, runtime-sandbox-secrets, canvas-secrets, storage-secrets, and
+#       tools-secrets, runtime-sandbox-secrets, canvas-secrets, storage-secrets, and
 #       postgres-admin-secrets (migration-only managed Postgres credentials)
 #     - TLS Secret: api-tls
 #     - Nginx Ingress Controller installed
@@ -82,7 +82,7 @@ jobs:
         run: |
           REG="${{ steps.vars.outputs.registry }}"
           TAG="${{ steps.vars.outputs.tag }}"
-          for svc in gateway iam canvas admin ai-gateway chat knowledge telemetry runtime storage sandbox-runtime web; do
+          for svc in gateway iam canvas admin ai-gateway chat knowledge telemetry runtime tools storage sandbox-runtime web; do
             kustomize edit set image \
               "ghcr.io/example/${svc}=${REG}/${svc}:${TAG}"
           done
@@ -109,10 +109,9 @@ jobs:
       - name: Preflight production service identities
         run: |
           set -o pipefail
-          kubectl -n monorepo-prod get secret \
-            admin-secrets ai-gateway-secrets canvas-secrets chat-secrets knowledge-secrets \
-            runtime-server-secrets runtime-worker-secrets runtime-sandbox-secrets storage-secrets \
-            -o json | python3 scripts/check-k8s-service-identities.py
+          names=$(python3 scripts/check-k8s-service-identities.py --names)
+          read -r -a secrets <<< "$names"
+          kubectl -n monorepo-prod get secret "${secrets[@]}" -o json | python3 scripts/check-k8s-service-identities.py
 
       - name: Apply database migrations
         working-directory: infra/k8s
@@ -150,12 +149,12 @@ jobs:
                 restartPolicy: Never
                 containers:
                   - name: migrate
-                    image: ${REG}/runtime:${TAG}
+                    image: ${REG}/tools:${TAG}
                     env:
                       - name: WORKFLOW_POSTGRES_URL
                         valueFrom:
-                          secretKeyRef: { name: runtime-worker-secrets, key: WORKFLOW_POSTGRES_URL }
-                    command: ["node", "node_modules/@workflow/world-postgres/bin/setup.js"]
+                          secretKeyRef: { name: tools-secrets, key: WORKFLOW_POSTGRES_URL }
+                    command: ["node", "/app/node_modules/@workflow/world-postgres/bin/setup.js"]
                     resources:
                       requests: { cpu: 50m, memory: 64Mi }
                       limits: { cpu: 500m, memory: 256Mi }
@@ -323,7 +322,7 @@ jobs:
 
       - name: Wait for rollouts
         run: |
-          for svc in gateway iam canvas admin ai-gateway chat knowledge telemetry runtime-server runtime-worker runtime-sandbox storage web; do
+          for svc in gateway iam canvas admin ai-gateway chat knowledge telemetry runtime-server tools runtime-sandbox storage web; do
             kubectl -n monorepo-prod rollout status deployment/${svc} --timeout=5m
           done
 

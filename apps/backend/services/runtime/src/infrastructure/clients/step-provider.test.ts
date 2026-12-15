@@ -16,7 +16,7 @@ const capability = {
     supportsImageInput: true,
     providerKind: "chat",
   },
-  media: { providers: [] },
+  toolGrant: "test-grant",
   plugins: {
     schemaVersion: 1,
     snapshotId: "snapshot",

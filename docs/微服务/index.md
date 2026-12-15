@@ -30,4 +30,6 @@
 - [chat](./chat.md)
 - [knowledge](./knowledge.md)
 - [runtime](./runtime.md)
+- [ai-gateway](./ai-gateway.md)
+- [tools](./tools.md)
 - [Runtime Sandbox 运行规范](./sandbox.md)

@@ -13,6 +13,7 @@ data:
   CHAT_SERVICE_URL: "http://chat:8009"
   CANVAS_SERVICE_URL: "http://canvas:8012"
   STORAGE_RPC_TARGET: "storage:9013"
-  RUNTIME_WORKER_URL: "http://runtime-worker:8011"
+  TOOLS_SERVICE_URL: "http://tools:8011"
+  STORAGE_SERVICE_URL: "http://storage:8013"
   RUNTIME_SANDBOX_URL: "http://runtime-sandbox:8014"
   RUNTIME_AGENT_LEASE_SECONDS: "30"

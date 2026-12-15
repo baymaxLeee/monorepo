@@ -85,7 +85,7 @@ fencing 决定。
 Knowledge 在 source ingest 请求内依次执行转换与索引，完成后才返回。批量 ingest 使用
 `INGEST_MAX_PARALLEL` 限制并发；convert/index command 保持幂等，并用 PostgreSQL
 advisory lock 串行化同一 document。失败直接写入文档状态并反映到请求结果，不经过
-Runtime worker 或独立 document worker。没有 embedding provider 时仍写入 `embedding=NULL`
+Tools 或独立 document worker。没有 embedding provider 时仍写入 `embedding=NULL`
 的 lexical chunks，保证 pg_trgm sparse-only 检索可用。升级前遗留的 pending/failed
 source 会在下一次读取或显式 reindex 时用同一路径同步收敛。
 

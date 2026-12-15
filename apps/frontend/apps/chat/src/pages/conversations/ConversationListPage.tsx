@@ -1,17 +1,15 @@
-import {
-  ChatComposerControls,
-  ChatPrompt,
-  ExecutionPolicy,
-  type AuthorizationMode,
-} from "@repo/ai-elements/conversation";
+import { ChatComposerControls } from "@repo/ai-elements/conversation/components/ChatComposerControls";
+import { ChatPromptInput } from "@repo/ai-elements/conversation/components/ChatPromptInput";
+import { ExecutionPolicy, type AuthorizationMode } from "@repo/ai-elements/conversation/components/ExecutionPolicy";
 import { useChatModels } from "@repo/ai-elements/conversation/hooks/useChatModels";
 import type { PromptInputValue } from "@repo/ai-elements/prompt-input";
 import { createConversation, type ReasoningEffort } from "@repo/api/chat";
 import { getErrorMessage, randomId } from "@repo/shared";
 import { getDesktopBridge } from "@repo/shared/desktop";
-import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 
+import { useDesktopInfo } from "../../hooks/localHistoryQueries";
 import { localPromptMessageParts, localUIMessageParts } from "../local/local-user-message";
 import { DesktopNewConversationPrompt } from "./DesktopNewConversationPrompt";
 import { localProjectLabel, NewConversationHero } from "./NewConversationHero";
@@ -21,7 +19,18 @@ import { useDesktopProjects } from "./useDesktopProjects";
 export function ConversationListPage() {
   const bridge = getDesktopBridge();
   const navigate = useNavigate();
-  const [location, setLocation] = useState<"cloud" | "local">("cloud");
+  const [params, setParams] = useSearchParams();
+  const location: "cloud" | "local" = params.get("location") === "local" ? "local" : "cloud";
+  const setLocation = (next: "cloud" | "local") =>
+    setParams(
+      (current) => {
+        const params = new URLSearchParams(current);
+        if (next === "local") params.set("location", next);
+        else params.delete("location");
+        return params;
+      },
+      { replace: true },
+    );
   const [authorizationByLocation, setAuthorizationByLocation] = useState<Record<typeof location, AuthorizationMode>>({
     cloud: "ask-for-approval",
     local: "ask-for-approval",
@@ -40,32 +49,13 @@ export function ConversationListPage() {
     models[0]?.id ??
     null;
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>("medium");
-  const [localAvailable, setLocalAvailable] = useState<boolean | null>(() => (bridge ? null : false));
-  const { projects, project, setProject, selectingProject, createProject } = useDesktopProjects(
-    localAvailable === true ? bridge : null,
+  const info = useDesktopInfo(bridge);
+  const localAvailable = info.isError ? false : info.data?.localAvailable;
+  const { projects, project, setProject, selectingProject, createProject, projectError } = useDesktopProjects(
+    localAvailable ? bridge : null,
     setError,
   );
-
-  useEffect(() => {
-    if (!bridge) return;
-    let cancelled = false;
-    void bridge
-      .info()
-      .then((info) => {
-        if (cancelled) return;
-        setLocalAvailable(info.localAvailable);
-        if (!info.localAvailable) setLocation("cloud");
-      })
-      .catch((cause) => {
-        if (cancelled) return;
-        setLocalAvailable(false);
-        setLocation("cloud");
-        setError(getErrorMessage(cause));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [bridge]);
+  const message = error ?? (location === "local" ? (info.error ? getErrorMessage(info.error) : projectError) : null);
 
   async function submit(value: PromptInputValue) {
     if (pending.current || (!value.text.trim() && value.tokens.length === 0)) return;
@@ -141,15 +131,22 @@ export function ConversationListPage() {
     ),
   };
 
+  if (location === "local" && !bridge) {
+    return (
+      <p role="alert" className="mx-auto w-full max-w-3xl px-4 text-sm text-destructive">
+        本地会话需要桌面应用
+      </p>
+    );
+  }
   return (
     <div className="flex h-full min-h-0 flex-col">
       <NewConversationHero
         desktop={Boolean(bridge)}
         target={location === "local" ? localProjectLabel(project) : "云端"}
       />
-      {error ? (
+      {message ? (
         <p role="alert" className="mx-auto w-full max-w-3xl px-4 text-sm text-destructive">
-          {error}
+          {message}
         </p>
       ) : null}
       {bridge ? (
@@ -174,7 +171,7 @@ export function ConversationListPage() {
           {...footerControls}
         />
       ) : (
-        <ChatPrompt
+        <ChatPromptInput
           autoFocus
           placeholder="发送消息或创建任务…"
           loading={busy}

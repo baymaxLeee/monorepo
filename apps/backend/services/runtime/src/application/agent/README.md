@@ -17,7 +17,7 @@ agent/
 
 - `runs/run.ts` 只调度 physical attempt、live stream 与 capability lifetime；`runs/cloud-kernel-host.ts` 只提供 model transport、effect executor、sandbox 和 observation ports。两者都不得决定下一个语义步骤。
 - `runSessionLoop` 处理跨 Turn 唤醒，`createSessionRuntime` 的 `run()` 驱动唯一的 `SessionExecution`，`driveKernel` 从已发布的前缀决定下一动作。AI SDK adapter 每次只执行一个已由 Kernel 开始并 claim 的 ModelRun；不得在 Backend 恢复私有 loop、context compactor、input queue 或 semantic fact authoring。
-- 必须跨进程、部署、重试或长期等待恢复的工作交给 Runtime worker Workflow。普通 Bash、文件修改、artifact 发布和短时 tools 留在交互 Turn；Turn 本身不是 Workflow run。
+- [Tools](../../../../../../../docs/ADR/durable-execution.md) 负责图片、视频任务的跨进程执行。普通 Bash、文件修改、artifact 发布和工具结算留在交互 Turn。
 - Runtime 与 Desktop 使用 shared portable registry，再追加各自真实 host/领域 manifests。重名能力拒绝启动，不通过 profile 裁剪或替换公共工具。
 - Knowledge、Canvas 与外部 MCP 都从 Admin 的 workspace installation 解析为 Turn snapshot；Runtime 不固定绑定 platform plugins，也不 import 它们的业务 client。MCP connection 只由 shared `PluginManager` 在执行宿主内创建。
 
@@ -36,7 +36,7 @@ agent/
 - PostgreSQL Session commit journal：Turn、ModelRun、Call、Interaction、Delivery 与 context checkpoint 的唯一语义事实源；physical attempt/lease 只提供恢复 ownership。
 - PostgreSQL `session_turn_plugin_snapshots`：Turn-frozen manifest/activation audit，不含 header、token 或 grant。
 - UIMessage SSE 由进程内 hub 维护活动投影和订阅。慢订阅者只关闭自身。有可跟踪执行但缺少匹配 hub 时返回 `active-detached`，客户端只重试轻量 GET。物理 attempt 挂起或已无活动执行时返回 `idle`，从持久化 journal 读取一次。详见[活动流恢复](../../../../../../../docs/ADR/chat-stream-resumption.md)。
-- Workflow World：durable business Job 的 execution resume，不恢复交互 Session Kernel 进程栈。
+- 云端交互只从 Session journal 恢复。Tools 在自己的 Workflow World 恢复长任务。
 - provider response cursor：可丢弃的推理优化，不是上述任何一种持久化。
 
 浏览器断开只移除 subscriber；显式 Stop 才取消 run。终态按 journal 位置发布。共享执行宿主清理进程和工作区后释放租约，未完成的工作区清理由持久执行记录驱动对账。

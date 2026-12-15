@@ -47,9 +47,11 @@ Workflow 只承载 detached durable Job 或工具内部可查询的长任务，�
 | ----------------- | ------------------------------------------- | ------------------------------------------- |
 | Session authority | PostgreSQL journal、lease、attempt fencing  | SQLite journal、local owner claim           |
 | execution         | Cloud execution、workspace、Storage adapter | local execution、selected workspace adapter |
-| model             | 上层签发的冻结 provider capability          | 受信 relay capability                       |
+| model | 产品授权的模型绑定与内部传输 | 配置绑定与受限的用户 Responses 传输 |
 | persistence       | Runtime repository ports                    | Local journal ports                       |
 | observation       | server telemetry、SSE                       | Desktop / CLI event stream                    |
+
+[模型适配](../../packages/platform-client/src/index.ts)共享 SDK 构造、模型参数、网络错误和配额投影。宿主注入传输，内核只消费模型端口。指令在执行侧组装。主模型、压缩、审核和子任务使用本端授权出口。云端专用的 stored response、远端压缩与续接留在云端。本地使用 `store:false`，凭据仅由 App Server 附加。
 
 Backend 与 Desktop 不得定义第二套 Turn loop、ToolCall 状态机、approval policy、context projector、prompt assembler 或工具 schema。宿主能够拒绝无法实施的 capability，但不能静默改变共享产品工具的语义。
 
@@ -144,7 +146,7 @@ canonical journal 与 bounded model projection 分离。每次 ModelRun 从权�
 
 主采样、审批和压缩统一传递 SDK 的 `LanguageModelUsage`。[ModelRun 结算](../../packages/runtime-core/src/harness/facts.ts)用 `tokenUsage().record` 归一化单次请求的输入、输出、缓存读写和推理用量。[Session 投影](../../packages/runtime-core/src/protocol/session-projection/fold.ts)只从 `usage.recorded` 汇总用量。累计用量不能代替当前上下文占用。
 
-共享 Runtime 在主模型调用边界核算输出额度。输入预算取当前上下文估算（包含已确认用量及后续增量）与 SDK 最终提示、工具声明和请求选项估算的较大值。输出额度受剩余窗口和配置上限共同约束。Desktop 中继校验授权上限，并将 provider 的结构化溢出传给共享内核。
+共享 Runtime 在主模型边界取历史估计与最终提示、工具和选项估计的较大值。输出额度受剩余窗口及配置上限共同约束。[本机请求](sandbox-execution-modes.md#本地推理与-provider-凭据)由 AI Gateway 在调用前独立校验上限，宿主将结构化溢出交给内核。
 
 压缩只替换模型看到的消息，完整历史保留在 journal。主采样在语义输出前遇到结构化上下文溢出时，可以强制压缩并重试一次。强制压缩必须缩小输入。已经产生推理、正文或工具协议输出的步骤终止并保留完成内容。
 
@@ -214,7 +216,7 @@ Bash 保持一个模型工具，支持启动、轮询和 stdin；完整 stdout/s
 
 ## 持久化边界
 
-云端 journal 位于 Runtime PostgreSQL，本地 journal 位于 Desktop SQLite。Chat 持有产品会话映射，Workflow 持有独立 Job 的执行状态。数据库升级与重建遵守[数据库迁移规范](../开发规范/database-migrations.md)。
+云端 journal 位于 Runtime PostgreSQL，本地 journal 位于 Desktop SQLite。Chat 持有云端产品会话映射。[媒体服务设计](durable-execution.md)将任务事实与 Workflow 引擎状态分离，工具结算始终归发起调用的宿主。数据库升级与重建遵守[数据库迁移规范](../开发规范/database-migrations.md)。
 
 ## 共享模块的职责与验证
 

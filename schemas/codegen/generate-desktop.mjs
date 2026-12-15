@@ -4,10 +4,7 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const source = await readFile(resolve(root, "schemas/desktop/inference.ts"), "utf8");
 const generated = `// Generated from schemas/desktop/inference.ts by just sync. Do not edit.\n${source}`;
-for (const path of [
-  "apps/backend/services/runtime/src/application/inference/generated/inference.ts",
-  "packages/runtime-local/contracts/inference.generated.ts",
-]) {
+for (const path of ["packages/runtime-local/contracts/inference.generated.ts"]) {
   const destination = resolve(root, path);
   if (process.argv.includes("--check")) {
     if ((await readFile(destination, "utf8").catch(() => null)) !== generated)
@@ -18,6 +15,19 @@ for (const path of [
   }
 }
 
+const limitsPath = resolve(root, "apps/backend/services/ai-gateway/internal/application/model_limits.gen.go");
+const limits =
+  "// Code generated from schemas/desktop/inference.ts. DO NOT EDIT.\npackage application\n\n" +
+  ["modelRequestMaxBytes", "modelEventMaxBytes"]
+    .map((name) => {
+      const match = source.match(new RegExp("const " + name + " = ([0-9]+);"));
+      if (!match) throw new Error("Missing model limit: " + name);
+      return "const " + name.slice(0, 1).toUpperCase() + name.slice(1) + " = " + match[1] + "\n";
+    })
+    .join("");
+if (process.argv.includes("--check")) {
+  if ((await readFile(limitsPath, "utf8").catch(() => null)) !== limits) throw new Error("Stale model limits");
+} else await writeFile(limitsPath, limits);
 const bridge = `// Generated from schemas/desktop/bridge.ts by just sync. Do not edit.\n${await readFile(resolve(root, "schemas/desktop/bridge.ts"), "utf8")}`;
 for (const path of [
   "packages/runtime-local/contracts/bridge.generated.ts",

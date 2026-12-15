@@ -35,7 +35,7 @@ const capabilities: TurnCapabilities = {
     connectionGrants: [],
   },
   skills: [],
-  media: { providers: [] },
+  toolGrant: "test-grant",
   memories: [],
 };
 
@@ -217,7 +217,7 @@ test("provider generation drift fails before SDK re-entry and releases the claim
         connectionGrants: [],
       },
       skills: [],
-      media: { providers: [] },
+      toolGrant: "test-grant",
       memories: [],
     }),
   });

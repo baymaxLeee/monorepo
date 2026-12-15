@@ -33,6 +33,8 @@ func New(service *application.Service, providers application.ProviderService, re
 	r.GET("/healthz", h.ready)
 	management := r.Group("")
 	management.Use(h.managementAuth)
+	management.GET("/models/:providerID", h.modelConfig)
+	management.POST("/models/:providerID/responses", h.statelessResponses)
 	management.GET("/providers", h.listProviders)
 	management.POST("/providers", h.createProvider)
 	management.GET("/providers/:providerID", h.getProvider)
@@ -98,7 +100,7 @@ func (h *Handler) responses(c *gin.Context) {
 	estimated := estimatedTokens(c, body, provider.MaxOutputTokens)
 	idempotencyKey, operationID, attemptID := operationIdentifiers(c)
 	flusher, _ := c.Writer.(http.Flusher)
-	result, err := h.Service.ProxyResponses(application.ProxyInput{ReserveInput: application.ReserveInput{IdempotencyKey: idempotencyKey, OperationID: operationID, AttemptID: attemptID, UserID: grant.UserID, TenantID: grant.TenantID, WorkspaceID: grant.WorkspaceID, ProductKey: grant.ProductKey, ProviderID: provider.ID, CallKind: "responses", EstimatedTokens: estimated}, Body: body, RequestHeader: c.Request.Header, Downstream: c.Writer, Flush: func() {
+	result, err := h.Service.ProxyResponses(application.ProxyInput{ExpectedBinding: grant.Binding, ReserveInput: application.ReserveInput{IdempotencyKey: idempotencyKey, OperationID: operationID, AttemptID: attemptID, UserID: grant.UserID, TenantID: grant.TenantID, WorkspaceID: grant.WorkspaceID, ProductKey: grant.ProductKey, ProviderID: provider.ID, CallKind: "responses", EstimatedTokens: estimated}, Body: body, RequestHeader: c.Request.Header, Downstream: c.Writer, Flush: func() {
 		if flusher != nil {
 			flusher.Flush()
 		}

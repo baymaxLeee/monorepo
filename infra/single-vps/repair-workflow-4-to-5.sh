@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-time repair for the 4.3.7 -> 5.0.5 migration journal gap.
+# One-time repair for the 4.3.7 -> 5.5.0 migration journal gap.
 set -euo pipefail
 umask 077
 
@@ -8,7 +8,7 @@ if [ "$#" -ne 0 ]; then
     exit 1
 fi
 
-for container in monorepo-runtime-worker monorepo-workflow-db-init; do
+for container in monorepo-tools monorepo-workflow-db-init; do
     running=$(docker inspect --format '{{.State.Running}}' "$container")
     if [ "$running" = true ]; then
         echo "Stop $container before repair; keep deployment jobs paused during repair." >&2
@@ -29,7 +29,7 @@ import { createHash } from 'node:crypto';
 
 const root = process.argv[2];
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-if (pkg.version !== '5.0.5') throw new Error(`Expected 5.0.5, found ${pkg.version}`);
+if (pkg.version !== '5.5.0') throw new Error(`Expected 5.5.0, found ${pkg.version}`);
 const folder = join(root, 'src/drizzle/migrations');
 const { entries } = JSON.parse(readFileSync(join(folder, 'meta/_journal.json'), 'utf8'));
 const previous = [1762873019948, 1763903867386, 1764815363008, 1765900000000,

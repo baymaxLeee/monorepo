@@ -2,12 +2,13 @@ package persistence
 
 import (
 	"context"
+
 	"github.com/example/monorepo/chat/internal/application"
 	"github.com/example/monorepo/chat/internal/infrastructure/persistence/sqlc"
 )
 
 func (repo *Repository) ListFeedback(ctx context.Context, t application.FeedbackSession) (map[string]string, error) {
-	rows, err := repo.queries.ListMessageFeedback(ctx, sqlc.ListMessageFeedbackParams{TenantID: t.TenantID, WorkspaceID: t.WorkspaceID, UserID: t.UserID, Mode: t.Mode, SessionID: t.SessionID})
+	rows, err := repo.queries.ListMessageFeedback(ctx, sqlc.ListMessageFeedbackParams{TenantID: t.TenantID, WorkspaceID: t.WorkspaceID, UserID: t.UserID, ConversationID: t.SessionID})
 	if err != nil {
 		return nil, err
 	}
@@ -19,9 +20,9 @@ func (repo *Repository) ListFeedback(ctx context.Context, t application.Feedback
 }
 func (repo *Repository) SaveFeedback(ctx context.Context, t application.FeedbackSession, id, rating string, target application.FeedbackTarget) error {
 	if rating == "clear" {
-		return repo.queries.ClearMessageFeedback(ctx, sqlc.ClearMessageFeedbackParams{TenantID: t.TenantID, WorkspaceID: t.WorkspaceID, UserID: t.UserID, Mode: t.Mode, SessionID: t.SessionID, MessageID: id})
+		return repo.queries.ClearMessageFeedback(ctx, sqlc.ClearMessageFeedbackParams{TenantID: t.TenantID, WorkspaceID: t.WorkspaceID, UserID: t.UserID, ConversationID: t.SessionID, MessageID: id})
 	}
-	return repo.queries.SetMessageFeedback(ctx, sqlc.SetMessageFeedbackParams{TenantID: t.TenantID, WorkspaceID: t.WorkspaceID, UserID: t.UserID, Mode: t.Mode, SessionID: t.SessionID, MessageID: id, Rating: rating, ConversationID: target.ConversationID, TurnID: target.TurnID, ProviderID: target.ProviderID, Model: target.Model})
+	return repo.queries.SetMessageFeedback(ctx, sqlc.SetMessageFeedbackParams{TenantID: t.TenantID, WorkspaceID: t.WorkspaceID, UserID: t.UserID, ConversationID: t.SessionID, MessageID: id, Rating: rating, TurnID: target.TurnID, ProviderID: target.ProviderID, Model: target.Model})
 }
 
 // A failed or ambiguous insert keeps the batch pending. ClickHouse uses the same

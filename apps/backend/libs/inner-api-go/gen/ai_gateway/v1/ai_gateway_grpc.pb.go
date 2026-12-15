@@ -8,6 +8,7 @@ package aigatewayv1
 
 import (
 	context "context"
+	v1 "github.com/example/monorepo/inner-api-go/gen/common/v1"
 	grpc "google.golang.org/grpc"
 	codes "google.golang.org/grpc/codes"
 	status "google.golang.org/grpc/status"
@@ -21,6 +22,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	CapabilityService_IssueProviderCapability_FullMethodName  = "/ai_gateway.v1.CapabilityService/IssueProviderCapability"
 	CapabilityService_ListProviderCapabilities_FullMethodName = "/ai_gateway.v1.CapabilityService/ListProviderCapabilities"
+	CapabilityService_ResolveToolGrant_FullMethodName         = "/ai_gateway.v1.CapabilityService/ResolveToolGrant"
 	CapabilityService_ListProviderCatalog_FullMethodName      = "/ai_gateway.v1.CapabilityService/ListProviderCatalog"
 )
 
@@ -33,6 +35,7 @@ const (
 type CapabilityServiceClient interface {
 	IssueProviderCapability(ctx context.Context, in *IssueProviderCapabilityRequest, opts ...grpc.CallOption) (*IssueProviderCapabilityResponse, error)
 	ListProviderCapabilities(ctx context.Context, in *ListProviderCapabilitiesRequest, opts ...grpc.CallOption) (*ListProviderCapabilitiesResponse, error)
+	ResolveToolGrant(ctx context.Context, in *ResolveToolGrantRequest, opts ...grpc.CallOption) (*v1.ActorContext, error)
 	ListProviderCatalog(ctx context.Context, in *ListProviderCatalogRequest, opts ...grpc.CallOption) (*ListProviderCatalogResponse, error)
 }
 
@@ -64,6 +67,16 @@ func (c *capabilityServiceClient) ListProviderCapabilities(ctx context.Context, 
 	return out, nil
 }
 
+func (c *capabilityServiceClient) ResolveToolGrant(ctx context.Context, in *ResolveToolGrantRequest, opts ...grpc.CallOption) (*v1.ActorContext, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(v1.ActorContext)
+	err := c.cc.Invoke(ctx, CapabilityService_ResolveToolGrant_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *capabilityServiceClient) ListProviderCatalog(ctx context.Context, in *ListProviderCatalogRequest, opts ...grpc.CallOption) (*ListProviderCatalogResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListProviderCatalogResponse)
@@ -83,6 +96,7 @@ func (c *capabilityServiceClient) ListProviderCatalog(ctx context.Context, in *L
 type CapabilityServiceServer interface {
 	IssueProviderCapability(context.Context, *IssueProviderCapabilityRequest) (*IssueProviderCapabilityResponse, error)
 	ListProviderCapabilities(context.Context, *ListProviderCapabilitiesRequest) (*ListProviderCapabilitiesResponse, error)
+	ResolveToolGrant(context.Context, *ResolveToolGrantRequest) (*v1.ActorContext, error)
 	ListProviderCatalog(context.Context, *ListProviderCatalogRequest) (*ListProviderCatalogResponse, error)
 	mustEmbedUnimplementedCapabilityServiceServer()
 }
@@ -99,6 +113,9 @@ func (UnimplementedCapabilityServiceServer) IssueProviderCapability(context.Cont
 }
 func (UnimplementedCapabilityServiceServer) ListProviderCapabilities(context.Context, *ListProviderCapabilitiesRequest) (*ListProviderCapabilitiesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListProviderCapabilities not implemented")
+}
+func (UnimplementedCapabilityServiceServer) ResolveToolGrant(context.Context, *ResolveToolGrantRequest) (*v1.ActorContext, error) {
+	return nil, status.Error(codes.Unimplemented, "method ResolveToolGrant not implemented")
 }
 func (UnimplementedCapabilityServiceServer) ListProviderCatalog(context.Context, *ListProviderCatalogRequest) (*ListProviderCatalogResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListProviderCatalog not implemented")
@@ -160,6 +177,24 @@ func _CapabilityService_ListProviderCapabilities_Handler(srv interface{}, ctx co
 	return interceptor(ctx, in, info, handler)
 }
 
+func _CapabilityService_ResolveToolGrant_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResolveToolGrantRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CapabilityServiceServer).ResolveToolGrant(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CapabilityService_ResolveToolGrant_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CapabilityServiceServer).ResolveToolGrant(ctx, req.(*ResolveToolGrantRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _CapabilityService_ListProviderCatalog_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListProviderCatalogRequest)
 	if err := dec(in); err != nil {
@@ -192,6 +227,10 @@ var CapabilityService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListProviderCapabilities",
 			Handler:    _CapabilityService_ListProviderCapabilities_Handler,
+		},
+		{
+			MethodName: "ResolveToolGrant",
+			Handler:    _CapabilityService_ResolveToolGrant_Handler,
 		},
 		{
 			MethodName: "ListProviderCatalog",

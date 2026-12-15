@@ -77,6 +77,15 @@ export interface CreateModelProviderInput {
   supports_image_input?: boolean;
 }
 
+export interface ModelConfig {
+  binding: string;
+  contextWindow: number;
+  maxOutputTokens: number;
+  model: string;
+  providerId: string;
+  supportsImageInput: boolean;
+}
+
 export type ModelProviderProviderKind = (typeof ModelProviderProviderKind)[keyof typeof ModelProviderProviderKind];
 
 export const ModelProviderProviderKind = {
@@ -113,6 +122,55 @@ export interface ModelProvider {
   updated_at: string;
   user_id: string;
   workspace_id: string;
+}
+
+export type StatelessResponseInputInputItem = { [key: string]: unknown };
+
+export type StatelessResponseInputReasoning = { [key: string]: unknown };
+
+export type StatelessResponseInputText = { [key: string]: unknown };
+
+export type StatelessResponseInputToolChoice = "auto" | "none" | "required" | { [key: string]: unknown };
+
+export type StatelessResponseInputToolsItemType =
+  (typeof StatelessResponseInputToolsItemType)[keyof typeof StatelessResponseInputToolsItemType];
+
+export const StatelessResponseInputToolsItemType = {
+  function: "function",
+  custom: "custom",
+} as const;
+
+export type StatelessResponseInputToolsItem = {
+  name: string;
+  type: StatelessResponseInputToolsItemType;
+};
+
+export interface StatelessResponseInput {
+  /**
+   * Removed before forwarding to the provider.
+   * @minItems 1
+   * @maxItems 1
+   */
+  include?: "reasoning.encrypted_content"[];
+  /**
+   * Messages with text or inline images, function and custom calls and their outputs. Remote item references are forbidden.
+   * @minItems 1
+   */
+  input: StatelessResponseInputInputItem[];
+  instructions?: string;
+  /** @minimum 1 */
+  max_output_tokens: number;
+  /** @minLength 1 */
+  model: string;
+  parallel_tool_calls?: boolean;
+  reasoning?: StatelessResponseInputReasoning;
+  store: false;
+  stream: true;
+  temperature?: number;
+  text?: StatelessResponseInputText;
+  tool_choice?: StatelessResponseInputToolChoice;
+  tools?: StatelessResponseInputToolsItem[];
+  top_p?: number;
 }
 
 export interface TestModelProviderInput {
@@ -177,6 +235,26 @@ export type SetUserTokenQuotaBody = {
 };
 
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
+
+export const getModelConfig = (providerId: string, options?: SecondParameter<typeof apiMutator<ModelConfig>>) => {
+  return apiMutator<ModelConfig>({ url: `/api/ai-gateway-server/models/${providerId}`, method: "GET" }, options);
+};
+
+export const createStatelessResponse = (
+  providerId: string,
+  statelessResponseInput: StatelessResponseInput,
+  options?: SecondParameter<typeof apiMutator<string>>,
+) => {
+  return apiMutator<string>(
+    {
+      url: `/api/ai-gateway-server/models/${providerId}/responses`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: statelessResponseInput,
+    },
+    options,
+  );
+};
 
 export const listProviders = (options?: SecondParameter<typeof apiMutator<ModelProvider[]>>) => {
   return apiMutator<ModelProvider[]>({ url: `/api/ai-gateway-server/providers`, method: "GET" }, options);
@@ -279,6 +357,8 @@ export const setUserTokenQuota = (
   );
 };
 
+export type GetModelConfigResult = NonNullable<Awaited<ReturnType<typeof getModelConfig>>>;
+export type CreateStatelessResponseResult = NonNullable<Awaited<ReturnType<typeof createStatelessResponse>>>;
 export type ListProvidersResult = NonNullable<Awaited<ReturnType<typeof listProviders>>>;
 export type CreateProviderResult = NonNullable<Awaited<ReturnType<typeof createProvider>>>;
 export type BulkDeleteProvidersResult = NonNullable<Awaited<ReturnType<typeof bulkDeleteProviders>>>;

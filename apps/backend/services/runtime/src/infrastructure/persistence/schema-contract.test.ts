@@ -50,7 +50,7 @@ interface PersistenceContract {
 
 const migrationsUrl = new URL("../../../migrations/v1.0.0/", import.meta.url);
 const coreUrl = new URL("../../../../../../../schemas/runtime/persistence-core.json", import.meta.url);
-const protocolUrls = ["runtime-server", "runtime-worker", "runtime-sandbox"].map(
+const protocolUrls = ["runtime-server", "runtime-sandbox"].map(
   (name) => new URL("../../../../../../../schemas/openapi/" + name + ".json", import.meta.url),
 );
 

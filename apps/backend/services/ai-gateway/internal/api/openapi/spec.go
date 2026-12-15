@@ -49,6 +49,8 @@ func Document() map[string]any {
 	return map[string]any{
 		"openapi": "3.1.0", "info": map[string]any{"title": "AI Gateway API", "version": "1.0.0"},
 		"paths": map[string]any{
+			"/models/{provider_id}":           map[string]any{"get": map[string]any{"operationId": "get_model_config", "parameters": []any{providerParameter}, "responses": map[string]any{"200": jsonResponse("Public capabilities", ref("ModelConfig"))}}},
+			"/models/{provider_id}/responses": map[string]any{"post": map[string]any{"operationId": "create_stateless_response", "parameters": []any{providerParameter, map[string]any{"name": "If-Match", "in": "header", "required": true, "schema": map[string]any{"type": "string"}}}, "requestBody": requestBody(ref("StatelessResponseInput")), "responses": map[string]any{"200": map[string]any{"description": "Stateless Responses SSE", "content": map[string]any{"text/event-stream": map[string]any{"schema": map[string]any{"type": "string"}}}}}}},
 			"/providers": map[string]any{
 				"get":  map[string]any{"operationId": "list_providers", "responses": map[string]any{"200": jsonResponse("Configured providers", map[string]any{"type": "array", "items": ref("ModelProvider")})}},
 				"post": map[string]any{"operationId": "create_provider", "requestBody": requestBody(ref("CreateModelProviderInput")), "responses": map[string]any{"201": jsonResponse("Created provider", ref("ModelProvider"))}},
@@ -67,6 +69,25 @@ func Document() map[string]any {
 			},
 		},
 		"components": map[string]any{"schemas": map[string]any{
+			"StatelessResponseInput": map[string]any{
+				"type": "object", "additionalProperties": false, "required": []string{"model", "input", "stream", "store", "max_output_tokens"},
+				"properties": map[string]any{
+					"model":               map[string]any{"type": "string", "minLength": 1},
+					"input":               map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "object"}, "description": "Messages with text or inline images, function and custom calls and their outputs. Remote item references are forbidden."},
+					"stream":              map[string]any{"type": "boolean", "const": true},
+					"store":               map[string]any{"type": "boolean", "const": false},
+					"max_output_tokens":   map[string]any{"type": "integer", "minimum": 1},
+					"instructions":        map[string]any{"type": "string"},
+					"tools":               map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"type", "name"}, "properties": map[string]any{"type": map[string]any{"type": "string", "enum": []string{"function", "custom"}}, "name": map[string]any{"type": "string"}}}},
+					"tool_choice":         map[string]any{"anyOf": []any{map[string]any{"type": "string", "enum": []string{"auto", "none", "required"}}, map[string]any{"type": "object"}}},
+					"parallel_tool_calls": map[string]any{"type": "boolean"},
+					"reasoning":           map[string]any{"type": "object"},
+					"text":                map[string]any{"type": "object"},
+					"include":             map[string]any{"type": "array", "minItems": 1, "maxItems": 1, "items": map[string]any{"type": "string", "const": "reasoning.encrypted_content"}, "description": "Removed before forwarding to the provider."},
+					"temperature":         map[string]any{"type": "number"}, "top_p": map[string]any{"type": "number"},
+				},
+			},
+			"ModelConfig":     map[string]any{"type": "object", "required": []string{"providerId", "model", "binding", "contextWindow", "maxOutputTokens", "supportsImageInput"}, "properties": map[string]any{"providerId": map[string]any{"type": "string"}, "binding": map[string]any{"type": "string"}, "model": map[string]any{"type": "string"}, "contextWindow": map[string]any{"type": "integer"}, "maxOutputTokens": map[string]any{"type": "integer"}, "supportsImageInput": map[string]any{"type": "boolean"}}},
 			"ProviderPricing": pricing, "ModelProvider": provider, "CreateModelProviderInput": create, "UpdateModelProviderInput": update,
 			"TestModelProviderInput": testInput, "TestModelProviderResult": testResult, "UserTokenQuota": balance,
 			"BulkDeleteModelProvidersInput":  map[string]any{"type": "object", "required": []string{"ids"}, "properties": map[string]any{"ids": map[string]any{"type": "array", "minItems": 1, "maxItems": 100, "items": map[string]any{"type": "string"}}}},

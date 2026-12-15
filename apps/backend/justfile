@@ -3,15 +3,15 @@ set shell := ["bash", "-cu"]
 
 # Service registry (Python / Node / Go services and their fixed dev ports)
 PY_SERVICES := "knowledge"
-NODE_SERVICES := "runtime"
+NODE_SERVICES := "runtime tools"
 GO_SERVICES := "gateway iam admin ai-gateway canvas chat storage telemetry"
-OPENAPI_SERVICES := "admin ai-gateway knowledge chat iam canvas storage telemetry"
+OPENAPI_SERVICES := "tools admin ai-gateway knowledge chat iam canvas storage telemetry"
 SQLC_SERVICES := "admin ai-gateway canvas chat iam storage telemetry"
 SQLC_VERSION := "v1.31.1"
 OAPI_CODEGEN_VERSION := "v2.8.2"
 
 # Fixed port allocation so multiple agents/dev servers don't collide
-PORTS := '{"gateway":8000,"admin":8001,"iam":8002,"telemetry":8008,"chat":8009,"knowledge":8010,"canvas":8012,"storage":8013,"runtime":8015,"ai-gateway":8017}'
+PORTS := '{"gateway":8000,"admin":8001,"iam":8002,"telemetry":8008,"chat":8009,"knowledge":8010,"canvas":8012,"storage":8013,"tools":8011,"runtime":8015,"ai-gateway":8017}'
 
 default:
     @just --list
@@ -169,7 +169,6 @@ gen-openapi service:
     if [ "{{ service }}" = "runtime" ]; then
         cd services/runtime
         pnpm exec tsx src/cmd/server/openapi.ts > "$tmpdir/runtime-server.json"
-        pnpm exec tsx src/cmd/worker/openapi.ts > "$tmpdir/runtime-worker.json"
         pnpm exec tsx src/cmd/sandbox/openapi.ts > "$tmpdir/runtime-sandbox.json"
         cd ../..
     elif [ "{{ service }}" = "admin" ]; then
@@ -197,9 +196,8 @@ gen-openapi service:
         mv "$artifact" "../../schemas/openapi/$(basename "$artifact")"
     done
     if [ "{{ service }}" = "runtime" ]; then
-        pnpm --dir ../.. exec openapi-typescript schemas/openapi/runtime-worker.json --output apps/backend/services/runtime/src/infrastructure/transport/schema/runtime-worker.ts
         pnpm --dir ../.. exec openapi-typescript schemas/openapi/runtime-sandbox.json --output apps/backend/services/runtime/src/infrastructure/transport/schema/runtime-sandbox.ts
-        pnpm --dir ../.. exec oxfmt --write apps/backend/services/runtime/src/infrastructure/transport/schema/runtime-worker.ts apps/backend/services/runtime/src/infrastructure/transport/schema/runtime-sandbox.ts
+        pnpm --dir ../.. exec oxfmt --write apps/backend/services/runtime/src/infrastructure/transport/schema/runtime-sandbox.ts
     fi
     echo "✓ schemas/openapi/$out.json ($expected_version)"
 

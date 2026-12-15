@@ -8,6 +8,7 @@ const sessionSnapshot = {
   mode: "local",
   title: "Local",
   workspace: "/projects/comer",
+  model: "test-model",
   providerId: "provider",
   reasoningEffort: "medium",
   authorizationMode: "ask-for-approval",

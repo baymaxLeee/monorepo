@@ -3,16 +3,15 @@ import { constants } from "node:fs";
 import { lstat, mkdir, open, realpath, rename, rm } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve } from "node:path";
 
+import type { RemoteMediaResult, RemoteMediaReference, remoteFileSchema } from "@repo/platform-client/tools";
 import {
   publishMediaBatch,
-  generateImagesInputSchema,
-  generateVideoInputSchema,
   localWorkspaceFile,
   type GenerateImagesInput,
   type GenerateVideoInput,
   type GeneratedMediaOutput,
 } from "@repo/runtime-core";
-import { z } from "zod";
+import type { z } from "zod";
 
 import type { LocalSessionSnapshot } from "../../contracts/bridge.generated";
 import { MAX_FILE_BYTES } from "../local-user-message";
@@ -20,61 +19,6 @@ import { within } from "../sandboxing/path";
 import { localFileMediaType } from "./media-types";
 
 const MAX_LOCAL_MEDIA_BYTES = 512 * 1024 * 1024;
-
-const remoteFileSchema = z.object({
-  filename: z.string().min(1).max(255),
-  mediaType: z.string().min(1).max(255),
-  url: z.url().max(8192),
-});
-
-export const remoteMediaResultSchema = z.discriminatedUnion("kind", [
-  z.object({
-    kind: z.literal("image"),
-    files: z.array(remoteFileSchema).min(1).max(6),
-    count: z.number().int().positive(),
-    failed: z.number().int().nonnegative(),
-  }),
-  z.object({
-    kind: z.literal("video"),
-    files: z.array(remoteFileSchema).length(1),
-    durationSeconds: z.number().int().nullable(),
-  }),
-]);
-
-export type RemoteMediaResult = z.infer<typeof remoteMediaResultSchema>;
-export type RemoteMediaReference = {
-  path: string;
-  filename: string;
-  mediaType: string;
-  sizeBytes: number;
-  sha256: string;
-};
-export type RemoteMediaRequest =
-  | { tool: "generate_images"; ownerRef: string; input: GenerateImagesInput; references: RemoteMediaReference[] }
-  | { tool: "generate_video"; ownerRef: string; input: GenerateVideoInput; references: RemoteMediaReference[] };
-
-const remoteMediaReferenceSchema = z.object({
-  path: z.string().min(1).max(4096),
-  filename: z.string().min(1).max(1024),
-  mediaType: z.string().regex(/^(?:image|video|audio)\/[\w.+-]+$/),
-  sizeBytes: z.number().int().positive().max(MAX_FILE_BYTES),
-  sha256: z.string().regex(/^[a-f0-9]{64}$/),
-});
-
-export const remoteMediaRequestSchema = z.discriminatedUnion("tool", [
-  z.object({
-    tool: z.literal("generate_images"),
-    ownerRef: z.string().regex(/^[a-f0-9]{64}$/),
-    input: generateImagesInputSchema,
-    references: z.array(remoteMediaReferenceSchema).max(10),
-  }),
-  z.object({
-    tool: z.literal("generate_video"),
-    ownerRef: z.string().regex(/^[a-f0-9]{64}$/),
-    input: generateVideoInputSchema,
-    references: z.array(remoteMediaReferenceSchema).max(50),
-  }),
-]);
 
 async function fileReference(sessionSnapshot: LocalSessionSnapshot, candidate: string, attachmentRoot: string) {
   const workspace = await realpath(sessionSnapshot.workspace);

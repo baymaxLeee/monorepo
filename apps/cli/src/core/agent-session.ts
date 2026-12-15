@@ -25,6 +25,7 @@ export class AgentSession {
     reasoningEffort,
   }: Pick<LocalSessionSnapshot, "workspace" | "providerId" | "reasoningEffort">) {
     this.output.state({
+      model: providerId,
       workspace,
       providerId,
       reasoningEffort,

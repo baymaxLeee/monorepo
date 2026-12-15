@@ -2,9 +2,8 @@ try {
   process.loadEnvFile();
 } catch {}
 
+import { configureOpenTelemetry, shutdownOpenTelemetry } from "@backend/platform-node/foundation";
 import { serve } from "@hono/node-server";
-
-import { configureOpenTelemetry, shutdownOpenTelemetry } from "#runtime/foundation";
 
 import { ToolCatalog } from "../../application/agent/tools/catalog.js";
 import { createApp } from "../../bootstrap/server-app.js";

@@ -42,7 +42,7 @@ flowchart TB
 | [终端](../../apps/cli/src/main.ts) | 参数、登录、目录确认、会话选择、输出、交互和退出码 | 无需 Electron、读取浏览器 Cookie、用户自行安装的 Node 或另一个产品的源码 |
 | [客户端库](../../packages/runtime-local/src/client.ts) | 发现、冷启动、握手、请求关联、事件与断开 | 不直接打开 SQLite，不在连接失败时内嵌内核执行 |
 | [App Server](../../packages/runtime-local/src/server.ts) | 连接和身份分区，管理目录授权、插件、订阅、请求分发与会话失效通知 | 客户端不能指定数据库路径、切换到未授权分区或直接控制 worker 生命周期 |
-| [分区宿主](../../packages/runtime-local/src/host-runtime.ts) | worker 拉起和替换、模型流转发、媒体任务和远程取消 | 平台端点由服务固定。App Server 只编排已获权的本机请求，IAM、Admin、Chat 的鉴权与计费权留在平台 |
+| [分区宿主](../../packages/runtime-local/src/host-runtime.ts) | worker 拉起和替换、模型流转发、媒体任务和远程取消 | 平台端点由服务固定。App Server 只编排已获权的本机请求，身份归 IAM、插件配置归 Admin、模型授权与计量归 AI Gateway |
 | [worker](../../packages/runtime-local/src/runtime-worker.ts)、[会话管理器](../../packages/runtime-local/src/runtime/session-manager.ts) | 校验参数、投影、恢复、工作区、子任务、插件与执行句柄 | 仅通过[内核公共入口](../../packages/runtime-core/src/index.ts)取得 Turn 执行权 |
 | [执行适配](../../packages/runtime-local/src/runtime/local-kernel-host.ts) | 为每次执行提供模型、上下文、工具和文件环境 | 不维护另一套 Turn、审批或调度规则 |
 
@@ -64,7 +64,9 @@ flowchart TB
 - CLI 空启动和修改草稿不连接宿主。显式请求历史或发送消息时按需连接。两端共用[原生登录](identity-and-configuration.md#原生客户端浏览器授权)，每条连接独立提供平台根地址和短期凭据。服务通过 [IAM 身份核验](../../packages/runtime-local/src/auth.ts)读取用户和 active workspace，用 origin、用户、租户、平台工作区的有序组合计算分区标识。该标识也是本地用户操作的稳定主体。两端用不同 token 登录同一个身份仍可响应同一个 Interaction。
 - [本地协议](../../schemas/desktop/app-server.ts)区分临时核验失败与访问令牌被拒。首次握手失败即关闭连接。续期核验遇到临时故障时，原连接可使用仍然有效的凭据。收到 401 立即停用对应令牌，允许在该连接上重新核验同一分区的新令牌。续期不能在原连接上更换分区。登录失效后停止该端请求和事件投递。另一端仍有有效凭据时，可以继续为同一分区的执行请求平台能力。令牌和刷新 Cookie 不写进 journal，不通过启动参数传递。
 - Desktop 通过原生选择器授权项目。CLI 首次发送新会话消息时授权启动目录或 `--workspace` 指定的目录，按实际路径提交，不向上查找仓库根目录。待使用授权只属于发起连接。创建时宿主复核实际路径。加入已有会话沿用分区内的项目记录，不为启动目录发放新授权。个人插件通过原生选择器授权导入。模型、文件和工具权限分别校验，目录授权不会替代工具审批。
-- Chat 保留云端会话 API 和受限推理中继。模型请求可能包含用户授权的本机上下文。平台中继不会创建云端会话。应用端不保存 provider 密钥。本地宿主在发送前按 UTF-8 核算序列化的请求体。Chat 加入授权配置并重新编码后，Runtime 再对完整请求体执行[推理传输限制](../../schemas/desktop/README.md)。任一处超限均不调用模型。
+- [RuntimeHost](../../packages/runtime-local/src/host-runtime.ts)按[允许的操作](../../packages/runtime-local/src/auth.ts)选择平台路径与请求头。IAM 登录凭据只留在可信宿主。分区 worker 通过受限 IPC 请求配置、采样或工具操作，不获得通用网络代理。登录凭据不进入命令环境、preload、renderer 或 journal。
+- 模型配置来自 AI Gateway 的公开能力，worker 在本地组装指令，冻结去密绑定并对客户端发布设置。发送前核算最终请求 UTF-8 字节数，平台独立校验。每条流将请求 ID 绑定到 worker 实例和取消信号，按消费速度读取。取消、替换、失败和正常终态都释放 reader、定时器和映射，迟到结果不能投递到新实例。详见[模型传输设计](sandbox-execution-modes.md#本地推理与-provider-凭据)。
+- 空插件选择与个人插件在本机完成。显式[平台插件](agent-plugins.md)经 Admin 解析。网络搜索与[媒体任务](durable-execution.md)由 Tools 执行。本机持有 Call、工作区发布和取消权。
 
 ## 持久化基线
 

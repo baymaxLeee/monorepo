@@ -100,10 +100,8 @@ func (c *client) runtime(ctx context.Context, providerID, expectedKind string, t
 	return arkruntime.NewClientWithApiKey(provider.AccessToken, arkruntime.WithBaseUrl(arkAPIRoot(provider.BaseURL)), arkruntime.WithRetryTimes(0)), provider.Model, nil
 }
 
-// arkAPIRoot mirrors AI Gateway's provider routing and Runtime worker's Ark
-// adapter. The capability accepts both an API root and a concrete resource URL; the SDK
-// always appends its own resource path, so retaining the suffix would produce
-// paths such as /images/generations/images/generations.
+// arkAPIRoot accepts a provider API root or a concrete resource URL.
+// The SDK appends the resource path, so strip any configured suffix first.
 func arkAPIRoot(baseURL string) string {
 	root := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	for _, suffix := range []string{"/contents/generations/tasks", "/images/generations", "/responses"} {

@@ -168,8 +168,14 @@ export interface IssueProviderCapabilityRequest {
   mediaTaskManagement: boolean;
 }
 
+export interface ResolveToolGrantRequest {
+  grant: string;
+}
+
 export interface IssueProviderCapabilityResponse {
   provider?: ProviderCapability | undefined;
+  /** Opaque, short-lived authorization for tools, separate from model access. */
+  toolGrant: string;
 }
 
 export interface ListProviderCapabilitiesRequest {
@@ -929,14 +935,84 @@ export const IssueProviderCapabilityRequest: MessageFns<IssueProviderCapabilityR
   },
 };
 
+function createBaseResolveToolGrantRequest(): ResolveToolGrantRequest {
+  return { grant: "" };
+}
+
+export const ResolveToolGrantRequest: MessageFns<ResolveToolGrantRequest> = {
+  encode(message: ResolveToolGrantRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.grant !== "") {
+      writer.uint32(10).string(message.grant);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ResolveToolGrantRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseResolveToolGrantRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.grant = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  fromJSON(object: any): ResolveToolGrantRequest {
+    return { grant: isSet(object.grant) ? globalThis.String(object.grant) : "" };
+  },
+
+  toJSON(message: ResolveToolGrantRequest): unknown {
+    const obj: any = {};
+    if (message.grant !== "") {
+      obj.grant = message.grant;
+    }
+    return obj;
+  },
+
+  create(base?: DeepPartial<ResolveToolGrantRequest>): ResolveToolGrantRequest {
+    return ResolveToolGrantRequest.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<ResolveToolGrantRequest>): ResolveToolGrantRequest {
+    const message = createBaseResolveToolGrantRequest();
+    message.grant = object.grant ?? "";
+    return message;
+  },
+};
+
 function createBaseIssueProviderCapabilityResponse(): IssueProviderCapabilityResponse {
-  return { provider: undefined };
+  return { provider: undefined, toolGrant: "" };
 }
 
 export const IssueProviderCapabilityResponse: MessageFns<IssueProviderCapabilityResponse> = {
   encode(message: IssueProviderCapabilityResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.provider !== undefined) {
       ProviderCapability.encode(message.provider, writer.uint32(10).fork()).join();
+    }
+    if (message.toolGrant !== "") {
+      writer.uint32(18).string(message.toolGrant);
     }
     return writer;
   },
@@ -962,6 +1038,14 @@ export const IssueProviderCapabilityResponse: MessageFns<IssueProviderCapability
             message.provider = ProviderCapability.decode(reader, reader.uint32());
             continue;
           }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.toolGrant = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -975,13 +1059,23 @@ export const IssueProviderCapabilityResponse: MessageFns<IssueProviderCapability
   },
 
   fromJSON(object: any): IssueProviderCapabilityResponse {
-    return { provider: isSet(object.provider) ? ProviderCapability.fromJSON(object.provider) : undefined };
+    return {
+      provider: isSet(object.provider) ? ProviderCapability.fromJSON(object.provider) : undefined,
+      toolGrant: isSet(object.toolGrant)
+        ? globalThis.String(object.toolGrant)
+        : isSet(object.tool_grant)
+          ? globalThis.String(object.tool_grant)
+          : "",
+    };
   },
 
   toJSON(message: IssueProviderCapabilityResponse): unknown {
     const obj: any = {};
     if (message.provider !== undefined) {
       obj.provider = ProviderCapability.toJSON(message.provider);
+    }
+    if (message.toolGrant !== "") {
+      obj.toolGrant = message.toolGrant;
     }
     return obj;
   },
@@ -995,6 +1089,7 @@ export const IssueProviderCapabilityResponse: MessageFns<IssueProviderCapability
       object.provider !== undefined && object.provider !== null
         ? ProviderCapability.fromPartial(object.provider)
         : undefined;
+    message.toolGrant = object.toolGrant ?? "";
     return message;
   },
 };
@@ -1376,6 +1471,16 @@ export const CapabilityServiceService = {
     responseDeserialize: (value: Buffer): ListProviderCapabilitiesResponse =>
       ListProviderCapabilitiesResponse.decode(value),
   },
+  resolveToolGrant: {
+    path: "/ai_gateway.v1.CapabilityService/ResolveToolGrant" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: ResolveToolGrantRequest): Buffer =>
+      Buffer.from(ResolveToolGrantRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): ResolveToolGrantRequest => ResolveToolGrantRequest.decode(value),
+    responseSerialize: (value: ActorContext): Buffer => Buffer.from(ActorContext.encode(value).finish()),
+    responseDeserialize: (value: Buffer): ActorContext => ActorContext.decode(value),
+  },
   listProviderCatalog: {
     path: "/ai_gateway.v1.CapabilityService/ListProviderCatalog" as const,
     requestStream: false as const,
@@ -1392,6 +1497,7 @@ export const CapabilityServiceService = {
 export interface CapabilityServiceServer extends UntypedServiceImplementation {
   issueProviderCapability: handleUnaryCall<IssueProviderCapabilityRequest, IssueProviderCapabilityResponse>;
   listProviderCapabilities: handleUnaryCall<ListProviderCapabilitiesRequest, ListProviderCapabilitiesResponse>;
+  resolveToolGrant: handleUnaryCall<ResolveToolGrantRequest, ActorContext>;
   listProviderCatalog: handleUnaryCall<ListProviderCatalogRequest, ListProviderCatalogResponse>;
 }
 
@@ -1425,6 +1531,21 @@ export interface CapabilityServiceClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: ListProviderCapabilitiesResponse) => void,
+  ): ClientUnaryCall;
+  resolveToolGrant(
+    request: ResolveToolGrantRequest,
+    callback: (error: ServiceError | null, response: ActorContext) => void,
+  ): ClientUnaryCall;
+  resolveToolGrant(
+    request: ResolveToolGrantRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: ActorContext) => void,
+  ): ClientUnaryCall;
+  resolveToolGrant(
+    request: ResolveToolGrantRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: ActorContext) => void,
   ): ClientUnaryCall;
   listProviderCatalog(
     request: ListProviderCatalogRequest,

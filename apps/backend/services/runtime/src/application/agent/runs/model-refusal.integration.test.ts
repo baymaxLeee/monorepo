@@ -52,7 +52,7 @@ for (const status of [429, 403]) {
             provider,
             skills: [],
             memories: [],
-            media: { providers: [] },
+            toolGrant: "test-grant",
             plugins: {
               schemaVersion: 1,
               snapshotId: "test",

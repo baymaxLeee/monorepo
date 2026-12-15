@@ -20,6 +20,7 @@ OUTBOUND_SECRETS = {
     "chat": "chat-secrets",
     "knowledge": "knowledge-secrets",
     "runtime": "runtime-server-secrets",
+    "tools": "tools-secrets",
 }
 RECEIVER_MAPS = {
     "ai-gateway-secrets": {
@@ -28,21 +29,24 @@ RECEIVER_MAPS = {
         "chat": "chat",
         "gateway": "gateway",
         "knowledge": "knowledge",
+        "tools": "tools",
     },
     "admin-secrets": {"canvas": "canvas", "chat": "chat"},
     "canvas-secrets": {"runtime": "runtime"},
+    "chat-secrets": {"runtime": "runtime"},
     "knowledge-secrets": {"runtime": "runtime"},
     "runtime-server-secrets": {"chat": "chat"},
-    "runtime-worker-secrets": {"runtime": "runtime"},
+    "tools-secrets": {"runtime": "runtime", "gateway": "gateway"},
     "runtime-sandbox-secrets": {"runtime": "runtime"},
     "storage-secrets": {
         "admin": "admin",
         "canvas": "canvas",
         "knowledge": "knowledge",
+        "tools": "tools",
         "runtime": "runtime",
     },
 }
-REQUIRED_SECRETS = set(OUTBOUND_SECRETS.values()) | set(RECEIVER_MAPS) | {"runtime-worker-secrets"}
+REQUIRED_SECRETS = set(OUTBOUND_SECRETS.values()) | set(RECEIVER_MAPS)
 
 
 def decode_value(secret_name: str, key: str, data: dict[str, Any]) -> str:
@@ -83,10 +87,6 @@ def validate(document: Any) -> None:
     }
     if len(set(outbound.values())) != len(outbound):
         raise IdentityError("outbound service identity tokens must be unique per caller")
-    worker_token = decode_value("runtime-worker-secrets", "INTERNAL_API_TOKEN", secrets["runtime-worker-secrets"])
-    if worker_token != outbound["runtime"]:
-        raise IdentityError("runtime-worker-secrets INTERNAL_API_TOKEN does not match runtime-server-secrets")
-
     for secret_name, expected_callers in RECEIVER_MAPS.items():
         raw = decode_value(secret_name, "INTERNAL_SERVICE_TOKENS", secrets[secret_name])
         try:
@@ -106,6 +106,9 @@ def validate(document: Any) -> None:
 
 
 def main() -> int:
+    if sys.argv[1:] == ["--names"]:
+        print(" ".join(sorted(REQUIRED_SECRETS)))
+        return 0
     try:
         validate(json.load(sys.stdin))
     except (IdentityError, json.JSONDecodeError) as error:

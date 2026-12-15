@@ -1,4 +1,3 @@
-import type * as ConversationUI from "@repo/ai-elements/conversation";
 import type { PromptInputValue } from "@repo/ai-elements/prompt-input";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render as renderReact, screen, waitFor } from "@testing-library/react";
@@ -60,9 +59,8 @@ vi.mock("react-router-dom", async (original) => ({
   ...(await original<typeof Router>()),
   useNavigate: () => mocks.navigate,
 }));
-vi.mock("@repo/ai-elements/conversation", async (original) => ({
-  ...(await original<typeof ConversationUI>()),
-  ChatPrompt: ({
+vi.mock("@repo/ai-elements/conversation/components/ChatPromptInput", () => ({
+  ChatPromptInput: ({
     footerStartRender,
     footerEndRender,
     onSubmit,
@@ -488,4 +486,19 @@ test("repeated submit while creating cannot create duplicate conversations", asy
   expect(mocks.create).toHaveBeenCalledTimes(1);
   resolve({ id: "cloud" });
   await waitFor(() => expect(mocks.navigate).toHaveBeenCalledTimes(1));
+});
+
+test("an explicit local URL cannot submit to cloud when the desktop host is unavailable", async () => {
+  mocks.desktop = true;
+  mocks.info.mockRejectedValueOnce(new Error("连接本机失败"));
+  render(
+    <MemoryRouter initialEntries={["/platform/chat/conversations?location=local"]}>
+      <ConversationListPage />
+    </MemoryRouter>,
+  );
+  expect((await screen.findByRole("alert")).textContent).toContain("连接本机失败");
+  expect(screen.getByRole("combobox", { name: "执行位置" }).textContent).toContain("此计算机");
+  fireEvent.click(screen.getByText("发送测试"));
+  expect(mocks.create).not.toHaveBeenCalled();
+  expect(mocks.local).not.toHaveBeenCalled();
 });

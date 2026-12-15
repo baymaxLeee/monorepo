@@ -28,6 +28,9 @@ func Register(server *grpc.Server, providers application.ProviderService, gatewa
 
 func Authorizer() innerruntime.Authorizer {
 	return innerruntime.AuthorizeFunc(func(caller, method string) bool {
+		if caller == "tools" {
+			return method == aigatewayv1.CapabilityService_ResolveToolGrant_FullMethodName || method == aigatewayv1.CapabilityService_ListProviderCatalog_FullMethodName || method == aigatewayv1.CapabilityService_IssueProviderCapability_FullMethodName
+		}
 		if caller == "admin" {
 			return method == aigatewayv1.CapabilityService_ListProviderCatalog_FullMethodName
 		}
@@ -69,6 +72,9 @@ func (s *Server) IssueProviderCapability(ctx context.Context, request *aigateway
 			return nil, status.Error(codes.InvalidArgument, "provider kind is invalid")
 		}
 	}
+	if caller == "tools" && (providerID == "" || (kind != "image" && kind != "video") || request.GetProductKey() != "tools") {
+		return nil, status.Error(codes.PermissionDenied, "media provider required")
+	}
 	value, err := s.Providers.IssueCapability(ctx, actor, application.IssueCapabilityInput{
 		ProviderID: providerID, Kind: kind, Audience: audience, ProductKey: request.GetProductKey(),
 		GatewayURL: s.GatewayURL, MediaTaskManagement: request.GetMediaTaskManagement(),
@@ -76,7 +82,14 @@ func (s *Server) IssueProviderCapability(ctx context.Context, request *aigateway
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	return &aigatewayv1.IssueProviderCapabilityResponse{Provider: capability(value)}, nil
+	response := &aigatewayv1.IssueProviderCapabilityResponse{Provider: capability(value)}
+	if caller == "chat" && audience == "runtime" && value.Provider.Kind == "chat" {
+		response.ToolGrant, err = s.Providers.IssueToolGrant(actor, time.Now().UTC())
+		if err != nil {
+			return nil, rpcError(err)
+		}
+	}
+	return response, nil
 }
 
 func (s *Server) ListProviderCapabilities(ctx context.Context, request *aigatewayv1.ListProviderCapabilitiesRequest) (*aigatewayv1.ListProviderCapabilitiesResponse, error) {
@@ -243,4 +256,15 @@ func rpcError(err error) error {
 		code = codes.ResourceExhausted
 	}
 	return status.Error(code, appError.Message)
+}
+
+func (s *Server) ResolveToolGrant(ctx context.Context, request *aigatewayv1.ResolveToolGrantRequest) (*commonv1.ActorContext, error) {
+	if innerruntime.CallerFromContext(ctx) != "tools" {
+		return nil, status.Error(codes.PermissionDenied, "tool service required")
+	}
+	a, err := s.Providers.ResolveToolGrant(request.GetGrant(), time.Now().UTC())
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	return &commonv1.ActorContext{UserId: a.UserID, WorkspaceId: a.WorkspaceID, TenantId: a.TenantID}, nil
 }

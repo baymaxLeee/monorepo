@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { LanguageModelV4CallOptions } from "@ai-sdk/provider";
+import { assertPublicProviderUrl } from "@backend/platform-node/provider-url";
 import { projectRuntimeContext, type RuntimeContextCheckpointWrite } from "@repo/runtime-core/testing";
 import { streamText } from "ai";
 
 import { createProviderModel, createProviderModelBinding } from "./provider-model.js";
-import { assertPublicProviderUrl } from "./provider-url.js";
 
 const prompt: LanguageModelV4CallOptions["prompt"] = [{ role: "user", content: [{ type: "text", text: "hello" }] }];
 

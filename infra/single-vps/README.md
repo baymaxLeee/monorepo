@@ -3,7 +3,7 @@
 The VPS serves the Platform SPA and its remotes from nginx. The default browser
 entry is `http://<vps-ip>:8080`; `PUBLIC_PORT` selects the published port.
 Nginx forwards API traffic to Gateway. Chat reaches the internal Runtime server,
-which uses the worker and sandbox roles for durable jobs and isolated execution.
+which uses Sandbox for isolated execution. Tools owns search and durable media jobs.
 Telemetry stores RUM in PostgreSQL and reads traces from ClickHouse via the
 observability stack.
 
@@ -123,6 +123,13 @@ The registry contains one image per backend service declared in
 and `sandbox-proxy`.
 
 ### 5. Deploy (run on your laptop)
+
+For the [first cutover to Tools](../../docs/ADR/durable-execution.md#部署与切换),
+pause new requests, drain the generation queue and finish provider cleanup.
+Stop the old worker, Chat writers and feedback publisher before deploying.
+The Runtime migration rejects unfinished work. The Chat migration archives
+device feedback and matching outbox entries. Start only the new deployment
+against these schemas. Verify Tools readiness before reopening traffic.
 
 ```bash
 IMAGE_REGISTRY=ghcr.io/<owner>/<repo> ./infra/single-vps/deploy.sh root@<vps-ip>
@@ -389,19 +396,19 @@ docker compose -f docker-compose.prod.yml start
 
 ## Troubleshooting
 
-### Workflow Postgres 4.3.7 → 5.0.5: missing `run.attributes`
+### Workflow Postgres 4.3.7 → 5.5.0: missing `run.attributes`
 
-Version 4.3.7 recorded migration `0015` without `0011`–`0014`. Drizzle's timestamp cutoff skips those earlier migrations during the upgrade, so `0021` fails. `repair-workflow-4-to-5.sh` is a one-time, data-preserving repair for that exact history. It reads the four official SQL files from the failed init container's 5.0.5 image, backs up the `workflow` database, and applies the SQL and SHA-256 journal records in one transaction. Unexpected histories are rejected; repeating the repair before the official upgrade is a no-op.
+Version 4.3.7 recorded migration `0015` without `0011`–`0014`. Drizzle's timestamp cutoff skips those earlier migrations during the upgrade, so `0021` fails. `repair-workflow-4-to-5.sh` is a one-time, data-preserving repair for that exact history. It reads the four official SQL files from the failed init container's 5.5.0 image, backs up the `workflow` database, and applies the SQL and SHA-256 journal records in one transaction. Unexpected histories are rejected; repeating the repair before the official upgrade is a no-op.
 
 Copy the script to the VPS deployment directory. Ensure no deployment job is running, then execute on the VPS:
 
 ```bash
 cd /opt/monorepo
-docker stop monorepo-runtime-worker monorepo-workflow-db-init
+docker stop monorepo-tools monorepo-workflow-db-init
 bash repair-workflow-4-to-5.sh
 ```
 
-Keep the printed `workflow-repair.*/workflow.dump` backup. If repair succeeds, rerun the failed `deploy-single-vps` job with the same image tag to finish the official migrations and restart services. Do not start the worker before this upgrade. If repair fails, keep services stopped and inspect the error; do not delete migration records or reset volumes.
+Keep the printed `workflow-repair.*/workflow.dump` backup. If repair succeeds, rerun the failed `deploy-single-vps` job with the same image tag to finish the official migrations and restart services. Keep Tools stopped until the upgrade completes. If repair fails, keep services stopped and inspect the error; do not delete migration records or reset volumes.
 
 The script only repairs the Workflow World database; it does not alter service database baselines. Its regression check uses an isolated disposable PostgreSQL container and the official 4.3.7 package:
 
@@ -409,7 +416,7 @@ The script only repairs the Workflow World database; it does not alter service d
 python3 infra/single-vps/tests/test-workflow-repair.py
 ```
 
-This check requires Docker (`postgres:16-alpine`), Node.js, the Runtime workspace dependencies for the Workflow upgrade, and access to the npm registry.
+This check requires Docker (`postgres:16-alpine`), Node.js, the Tools workspace dependencies for the Workflow upgrade, and access to the npm registry.
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |

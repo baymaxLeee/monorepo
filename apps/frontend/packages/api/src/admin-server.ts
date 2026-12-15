@@ -894,6 +894,44 @@ export type DeleteSkillNodeParams = {
   base_etag: string;
 };
 
+export type ResolveAgentPluginsBodyActivationsItemBindings = { [key: string]: string };
+
+export type ResolveAgentPluginsBodyActivationsItem = {
+  pluginId: string;
+  bindings?: ResolveAgentPluginsBodyActivationsItemBindings;
+};
+
+export type ResolveAgentPluginsBody = {
+  activations: ResolveAgentPluginsBodyActivationsItem[];
+};
+
+export type ResolveAgentPlugins200PluginsItemActivationBindings = { [key: string]: string };
+
+export type ResolveAgentPlugins200PluginsItemActivation = {
+  pluginId: string;
+  bindings?: ResolveAgentPlugins200PluginsItemActivationBindings;
+};
+
+export type ResolveAgentPlugins200PluginsItem = {
+  activation: ResolveAgentPlugins200PluginsItemActivation;
+  manifest: AgentPluginManifest;
+};
+
+export type ResolveAgentPlugins200ConnectionGrantsItem = { [key: string]: unknown };
+
+export type ResolveAgentPlugins200 = {
+  schemaVersion: number;
+  snapshotId: string;
+  snapshotDigest: string;
+  workspaceRevision: number;
+  catalogGeneration: number;
+  tenantId: string;
+  workspaceId: string;
+  resolvedAt: string;
+  plugins: ResolveAgentPlugins200PluginsItem[];
+  connectionGrants: ResolveAgentPlugins200ConnectionGrantsItem[];
+};
+
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
 
 /**
@@ -1443,6 +1481,24 @@ export const deleteApp = (appId: string, options?: SecondParameter<typeof apiMut
   return apiMutator<void>({ url: `/api/admin-server/apps/${appId}`, method: "DELETE" }, options);
 };
 
+/**
+ * @summary Resolve explicit workspace plugins for a user execution host
+ */
+export const resolveAgentPlugins = (
+  resolveAgentPluginsBody: ResolveAgentPluginsBody,
+  options?: SecondParameter<typeof apiMutator<ResolveAgentPlugins200>>,
+) => {
+  return apiMutator<ResolveAgentPlugins200>(
+    {
+      url: `/api/admin-server/agent-plugins/resolve`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: resolveAgentPluginsBody,
+    },
+    options,
+  );
+};
+
 export type ListAgentPluginOptionsResult = NonNullable<Awaited<ReturnType<typeof listAgentPluginOptions>>>;
 export type ListAgentPluginsResult = NonNullable<Awaited<ReturnType<typeof listAgentPlugins>>>;
 export type PublishAgentPluginResult = NonNullable<Awaited<ReturnType<typeof publishAgentPlugin>>>;
@@ -1487,3 +1543,4 @@ export type CreateAppResult = NonNullable<Awaited<ReturnType<typeof createApp>>>
 export type GetAppResult = NonNullable<Awaited<ReturnType<typeof getApp>>>;
 export type UpdateAppResult = NonNullable<Awaited<ReturnType<typeof updateApp>>>;
 export type DeleteAppResult = NonNullable<Awaited<ReturnType<typeof deleteApp>>>;
+export type ResolveAgentPluginsResult = NonNullable<Awaited<ReturnType<typeof resolveAgentPlugins>>>;

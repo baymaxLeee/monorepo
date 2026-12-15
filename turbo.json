@@ -18,7 +18,7 @@
     "tags": {
       "local-client": {
         "dependencies": {
-          "allow": ["local-runtime", "runtime-core"]
+          "allow": ["local-runtime", "runtime-core", "platform-client"]
         },
         "dependents": {
           "allow": []
@@ -26,7 +26,7 @@
       },
       "local-runtime": {
         "dependencies": {
-          "allow": ["runtime-core"]
+          "allow": ["runtime-core", "platform-client"]
         },
         "dependents": {
           "allow": ["local-client"]
@@ -57,7 +57,12 @@
       },
       "runtime-core": {
         "dependencies": {
-          "allow": ["util"]
+          "allow": ["util", "platform-client"]
+        }
+      },
+      "platform-client": {
+        "dependencies": {
+          "allow": []
         }
       },
       "util": {

@@ -10,6 +10,7 @@ export function localSessionState(
     error: sessionSnapshot.error,
     pendingInputs: sessionSnapshot.pendingInputs,
     providerId: sessionSnapshot.providerId,
+    model: sessionSnapshot.model,
     reasoningEffort: sessionSnapshot.reasoningEffort,
     contextUsage: sessionSnapshot.contextUsage,
     authorizationMode: sessionSnapshot.authorizationMode,

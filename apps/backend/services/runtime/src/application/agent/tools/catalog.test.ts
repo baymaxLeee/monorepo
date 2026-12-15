@@ -19,7 +19,7 @@ const delegation = {
   list: async () => ({ tasks: [] }),
 } satisfies AgentToolPort<DelegationToolContext>;
 
-const providers = { media: { providers: [] }, delegation };
+const providers = { toolGrant: "test-grant", delegation };
 
 const snapshot: ResolvedTurnPluginSnapshot = {
   schemaVersion: 1,

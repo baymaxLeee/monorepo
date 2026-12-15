@@ -102,11 +102,19 @@ class IssueProviderCapabilityRequest(_message.Message):
     media_task_management: bool
     def __init__(self, actor: _Optional[_Union[_context_pb2.ActorContext, _Mapping]] = ..., provider_id: _Optional[str] = ..., kind: _Optional[_Union[ProviderKind, str]] = ..., product_key: _Optional[str] = ..., audience: _Optional[str] = ..., media_task_management: _Optional[bool] = ...) -> None: ...
 
+class ResolveToolGrantRequest(_message.Message):
+    __slots__ = ("grant",)
+    GRANT_FIELD_NUMBER: _ClassVar[int]
+    grant: str
+    def __init__(self, grant: _Optional[str] = ...) -> None: ...
+
 class IssueProviderCapabilityResponse(_message.Message):
-    __slots__ = ("provider",)
+    __slots__ = ("provider", "tool_grant")
     PROVIDER_FIELD_NUMBER: _ClassVar[int]
+    TOOL_GRANT_FIELD_NUMBER: _ClassVar[int]
     provider: ProviderCapability
-    def __init__(self, provider: _Optional[_Union[ProviderCapability, _Mapping]] = ...) -> None: ...
+    tool_grant: str
+    def __init__(self, provider: _Optional[_Union[ProviderCapability, _Mapping]] = ..., tool_grant: _Optional[str] = ...) -> None: ...
 
 class ListProviderCapabilitiesRequest(_message.Message):
     __slots__ = ("actor", "kinds", "product_key", "audience")

@@ -10,7 +10,17 @@ function fixture(t) {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, "scripts"));
   cpSync(resolve("scripts/sync-dev-service-identities.py"), join(root, "scripts/sync-dev-service-identities.py"));
-  for (const service of ["admin", "ai-gateway", "canvas", "chat", "gateway", "knowledge", "runtime", "storage"]) {
+  for (const service of [
+    "admin",
+    "ai-gateway",
+    "canvas",
+    "chat",
+    "gateway",
+    "knowledge",
+    "runtime",
+    "tools",
+    "storage",
+  ]) {
     const dir = join(root, "apps/backend/services", service);
     mkdirSync(dir, { recursive: true });
     cpSync(resolve("apps/backend/services", service, ".env.example"), join(dir, ".env.example"));
@@ -72,6 +82,7 @@ test("custom caller credentials pass when every receiver map agrees", (t) => {
     gateway: "custom-gateway-token",
     knowledge: "custom-knowledge-token",
     runtime: "custom-runtime-token",
+    tools: "custom-tools-token",
   };
   for (const [service, token] of Object.entries(tokens)) set(service, "INTERNAL_API_TOKEN", token);
   set(
@@ -83,6 +94,7 @@ test("custom caller credentials pass when every receiver map agrees", (t) => {
       chat: tokens.chat,
       gateway: tokens.gateway,
       knowledge: tokens.knowledge,
+      tools: tokens.tools,
     }),
   );
   set("admin", "INTERNAL_SERVICE_TOKENS", JSON.stringify({ canvas: tokens.canvas, chat: tokens.chat }));
@@ -97,14 +109,15 @@ test("custom caller credentials pass when every receiver map agrees", (t) => {
       admin: tokens.admin,
       canvas: tokens.canvas,
       knowledge: tokens.knowledge,
+      tools: tokens.tools,
       runtime: tokens.runtime,
     }),
   );
-  for (const role of ["worker", "sandbox"]) {
-    const workerToken = role === "worker" ? "INTERNAL_API_TOKEN=custom-runtime-token\n" : "";
+  for (const role of ["sandbox"]) {
+    set("tools", "INTERNAL_SERVICE_TOKENS", JSON.stringify({ runtime: tokens.runtime, gateway: tokens.gateway }));
     writeFileSync(
       `${env("runtime")}.${role}`,
-      `ENVIRONMENT=development\n${workerToken}INTERNAL_SERVICE_TOKENS={"runtime":"custom-runtime-token"}\n`,
+      `ENVIRONMENT=development\nINTERNAL_SERVICE_TOKENS={"runtime":"custom-runtime-token"}\n`,
     );
   }
   const result = run();
@@ -134,7 +147,7 @@ test("known system MCP receiver drift is repaired while preserving caller creden
   }
 });
 
-for (const role of ["worker", "sandbox"]) {
+for (const role of ["sandbox"]) {
   test(`Runtime ${role} accepts only the Runtime role credential`, (t) => {
     const { env, run } = fixture(t);
     const path = `${env("runtime")}.${role}`;

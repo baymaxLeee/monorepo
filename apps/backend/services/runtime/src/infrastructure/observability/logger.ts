@@ -1,3 +1,3 @@
-import { createLogger, type Logger } from "#runtime/foundation";
+import { createLogger, type Logger } from "@backend/platform-node/foundation";
 
 export const logger: Logger = createLogger({ service: "runtime" });

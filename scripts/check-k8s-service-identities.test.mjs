@@ -26,6 +26,7 @@ function validSecrets() {
     chat: "chat-sensitive-token",
     knowledge: "knowledge-sensitive-token",
     runtime: "runtime-sensitive-token",
+    tools: "tools-sensitive-token",
   };
   return {
     apiVersion: "v1",
@@ -39,6 +40,7 @@ function validSecrets() {
           chat: tokens.chat,
           gateway: tokens.gateway,
           knowledge: tokens.knowledge,
+          tools: tokens.tools,
         }),
       }),
       secret("admin-secrets", {
@@ -52,7 +54,10 @@ function validSecrets() {
         INTERNAL_API_TOKEN: tokens.canvas,
         INTERNAL_SERVICE_TOKENS: JSON.stringify({ runtime: tokens.runtime }),
       }),
-      secret("chat-secrets", { INTERNAL_API_TOKEN: tokens.chat }),
+      secret("chat-secrets", {
+        INTERNAL_API_TOKEN: tokens.chat,
+        INTERNAL_SERVICE_TOKENS: JSON.stringify({ runtime: tokens.runtime }),
+      }),
       secret("knowledge-secrets", {
         INTERNAL_API_TOKEN: tokens.knowledge,
         INTERNAL_SERVICE_TOKENS: JSON.stringify({ runtime: tokens.runtime }),
@@ -61,9 +66,9 @@ function validSecrets() {
         INTERNAL_API_TOKEN: tokens.runtime,
         INTERNAL_SERVICE_TOKENS: JSON.stringify({ chat: tokens.chat }),
       }),
-      secret("runtime-worker-secrets", {
-        INTERNAL_API_TOKEN: tokens.runtime,
-        INTERNAL_SERVICE_TOKENS: JSON.stringify({ runtime: tokens.runtime }),
+      secret("tools-secrets", {
+        INTERNAL_API_TOKEN: tokens.tools,
+        INTERNAL_SERVICE_TOKENS: JSON.stringify({ gateway: tokens.gateway, runtime: tokens.runtime }),
       }),
       secret("runtime-sandbox-secrets", {
         INTERNAL_SERVICE_TOKENS: JSON.stringify({ runtime: tokens.runtime }),
@@ -73,6 +78,7 @@ function validSecrets() {
           admin: tokens.admin,
           canvas: tokens.canvas,
           knowledge: tokens.knowledge,
+          tools: tokens.tools,
           runtime: tokens.runtime,
         }),
       }),
@@ -93,6 +99,15 @@ test("production service identity preflight accepts a complete credential graph"
   assert.match(result.stdout, /preflight passed/);
 });
 
+test("production preflight requests every required Secret from Kubernetes", () => {
+  const result = spawnSync("python3", [script, "--names"], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  const expected = validSecrets()
+    .items.map((item) => item.metadata.name)
+    .sort();
+  assert.deepEqual(result.stdout.trim().split(" "), expected);
+});
+
 test("production service identity preflight rejects missing required keys", () => {
   const document = validSecrets();
   delete document.items.find((item) => item.metadata.name === "admin-secrets").data.INTERNAL_API_TOKEN;
@@ -110,6 +125,7 @@ test("production service identity preflight rejects mismatched tokens without le
       canvas: "canvas-sensitive-token",
       knowledge: "knowledge-sensitive-token",
       runtime: "runtime-sensitive-token",
+      tools: "tools-sensitive-token",
     }),
   );
   const result = run(document);

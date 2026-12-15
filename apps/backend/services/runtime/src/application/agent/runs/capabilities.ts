@@ -2,7 +2,7 @@ import { type MemoryDatum, type ResolvedTurnPluginSnapshot, type SkillFileResour
 
 import type { LanguageProviderSnapshot } from "#runtime/provider-model";
 
-import type { MediaCapabilities } from "../../../infrastructure/provider/capability.js";
+import type { ToolGrant } from "../../../infrastructure/provider/capability.js";
 
 export interface RuntimeProviderCapability extends LanguageProviderSnapshot {
   supportsImageInput: boolean;
@@ -19,7 +19,7 @@ export interface FrozenSkillSnapshot {
 
 export interface TurnCapabilities {
   provider: RuntimeProviderCapability;
-  media: MediaCapabilities;
+  toolGrant: ToolGrant;
   plugins: ResolvedTurnPluginSnapshot;
   skills: readonly FrozenSkillSnapshot[];
   memories: readonly MemoryDatum[];

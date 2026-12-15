@@ -1,0 +1,24 @@
+{
+  "compilerOptions": {
+    "target": "ES2024",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "rootDir": "src",
+    "outDir": "dist",
+    "strict": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "types": ["node"],
+    "declaration": true,
+    "lib": ["ES2024"]
+  },
+  "include": [
+    "src/**/*",
+    "workflows/**/*",
+    "scripts/**/*",
+    "sandbox-assets/runtime/*.mts",
+    "sandbox-assets/integration/*.ts",
+    "nitro.config.ts"
+  ]
+}

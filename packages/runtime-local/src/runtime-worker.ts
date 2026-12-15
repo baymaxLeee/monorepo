@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, realpathSync } from "node:fs";
 
-import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
+import { remoteMediaResultSchema } from "@repo/platform-client/tools";
 import {
   classifyModelNetworkFailure,
+  assembleInstructions,
+  modelTransportFailure,
   TurnPreparationRejectedError,
   type ResolvedTurnPluginSnapshot,
   validateResolvedSnapshot,
@@ -12,7 +14,7 @@ import {
 import { z } from "zod";
 
 import { stopLocalTurn } from "../contracts/app-server.generated";
-import { inferenceConfigSchema } from "../contracts/inference.generated";
+import { modelConfigSchema } from "../contracts/inference.generated";
 import { appToolCall, cancelAppCall } from "./local-app-call";
 import {
   historyRequest,
@@ -25,7 +27,7 @@ import {
 } from "./local-user-message";
 import { holdRuntimeDirectory } from "./runtime-home";
 import { importAttachmentRequest, workspaceFileRequest } from "./runtime/attachments";
-import { remoteMediaResultSchema } from "./runtime/media-tools";
+import { platformModelCall } from "./runtime/local-model";
 import { LocalSessionManager } from "./runtime/session-manager";
 
 if (!process.send) throw new Error("Local runtime requires an IPC channel");
@@ -34,8 +36,78 @@ const send = (message: object) => {
 };
 let release: (() => void) | undefined;
 const pending = new Map<string, { resolve(value: unknown): void; reject(error: Error): void }>();
-const cleanups = new Map<string, () => void>();
-const streams = new Map<string, ReadableStreamDefaultController<LanguageModelV4StreamPart>>();
+const responses = new Map<string, (message: Record<string, unknown>) => void>();
+const callModel = platformModelCall(
+  (providerId, binding, body, signal) =>
+    new Promise<Response>((resolve, reject) => {
+      signal?.throwIfAborted();
+      const id = randomUUID();
+      let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
+      let ready: (() => void) | undefined;
+      function cleanup() {
+        responses.delete(id);
+        signal?.removeEventListener("abort", cancel);
+        ready?.();
+      }
+      function cancel() {
+        cleanup();
+        send({ type: "request-cancel", id });
+        const error = signal?.reason ?? new DOMException("请求已取消", "AbortError");
+        if (stream) stream.error(error);
+        else reject(error);
+      }
+      signal?.addEventListener("abort", cancel, { once: true });
+      responses.set(id, (frame) => {
+        if (frame.failure) {
+          const safe = modelTransportFailure(
+            classifyModelNetworkFailure({ retryable: true, reason: frame.failure, code: "model_connection_failed" }),
+          );
+          const error = Object.assign(new Error(safe.message), safe);
+          if (stream) stream.error(error);
+          else reject(error);
+          cleanup();
+          return;
+        }
+        if (typeof frame.status === "number") {
+          const headers = new Headers();
+          if (typeof frame.contentType === "string") headers.set("content-type", frame.contentType);
+          if (typeof frame.retryAfter === "string") headers.set("retry-after", frame.retryAfter);
+          if (!frame.body) cleanup();
+          resolve(
+            new Response(
+              frame.body
+                ? new ReadableStream<Uint8Array>({
+                    start(c) {
+                      stream = c;
+                    },
+                    pull() {
+                      return new Promise<void>((ack) => {
+                        ready = ack;
+                        send({ type: "model-read", id });
+                      });
+                    },
+                    cancel() {
+                      cleanup();
+                      send({ type: "request-cancel", id });
+                    },
+                  })
+                : null,
+              { status: frame.status, headers },
+            ),
+          );
+          return;
+        }
+        if (frame.done) {
+          stream?.close();
+          cleanup();
+          return;
+        }
+        stream?.enqueue(frame.value as Uint8Array);
+        ready?.();
+      });
+      send({ type: "model-start", id, providerId, binding, body });
+    }),
+);
 let runtime: LocalSessionManager | null = null;
 let closing = false;
 process.once("disconnect", () => {
@@ -50,7 +122,7 @@ function request(method: string, payload: unknown, signal?: AbortSignal) {
   const cancel = () => {
     pending.get(id)?.reject(new Error("请求已取消"));
     pending.delete(id);
-    send({ type: "inference-cancel", id });
+    send({ type: "request-cancel", id });
   };
   const result = new Promise<unknown>((resolve, reject) => {
     pending.set(id, { resolve, reject });
@@ -83,11 +155,9 @@ async function dispatch(method: string, payload: unknown) {
     runtime = new LocalSessionManager({
       ...settings,
       config: async (providerId, reasoningEffort, signal) => {
-        const config = inferenceConfigSchema.safeParse(
-          await request("config", { providerId, reasoningEffort }, signal),
-        );
+        const config = modelConfigSchema.safeParse(await request("config", { providerId }, signal));
         if (!config.success) throw new TurnPreparationRejectedError("本地推理配置无效");
-        return config.data;
+        return { ...config.data, reasoningEffort, instructions: assembleInstructions({ memories: [] }) };
       },
       resolvePlugins: async (activations, signal) => {
         const snapshot = (await request("plugins", { activations }, signal)) as ResolvedTurnPluginSnapshot;
@@ -100,32 +170,7 @@ async function dispatch(method: string, payload: unknown) {
       },
       webSearch: async (input, signal) => webSearchOutputSchema.parse(await request("web-search", input, signal)),
       media: async (input, signal) => remoteMediaResultSchema.parse(await request("media", input, signal)),
-      call: async (body, signal) => {
-        signal?.throwIfAborted();
-        const id = body.requestId;
-        const cancel = () => {
-          const controller = streams.get(id);
-          streams.delete(id);
-          cleanups.get(id)?.();
-          cleanups.delete(id);
-          controller?.error(new Error("推理已取消"));
-          send({ type: "inference-cancel", id });
-        };
-        signal?.addEventListener("abort", cancel, { once: true });
-        cleanups.set(id, () => signal?.removeEventListener("abort", cancel));
-        return new ReadableStream<LanguageModelV4StreamPart>({
-          start(controller) {
-            streams.set(id, controller);
-            send({ type: "inference", id, body });
-          },
-          cancel() {
-            signal?.removeEventListener("abort", cancel);
-            cleanups.delete(id);
-            streams.delete(id);
-            send({ type: "inference-cancel", id });
-          },
-        });
-      },
+      call: callModel,
       emit: (event) => send({ type: "event", event }),
       reportTaskError: (error, context) =>
         send({ type: "task-error", ...context, reason: classifyModelNetworkFailure(error) }),
@@ -220,9 +265,11 @@ async function dispatch(method: string, payload: unknown) {
       runtime.closeDelegatedTaskStream(delegatedTaskStreamSubscription.parse(payload));
       return null;
     }
-    case "getFeedbackTarget": {
-      const p = messageTargetRequest.parse(payload);
-      return runtime.getFeedbackTarget(p.id, p.target);
+    case "listFeedback":
+      return runtime.listFeedback(idSchema.parse(payload));
+    case "setFeedback": {
+      const p = messageTargetRequest.extend({ rating: z.enum(["up", "down"]).nullable() }).parse(payload);
+      return runtime.setFeedback(p.id, p.target, p.rating);
     }
     case "forkSession": {
       const p = messageTargetRequest.parse(payload);
@@ -314,15 +361,8 @@ process.on("message", (data: Record<string, unknown>) => {
       callback?.reject(TurnPreparationRejectedError.forCapabilityResponse(data.capabilityStatus, String(data.error)));
     else if (data.error) callback?.reject(new Error(String(data.error)));
     else callback?.resolve(data.result);
-  } else if (data.type === "inference-part") {
-    streams.get(String(data.id))?.enqueue(data.part as LanguageModelV4StreamPart);
-  } else if (data.type === "inference-end" || data.type === "inference-error") {
-    const controller = streams.get(String(data.id));
-    streams.delete(String(data.id));
-    cleanups.get(String(data.id))?.();
-    cleanups.delete(String(data.id));
-    if (data.type === "inference-error") controller?.error(new Error(String(data.error)));
-    else controller?.close();
+  } else if (data.type === "model-response") {
+    responses.get(String(data.id))?.(data);
   } else if (data.type === "call") {
     void dispatch(String(data.method), data.payload)
       .then((result) => send({ type: "result", id: data.id, result }))

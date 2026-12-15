@@ -10,12 +10,12 @@ until docker exec "$PG_CONTAINER" pg_isready -U workflow --quiet 2>/dev/null; do
   sleep 1
 done
 
-RUNTIME_DIR="$SERVICES_DIR/runtime"
-if [ -f "$RUNTIME_DIR/.env.worker" ]; then
+TOOLS_DIR="$SERVICES_DIR/tools"
+if [ -f "$TOOLS_DIR/.env" ]; then
   echo "→ Setting up workflow-postgres schema..."
-  (cd "$RUNTIME_DIR" && pnpm exec node --env-file=.env.worker node_modules/@workflow/world-postgres/bin/setup.js)
+  (cd "$TOOLS_DIR" && pnpm exec node --env-file=.env node_modules/@workflow/world-postgres/bin/setup.js)
 else
-  echo "⚠ $RUNTIME_DIR/.env.worker missing; skipping workflow-postgres schema setup (run just install)" >&2
+  echo "⚠ $TOOLS_DIR/.env missing; skipping workflow-postgres schema setup (run just install)" >&2
 fi
 
 found=false

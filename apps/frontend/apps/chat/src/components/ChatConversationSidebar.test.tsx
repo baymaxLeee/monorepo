@@ -3,16 +3,19 @@ import { desktopBridgeVersion } from "@repo/shared/desktop";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { ChatConversationSidebar } from "./ChatConversationSidebar";
 
-vi.mock("../hooks/useConversationHistory", () => ({
-  useConversationHistory: () => ({
-    conversations: [{ id: "0", title: "云端", updated_at: "2026-01-02T00:00:00Z" }],
-    pathname: "/platform/chat/local/0",
-  }),
-}));
+const listConversations = vi.hoisted(() => vi.fn());
+vi.mock("@repo/api/chat", () => ({ listConversations }));
+
+beforeEach(() => {
+  listConversations.mockResolvedValue({
+    items: [{ id: "0", title: "云端", updated_at: "2026-01-02T00:00:00Z" }],
+    next_cursor: null,
+  });
+});
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
@@ -21,9 +24,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function renderSidebar() {
+function renderSidebar(path = "/platform/chat/local/0") {
   return render(
-    <MemoryRouter initialEntries={["/platform/chat/local/0"]}>
+    <MemoryRouter initialEntries={[path]}>
       <QueryClientProvider client={queryClient}>
         <SidebarProvider>
           <ChatConversationSidebar />
@@ -112,11 +115,11 @@ test("desktop groups local conversations by project above recent history", async
   expect(screen.getByText("最近")).toBeTruthy();
 });
 
-test("web renders recent history without the desktop projects section", () => {
-  renderSidebar();
+test("web renders recent history without the desktop projects section", async () => {
+  renderSidebar("/platform/chat/conversations");
   expect(screen.getByText("最近")).toBeTruthy();
   expect(screen.queryByText("项目")).toBeNull();
-  expect(screen.getByRole("link", { name: "云端，云端会话" })).toBeTruthy();
+  expect(await screen.findByRole("link", { name: "云端，云端会话" })).toBeTruthy();
 });
 
 test.each([false, true])(
@@ -147,7 +150,97 @@ test.each([false, true])(
     await waitFor(() => expect(screen.queryAllByRole("link", { name: "本地测试" })).toHaveLength(confirmed ? 0 : 2));
     expect(removeSession).toHaveBeenCalledExactlyOnceWith("0");
     expect(screen.queryAllByRole("link", { name: "本地测试" })).toHaveLength(confirmed ? 0 : 2);
-    expect(screen.getAllByRole("link", { name: "保留会话" })).toHaveLength(2);
-    expect(screen.getByRole("link", { name: "云端，云端会话" })).toBeTruthy();
+    await waitFor(() => expect(screen.getAllByRole("link", { name: "保留会话" })).toHaveLength(2));
+    expect(await screen.findByRole("link", { name: "云端，云端会话" })).toBeTruthy();
   },
 );
+
+const localSession = { id: "0", title: "本地历史", workspace: "/project", updatedAt: "2026-01-03T00:00:00Z" };
+
+function desktopHistory() {
+  const bridge = {
+    version: desktopBridgeVersion,
+    info: vi.fn(async () => ({ localAvailable: true })),
+    listProjects: vi.fn(async (): Promise<string[]> => []),
+    listSessions: vi.fn(async () => ({ items: [localSession], nextCursor: null })),
+    subscribe: vi.fn(() => () => {}),
+  };
+  vi.stubGlobal("desktop", bridge);
+  return bridge;
+}
+
+test.each([
+  "/platform/chat/conversations",
+  "/platform/chat/conversations?location=local",
+  "/platform/chat/conversations/0",
+])("Desktop shows both histories at %s even when the two IDs match", async (path) => {
+  const desktop = desktopHistory();
+  renderSidebar(path);
+  const local = await screen.findByRole("link", { name: "本地历史" });
+  const cloud = await screen.findByRole("link", { name: "云端，云端会话" });
+  expect(local.getAttribute("href")).toBe("/platform/chat/local/0");
+  expect(cloud.getAttribute("href")).toBe("/platform/chat/conversations/0");
+  expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual(["本地历史", "云端"]);
+  expect(desktop.listSessions).toHaveBeenCalledExactlyOnceWith({});
+  expect(listConversations).toHaveBeenCalledOnce();
+});
+
+test("an empty cloud page does not flash an empty state while local history is pending", async () => {
+  const recent = Promise.withResolvers<{ items: (typeof localSession)[]; nextCursor: null }>();
+  const desktop = desktopHistory();
+  desktop.listSessions.mockReturnValueOnce(recent.promise);
+  listConversations.mockResolvedValueOnce({ items: [], next_cursor: null });
+  renderSidebar("/platform/chat/conversations");
+  await waitFor(() => expect(desktop.listSessions).toHaveBeenCalledOnce());
+  expect(screen.queryByText("暂无会话")).toBeNull();
+  recent.resolve({ items: [localSession], nextCursor: null });
+  expect(await screen.findByRole("link", { name: "本地历史" })).toBeTruthy();
+});
+
+test("local history appears before a slow cloud response and survives a cloud failure", async () => {
+  const cloud = Promise.withResolvers<never>();
+  listConversations.mockReturnValueOnce(cloud.promise);
+  const desktop = desktopHistory();
+  renderSidebar("/platform/chat/conversations");
+  expect(await screen.findByRole("link", { name: "本地历史" })).toBeTruthy();
+  cloud.reject(new Error("云端不可用"));
+  expect(await screen.findByText("云端不可用")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "重试" }));
+  expect(await screen.findByRole("link", { name: "云端，云端会话" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "本地历史" })).toBeTruthy();
+  expect(desktop.listSessions).toHaveBeenCalledOnce();
+});
+
+test("cloud history survives a local failure and retry", async () => {
+  const desktop = desktopHistory();
+  desktop.listSessions.mockRejectedValueOnce(new Error("本机不可用"));
+  renderSidebar("/platform/chat/conversations");
+  expect(await screen.findByRole("link", { name: "云端，云端会话" })).toBeTruthy();
+  expect(await screen.findByText("本机不可用")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "重试" }));
+  expect(await screen.findByRole("link", { name: "本地历史" })).toBeTruthy();
+  expect(listConversations).toHaveBeenCalledOnce();
+});
+
+test("a host without local execution finishes loading an empty cloud page", async () => {
+  const desktop = desktopHistory();
+  desktop.info.mockResolvedValueOnce({ localAvailable: false });
+  listConversations.mockResolvedValueOnce({ items: [], next_cursor: null });
+  renderSidebar("/platform/chat/conversations");
+  expect(await screen.findByText("暂无会话")).toBeTruthy();
+  expect(desktop.listProjects).not.toHaveBeenCalled();
+  expect(desktop.listSessions).not.toHaveBeenCalled();
+  expect(desktop.subscribe).not.toHaveBeenCalled();
+});
+
+test("a failed capability check retries only the local source", async () => {
+  const desktop = desktopHistory();
+  desktop.info.mockRejectedValueOnce(new Error("本机无法连接"));
+  renderSidebar("/platform/chat/conversations");
+  expect(await screen.findByText("本机无法连接")).toBeTruthy();
+  expect(await screen.findByRole("link", { name: "云端，云端会话" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "重试" }));
+  expect(await screen.findByRole("link", { name: "本地历史" })).toBeTruthy();
+  expect(desktop.info).toHaveBeenCalledTimes(2);
+  expect(listConversations).toHaveBeenCalledOnce();
+});

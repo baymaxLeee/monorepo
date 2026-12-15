@@ -116,6 +116,7 @@ export interface LocalSessionSnapshot {
   title: string;
   workspace: string;
   providerId: string;
+  model: string;
   reasoningEffort: LocalReasoningEffort;
   authorizationMode: LocalAuthorizationMode;
   pluginActivations: LocalPluginActivation[];
@@ -174,10 +175,8 @@ export interface LocalSessionCommands {
     parentSessionId?: string,
   ): Promise<LocalDelegatedTaskStream>;
   closeDelegatedTaskStream(subscriptionId: string): Promise<void>;
-  getFeedbackTarget(
-    id: string,
-    target: string,
-  ): Promise<{ turn_id: string | null; provider_id: string | null; model: string | null }>;
+  listFeedback(id: string): Promise<{ ratings: Record<string, "up" | "down"> }>;
+  setFeedback(id: string, target: string, rating: "up" | "down" | null): Promise<void>;
   getSession(id: string, cursor?: string): Promise<LocalSessionSnapshot>;
   forkSession(id: string, target: string): Promise<string>;
   changeHistory(

@@ -10,6 +10,8 @@ Production deployment of the full backend stack. **Do not** `kubectl apply -k` t
 2. **Create the namespace + Secrets out-of-band** (NEVER commit real secrets). The prod overlay **strips all Secret resources** from the applied manifest so placeholder `stringData` cannot overwrite live cluster secrets on deploy:
    ```bash
    kubectl create ns monorepo-prod
+   GATEWAY_TOKEN=$(openssl rand -hex 32)
+   TOOLS_TOKEN=$(openssl rand -hex 32)
    ADMIN_TOKEN=$(openssl rand -hex 32)
    CHAT_TOKEN=$(openssl rand -hex 32)
    RUNTIME_TOKEN=$(openssl rand -hex 32)
@@ -41,7 +43,7 @@ Production deployment of the full backend stack. **Do not** `kubectl apply -k` t
      --from-literal=POSTGRES_USER=ai_gateway \
      --from-literal=POSTGRES_PASSWORD=<from-1Password> \
      --from-literal=AI_GATEWAY_SECRET_KEY=<stable-urlsafe-base64-32-byte-key> \
-     --from-literal=INTERNAL_SERVICE_TOKENS="{\"admin\":\"$ADMIN_TOKEN\",\"canvas\":\"$CANVAS_TOKEN\",\"chat\":\"$CHAT_TOKEN\",\"gateway\":\"$GATEWAY_TOKEN\",\"knowledge\":\"$KNOWLEDGE_TOKEN\"}"
+     --from-literal=INTERNAL_SERVICE_TOKENS="{\"admin\":\"$ADMIN_TOKEN\",\"canvas\":\"$CANVAS_TOKEN\",\"chat\":\"$CHAT_TOKEN\",\"gateway\":\"$GATEWAY_TOKEN\",\"knowledge\":\"$KNOWLEDGE_TOKEN\",\"tools\":\"$TOOLS_TOKEN\"}"
    kubectl -n monorepo-prod create secret generic ai-gateway-provider-seed-secrets \
      --from-literal=ARK_API_KEY=<from-1Password>
    kubectl -n monorepo-prod create secret generic runtime-server-secrets \
@@ -57,17 +59,17 @@ Production deployment of the full backend stack. **Do not** `kubectl apply -k` t
 
    | Secret | Required service-identity data |
    |---|---|
-   | `gateway-secrets` | Stable `ACCESS_TOKEN_SECRET` plus `INTERNAL_API_TOKEN=$GATEWAY_TOKEN` for authenticated AI Gateway management forwarding |
-   | `ai-gateway-secrets` | `INTERNAL_SERVICE_TOKENS={"admin":"$ADMIN_TOKEN","canvas":"$CANVAS_TOKEN","chat":"$CHAT_TOKEN","gateway":"$GATEWAY_TOKEN","knowledge":"$KNOWLEDGE_TOKEN"}` plus stable `AI_GATEWAY_SECRET_KEY` |
+   | `gateway-secrets` | Stable `ACCESS_TOKEN_SECRET` and `INTERNAL_API_TOKEN=$GATEWAY_TOKEN` for AI Gateway and Tools |
+   | `ai-gateway-secrets` | `INTERNAL_SERVICE_TOKENS={"admin":"$ADMIN_TOKEN","canvas":"$CANVAS_TOKEN","chat":"$CHAT_TOKEN","gateway":"$GATEWAY_TOKEN","knowledge":"$KNOWLEDGE_TOKEN","tools":"$TOOLS_TOKEN"}` plus stable `AI_GATEWAY_SECRET_KEY` |
    | `admin-secrets` | `INTERNAL_API_TOKEN=$ADMIN_TOKEN`; `INTERNAL_SERVICE_TOKENS={"canvas":"$CANVAS_TOKEN","chat":"$CHAT_TOKEN"}` |
    | `canvas-secrets` | `INTERNAL_API_TOKEN=$CANVAS_TOKEN`; `INTERNAL_SERVICE_TOKENS={"runtime":"$RUNTIME_TOKEN"}` |
    | `chat-secrets` | `INTERNAL_API_TOKEN=$CHAT_TOKEN`, `INTERNAL_SERVICE_TOKENS={"runtime":"$RUNTIME_TOKEN"}` |
    | `knowledge-secrets` | `INTERNAL_API_TOKEN=$KNOWLEDGE_TOKEN`; `INTERNAL_SERVICE_TOKENS={"runtime":"$RUNTIME_TOKEN"}` |
    | `runtime-server-secrets` | `INTERNAL_API_TOKEN=$RUNTIME_TOKEN`; `INTERNAL_SERVICE_TOKENS={"chat":"$CHAT_TOKEN"}` |
-   | `runtime-worker-secrets` | `INTERNAL_API_TOKEN=$RUNTIME_TOKEN`; `INTERNAL_SERVICE_TOKENS={"runtime":"$RUNTIME_TOKEN"}` |
+   | `tools-secrets` | `INTERNAL_API_TOKEN=$TOOLS_TOKEN` and `INTERNAL_SERVICE_TOKENS={"gateway":"$GATEWAY_TOKEN","runtime":"$RUNTIME_TOKEN"}` |
    | `runtime-sandbox-secrets` | `INTERNAL_SERVICE_TOKENS={"runtime":"$RUNTIME_TOKEN"}`; `SANDBOX_EGRESS_AUTH_SECRET=$SANDBOX_EGRESS_AUTH_SECRET` |
    | `sandbox-egress-secrets` | `SANDBOX_EGRESS_AUTH_SECRET=$SANDBOX_EGRESS_AUTH_SECRET` (same value as Runtime Sandbox) |
-   | `storage-secrets` | `INTERNAL_SERVICE_TOKENS={"admin":"$ADMIN_TOKEN","canvas":"$CANVAS_TOKEN","knowledge":"$KNOWLEDGE_TOKEN","runtime":"$RUNTIME_TOKEN"}` |
+   | `storage-secrets` | `INTERNAL_SERVICE_TOKENS={"admin":"$ADMIN_TOKEN","canvas":"$CANVAS_TOKEN","knowledge":"$KNOWLEDGE_TOKEN","runtime":"$RUNTIME_TOKEN","tools":"$TOOLS_TOKEN"}` |
 
    Keep every Secret's existing database, signing, Redis and application keys;
    this is an in-place credential migration, not a Secret replacement. Each
@@ -75,20 +77,18 @@ Production deployment of the full backend stack. **Do not** `kubectl apply -k` t
    deploying, run the same no-value-output preflight used by CI:
 
    ```bash
-   kubectl -n monorepo-prod get secret \
-     admin-secrets ai-gateway-secrets canvas-secrets chat-secrets knowledge-secrets \
-     runtime-server-secrets runtime-worker-secrets runtime-sandbox-secrets storage-secrets \
-     -o json | python3 scripts/check-k8s-service-identities.py
+   names=$(python3 scripts/check-k8s-service-identities.py --names)
+   read -r -a secrets <<< "$names"
+   kubectl -n monorepo-prod get secret "${secrets[@]}" -o json | python3 scripts/check-k8s-service-identities.py
    ```
 
    The production deploy runs this check before migrations and rollouts, so a
    cluster with old or mismatched identity keys fails closed while existing
    workloads remain untouched. `chat-secrets` also includes
-   `TOOL_APPROVAL_SECRET`; only the worker receives Runtime/Workflow DB
-   credentials.
+   `TOOL_APPROVAL_SECRET`. Give `tools-secrets` its own `POSTGRES_HOST`, `POSTGRES_USER=tools`, `POSTGRES_PASSWORD` and `WORKFLOW_POSTGRES_URL`. Configure `EXA_API_KEY` or `TAVILY_API_KEY` there for search. Only Tools receives both the Tools and Workflow database credentials.
    `ai-gateway-provider-seed-secrets` is read only by the one-shot provider seed
    Job; the long-running AI Gateway Deployment never receives `ARK_API_KEY`.
-   For real ops, switch to ExternalSecrets Operator pointing at 火山引擎 KMS or Vault, or use sealed-secrets. Before deploying, provision one same-named PostgreSQL database/owner role for `iam`, `admin`, `ai_gateway`, `canvas`, `chat`, `runtime`, `knowledge`, `storage`, and `telemetry`; reserve the `workflow` role/database for Workflow World. Enable `vector` only in `knowledge`.
+   For real ops, switch to ExternalSecrets Operator pointing at 火山引擎 KMS or Vault, or use sealed-secrets. Before deploying, provision one same-named PostgreSQL database/owner role for `iam`, `admin`, `ai_gateway`, `canvas`, `chat`, `runtime`, `tools`, `knowledge`, `storage`, and `telemetry`; reserve the `workflow` role/database for Workflow World. Enable `vector` only in `knowledge`.
 3. **Set up TLS**: create the `api-tls` Secret either via cert-manager (Let's Encrypt issuer) or upload a Cloudflare Origin CA cert manually:
    ```bash
    kubectl -n monorepo-prod create secret tls api-tls \
@@ -96,8 +96,8 @@ Production deployment of the full backend stack. **Do not** `kubectl apply -k` t
    ```
 4. **Apply once** to verify dry-run:
    ```bash
-   kubectl kustomize infra/k8s/overlays/prod | less
-   kubectl apply -k infra/k8s/overlays/prod --dry-run=server
+   bash scripts/k8s-render.sh prod | less
+   bash scripts/k8s-render.sh prod | kubectl apply -f - --dry-run=server
    ```
 
 ## CI flow
@@ -113,7 +113,7 @@ GitHub Actions deploy job:
 
 1. Build & push image with tag = `${GITHUB_SHA::8}` to 火山 CR
 2. Validate the live out-of-band service-identity keys and token relationships without printing token values.
-3. Run the checked-in `db-init` migration image as a one-shot Job; the deploy stops before IAM bootstrap and rollout if any service migration fails. Run the Workflow World schema setup with its official CLI before Runtime worker rollout.
+3. Run the checked-in `db-init` migration image as a one-shot Job. Stop before IAM bootstrap and rollout on any migration failure. Stop the old Chat writers and feedback publisher and drain all paid tasks before the Chat and Runtime archive migrations and run the official Workflow World schema setup before Tools rollout.
 4. Pin the application images, including `storage`, in the prod overlay.
 5. Apply release ConfigMaps, then run IAM identity bootstrap, Admin plugin seed, and AI Gateway provider seed Jobs; wait for all three before rollout.
 6. Render/apply the prod overlay; placeholder Secrets are removed by the overlay.

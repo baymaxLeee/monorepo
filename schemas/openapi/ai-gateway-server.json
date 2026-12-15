@@ -126,6 +126,37 @@
         ],
         "type": "object"
       },
+      "ModelConfig": {
+        "properties": {
+          "binding": {
+            "type": "string"
+          },
+          "contextWindow": {
+            "type": "integer"
+          },
+          "maxOutputTokens": {
+            "type": "integer"
+          },
+          "model": {
+            "type": "string"
+          },
+          "providerId": {
+            "type": "string"
+          },
+          "supportsImageInput": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "providerId",
+          "model",
+          "binding",
+          "contextWindow",
+          "maxOutputTokens",
+          "supportsImageInput"
+        ],
+        "type": "object"
+      },
       "ModelProvider": {
         "properties": {
           "api_key_masked": {
@@ -265,6 +296,108 @@
           "currency",
           "unit",
           "unit_price_micros"
+        ],
+        "type": "object"
+      },
+      "StatelessResponseInput": {
+        "additionalProperties": false,
+        "properties": {
+          "include": {
+            "description": "Removed before forwarding to the provider.",
+            "items": {
+              "const": "reasoning.encrypted_content",
+              "type": "string"
+            },
+            "maxItems": 1,
+            "minItems": 1,
+            "type": "array"
+          },
+          "input": {
+            "description": "Messages with text or inline images, function and custom calls and their outputs. Remote item references are forbidden.",
+            "items": {
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "instructions": {
+            "type": "string"
+          },
+          "max_output_tokens": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "model": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "parallel_tool_calls": {
+            "type": "boolean"
+          },
+          "reasoning": {
+            "type": "object"
+          },
+          "store": {
+            "const": false,
+            "type": "boolean"
+          },
+          "stream": {
+            "const": true,
+            "type": "boolean"
+          },
+          "temperature": {
+            "type": "number"
+          },
+          "text": {
+            "type": "object"
+          },
+          "tool_choice": {
+            "anyOf": [
+              {
+                "enum": [
+                  "auto",
+                  "none",
+                  "required"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "object"
+              }
+            ]
+          },
+          "tools": {
+            "items": {
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "type": {
+                  "enum": [
+                    "function",
+                    "custom"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "top_p": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "model",
+          "input",
+          "stream",
+          "store",
+          "max_output_tokens"
         ],
         "type": "object"
       },
@@ -559,6 +692,78 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/models/{provider_id}": {
+      "get": {
+        "operationId": "get_model_config",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelConfig"
+                }
+              }
+            },
+            "description": "Public capabilities"
+          }
+        }
+      }
+    },
+    "/models/{provider_id}/responses": {
+      "post": {
+        "operationId": "create_stateless_response",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StatelessResponseInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Stateless Responses SSE"
+          }
+        }
+      }
+    },
     "/providers": {
       "get": {
         "operationId": "list_providers",

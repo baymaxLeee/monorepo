@@ -34,7 +34,7 @@ func Load() (Config, error) {
 		Environment           string        `env:"ENVIRONMENT" envDefault:"development"`
 		Port                  string        `env:"PORT" envDefault:"8013"`
 		RPCPort               string        `env:"RPC_PORT" envDefault:"9013"`
-		InternalServiceTokens string        `env:"INTERNAL_SERVICE_TOKENS" envDefault:"{\"admin\":\"dev-admin-internal-token\",\"canvas\":\"dev-canvas-internal-token\",\"knowledge\":\"dev-knowledge-internal-token\",\"runtime\":\"dev-runtime-internal-token\"}"`
+		InternalServiceTokens string        `env:"INTERNAL_SERVICE_TOKENS" envDefault:"{\"admin\":\"dev-admin-internal-token\",\"canvas\":\"dev-canvas-internal-token\",\"knowledge\":\"dev-knowledge-internal-token\",\"runtime\":\"dev-runtime-internal-token\",\"tools\":\"dev-tools-internal-token\"}"`
 		PostgresHost          string        `env:"POSTGRES_HOST" envDefault:"localhost"`
 		PostgresPort          string        `env:"POSTGRES_PORT" envDefault:"5432"`
 		PostgresUser          string        `env:"POSTGRES_USER" envDefault:"storage"`
@@ -83,15 +83,13 @@ func Load() (Config, error) {
 	if err = json.Unmarshal([]byte(raw.InternalServiceTokens), &internalServiceTokens); err != nil {
 		return Config{}, fmt.Errorf("INTERNAL_SERVICE_TOKENS must be a JSON object")
 	}
-	expectedCallers := map[string]bool{"admin": true, "canvas": true, "knowledge": true, "runtime": true}
-	if len(internalServiceTokens) != len(expectedCallers) {
-		return Config{}, fmt.Errorf("INTERNAL_SERVICE_TOKENS must define exactly admin, canvas, knowledge and runtime")
+	expected := []string{"admin", "canvas", "knowledge", "runtime", "tools"}
+	if len(internalServiceTokens) != len(expected) {
+		return Config{}, fmt.Errorf("INTERNAL_SERVICE_TOKENS must define exactly %s", strings.Join(expected, ", "))
 	}
-	for caller, token := range internalServiceTokens {
-		if !expectedCallers[caller] || token == "" {
-			return Config{}, fmt.Errorf("INTERNAL_SERVICE_TOKENS must define exactly admin, canvas, knowledge and runtime")
-		}
-		if deployed && (len(token) < 32 || strings.HasPrefix(token, "dev-")) {
+	for _, caller := range expected {
+		token := internalServiceTokens[caller]
+		if token == "" || deployed && (len(token) < 32 || strings.HasPrefix(token, "dev-")) {
 			return Config{}, fmt.Errorf("INTERNAL_SERVICE_TOKENS contains an invalid %s credential", caller)
 		}
 	}

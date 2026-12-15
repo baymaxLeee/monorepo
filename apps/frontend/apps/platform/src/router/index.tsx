@@ -3,6 +3,7 @@ import {
   createBrowserRouter,
   Navigate,
   type PatchRoutesOnNavigationFunctionArgs,
+  replace,
   type RouteObject,
 } from "react-router-dom";
 
@@ -116,7 +117,7 @@ export const routes: RouteObject[] = [
     children: [
       {
         index: true,
-        element: <Navigate to="/login" replace />,
+        loader: () => replace("/login"),
       },
       {
         path: "404",
@@ -156,7 +157,7 @@ export const routes: RouteObject[] = [
         children: [
           {
             index: true,
-            element: <Navigate to="/platform/chat" replace />,
+            loader: () => replace("/platform/chat"),
           },
           {
             path: "*",

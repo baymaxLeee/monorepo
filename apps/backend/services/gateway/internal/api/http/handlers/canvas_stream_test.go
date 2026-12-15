@@ -47,9 +47,7 @@ func TestChatLongLivedRequestsClearEdgeDeadlines(t *testing.T) {
 		wantWrite bool
 	}{
 		{http.MethodPost, "/api/chat-server/conversations/conversation/stream", false, true},
-		{http.MethodPost, "/api/chat-server/local-inference/stream", false, true},
-		{http.MethodPost, "/api/chat-server/local-inference/media", true, true},
-		{http.MethodGet, "/api/chat-server/local-inference/config", false, false},
+		{http.MethodGet, "/api/chat-server/conversations", false, false},
 	} {
 		proxy := &deadlineAwareProxy{service: "chat-server", externalPrefix: "/api/chat-server", inner: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })}
 		writer := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
@@ -91,8 +89,8 @@ func TestGatewayDefaultTimeoutExcludesLongLivedTransfers(t *testing.T) {
 	}{
 		{"chat-server", http.MethodGet, "/api/chat-server", "/api/chat-server/conversations/c", true},
 		{"chat-server", http.MethodPost, "/api/chat-server", "/api/chat-server/conversations/c/stream", false},
-		{"chat-server", http.MethodPost, "/api/chat-server", "/api/chat-server/local-inference/stream", false},
-		{"chat-server", http.MethodPost, "/api/chat-server", "/api/chat-server/local-inference/media", false},
+		{"ai-gateway-server", http.MethodPost, "/api/ai-gateway-server", "/api/ai-gateway-server/models/id/responses", false},
+		{"tools-server", http.MethodPost, "/api/tools-server", "/api/tools-server/generations", false},
 		{"canvas-server", http.MethodGet, "/api/canvas-server", "/api/canvas-server/projects/p/canvases/c/events", false},
 		{"storage-server", http.MethodPut, "/api/storage-server", "/api/storage-server/uploads/u", false},
 	} {
@@ -146,5 +144,34 @@ func TestAuthenticatedServiceProxyReplacesCallerCredentials(t *testing.T) {
 	proxy.ServeHTTP(response, request)
 	if response.Code != http.StatusNoContent {
 		t.Fatalf("status = %d", response.Code)
+	}
+}
+
+func TestPublicPlatformRoutesExcludeInternalWork(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		prefix, method, path string
+		allowed              bool
+	}{
+		{"/api/tools-server", "POST", "/search", true},
+		{"/api/tools-server", "POST", "/generations", true},
+		{"/api/tools-server", "POST", "/generations/cancel", true},
+		{"/api/tools-server", "POST", "/generations/references", true},
+		{"/api/tools-server", "GET", "/generations", false},
+		{"/api/tools-server", "POST", "/.well-known/workflow/v1/flow", false},
+		{"/api/tools-server", "POST", "/tasks", false},
+		{"/api/ai-gateway-server", "POST", "/v1/responses", false},
+		{"/api/ai-gateway-server", "POST", "/models/provider/responses", true},
+	} {
+		proxy := &internalPathGuard{externalPrefix: tc.prefix, inner: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })}
+		recorder := httptest.NewRecorder()
+		proxy.ServeHTTP(recorder, httptest.NewRequest(tc.method, tc.prefix+tc.path, nil))
+		want := http.StatusNotFound
+		if tc.allowed {
+			want = http.StatusNoContent
+		}
+		if recorder.Code != want {
+			t.Fatalf("%s %s got %d", tc.method, tc.path, recorder.Code)
+		}
 	}
 }

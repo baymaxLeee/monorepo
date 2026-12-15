@@ -44,6 +44,9 @@ func (s ProviderService) IssueCapability(ctx context.Context, actor Actor, input
 	if err != nil {
 		return ProviderCapability{}, err
 	}
+	if input.Kind != "" && input.Kind != provider.Kind {
+		return ProviderCapability{}, Forbidden("unexpected provider kind")
+	}
 	if !provider.IsEnabled && !input.MediaTaskManagement {
 		return ProviderCapability{}, Conflict("model provider is disabled")
 	}
@@ -51,7 +54,7 @@ func (s ProviderService) IssueCapability(ctx context.Context, actor Actor, input
 		return ProviderCapability{}, BadRequest("media task management requires an explicit video provider")
 	}
 	claims := domain.InvocationGrant{
-		Version: "v1", ProviderID: provider.ID, UserID: actor.UserID, TenantID: actor.TenantID,
+		Binding: modelBinding(provider), Version: "v1", ProviderID: provider.ID, UserID: actor.UserID, TenantID: actor.TenantID,
 		WorkspaceID: actor.WorkspaceID, ProductKey: input.ProductKey, Audience: input.Audience,
 		MediaTaskManagement: input.MediaTaskManagement, ExpiresAtUnix: now.Add(time.Hour).Unix(),
 	}
@@ -78,6 +81,9 @@ func (s ProviderService) ResolveGrant(ctx context.Context, token string, now tim
 	}
 	if !provider.IsEnabled && !grant.MediaTaskManagement {
 		return domain.InvocationGrant{}, domain.Provider{}, Conflict("model provider is disabled")
+	}
+	if provider.Kind == "chat" && grant.Binding != modelBinding(provider) {
+		return domain.InvocationGrant{}, domain.Provider{}, Conflict("model configuration changed")
 	}
 	return grant, provider, nil
 }
@@ -434,4 +440,25 @@ func validatePublicURL(ctx context.Context, raw string) (string, error) {
 		return "", BadRequest(err.Error())
 	}
 	return normalized, nil
+}
+
+// The execution host never sees the principal behind this grant. Its audience
+// and empty provider ID prevent it from authorizing model calls.
+func (s ProviderService) IssueToolGrant(actor Actor, now time.Time) (string, error) {
+	if actor.UserID == "" || actor.WorkspaceID == "" || actor.TenantID == "" {
+		return "", Forbidden("missing tool principal")
+	}
+	raw, err := json.Marshal(domain.InvocationGrant{Version: "v1", Audience: "tools", UserID: actor.UserID, TenantID: actor.TenantID, WorkspaceID: actor.WorkspaceID, ExpiresAtUnix: now.Add(time.Hour).Unix()})
+	if err != nil {
+		return "", err
+	}
+	return s.Keys.Encrypt(string(raw))
+}
+func (s ProviderService) ResolveToolGrant(token string, now time.Time) (Actor, error) {
+	raw, err := s.Keys.Decrypt(token)
+	var g domain.InvocationGrant
+	if err != nil || json.Unmarshal([]byte(raw), &g) != nil || g.Version != "v1" || g.ProviderID != "" || g.Audience != "tools" || g.UserID == "" || g.TenantID == "" || g.WorkspaceID == "" || g.ExpiresAtUnix <= now.Unix() {
+		return Actor{}, Forbidden("invalid tool grant")
+	}
+	return Actor{UserID: g.UserID, TenantID: g.TenantID, WorkspaceID: g.WorkspaceID}, nil
 }

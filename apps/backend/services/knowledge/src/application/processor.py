@@ -1,4 +1,4 @@
-"""Idempotent source conversion invoked by Runtime worker durable Workflows."""
+"""Idempotent source conversion during Knowledge ingest."""
 
 from __future__ import annotations
 

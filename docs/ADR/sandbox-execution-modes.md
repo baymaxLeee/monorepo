@@ -55,7 +55,7 @@ Cloud 与 Desktop 使用同一套权限、审批和执行协议。权限决策�
 | --- | --- | --- |
 | 会话与执行记录 | 本地运行时管理本地持久记录 | Runtime 管理 Session、run、执行结果 |
 | Agent 循环与工具调度 | 本地 App Server 的分区 worker 运行共享 `createSessionRuntime` | Cloud 运行同一个 `createSessionRuntime` |
-| 模型调用与 provider credential | 本地 Runtime 使用 AI Gateway opaque grant；credential 留在 AI Gateway | Runtime 使用 AI Gateway opaque grant，外部调用与 quota 结算由 AI Gateway 执行 |
+| 模型调用与 provider credential | 用户鉴权的 AI Gateway 受限入口，设备无内部 grant | Runtime 使用内部授权，外部凭据和配额结算归 AI Gateway |
 | 执行工作区 | 桌面选择的目录、CLI 启动目录或显式指定的项目，见[目录授权](local-app-server.md#认证授权与转发) | Runtime 管理文件身份、路径和持久引用 |
 | 文件字节 | 本地磁盘是权威内容 | Storage 管理不可变字节；Runtime 决定当前业务引用 |
 | 活跃文件操作 | 本地运行时与用户外部编辑器 | 经 Runtime 协调，由 sandbox role 操作活跃目录 |
@@ -88,7 +88,7 @@ Cloud 与 Desktop 使用同一套权限、审批和执行协议。权限决策�
 
 环境拥有仓库与依赖准备、工具和服务、文件与网络访问策略；Thread/Task 选择执行位置并在该边界内运行；Agent 决定任务步骤并观察工具结果。当前云端仍只有部署级默认环境，尚未提供可发布、共享和按会话选择的环境资源；后续增加环境产品能力时必须扩展环境 owner 与绑定关系，不能把 setup script、域名、凭据或镜像选择塞回 Agent 提示词或 Bash 工具 schema。
 
-`application/local-inference` 已移除。`application/inference/provider.ts` 统一模型构造，服务端直连与原生 relay 共用 provider 设置；relay 只传输单次推理，不拥有 Agent-loop。现有 `/local-inference/*` HTTP 地址是 Runtime 的受限传输入口，由 Chat 保留产品侧代理，不对应独立运行时。
+[产品矩阵](client-resource-boundaries.md#两条业务路径的依赖边界)规定宿主之间的依赖方向。共享工具和模型适配分别装入两端，跨进程请求只面向本端业务及公共平台能力。
 
 ## Sandbox 执行不变量
 
@@ -187,9 +187,9 @@ Desktop 的本地隔离后端是 macOS Seatbelt。Cloud 在租户 guest 中使�
 - stdout/stderr 使用有界 retention、单调绝对 offset 与逐流 truncation 标记；慢消费者、断连和微小 chunk 不能造成无界 JSON/RPC 队列。
 - timeout、Stop、Turn dispose、宿主丢失、网络 deny 和 TTL 都终止完整受管理进程树；先停止 admission，再终止进程、关闭输出、释放 proxy/approval，最后释放 workspace/实例。terminal service 和 process handle 都属于 logical Turn 的当前 live physical owner；Interaction 或子任务导致的 attached wait 保留该 owner 及其句柄，后续 Turn 不能续接旧 `session_id`。owner 丢失后 replacement attempt 只恢复 durable journal/boundary，不转移或重绑 live handle；后台进程只有显式 durable Job 能力才可越过 Turn。poll/stdin 的串行 gate 允许被取消的 waiter 立即返回，但该 waiter 发布给后继的 gate 必须等其前驱真正结束后才释放，不能让后继越过仍在执行的前驱。
 - 父进程死亡、double-fork、setsid、TTY leader 提前退出和退出后仍持有 pipe 的后代都必须有测试；取消不能只关闭 stdin 或只杀 leader PID。
-- Desktop 命令继承本机 App Server的本机用户环境和真实 `HOME`；managed profile 只把 `TMPDIR` 指向受控 scratch，权限仍由 Seatbelt 决定。Runtime/relay 凭据不得进入该环境，控制 FD 不得传给工具进程。Cloud guest 的启动环境由 executor 单独构造，不继承 controller 或 workload identity。
+- Desktop 命令继承本机 App Server的本机用户环境和真实 `HOME`；managed profile 只把 `TMPDIR` 指向受控 scratch，权限仍由 Seatbelt 决定。宿主与平台凭据不得进入该环境，控制 FD 不得传给工具进程。Cloud guest 的启动环境由 executor 单独构造，不继承 controller 或 workload identity。
 
-内置文件 helper、apply-patch 等产生文件副作用的本地执行，以及本地 MCP/hook/plugin 子进程，都必须使用同一 `execution plane + ExecutionPermit + ProcessManager + PermissionProfile`。暂未接入的可执行能力在该宿主上不可用，不能从 Electron main、Node `fs` 或普通 `child_process` 旁路。可信模型 relay 和 UI 进程不进入 guest profile，但它们也不提供任意命令/路径代理。
+内置文件 helper、apply-patch 等产生文件副作用的本地执行，以及本地 MCP/hook/plugin 子进程，都必须使用同一 `execution plane + ExecutionPermit + ProcessManager + PermissionProfile`。暂未接入的可执行能力在该宿主上不可用，不能从 Electron main、Node `fs` 或普通 `child_process` 旁路。可信宿主的模型传输与 UI 进程不进入 guest profile，但它们也不提供任意命令/路径代理。
 
 ### OS adapter、网络与凭据
 
@@ -217,13 +217,13 @@ Electron 仍是现有 Platform 的宿主。Web 与 Electron 共享云端 Chat �
 - [本地 App Server](local-app-server.md) 以实际运行目录为发现和互斥边界，身份分区内只允许一个 worker 打开 SQLite、恢复会话并持有工具进程。工作目录与应用安装路径不决定分区。
 - 本地和云端共享 Session journal 语义。本地每个分区只有一个 `local.sqlite`，同一事务创建 Session、设置和本机项目元数据。
 - 桌面端在原生选择器授权后导入插件，App Server 处理安装和枚举。运行时通过平台解析已选能力，再合并个人插件。冻结规则见[插件生命周期](agent-plugins.md)。
-- 原生目录授权由 main 显示确认；账户/租户/工作区和 origin 分区保存 journal，切换身份时断开该端的旧连接。没有本地记录到云端会话或 Storage 的写入路径。Bridge 传递 `authorizationMode`。Desktop journal 持久化 FrozenExecutionPlan、Attempt action digest 与 permission binding，启动时按 `LocalJournal` 的 schema 版本校验数据库。旧库需显式重建。
+- 原生目录授权由 main 显示确认；账户/租户/工作区和 origin 分区保存 journal，切换身份时断开该端的旧连接。本地 journal 不写入云端会话或 Storage。显式使用的媒体参考字节按[文件边界](files-and-assets.md)单独授权。Bridge 传递 `authorizationMode`。Desktop journal 持久化 FrozenExecutionPlan、Attempt action digest 与 permission binding，启动时按 `LocalJournal` 的 schema 版本校验数据库。旧库需显式重建。
 - macOS host 继续用现有强制隔离约束 managed Bash 和文件 helper，目录身份在每次调用前复核。ToolCall authority 或 Turn-scoped permission grant 只能扩大明确批准的能力，并保留其他文件与网络限制；Bash 采用 OnRequest：模型为单次启动传入 `sandbox_permissions: require_escalated` 和可选 `justification`，已有 Interaction 或 reviewer 审批同一份冻结的命令与 native authority。native supervisor 的后代识别、父进程死亡清理与目标 OS 验证要求不变。
 - 本地受管模式在[采样前](../../packages/runtime-core/src/context/environment.ts)按当前授权策略注入[按需授权提示](../../packages/runtime-core/src/context/instructions/authority-policy.ts)。模型使用图形应用打开网页或文件前应单独为启动命令申请授权。macOS 的 Chrome 和 Chromium 应用包即使传入 `--headless` 也可能需要应用注册服务。人工和自动审批共用这一提示。实际权限仍由共享执行策略裁决，宿主不按浏览器名称或路径额外拦截。
 - 文件工具与用户保存通过[工作区队列](../../packages/runtime-local/src/runtime/workspace.ts)按同一本地目录串行。[同目录并发测试](../../packages/runtime-local/test/runtime.test.ts)覆盖两个独立 Session 同时运行。普通 UTF-8 文件编辑上限 2 MiB，hash 比较拒绝旧内容覆盖，保留文件执行权限。目录观察提供变更提示，文件真实内容仍是权威来源；外部编辑器与 shell 不参与全局事务。
 - Desktop adapter 将 `Managed` profile 编译为 Seatbelt 权限，将 `Disabled` profile 原样落成 current-user native launch；不能为 `Disabled` 生成 allow-all Seatbelt profile。`execution plane` 按 Call 冻结 Action/authority/policy，只有 durable Attempt 签发的 `ExecutionPermit` 能进入本地 I/O；进程表由当前 Turn 的 physical owner 持有。模型终端使用前台进程和真实 PTY；文件工具使用无网络的 Seatbelt file worker，完整访问时保留当前用户的文件权限。条件写入继续校验 SHA-256。模型调用的等待时间独立于命令退出时间。文件 helper 的 deadline 为 30 秒。Desktop 和 Cloud 共用 UIMessage 回放投影，合并文本增量和工具进度。重连取快照并从该快照对应的事件序号继续订阅；历史记录由 SQLite 保存。
-- 本地模型不使用远端 stored response lineage。共享 Runtime 从 SQLite journal [恢复压缩后的上下文](agent-runtime.md#contextinstructions-与-compaction)，依次放入按来源筛选的用户原文、单份摘要和未覆盖的输入。用户正文的 20,000 tokens 额度独立于工具结果、子任务回传和附件开销。宿主只读取入选的近期附件。检查点按版本条件写入。中继预算不足、压缩失败或检查点冲突时本次调用失败，完整 journal 保留。
-- AI Gateway 只执行一次物理模型 attempt：调用方先完成 IAM scope 与资源授权，再提交 AI Gateway 签发的短期 opaque provider grant。AI Gateway 在自己的 PostgreSQL 事务中执行平台级用户 token quota 预占、capture 与 usage 结算；未知结果保留 captured 用量，不因断连当作零消耗。本地与云端共享同一平台用户额度，tenant/workspace/product 只作为 attribution。AI Gateway 不保存 prompt、工具结果或文件；调用方继续负责 AI SDK `stream-start`、空闲 `ping` 和 UIMessage 投影，AI Gateway 原样转发 provider HTTP/SSE body 并观测 usage。
+- 本地模型不使用远端 stored response lineage。共享 Runtime 从 SQLite journal [恢复压缩后的上下文](agent-runtime.md#contextinstructions-与-compaction)，依次放入按来源筛选的用户原文、单份摘要和未覆盖的输入。用户正文的 20,000 tokens 额度独立于工具结果、子任务回传和附件开销。宿主只读取入选的近期附件。检查点按版本条件写入。推理预算不足、压缩失败或检查点冲突时本次调用失败，完整 journal 保留。
+- AI Gateway 按物理尝试计量，本地和云端共用平台用户额度。客户端与内部调用方身份分离，见[授权边界](identity-and-configuration.md#模型调用的两种主体)。
 - 工作区创建不产生虚假变更提示。真实 watcher 变更按会话和版本仅通知一次，以 `<runtime_context type="workspace_changes">` 的 user-role runtime fact 进入 transcript，不修改 system prompt，也不被当作新的产品用户请求；普通问候和能力介绍不要求读取目录。
 - native runtime 的运行中补充输入经带 `expectedTurnId` 的受限 IPC admission 写入 shared Delivery；Chat UI 保持 composer 可交互。Kernel 在 action boundary 决定 join 当前 Turn 或 start next Turn。`not_delivered` 持久可见且不自动成为下一 Turn；不存在脱离 journal facts 的 `unconfirmed` 状态。
 - [本地调度器](../../packages/runtime-local/src/runtime/session-manager.ts)按父会话与任务标识向 App Server 报告子任务调度、恢复、订阅和清理故障。委派任务详情只发给持有对应订阅的连接。
@@ -242,42 +242,47 @@ Electron renderer 只在新会话 editor 暴露本地或云端及项目选择。
 
 ### 本地推理与 provider 凭据
 
-共享 `@repo/runtime-core` 拥有唯一 `driveKernel`、Turn/ModelRun/Call/Interaction state machine、AI SDK 单 ModelRun adapter、Delivery inbox、context manager、工具封装和授权模式编译。Desktop session manager 只提供本地 execution、文件变更、模型连接和 journal adapter；云端 host 提供对应服务 adapter。服务端 inference 仍只执行一次受授权模型调用；Gateway 只承担身份验证和流式路由。
+[本机宿主](../../packages/runtime-local/src/host-runtime.ts)只向 AI Gateway 用户入口获取绑定与采样。本地指执行与持久化位置。模型输入可能包含获准的本地代码、附件及工具结果，仍需要网络和平台配额。
 
 ```mermaid
 sequenceDiagram
-    participant L as 本地宿主 / Session runtime
+    participant W as 本地 worker 与共享内核
+    participant H as 本机 App Server
     participant G as Gateway
-    participant C as Chat inference relay
-    participant A as Admin
-    participant P as 模型服务
-    L->>G: IAM 身份、Agent/model 选择、单次模型输入
-    G->>C: 已验证身份与 scope
-    C->>A: 按调用者及 scope 解析配置
-    A-->>C: 内部 provider 配置与 secret
-    C->>P: 受约束的模型请求
-    P-->>C: 流式模型结果 / tool call 数据
-    C-->>L: 经 Gateway 返回结果与 usage
-    Note over L: 本地审批、执行工具、保存会话并决定下一步
+    participant A as AI Gateway
+    participant P as 外部模型
+    W->>H: 读取公开模型能力
+    H->>G: 用户授权
+    G->>A: 已验证主体与作用域
+    A-->>G: 非敏感模型绑定与限制
+    G-->>H: 公开能力
+    H-->>W: 配置
+    W->>W: 组装指令并提交本地执行事实
+    W->>H: 受限模型请求与取消信号
+    H->>G: 固定模型入口
+    G->>A: 可信归因及单次请求
+    A->>A: 授权、配置匹配、预算预占
+    alt 拒绝
+        A-->>G: 安全错误，无上游调用
+    else 准入
+        A->>P: 捕获预占后发起一次调用
+        P-->>A: 模型事件和用量
+        A-->>G: 筛选并按事件转发 Responses SSE
+        A->>A: 精确用量或保守结算
+    end
+    G-->>H: 逐块转发或返回拒绝
+    H-->>W: 按请求交付，取消反向传播
+    W->>W: SDK 模型事件、UI 投影、工具决策与 journal
 ```
 
-桌面端只取得当前本地会话绑定的非敏感模型标识、推理深度与能力信息；不得下发内部 provider snapshot、apiKey、服务间 credential 或可复用上游认证头。不引入 BYOK，也不让 Chat 为本地会话创建云端 conversation/run 或代跑推理循环。桌面登录凭据由可信宿主持有，不注入命令环境、工作文件或模型上下文。
+[共享 SDK 适配](../../packages/platform-client/src/index.ts)构造请求并处理厂商事件。用户接口只提供受限 Responses SSE。模型事件、客户端连接帧与 UI 流各自独立。AI Gateway 每次准入只发起一次上游请求。
 
-relay 必须满足以下边界：
-
-- 每次调用按真实 IAM 身份验证 tenant/workspace 成员资格、Agent 使用权、启用状态、允许的 provider/model 与额度。客户端传来的 ID、模型参数和已展示的模型列表都不能替代服务端授权；管理员变更配置后，后续调用重新校验。
-- 上游地址、dialect、认证和额外参数由服务端授权配置决定，并执行出站地址校验。拒绝客户端任意 URL、认证头、未授权模型、任意透传参数及绕过地址校验的重定向。多模态输入也不能让 relay 任意抓取客户端指定地址。
-- 只传递模型输入、输出、工具声明及工具结果数据；tool call 的审批与执行始终在本地。不得获得本地文件操作权、启动云端 sandbox，或接受上游托管的 shell/文件执行工具。relay 不接受远程控制本地工具的回调通道。
-- 用 AI SDK 的模型与流原语承载单次推理；跨进程模型调用契约归 `schemas/`，不把 Chat 的整轮 UIMessage 流当作模型传输协议。请求大小、输出和预算由服务端约束；准入时预占预算，按结果结算，未确定结果不能当作零消耗无限重试。relay 不按 tenant、用户或 workspace 建立全局 active-request mutex：独立 Session 的模型调用可以并发；若产品套餐或 provider 需要限流，由上层以显式 rate limit/backpressure 策略实现并返回真实错误，不能伪装成模型协议失败。
-- 断连或取消须中止上游请求并释放请求资源。relay 必须在等待 provider 建连期间先建立 HTTP 200 NDJSON，以官方 `stream-start` 开流，并在没有 provider part 时约每 15 秒发送官方 `ping`；provider 自带的重复 `stream-start` 不再转发。流开始后，relay 把 provider error、缺失 finish 或 body 读取失败转换成脱敏的 AI SDK 原生 `error` part 并正常关闭响应；Desktop 把本机 body 截断转换为相同终态。不得用损坏 chunked framing 表达模型失败，也不得向会话暴露 `ERR_INCOMPLETE_CHUNKED_ENCODING` 等 Chromium 传输细节。
-- [共享模型重试策略](../../packages/runtime-core/src/execution/model-port/call/retry.ts)仅在尚无正文、推理或工具协议输出时重试当前采样，最多重试五次。优先使用上游重试间隔，否则从约 200 ms 起指数退避并加入抖动。`data-model-retry` 传递原因、次数与上限。省略 SDK `streamRetries`，避免部分输出后重放。
-- 平台额度拒绝和明确不可重试的模型请求失败立即结束当前采样。中继通过[本地推理契约](../../schemas/desktop/inference.ts)给出安全原因，保留可用额度或 HTTP 状态。两端从同一 Turn 结算记录[投影提示](chat-ui-protocol.md)。额度警告不会使本地会话进入错误状态。
-- 每个 retry attempt 使用新的 relay request ID、独立准入和预留记录。输出一旦开始就绝不自动重放，避免重复可见内容和工具副作用。provider 请求当前没有供应商 exactly-once 或可查询结算保证，因此失败 attempt 的 unknown reservation 不能当作零消耗；无法证明上游未执行时保留该记录，而不是伪造成功或隐藏最终失败。
-- 服务端不持久化本地 prompt、响应正文、工具参数/结果、文件字节或会话历史，不使用云端消息表、Redis 回放或内容日志保存它们。只保留必要的请求身份、授权结论、usage、计费及故障元数据；日志、trace、错误采集同样不得携带正文和 secret。配额记录不代表服务端拥有本地会话。
-
-本地 journal 是继续会话的唯一持久历史来源，relay 不维护服务端会话游标。默认逐次提交所需上下文，不依赖服务端保存的 `previous_response_id`；支持的 provider 应关闭可关闭的响应存储。供应商自身的日志、缓存与保留政策仍须按 provider 明示，不能把“平台不持久化”宣传为上游零保留。模型上下文包含被选择的本地文件内容时，界面需如实说明它会经 relay 传给模型服务。
-
-此边界是本项目基于既有 IAM 与 AI Gateway 集中 provider/quota 配置作出的设计。原始内部 snapshot 与 opaque invocation grant 只留在受信服务端调用链，外部 provider credential 不离开 AI Gateway。
+- 用户入口要求 `stream:true`、`store:false`、同一模型绑定和受限的输出预算。支持文本、已启用的内联图片、推理选项、函数与补丁工具。拒绝未知扩展、远端文件与 URL、托管执行和历史引用。工具调用只作为数据交回本机。
+- [大小约束](../../schemas/desktop/inference.ts)由最终请求的 UTF-8 字节数决定，包含 Base64、工具声明、转义和历史。宿主发送前检查，服务端用受限 reader 独立检查。单个 SSE 事件的累计 data 和单行均受 8 MiB 约束，不能按网络分块计数。
+- 拒绝在写出响应前返回安全 HTTP 错误。捕获预占后到请求结束期间，每 15 秒可发送注释心跳。心跳不进入 journal。SDK 生成流起点。原始错误、请求头和供应商元数据不向 UI 透传。
+- 只有 `response.completed` 与 `response.incomplete` 可以结束模型流，后者保留截断语义。失败或异常 EOF 关闭传输。SDK 报告 interrupted 时不能提交成功。取消释放读端和上游请求，已捕获的尝试按实测用量或保守策略结算。
+- [共享重试策略](../../packages/runtime-core/src/execution/model-port/call/retry.ts)只在正文、推理或工具协议输出前重试明确的暂时失败，最多五次。每次使用新请求 ID 和独立准入。优先尊重上游间隔，否则从约 200 ms 起指数退避并加入抖动。网关、代理和 SDK 不叠加重放。额度拒绝不重试，超限按上下文处理，自动审核失败保持拒绝。
+- SQLite journal 是本地恢复依据。平台不保存本地会话、prompt、响应正文、工具参数与结果、模型输入文件或回放流。日志、trace 只含必要归因、计量和故障信息。显式媒体操作的文件生命周期另见[文件边界](files-and-assets.md)。平台约束不代表外部供应商承诺零保留。
 
 ### 首发平台与 OS 强制机制
 
@@ -295,7 +300,7 @@ relay 必须满足以下边界：
 
 强制机制在工具进程启动前生效，使用显式权限策略约束文件、网络与子进程；命令及其后代继承限制。内置 read/write/list/stat 等文件工具也必须由同一策略下的隔离 helper 执行，不能通过不受限的 Electron main 或 Node `fs` 绕过。可信宿主只处理授权、目录选择、受限 IPC 与控制数据，不提供任意路径/命令的万能代理。
 
-Managed 策略只允许授权目录与明确列出的运行依赖、临时路径；应用 journal、登录凭据、控制 socket、runtime home 和 Electron `userData` 是宿主控制目录，不得借工具读取或修改。项目源码、构建产物和 Desktop 运行资源按工作区权限访问。项目根受保护的元数据目录默认只读，显式路径授权可扩大写范围。网络权限单独授权并由 OS 限制强制执行，不能只过滤命令字符串或在 UI 隐藏入口。模型 relay 的网络权限属于可信运行时，不自动授予 managed shell。用户选择完全访问时，managed control-path deny 也不再适用，界面必须按真实风险展示该选择。
+Managed 策略只允许授权目录与明确列出的运行依赖、临时路径；应用 journal、登录凭据、控制 socket、runtime home 和 Electron `userData` 是宿主控制目录，不得借工具读取或修改。项目源码、构建产物和 Desktop 运行资源按工作区权限访问。项目根受保护的元数据目录默认只读，显式路径授权可扩大写范围。网络权限单独授权并由 OS 限制强制执行，不能只过滤命令字符串或在 UI 隐藏入口。模型传输的网络权限属于可信运行时，不自动授予 managed shell。用户选择完全访问时，managed control-path deny 也不再适用，界面必须按真实风险展示该选择。
 
 approval 与 sandbox 独立：普通批准仍在当前 OS 策略中执行；审批明确绑定的 require_escalated 可为本次命令选择 native 执行，additional permissions 则限定追加权限范围。带 deny-read 的 profile 永不通过 unsandboxed retry 丢失限制。对 shell、文件 helper 和本地插件子进程分别验证越界读写、符号链接/目录替换、子进程继承、敏感控制数据访问、网络绕过、denial retry 与取消清理；仅启动终端或通过 renderer sandbox 测试不能验收本地模式。
 
@@ -487,7 +492,7 @@ Runtime server 数据库按 [Session Runtime 的绿地模型](session-runtime.md
 | 保存完整系统盘和进程内存 | 成本和恢复耦合过大；采用业务文件及明确环境配置 |
 | 所有文件必须有用户可见版本/分支 | 超出“同一文件持续编辑”的产品语义；仅保留内部一致性元数据 |
 | 本地文件统一上传再编辑 | 违背本地资源闭环与无同步边界；不采用 |
-| 将 AI Gateway provider credential 下发桌面 | 扩大凭据泄露边界；采用短期 opaque grant 与服务端单次推理边界 |
+| 将 AI Gateway provider credential 下发桌面 | 外部凭据只留在 AI Gateway。设备使用用户身份，内部 grant 只供受信工作负载 |
 | 由 Runtime 运行本地会话的 Agent 循环 | 云端成为会话与工具调度 owner；采用本地循环及本地历史 |
 | 把本地 journal 放在 Electron `userData` | 开发版、正式版和独立 CLI 因应用名产生孤岛；采用稳定 runtime home，并保留身份分区 |
 | 要求本地用户自行配置 API key | 引入另一套配置与付费模型；本决策沿用集中 provider 管理，不引入 BYOK |
@@ -506,7 +511,7 @@ Runtime server 数据库按 [Session Runtime 的绿地模型](session-runtime.md
 
 本地 runc 真实 Docker 集成已覆盖 bubblewrap 启动、命令级 seccomp 加载、零 capabilities、文件视图、PTY、deadline、controller replacement 和逐命令出口；它不能替代 runsc/gVisor/K8s 的生产验证。云端仍待验证大目录恢复、Storage 故障、进程崩溃、TTL 丢失和节点缩容指标。当前 Docker 的 `/workspace` 使用 tmpfs，K8s 使用磁盘型 emptyDir；两者资源行为不能当作一致。
 
-本地侧已实现 本机 App Server 与独立 worker、Seatbelt 执行边界、受约束 inference/plugin relay、fresh `local.sqlite` journal/进程生命周期及 UI 接入；正式签名、真实 provider、真实外部 MCP 与支持的 macOS 版本矩阵仍待环境验收。[Chat capability resolver](../../apps/backend/services/chat/internal/infrastructure/admin/capabilities.go) 在产品授权后解析含 secret 的 provider/plugin capability，Desktop 只经 Chat relay 取得无 secret 的推理配置和冻结 plugin snapshot；provider secret、connection grants 与业务身份都不进入 preload 或 SQLite。
+本机 App Server、分区 worker、Seatbelt、SQLite 和 UI 通过[平台出口](../../packages/runtime-local/src/auth.ts)获取模型、插件、搜索和媒体能力。正式签名、真实供应商、外部 MCP 与支持的 macOS 矩阵需要分别验收。
 
 当前源码可确认的执行策略边界如下；这些实现事实用于校准本文，不以本文存在本身证明完成：
 
@@ -527,7 +532,7 @@ Runtime server 数据库按 [Session Runtime 的绿地模型](session-runtime.md
 - “完整输出 + 有界模型窗口”已通过 shared host port 落地；Cloud 引用只在当前 attempt rebind/finalize 前有效，Desktop 的 process/output service 同样在 Turn 结束时关闭，不允许 terminal handle 跨 Turn 续接。Desktop 截断日志仍物理保存在 Session attachment root；其 Session 级配额、GC/可观测性是残余边界，不能把这些字节误述为持久 artifact 或会话 journal。
 - Python runner 测试不能替代真实容器边界；本地 runc Docker 集成也不能替代 runsc/gVisor、Kubernetes 故障场景或正式签名 macOS 包验收。在对应环境通过前，这些能力只能按代码边界说明，不能宣称完成生产验证。
 
-所有权落点：Runtime 负责云端 Session、消息、文件路径/引用、Agent loop、durable Job 与编辑协调；Admin 保留 Skill/plugin/Canvas/权益配置；AI Gateway 独占 provider 配置与凭据、外部模型调用、usage 和平台用户 quota；Gateway 仅执行认证与路由；Storage 负责内容与保留；Runtime sandbox role 负责云端实例、进程及文件桥；本地运行时负责本地会话、Agent loop、工具及 OS 隔离。Chat 只保留 Web 产品投影。前端消费明确的文件和执行结果；新增流字段须遵守 [UIMessage 契约](../../schemas/streaming/chat-uimessage-stream.md)。
+[产品矩阵](client-resource-boundaries.md)界定两条路径。云端 Runtime 持有云端会话与沙箱，本地 App Server 持有本机工作区与 journal。两端分别调用 [Tools](durable-execution.md)、Admin、AI Gateway 和 Storage 的授权能力。Chat 只处理云端产品投影。新增流字段遵守 [UIMessage 契约](../../schemas/streaming/chat-uimessage-stream.md)。
 
 Cloud 的工作区、沙箱终态与产物发布记录由 Runtime 持久化，Desktop 的本地存储边界见 [Session Runtime](session-runtime.md#runtime-server-数据库采用绿地建模)。
 
@@ -536,9 +541,9 @@ Cloud 的工作区、沙箱终态与产物发布记录由 Runtime 持久化，De
 | 核心模型与重连/续接 | Thread、Turn、Item、工作区和实例身份独立；连接重建不重复创建 Turn 或重放副作用 |
 | 活动会话切换授权模式 | 默认值立即持久化；活动 Turn 在下一 model step 原子捕获新 mode，已冻结或正在执行的 tool call 不改变 authority |
 | 本地创建、编辑、预览文件 | 原目录字节改变；无 Storage 上传及云端实例创建 |
-| 本地模型调用与会话恢复 | Agent 循环和历史只由本地拥有；relay 不创建云端会话，不保存输入/输出正文，桌面与工具均拿不到 provider secret |
-| relay 越权、任意 URL/模型、参数或额度绕过 | 服务端拒绝；不发起越权上游调用、不执行 tool call；取消与未知结果可收口、对账，无透明重放 |
-| relay 故障、日志与可观测性 | 凭据、上下文、工具结果不进入日志/trace/回放；usage 可结算，断流不伪装成完整模型结果 |
+| 本地模型调用与会话恢复 | Agent 循环和历史只由本地拥有；平台不创建云端会话，不保存输入/输出正文，桌面与工具均拿不到 provider secret |
+| 推理越权、任意 URL/模型、参数或额度绕过 | 服务端拒绝；不发起越权上游调用、不执行 tool call；取消与未知结果可收口、对账，无透明重放 |
+| 推理故障、日志与可观测性 | 凭据、上下文、工具结果不进入日志/trace/回放；usage 可结算，断流不伪装成完整模型结果 |
 | 本地外部编辑后继续 Agent | 重新观察实际内容；恢复不覆盖外部修改 |
 | 本地 managed 越界访问及进程取消 | managed 权限有效；取消清理受管理子孙且保留用户文件 |
 | macOS shell 与内置文件工具 enforcement | managed 两者均受 Seatbelt 约束且批准不解除隔离；disabled 两者均不继承 Seatbelt，可访问当前用户文件、Unix socket、本机端口、Keychain 与网络；两种分支都保留进程回收 |
@@ -570,4 +575,4 @@ Cloud 的工作区、沙箱终态与产物发布记录由 Runtime 持久化，De
 
 现有测试入口包括 [cloud sandbox tests](../../apps/backend/services/runtime/src/application/agent/adapters/cloud-sandbox.test.ts)、[Engine tests](../../apps/backend/services/runtime/src/sandbox/engine.test.ts)、[runtime tests](../../apps/backend/services/runtime/src/sandbox/runtime.test.ts) 和 [Docker integration](../../apps/backend/services/runtime/sandbox-assets/integration/docker.ts)。新增行为需增加能复现失败的测试，不能把已有 suite 当作目标能力已验证。
 
-实施时运行受影响的 Chat、Sandbox、Storage、Admin/Gateway 边界测试与构建，契约变化运行 `just sync` 并验证消费者；执行层需通过 `just test-sandbox-integration` 和目标生产隔离环境故障验证。relay 验证鉴权、参数约束、配额、取消、重试与无正文落盘；绿地 migration 验证 fresh apply、幂等 schema check 和约束，不为旧 execution/scope 数据建立升级用例。本地须在发布支持矩阵内的真实 macOS 签名包验证隔离、外部编辑和进程树清理，其他系统验证明确拒绝。单元测试不能替代这些检查。仅编写本 ADR 时运行链接、命令、内容一致性检查与 `just check-repo`，不据此声称运行时行为通过。
+实施时运行受影响的 Chat、Sandbox、Storage、Admin/Gateway 边界测试与构建，契约变化运行 `just sync` 并验证消费者；执行层需通过 `just test-sandbox-integration` 和目标生产隔离环境故障验证。本地路径在阻断云端业务服务时验证鉴权、参数约束、配额、取消、重试与无正文落盘；绿地 migration 验证 fresh apply、幂等 schema check 和约束，不为旧 execution/scope 数据建立升级用例。本地须在发布支持矩阵内的真实 macOS 签名包验证隔离、外部编辑和进程树清理，其他系统验证明确拒绝。单元测试不能替代这些检查。仅编写本 ADR 时运行链接、命令、内容一致性检查与 `just check-repo`，不据此声称运行时行为通过。

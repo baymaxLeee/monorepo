@@ -41,3 +41,26 @@ func TestLoadRejectsNonPositiveDefaultTimeout(t *testing.T) {
 		t.Fatal("expected non-positive default timeout to be rejected")
 	}
 }
+
+func TestLoadToolsServiceURL(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("ENVIRONMENT", EnvDevelopment)
+	t.Setenv("TOOLS_SERVICE_URL", "http://tools.test:9123")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ToolsServiceURL != "http://tools.test:9123" {
+		t.Fatalf("Tools upstream = %q", cfg.ToolsServiceURL)
+	}
+	if err := os.Unsetenv("TOOLS_SERVICE_URL"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ToolsServiceURL != "http://localhost:8011" {
+		t.Fatalf("development Tools upstream = %q", cfg.ToolsServiceURL)
+	}
+}

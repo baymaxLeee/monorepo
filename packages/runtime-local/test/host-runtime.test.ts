@@ -14,7 +14,7 @@ vi.mock("node:child_process", async (original) => ({
   fork: workers.fork,
 }));
 
-import { inferenceRequestMaxBytes } from "../contracts/inference.generated";
+import { modelRequestMaxBytes } from "../contracts/inference.generated";
 import { RuntimeHost } from "../src/host-runtime";
 
 class FakeWorker extends EventEmitter {
@@ -134,107 +134,44 @@ it("fails closed instead of looping when the replacement worker also exits", asy
   await host.close();
 });
 
-it("accepts a native model error part as a clean terminal event", async () => {
+const model = { type: "model-start", id: "sample", providerId: "chat", binding: "a".repeat(64), body: "{}" };
+it("forwards only demanded SSE bytes through the pinned model endpoint and cancels the transport", async () => {
   const child = new FakeWorker();
   workers.fork.mockReturnValue(child);
-  const error = {
-    type: "error",
-    error: {
-      code: "model_connection_failed",
-      message: "模型服务域名解析失败",
-      retryable: true,
-      reason: "dns",
-    },
-  };
-  new RuntimeHost("/app", vi.fn().mockResolvedValue(new Response(`${JSON.stringify(error)}\n`)), vi.fn());
-
-  child.emit("message", { type: "inference", id: "inference-1", body: {} });
-
-  await vi.waitFor(() => expect(child.messages).toHaveLength(2));
-  expect(child.messages).toEqual([
-    { type: "inference-part", id: "inference-1", part: error },
-    { type: "inference-end", id: "inference-1" },
-  ]);
-});
-
-it("reads a long relay response across HTTP chunks and releases it at the native terminal part", async () => {
-  const child = new FakeWorker();
-  workers.fork.mockReturnValue(child);
-  const frame = JSON.stringify({ type: "text-delta", id: "t", delta: "x".repeat(1024 * 1024) }) + "\n";
-  const prefix = Buffer.from('{"type":"text-delta","id":"t","delta":"');
-  const tail = Buffer.from('界"}\n{"type":"finish"}\n');
   const cancel = vi.fn();
-  const body = new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(Buffer.from(frame.repeat(9)));
-      controller.enqueue(Buffer.concat([prefix, tail.subarray(0, 1)]));
-      controller.enqueue(tail.subarray(1));
-    },
-    cancel,
-  });
-  new RuntimeHost("/app", vi.fn().mockResolvedValue(new Response(body)), vi.fn());
-  child.emit("message", { type: "inference", id: "long", body: {} });
-  await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce());
-  expect(child.messages.slice(-3)).toEqual([
-    { type: "inference-part", id: "long", part: { type: "text-delta", id: "t", delta: "界" } },
-    { type: "inference-part", id: "long", part: { type: "finish" } },
-    { type: "inference-end", id: "long" },
-  ]);
-  expect(child.messages).toHaveLength(12);
-});
-
-it("passes a temporarily unavailable inference relay to the kernel retry policy", async () => {
-  const child = new FakeWorker();
-  workers.fork.mockReturnValue(child);
-  new RuntimeHost(
-    "/app",
-    vi.fn().mockResolvedValue(Response.json({ code: "runtime_unavailable" }, { status: 503 })),
-    vi.fn(),
-  );
-  child.emit("message", { type: "inference", id: "offline", body: {} });
-  await vi.waitFor(() =>
-    expect(child.messages[0]).toMatchObject({
-      type: "inference-part",
-      part: {
-        type: "error",
-        error: {
-          code: "model_connection_failed",
-          reason: "provider_unavailable",
-          retryable: true,
+  const fetchApi = vi.fn().mockResolvedValue(
+    new Response(
+      new ReadableStream({
+        start(c) {
+          c.enqueue(Buffer.from("data: "));
         },
-      },
+        cancel,
+      }),
+    ),
+  );
+  new RuntimeHost("/app", fetchApi, vi.fn());
+  child.emit("message", model);
+  await vi.waitFor(() => expect(child.messages).toHaveLength(1));
+  expect(fetchApi).toHaveBeenCalledWith(
+    "/api/ai-gateway-server/models/chat/responses",
+    expect.objectContaining({
+      body: "{}",
+      headers: expect.objectContaining({ "If-Match": '"' + model.binding + '"' }),
     }),
   );
+  child.emit("message", { type: "model-read", id: model.id });
+  await vi.waitFor(() => expect(child.messages[1]?.value).toEqual(Buffer.from("data: ")));
+  child.emit("message", { type: "request-cancel", id: model.id });
+  await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce());
 });
-
-it("preserves a rejected inference response instead of reporting a model protocol error", async () => {
+it("checks request bytes before opening a connection", async () => {
   const child = new FakeWorker();
   workers.fork.mockReturnValue(child);
-  const response = Response.json(
-    { code: "conflict", message: "Another local inference request is active", details: {} },
-    { status: 409 },
-  );
-  new RuntimeHost("/app", vi.fn().mockResolvedValue(response), vi.fn());
-
-  child.emit("message", { type: "inference", id: "inference-rejected", body: {} });
-
-  await vi.waitFor(() => expect(child.messages).toHaveLength(2));
-  expect(child.messages).toEqual([
-    {
-      type: "inference-part",
-      id: "inference-rejected",
-      part: {
-        type: "error",
-        error: {
-          code: "model_request_rejected",
-          message: "Another local inference request is active",
-          retryable: false,
-          reason: "request",
-        },
-      },
-    },
-    { type: "inference-end", id: "inference-rejected" },
-  ]);
+  const fetchApi = vi.fn();
+  new RuntimeHost("/app", fetchApi, vi.fn());
+  child.emit("message", { ...model, body: "资".repeat(Math.ceil(modelRequestMaxBytes / 3) + 1) });
+  expect(child.messages[0]).toMatchObject({ status: 413 });
+  expect(fetchApi).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -286,7 +223,7 @@ it("does not impose the short control-plane timeout on media generation", async 
 
     expect(timeout).not.toHaveBeenCalledWith(15_000);
 
-    child.emit("message", { type: "inference-cancel", id: "request-media" });
+    child.emit("message", { type: "request-cancel", id: "request-media" });
     await vi.waitFor(() => expect(fetchApi).toHaveBeenCalledTimes(2));
   } finally {
     timeout.mockRestore();
@@ -307,8 +244,8 @@ it("reconnects an attached media task with the same stable owner identity", asyn
 
   await vi.waitFor(() => expect(fetchApi).toHaveBeenCalledTimes(2), { timeout: 1_000 });
   expect(fetchApi.mock.calls.map((call) => call[0])).toEqual([
-    "/api/chat-server/local-inference/media",
-    "/api/chat-server/local-inference/media",
+    "/api/tools-server/generations",
+    "/api/tools-server/generations",
   ]);
   expect(fetchApi.mock.calls.map((call) => call[1]?.body)).toEqual([JSON.stringify(payload), JSON.stringify(payload)]);
   await vi.waitFor(() =>
@@ -337,7 +274,7 @@ it("streams local reference bytes through the signed Storage upload before media
     sha256: createHash("sha256").update(bytes).digest("hex"),
   });
   const fetchApi = vi.fn(async (target: string, init?: RequestInit) => {
-    if (target.endsWith("/media/references")) {
+    if (target.endsWith("/generations/references")) {
       return Response.json({ uploadId: randomUUID(), uploadUrl, completed: false });
     }
     if (target === uploadUrl) {
@@ -353,9 +290,9 @@ it("streams local reference bytes through the signed Storage upload before media
 
   await vi.waitFor(() => expect(fetchApi).toHaveBeenCalledTimes(3));
   expect(fetchApi.mock.calls.map((call) => call[0])).toEqual([
-    "/api/chat-server/local-inference/media/references",
+    "/api/tools-server/generations/references",
     uploadUrl,
-    "/api/chat-server/local-inference/media",
+    "/api/tools-server/generations",
   ]);
   const finalBody = String(fetchApi.mock.calls[2]?.[1]?.body);
   expect(finalBody).not.toContain(bytes.toString("base64"));
@@ -378,10 +315,10 @@ it("uses the explicit media cancellation command for a semantic tool abort", asy
   child.emit("message", { type: "request", id: "request-media-cancel", method: "media", payload: identity });
   await vi.waitFor(() => expect(fetchApi).toHaveBeenCalledTimes(1));
 
-  child.emit("message", { type: "inference-cancel", id: "request-media-cancel" });
+  child.emit("message", { type: "request-cancel", id: "request-media-cancel" });
 
   await vi.waitFor(() => expect(fetchApi).toHaveBeenCalledTimes(2));
-  expect(fetchApi.mock.calls[1]?.[0]).toBe("/api/chat-server/local-inference/media/cancel");
+  expect(fetchApi.mock.calls[1]?.[0]).toBe("/api/tools-server/generations/cancel");
   expect(fetchApi.mock.calls[1]?.[1]?.body).toBe(JSON.stringify({ tool: identity.tool, ownerRef: identity.ownerRef }));
 });
 
@@ -410,81 +347,4 @@ it("returns a terminal media generation failure without reconnecting", async () 
   expect(child.messages).toEqual([
     { type: "response", id: "request-media-failed", error: "configured endpoint is unavailable" },
   ]);
-});
-
-it("converts a truncated HTTP model body into a safe native error part", async () => {
-  const child = new FakeWorker();
-  workers.fork.mockReturnValue(child);
-  const body = new ReadableStream<Uint8Array>({
-    pull(controller) {
-      controller.error(new Error("net::ERR_INCOMPLETE_CHUNKED_ENCODING"));
-    },
-  });
-  new RuntimeHost("/app", vi.fn().mockResolvedValue(new Response(body)), vi.fn());
-
-  child.emit("message", { type: "inference", id: "inference-2", body: {} });
-
-  await vi.waitFor(() => expect(child.messages).toHaveLength(2));
-  expect(child.messages).toEqual([
-    {
-      type: "inference-part",
-      id: "inference-2",
-      part: {
-        type: "error",
-        error: {
-          code: "model_connection_failed",
-          message: "模型响应流提前中断",
-          retryable: true,
-          reason: "incomplete_stream",
-        },
-      },
-    },
-    { type: "inference-end", id: "inference-2" },
-  ]);
-});
-
-it("rejects a single oversized unterminated relay record and closes the upstream reader", async () => {
-  const child = new FakeWorker();
-  workers.fork.mockReturnValue(child);
-  const cancel = vi.fn();
-  const body = new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(new Uint8Array(8 * 1024 * 1024));
-    },
-    cancel,
-  });
-  new RuntimeHost("/app", vi.fn().mockResolvedValue(new Response(body)), vi.fn());
-  child.emit("message", { type: "inference", id: "oversized", body: {} });
-  await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce());
-  expect(child.messages).toMatchObject([
-    { type: "inference-part", part: { type: "error" } },
-    { type: "inference-end" },
-  ]);
-});
-
-it("measures UTF-8 before sending and handles an upstream 413 without exposing its body", async () => {
-  const child = new FakeWorker();
-  workers.fork.mockReturnValue(child);
-  const fetchApi = vi.fn().mockResolvedValue(Response.json({ message: "private" }, { status: 413 }));
-  new RuntimeHost("/app", fetchApi, vi.fn());
-  for (const id of ["oversized", "remote"]) {
-    const body = id === "oversized" ? { text: "界".repeat(Math.ceil(inferenceRequestMaxBytes / 3)) } : {};
-    child.emit("message", { type: "inference", id, body });
-    await vi.waitFor(() => expect(child.messages).toHaveLength(2));
-    expect(child.messages).toMatchObject([
-      {
-        type: "inference-part",
-        id,
-        part: {
-          type: "error",
-          error: { code: "model_request_too_large", retryable: false, message: expect.stringContaining("413") },
-        },
-      },
-      { type: "inference-end", id },
-    ]);
-    expect(JSON.stringify(child.messages)).not.toContain("private");
-    if (id === "oversized") expect(fetchApi).not.toHaveBeenCalled();
-    child.messages.length = 0;
-  }
-  expect(fetchApi).toHaveBeenCalledOnce();
 });

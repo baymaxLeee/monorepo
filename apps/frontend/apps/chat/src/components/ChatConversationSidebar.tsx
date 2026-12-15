@@ -11,7 +11,7 @@ import {
 import { getDesktopBridge, type LocalSessionSummary } from "@repo/shared/desktop";
 import { CloudIcon, PanelLeftCloseIcon, SquarePenIcon } from "lucide-react";
 import { memo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import { useConversationHistory } from "../hooks/useConversationHistory";
 import { useLocalHistory } from "../hooks/useLocalHistory";
@@ -24,6 +24,10 @@ const HISTORY_PAGE_SIZE = 40;
 
 export const ChatConversationSidebar = memo(function ChatConversationSidebar() {
   const { isMobile, open, setOpen, setOpenMobile } = useSidebar();
+  const { pathname, search } = useLocation();
+  const isLocal =
+    pathname.startsWith("/platform/chat/local/") ||
+    (pathname === "/platform/chat/conversations" && new URLSearchParams(search).get("location") === "local");
   const desktop = getDesktopBridge();
   const history = useConversationHistory();
   const navigate = useNavigate();
@@ -77,6 +81,8 @@ export const ChatConversationSidebar = memo(function ChatConversationSidebar() {
   const recent = desktop
     ? [...localItems, ...cloudItems].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
     : cloudItems;
+  const loading = history.loading || local.loading;
+  const failed = history.error || local.error || local.projectError;
   return (
     <Sidebar
       collapsible={isMobile ? "offcanvas" : "none"}
@@ -105,7 +111,7 @@ export const ChatConversationSidebar = memo(function ChatConversationSidebar() {
         variant="ghost"
         className="mx-2 justify-start gap-2 rounded-lg px-2.5 font-medium"
         onClick={() => {
-          void navigate("/platform/chat/conversations");
+          void navigate(isLocal ? "/platform/chat/conversations?location=local" : "/platform/chat/conversations");
           closeMobile();
         }}
       >
@@ -120,8 +126,8 @@ export const ChatConversationSidebar = memo(function ChatConversationSidebar() {
               initialWorkspace={localItems.find((row) => row.active)?.workspace ?? local.projects[0]}
               bridge={desktop}
               toItem={localItem}
-              error={local.error}
-              retry={local.retry}
+              error={local.projectError}
+              retry={local.retryProjects}
               onSelect={closeMobile}
             />
           ) : null}
@@ -134,6 +140,14 @@ export const ChatConversationSidebar = memo(function ChatConversationSidebar() {
           >
             最近
           </SidebarGroupLabel>
+          {local.error ? (
+            <div role="alert" className="p-2 text-sm text-muted-foreground">
+              {local.error}
+              <Button variant="link" onClick={() => void local.retry()}>
+                重试
+              </Button>
+            </div>
+          ) : null}
           {history.error ? (
             <div role="alert" className="p-2 text-sm text-muted-foreground">
               {history.error}
@@ -142,10 +156,10 @@ export const ChatConversationSidebar = memo(function ChatConversationSidebar() {
               </Button>
             </div>
           ) : null}
-          {recent.length === 0 && history.conversations === null && !history.error ? (
+          {recent.length === 0 && loading ? (
             <Skeleton className="mx-1 h-24 rounded-lg" />
           ) : recent.length === 0 ? (
-            history.error ? null : (
+            failed ? null : (
               <p className="p-2 text-xs text-muted-foreground">暂无会话</p>
             )
           ) : (
@@ -159,7 +173,7 @@ export const ChatConversationSidebar = memo(function ChatConversationSidebar() {
                       const next = visible + HISTORY_PAGE_SIZE;
                       await Promise.all([
                         history.hasMore && (history.conversations?.length ?? 0) < next && history.loadMore(),
-                        local.hasMore && local.sessions.length < next && local.loadMore(),
+                        desktop && local.hasMore && local.sessions.length < next && local.loadMore(),
                       ]);
                       setVisible(next);
                     }

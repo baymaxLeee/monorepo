@@ -72,7 +72,7 @@ export function LocalSessionRoute({
     };
   }, [bridge, id, uiAgent]);
 
-  if (!id) return <Navigate to="/platform/chat/conversations" replace />;
+  if (!id) return <Navigate to="/platform/chat/conversations?location=local" replace />;
   if (!bridge) {
     return (
       <p role="alert" className="p-14 text-sm">

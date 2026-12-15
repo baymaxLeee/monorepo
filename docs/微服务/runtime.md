@@ -1,12 +1,12 @@
 # Runtime
 
-共享 TypeScript 内核定义交互 Turn、运行中输入、执行权限与插件生命周期。云 Runtime 服务持有云端 Session、Session journal、沙箱租约和独立 durable Job。Local App Server worker 用同一个内核运行本地 Turn，以 SQLite 和用户绑定的工作区保存本地事实。见 [内核与宿主](../ADR/agent-runtime.md) 和 [云 Session](../ADR/session-runtime.md)。
+云端 Runtime 服务持有 Session、消息 journal、沙箱租约和工具结算。Local App Server 独立实例化[相同内核](../ADR/agent-runtime.md)，使用 SQLite 与用户授权目录。见[云端 Session](../ADR/session-runtime.md)。
 
-一个 Runtime image 提供三个角色：
+同一 Runtime 镜像提供两个入口。
 
 - `runtime-server`（8015）：Hono、`/v1/sessions`、messages、云端 Turn 的领取、租约、恢复及 UIMessage 流。通过共享内核调用模型和执行工具；
-- `runtime-worker`（8011）：Nitro + Workflow durable Job；
-- `runtime-sandbox`（8014）：Docker/Kubernetes Sandbox controller，独立权限运行。
+- `runtime-sandbox`（8014）独立运行 Docker 或 Kubernetes Sandbox controller。
+
 
 Chat 只持有 Web 产品 conversation 元数据与 Runtime Session 映射。[分叉](../ADR/session-runtime.md)按源 Session 和请求键重放。排查分支中文件无法打开时，核对导入的 `data-file`、工具展示结果和模型回执是否使用分支文件 ID，并检查强 Claim 对应的精确 revision。子任务文件从根会话只读打开时，还要核对任务归属和发布版本。Runtime 业务数据使用 PostgreSQL `runtime`；Workflow World 使用独立的 `workflow` database 和官方迁移，不作为业务查询接口。
 
@@ -18,9 +18,9 @@ Cloud PostgreSQL 与 Desktop SQLite 以 [`persistence-core.json`](../../schemas/
 
 升级共享 Runtime 的上下文投影版本前，先让已建立完整恢复边界的 Turn 在原版本结束，包括等待审批、客户端回执或用户输入的 Turn。跨版本接管会触发[恢复冲突](../ADR/session-runtime.md#messages-查询与交互恢复)。新 Turn 可从原 journal 重新投影，无需清空会话或迁移数据库。
 
-排查模型请求被拒时，先查看 Turn 的错误码和[消息提示](../ADR/chat-ui-protocol.md)。[额度处理](../../apps/backend/services/runtime/src/application/quota-errors.ts)区分本月用尽、其他请求正在预占、剩余不足和额度不可用。剩余量为拒绝当时的快照。普通 HTTP 429 不能单独证明平台额度不足。模型服务明确拒绝访问时保留 HTTP 状态，避免把权限问题当作断流重试。
+排查模型请求被拒时，先查看 Turn 的错误码和[消息提示](../ADR/chat-ui-protocol.md)。[额度处理](../../packages/platform-client/src/quota.ts)区分本月用尽、其他请求正在预占、剩余不足和额度不可用。剩余量为拒绝当时的快照。普通 HTTP 429 不能单独证明平台额度不足。模型服务明确拒绝访问时保留 HTTP 状态，避免把权限问题当作断流重试。
 
-遇到 `model_request_too_large` 时，区分本机发送前检查、Runtime 收到的 `/local-inference/stream` 请求以及上游模型的 HTTP 413。按[中继契约](../../schemas/desktop/README.md)核对 UTF-8 字节数，计入内联图片的 Base64、历史工具结果、Chat 注入的模型配置和 JSON 转义。不要记录请求正文或凭据。自动审核失败时从同一 Turn 的 policy-review ModelRun 查看原因，操作保持拒绝。
+排查 `model_request_too_large` 时区分上下文估计与实际请求大小。自动审核失败时检查同一 Turn 的 policy-review ModelRun，操作保持拒绝。本机的[采样请求](../ADR/sandbox-execution-modes.md#本地推理与-provider-凭据)不经过云端 Runtime。
 
 排查压缩时要区分主模型占用量、自动审核证据和远端压缩请求大小。主采样成功后仍可能因新工具参数和权限范围触发压缩。查看同一 Turn 的 compaction 和 policy-review 记录，必要证据与动作无法一起放入输入窗口时会在审核调用前拒绝。一次压缩可以对应多个 ModelRun。若本地压缩请求超窗，检查同一 ContextChange 下是否有后续的小批次请求。即使各批正常停止，仍须核对完整替换后的输入能否放入安全窗口，单次输出用量包含推理，不能据此判断摘要长度。以 ContextChange 的结算结果确认检查点是否提交。失败时原检查点不变，各次已结算用量独立保留。
 
@@ -30,8 +30,8 @@ Cloud PostgreSQL 与 Desktop SQLite 以 [`persistence-core.json`](../../schemas/
 
 Bash 继续只暴露一个工具和有界读取窗口；实际截断时附带 host-owned 完整日志路径，由模型用同一 Bash 按 byte offset/limit 读取。Cloud 日志位于独立 `/run/output` mount，随 Turn Sandbox 回收且不进入 workspace snapshot；Desktop 日志位于 Session attachment root，随 Session 删除。两端写入失败都不会发布不完整引用。
 
-媒体 Worker 通过 `PUBLIC_GATEWAY_URL` 将 Storage 的签名路径解析为 provider 可访问的绝对地址。本机未配置公网入口时，图片参考通过 Storage 的授权 JPEG 缩略图以内联数据传递；音频和视频参考需要可公开访问的 Gateway。
+云端通过自身工作负载身份和短期工具授权请求 [Tools](tools.md)。宿主保留 Call，接收媒体字节后在沙箱发布普通会话文件。
 
-Runtime 自有 blocking durable Media tools；产品 Memory 由 Chat 等上层宿主授权并投影为冻结 context。上层宿主按 tenant/workspace/user 从 Admin 解析 installation、Skill 与 plugin，并从 AI Gateway 取得短期 opaque provider capability；它只向 Runtime 传递 tenant-neutral 的 capability/snapshot。Runtime 不调用 Admin 或 AI Gateway 恢复业务 scope，只按冻结 snapshot 懒连接 Knowledge、Canvas 与外部 MCP，并在结束、失败或取消时释放资源。当前 `knowledge@platform` 只有 `knowledge_search`，`canvas@platform` 只有只读 `get_canvas_context`，不提供节点更新、生成或故事板提交。完整边界见 [Agent plugin ADR](../ADR/agent-plugins.md)。
+Runtime 持有等待媒体结果的工具调用。产品 Memory 由 Chat 等上层宿主授权并投影为冻结 context。上层宿主按 tenant/workspace/user 从 Admin 解析 installation、Skill 与 plugin，并从 AI Gateway 取得短期 opaque provider capability；它只向 Runtime 传递 tenant-neutral 的 capability/snapshot。Runtime 不调用 Admin 或 AI Gateway 恢复业务 scope，只按冻结 snapshot 懒连接 Knowledge、Canvas 与外部 MCP，并在结束、失败或取消时释放资源。当前 `knowledge@platform` 只有 `knowledge_search`，`canvas@platform` 只有只读 `get_canvas_context`，不提供节点更新、生成或故事板提交。完整边界见 [Agent plugin ADR](../ADR/agent-plugins.md)。
 
-从仓库根目录执行 `pnpm --dir apps/backend/services/runtime dev:server`。worker 和 sandbox 分别使用同一目录的 `dev:worker` 与 `dev:sandbox`。验证入口为 `just test backend/runtime`、`just build runtime` 和 `just check-repo`。
+开发入口为 `pnpm --dir apps/backend/services/runtime dev:server` 和同目录的 `dev:sandbox`。验证用 `just test backend/runtime`、`just build runtime` 和 `just check-repo`。

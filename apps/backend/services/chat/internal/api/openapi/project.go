@@ -132,30 +132,6 @@ func Project(runtimeDocument []byte) ([]byte, error) {
 	conversationDetail["properties"] = detailProperties
 	schemas["ConversationDetail"] = conversationDetail
 
-	localConfigPath := object(projectedPaths["/local-inference/config"])
-	localConfigOperation := object(localConfigPath["post"])
-	delete(localConfigOperation, "requestBody")
-	localConfigOperation["operationId"] = "getLocalInferenceConfig"
-	localConfigOperation["parameters"] = []any{
-		map[string]any{"name": "provider_id", "in": "query", "required": true, "schema": stringSchema},
-		map[string]any{"name": "reasoning_effort", "in": "query", "required": true, "schema": map[string]any{"$ref": "#/components/schemas/ReasoningEffort"}},
-	}
-	delete(localConfigPath, "post")
-	localConfigPath["get"] = localConfigOperation
-	projectedPaths["/local-inference/config"] = localConfigPath
-
-	localStreamPath := object(projectedPaths["/local-inference/stream"])
-	localStreamOperation := object(localStreamPath["post"])
-	localStreamRequestBody := object(localStreamOperation["requestBody"])
-	localStreamContent := object(localStreamRequestBody["content"])
-	localStreamJSON := object(localStreamContent["application/json"])
-	localStreamJSON["schema"] = object(object(schemas["LocalInferenceStreamRequest"])["properties"])["request"]
-	localStreamContent["application/json"] = localStreamJSON
-	localStreamRequestBody["content"] = localStreamContent
-	localStreamOperation["requestBody"] = localStreamRequestBody
-	localStreamPath["post"] = localStreamOperation
-	projectedPaths["/local-inference/stream"] = localStreamPath
-
 	contextCategory := object(schemas["ConversationContextCategory"])
 	contextProperties := object(contextCategory["properties"])
 	contextID := object(contextProperties["id"])
@@ -238,15 +214,8 @@ func Project(runtimeDocument []byte) ([]byte, error) {
 	schemas["MessageFeedbackList"] = objectPropertySchema("ratings", map[string]any{"type": "object", "additionalProperties": refRating})
 	feedbackInput := map[string]any{"type": "object", "required": []string{"message_id", "rating"}, "additionalProperties": false,
 		"properties": map[string]any{"message_id": map[string]any{"type": "string", "minLength": 1, "maxLength": 128}, "rating": map[string]any{"type": "string", "enum": []string{"up", "down", "clear"}}}}
-	object(feedbackInput["properties"])["local_target"] = map[string]any{
-		"type": "object", "additionalProperties": false, "properties": map[string]any{
-			"turn_id":     map[string]any{"type": "string", "maxLength": 128, "nullable": true},
-			"provider_id": map[string]any{"type": "string", "maxLength": 32, "nullable": true},
-			"model":       map[string]any{"type": "string", "maxLength": 200, "nullable": true},
-		},
-	}
-	params := []any{map[string]any{"name": "mode", "in": "path", "required": true, "schema": map[string]any{"type": "string", "enum": []string{"cloud", "local"}}}, map[string]any{"name": "session_id", "in": "path", "required": true, "schema": stringSchema}}
-	projectedPaths["/feedback/{mode}/{session_id}"] = map[string]any{
+	params := []any{map[string]any{"name": "session_id", "in": "path", "required": true, "schema": stringSchema}}
+	projectedPaths["/feedback/{session_id}"] = map[string]any{
 		"get": map[string]any{"operationId": "listMessageFeedback", "parameters": params, "responses": map[string]any{"200": map[string]any{"description": "Current user's ratings", "content": map[string]any{"application/json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/MessageFeedbackList"}}}}}},
 		"put": map[string]any{"operationId": "setMessageFeedback", "parameters": params, "requestBody": map[string]any{"required": true, "content": map[string]any{"application/json": map[string]any{"schema": feedbackInput}}}, "responses": map[string]any{"204": map[string]any{"description": "Rating saved"}, "404": map[string]any{"description": "Unknown reply"}, "409": map[string]any{"description": "Unsettled reply"}}},
 	}

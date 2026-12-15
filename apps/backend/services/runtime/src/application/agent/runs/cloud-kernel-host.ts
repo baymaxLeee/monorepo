@@ -32,7 +32,7 @@ import { currentModelRunSettings, parkTurnAttempt } from "./physical.js";
 
 type ResolvedCatalog = Awaited<ReturnType<ToolCatalog["resolve"]>>;
 type CloudToolOptions = ReturnType<SessionRuntimeHost["executionOptions"]>;
-type CloudToolContext = CloudToolOptions["context"] & Pick<TurnCapabilities, "media"> & { runId: string };
+type CloudToolContext = CloudToolOptions["context"] & Pick<TurnCapabilities, "toolGrant"> & { runId: string };
 
 export interface CloudKernelHostInput {
   readonly initial: SessionView;
@@ -121,7 +121,7 @@ export class CloudKernelHost implements SessionRuntimeHost {
         signal: input.signal,
       },
       {
-        media: input.capabilities.media,
+        toolGrant: input.capabilities.toolGrant,
         delegation: {
           ...input.delegation,
           async spawn(command, signal) {
@@ -143,7 +143,7 @@ export class CloudKernelHost implements SessionRuntimeHost {
       runId: input.lease.runId,
       attemptEpoch: input.lease.attemptEpoch.toString(),
       sessionId: input.lease.sessionId,
-      media: input.capabilities.media,
+      toolGrant: input.capabilities.toolGrant,
     };
     const sandbox = new RunSandbox(toolContext, undefined, input.signal, catalog.permissionProfile, input.processes);
     try {

@@ -32,7 +32,7 @@ func Load() (Config, error) {
 		SSLMode               string `env:"POSTGRES_SSLMODE" envDefault:"disable"`
 		SecretKey             string `env:"AI_GATEWAY_SECRET_KEY" envDefault:"MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="`
 		DefaultUserTokenLimit int64  `env:"AI_GATEWAY_DEFAULT_USER_TOKEN_LIMIT" envDefault:"100000000"`
-		InternalServiceTokens string `env:"INTERNAL_SERVICE_TOKENS" envDefault:"{\"admin\":\"dev-admin-internal-token\",\"canvas\":\"dev-canvas-internal-token\",\"chat\":\"dev-chat-internal-token\",\"gateway\":\"dev-gateway-internal-token\",\"knowledge\":\"dev-knowledge-internal-token\"}"`
+		InternalServiceTokens string `env:"INTERNAL_SERVICE_TOKENS" envDefault:"{\"admin\":\"dev-admin-internal-token\",\"canvas\":\"dev-canvas-internal-token\",\"chat\":\"dev-chat-internal-token\",\"gateway\":\"dev-gateway-internal-token\",\"knowledge\":\"dev-knowledge-internal-token\",\"tools\":\"dev-tools-internal-token\"}"`
 	}]()
 	if err != nil {
 		return Config{}, fmt.Errorf("parse environment: %w", err)
@@ -55,12 +55,13 @@ func Load() (Config, error) {
 	if err = json.Unmarshal([]byte(raw.InternalServiceTokens), &tokens); err != nil {
 		return Config{}, fmt.Errorf("INTERNAL_SERVICE_TOKENS must be a JSON object")
 	}
-	expected := map[string]bool{"admin": true, "canvas": true, "chat": true, "gateway": true, "knowledge": true}
+	expected := []string{"admin", "canvas", "chat", "gateway", "knowledge", "tools"}
 	if len(tokens) != len(expected) {
-		return Config{}, fmt.Errorf("INTERNAL_SERVICE_TOKENS must define exactly admin, canvas, chat, gateway and knowledge")
+		return Config{}, fmt.Errorf("INTERNAL_SERVICE_TOKENS must define exactly %s", strings.Join(expected, ", "))
 	}
-	for caller, token := range tokens {
-		if !expected[caller] || token == "" || deployed && (len(token) < 32 || strings.HasPrefix(token, "dev-")) {
+	for _, caller := range expected {
+		token := tokens[caller]
+		if token == "" || deployed && (len(token) < 32 || strings.HasPrefix(token, "dev-")) {
 			return Config{}, fmt.Errorf("INTERNAL_SERVICE_TOKENS contains an invalid %s credential", caller)
 		}
 	}

@@ -120,16 +120,6 @@ export function cloudContextSourceDigest(capabilities: TurnCapabilities): string
     memories: capabilities.memories,
     plugins: pluginProjection,
     skills: capabilities.skills,
-    media: capabilities.media.providers.map((provider) => ({
-      id: provider.id,
-      model: provider.model,
-      baseUrl: provider.baseUrl,
-      contextWindow: provider.contextWindow,
-      maxOutputTokens: provider.maxOutputTokens,
-      pricing: provider.pricing,
-      providerKind: provider.providerKind,
-      isDefault: provider.isDefault,
-    })),
   });
 }
 

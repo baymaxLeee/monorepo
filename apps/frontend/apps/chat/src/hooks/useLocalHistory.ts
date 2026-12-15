@@ -2,10 +2,10 @@ import { downloadConversationMarkdown } from "@repo/ai-elements/conversation/lib
 import { getErrorMessage } from "@repo/shared";
 import type { DesktopBridge, SessionListQuery } from "@repo/shared/desktop";
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
-import { localSessionQueries } from "./localHistoryQueries";
+import { localProjectsKey, localSessionQueries, useDesktopInfo, useLocalProjects } from "./localHistoryQueries";
 import { mutateCursorListQueries, useCursorList } from "./useCursorList";
 type Cursor = NonNullable<SessionListQuery["cursor"]>;
 
@@ -15,9 +15,9 @@ export function useLocalHistory(bridge: DesktopBridge | null) {
   const { pathname } = useLocation();
   const currentPath = useRef(pathname);
   currentPath.current = pathname;
-  const [projects, setProjects] = useState<string[]>([]);
-  const [enabled, setEnabled] = useState(false);
-  const [projectError, setProjectError] = useState<string | null>(null);
+  const info = useDesktopInfo(bridge);
+  const enabled = !!bridge && info.data?.localAvailable === true;
+  const projects = useLocalProjects(enabled ? bridge : null);
   const read = useCallback(
     async (cursor: Cursor | null, signal: AbortSignal) => {
       signal.throwIfAborted();
@@ -27,31 +27,16 @@ export function useLocalHistory(bridge: DesktopBridge | null) {
     },
     [bridge],
   );
-  const page = useCursorList(localSessionQueries.list, read, enabled && !!bridge);
+  const page = useCursorList(localSessionQueries.list, read, enabled);
   const { mutate } = page;
   useEffect(() => {
-    let live = true;
-    if (!bridge) return;
-    const load = async () => {
-      try {
-        if (!(await bridge.info()).localAvailable || !live) return;
-        setEnabled(true);
-        const names = await bridge.listProjects();
-        if (live) {
-          setProjects(names);
-          setProjectError(null);
-        }
-      } catch (cause) {
-        if (live) setProjectError(getErrorMessage(cause));
-      }
-    };
-    void load();
-    const off = bridge.subscribe((event) => {
+    if (!bridge || !enabled) return;
+    return bridge.subscribe((event) => {
       if (event.type === "session-removed" && currentPath.current === `/platform/chat/local/${event.sessionId}`) {
-        void navigate("/platform/chat/conversations");
+        void navigate("/platform/chat/conversations?location=local");
       }
       if (event.type === "runtime-ready" || event.type === "session-removed") {
-        void load();
+        void client.invalidateQueries({ queryKey: localProjectsKey });
         void client.resetQueries({ queryKey: localSessionQueries.root });
       }
       if (event.type === "session-updated") {
@@ -62,29 +47,21 @@ export function useLocalHistory(bridge: DesktopBridge | null) {
           summary,
           ...rows.filter((sessionSnapshot) => sessionSnapshot.id !== id),
         ]);
-        setProjects((names) =>
+        client.setQueryData<string[]>(localProjectsKey, (names = []) =>
           names[0] === workspace ? names : [workspace, ...names.filter((name) => name !== workspace)],
         );
       }
     });
-    return () => {
-      live = false;
-      off();
-    };
-  }, [bridge, client, mutate, navigate]);
+  }, [bridge, client, enabled, mutate, navigate]);
   async function remove(id: string) {
     if (!bridge) throw new Error("本地会话不可用");
     if (!(await bridge.removeSession(id))) return;
     await mutateCursorListQueries(client, localSessionQueries.root, (rows) =>
       rows.filter((sessionSnapshot) => sessionSnapshot.id !== id),
     );
-    if (currentPath.current === `/platform/chat/local/${id}`) void navigate("/platform/chat/conversations");
-    try {
-      setProjects(await bridge.listProjects());
-      setProjectError(null);
-    } catch (cause) {
-      setProjectError(getErrorMessage(cause));
-    }
+    if (currentPath.current === `/platform/chat/local/${id}`)
+      void navigate("/platform/chat/conversations?location=local");
+    await client.invalidateQueries({ queryKey: localProjectsKey });
   }
   async function download(id: string) {
     if (!bridge) throw new Error("本地会话不可用");
@@ -99,22 +76,15 @@ export function useLocalHistory(bridge: DesktopBridge | null) {
   }
   return {
     sessions: page.items ?? [],
-    projects,
+    projects: projects.data ?? [],
     remove,
     download,
     hasMore: page.hasMore,
     loadMore: page.loadMore,
-    loading: page.loading,
-    error: projectError ?? page.error,
-    retry: () => {
-      void bridge?.listProjects().then(
-        (names) => {
-          setProjects(names);
-          setProjectError(null);
-        },
-        (cause: unknown) => setProjectError(getErrorMessage(cause)),
-      );
-      void client.resetQueries({ queryKey: localSessionQueries.root });
-    },
+    loading: !!bridge && (info.isPending || (enabled && page.loading)),
+    projectError: projects.error ? getErrorMessage(projects.error) : null,
+    retryProjects: projects.refetch,
+    error: info.error ? getErrorMessage(info.error) : page.error,
+    retry: info.error ? info.refetch : page.retry,
   };
 }

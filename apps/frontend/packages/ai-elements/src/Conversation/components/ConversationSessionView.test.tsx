@@ -92,6 +92,7 @@ function InteractionSessionView({
   });
   return (
     <ConversationSessionView
+      feedbackStore={{ list: async () => ({ ratings: {} }), set: async () => {} }}
       host={{ kind: "cloud", submitInteractionResponse }}
       title="会话"
       chat={{} as Chat<ChatUIMessage>}
@@ -109,6 +110,7 @@ function InteractionSessionView({
 test("steering, settings, compaction and the collapsed todo survive transcript updates together", () => {
   render(
     <ConversationSessionView
+      feedbackStore={{ list: async () => ({ ratings: {} }), set: async () => {} }}
       host={{ kind: "cloud", submitInteractionResponse: vi.fn(async () => {}) }}
       title="会话"
       chat={{} as Chat<ChatUIMessage>}

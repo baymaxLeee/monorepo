@@ -9,8 +9,8 @@ outputs=(
   apps/backend/services/admin/internal/api/generated/
   apps/backend/services/admin/seed/system-plugins.generated.json
   'apps/backend/services/*/internal/infrastructure/persistence/sqlc/*'
-  apps/backend/services/runtime/src/infrastructure/transport/schema/runtime-{worker,sandbox}.ts
-  apps/backend/services/runtime/src/application/inference/generated/inference.ts
+  apps/backend/services/runtime/src/infrastructure/transport/schema/runtime-sandbox.ts
+  apps/backend/services/ai-gateway/internal/application/model_limits.gen.go
   packages/runtime-core/src/protocol/generated/chat-ui.ts
   apps/frontend/packages/ai-elements/src/Conversation/lib/generated/chat-ui.ts
   packages/runtime-local/contracts/{bridge,inference,app-server}.generated.ts

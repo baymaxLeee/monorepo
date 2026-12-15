@@ -4,6 +4,8 @@
 Canvas 设置和权益包；模型 Provider、外部模型凭据、模型调用、usage 与用户 token quota
 统一由 [AI Gateway](../../apps/backend/services/ai-gateway/AGENTS.md) 所有。
 
+[本地插件解析](../ADR/agent-plugins.md)使用受鉴权的 `POST /agent-plugins/resolve`。只解析用户显式选择的可用平台 release，拒绝系统插件及需要工作区密钥的插件，响应禁止缓存。空选择和个人插件在本机完成。云端继续使用内部 RPC。
+
 ## Owner / 责任范围
 
 - Admin 的表结构与资源清理意图见 [Admin 迁移](../../apps/backend/services/admin/migrations)，

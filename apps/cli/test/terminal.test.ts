@@ -43,10 +43,12 @@ it.skipIf(process.platform !== "darwin")(
     let defaultId: string | undefined = "base";
     let listRequests = 0;
     const tool = (toolName: string, input: unknown) => ({
-      type: "tool-call",
-      toolCallId: "call-" + toolName,
-      toolName,
-      input: JSON.stringify(input),
+      type: "function_call",
+      status: "completed",
+      id: "fc_" + toolName,
+      call_id: "call-" + toolName,
+      name: toolName,
+      arguments: JSON.stringify(input),
     });
     let challenge = "",
       redirect = "";
@@ -91,45 +93,54 @@ it.skipIf(process.platform !== "darwin")(
           })),
         );
       }
-      if (url.pathname.endsWith("/config")) {
-        const providerId = url.searchParams.get("provider_id");
+      if (/^\/api\/ai-gateway-server\/models\/[^/]+$/.test(url.pathname)) {
+        const providerId = url.pathname.split("/").at(-1);
         return json({
           providerId,
-          providerName: "test",
-          reasoningEffort: url.searchParams.get("reasoning_effort"),
           model: "Model " + providerId,
-          instructions: "",
+          binding: "a".repeat(64),
+          supportsImageInput: true,
           contextWindow: 100000,
           maxOutputTokens: 4096,
         });
       }
-      if (url.pathname.endsWith("/plugins/resolve"))
-        return json({
-          schemaVersion: 1,
-          snapshotId: "empty",
-          snapshotDigest: "sha256:" + "0".repeat(64),
-          workspaceRevision: 1,
-          tenantId: "test",
-          workspaceId: "workspace",
-          resolvedAt: "2026-01-01T00:00:00.000Z",
-          plugins: [],
-          connectionGrants: [],
-        });
-      if (url.pathname.endsWith("/stream")) {
+      if (url.pathname.endsWith("/responses")) {
         let body = "";
         for await (const chunk of req) body += chunk;
-        prompts.push(JSON.stringify(JSON.parse(body).options.prompt));
-        res.setHeader("content-type", "application/x-ndjson");
-        const send = (part: unknown) => res.write(JSON.stringify(part) + "\n");
-        send({ type: "stream-start", warnings: [] });
+        prompts.push(JSON.stringify(JSON.parse(body).input));
+        res.setHeader("content-type", "text/event-stream");
+        const send = (part: unknown) => res.write("data: " + JSON.stringify(part) + "\n\n");
+        const item = { type: "message", role: "assistant", id: "msg" };
+        const call = (item: ReturnType<typeof tool>) => {
+          send({ type: "response.output_item.added", output_index: 0, item: { ...item, arguments: "" } });
+          send({
+            type: "response.function_call_arguments.delta",
+            output_index: 0,
+            item_id: item.id,
+            delta: item.arguments,
+          });
+          send({ type: "response.output_item.done", output_index: 0, item });
+        };
         if (prompts.length === 1) {
-          send({ type: "text-start", id: "initial" });
-          send({ type: "text-delta", id: "initial", delta: "## 进度\n\n**正在" });
-          send({ type: "text-delta", id: "initial", delta: "检查文件**，目标是 `notes.md`" });
+          send({ type: "response.output_item.added", output_index: 0, item });
+          send({
+            type: "response.output_text.delta",
+            item_id: "msg",
+            output_index: 0,
+            content_index: 0,
+            delta: "## 进度\n\n**正在",
+          });
+          send({
+            type: "response.output_text.delta",
+            item_id: "msg",
+            output_index: 0,
+            content_index: 0,
+            delta: "检查文件**，目标是 `notes.md`",
+          });
           await release.promise;
-          send({ type: "text-end", id: "initial" });
+          send({ type: "response.output_item.done", output_index: 0, item });
         } else if (prompts.length === 2) {
-          send(
+          call(
             tool("ask_user", {
               questions: ["region", "label"].map((id) => ({
                 id,
@@ -140,27 +151,30 @@ it.skipIf(process.platform !== "darwin")(
             }),
           );
         } else if (prompts.length === 3) {
-          send(tool("bash", { command: "printf x >> approved.txt", sandbox_permissions: "require_escalated" }));
+          call(tool("bash", { command: "printf x >> approved.txt", sandbox_permissions: "require_escalated" }));
         } else if (prompts.length === 4) {
-          send(
+          call(
             tool("request_permissions", { permissions: { file_system: { read: [outside] } }, reason: "读取测试资料" }),
           );
         } else {
-          send({ type: "text-start", id: "final" });
+          send({ type: "response.output_item.added", output_index: 0, item });
           send({
-            type: "text-delta",
-            id: "final",
+            type: "response.output_text.delta",
+            item_id: "msg",
+            output_index: 0,
+            content_index: 0,
             delta: prompts.length === 6 ? "等待队列" : prompts.length === 7 ? "排队回复已完成" : "执行完毕",
           });
           if (prompts.length === 6) await finishQueued.promise;
-          send({ type: "text-end", id: "final" });
+          send({ type: "response.output_item.done", output_index: 0, item });
         }
         send({
-          type: "finish",
-          finishReason: { unified: "stop", raw: "stop" },
-          usage: {
-            inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
-            outputTokens: { total: 5, text: 5, reasoning: 0 },
+          type: "response.completed",
+          response: {
+            id: "r",
+            model: "fixture",
+            status: "completed",
+            usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
           },
         });
         return res.end();
@@ -388,7 +402,7 @@ sys.exit(child.wait())`,
       expect(stripVTControlCharacters(screen)).not.toContain("交互已处理");
       await expect.poll(() => stripVTControlCharacters(screen)).toMatch(/用时(?:不到 1 秒| \d+ 秒)/);
       expect((await get()).contextUsage?.contextWindow).toBe(100000);
-      expect(prompts[4]).toContain('"scope":"session"');
+      expect(prompts[4]?.replaceAll('\\"', '"')).toContain('"scope":"session"');
       expect(await readFile(join(workspace, "approved.txt"), "utf8")).toBe("x");
       expect(prompts).toHaveLength(5);
       enter("/quit");

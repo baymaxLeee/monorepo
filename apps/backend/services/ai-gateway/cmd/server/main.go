@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"os"
 	"os/signal"
 	"syscall"
 
@@ -14,5 +15,6 @@ func main() {
 	defer stop()
 	if err := bootstrap.Run(ctx); err != nil {
 		slog.Error("ai-gateway server stopped", "error", err)
+		os.Exit(1)
 	}
 }

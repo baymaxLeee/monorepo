@@ -12,16 +12,16 @@ import {
   type AgentToolPort,
 } from "@repo/runtime-core";
 
-import type { MediaCapabilities } from "../../../infrastructure/provider/capability.js";
+import { search } from "../../../infrastructure/clients/tools.js";
+import type { ToolGrant } from "../../../infrastructure/provider/capability.js";
 import { RequestError } from "../../errors.js";
 import { createCloudToolAdapters } from "../adapters/cloud-tools.js";
 import { RuntimePluginSkillAssetLoader } from "../adapters/plugin-skills.js";
-import { webSearch } from "../adapters/web-search.js";
 import { createMediaToolManifests } from "./builtins/media.js";
 import { delegationToolContextSchema, type DelegationToolContext } from "./context.js";
 
 export interface AgentToolProviders {
-  media: MediaCapabilities;
+  toolGrant: ToolGrant;
   delegation: AgentToolPort<DelegationToolContext>;
 }
 
@@ -82,7 +82,7 @@ export class ToolCatalog {
       resources: acquired,
       delegation: providers.delegation,
       contextSchema: delegationToolContextSchema,
-      webSearch,
+      webSearch: (input, options) => search(providers.toolGrant, input, options.abortSignal),
       skillSource: { activeSkillName, skills },
       uiAgent: clientCapabilities.uiAgent === true,
     });

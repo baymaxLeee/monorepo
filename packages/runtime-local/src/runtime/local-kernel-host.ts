@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import type { RemoteMediaRequest, RemoteMediaResult } from "@repo/platform-client/tools";
 import {
   buildAgentToolRouter,
   buildInstructionPlan,
@@ -40,20 +41,15 @@ import type { InferenceConfig, ReasoningEffort } from "../../contracts/inference
 import { attachmentDirectory } from "./attachments";
 import { localExecutionEnvironment, localExecutionTools } from "./execution-tools";
 import type { LocalJournal } from "./journal";
+import { localModel, type ModelCall } from "./local-model";
 import { resolveLocalPlugins } from "./local-plugins";
-import {
-  persistRemoteMedia,
-  resolveLocalMediaReferences,
-  type RemoteMediaRequest,
-  type RemoteMediaResult,
-} from "./media-tools";
+import { persistRemoteMedia, resolveLocalMediaReferences } from "./media-tools";
 import {
   localRecoverySnapshot,
   type LocalRecoveryCapabilities,
   validateLocalRecoverySnapshot,
   restoreLocalRecoverySnapshot,
 } from "./recovery-snapshot";
-import { relayModel, type RelayCall } from "./relay-model";
 import type { LocalWorkspaces } from "./workspace";
 
 export interface LocalKernelHostInput {
@@ -78,7 +74,7 @@ export interface LocalKernelHostInput {
   readonly resolvePlugins: Parameters<typeof resolveLocalPlugins>[3];
   readonly webSearch: Parameters<typeof createPortableToolRegistry>[0]["webSearch"];
   media(input: RemoteMediaRequest, signal?: AbortSignal): Promise<RemoteMediaResult>;
-  readonly call: RelayCall;
+  readonly call: ModelCall;
   readonly signal: AbortSignal;
   emit(chunk: UIMessageChunk, statusKey?: string): void;
   onContextUsage(usage: LocalContextUsage): void;
@@ -141,7 +137,7 @@ export class LocalKernelHost implements SessionRuntimeHost {
   readonly #tools: ReturnType<typeof buildAgentToolRouter>;
   readonly #frozenSettings: SessionRuntimeFrozenSettings;
   readonly #instructionSkills: NonNullable<InstructionContributions["skills"]>;
-  #model: ReturnType<typeof relayModel>;
+  #model: ReturnType<typeof localModel>;
   readonly #persistedPlugins: PersistedTurnPluginSnapshot;
   #instructions: string;
   readonly #instructionSnapshot: TurnInstructionSnapshot;
@@ -167,7 +163,7 @@ export class LocalKernelHost implements SessionRuntimeHost {
     this.#instructions = instructions.text;
     this.#instructionSnapshot = instructions.snapshot;
     this.#instructionSkills = instructionSkills;
-    this.#model = relayModel(config, input.call);
+    this.#model = localModel(config, input.call);
     this.#persistedPlugins = recoveryCapabilities.plugins;
     this.#workspaceGeneration = canonicalDigest(input.sessionSnapshot.workspace);
   }
@@ -355,7 +351,7 @@ export class LocalKernelHost implements SessionRuntimeHost {
       );
       assertFrozenLocalProvider(settings, config);
       this.#config = config;
-      this.#model = relayModel(this.#config, this.#input.call);
+      this.#model = localModel(this.#config, this.#input.call);
     }
     this.#settings = settings;
     const environment = this.environment(settings.revision);

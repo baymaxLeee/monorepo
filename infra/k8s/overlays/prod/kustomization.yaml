@@ -12,6 +12,7 @@ resources:
   - ../../base/storage
   - ../../base/canvas
   - ../../base/chat
+  - ../../base/tools
   - ../../base/runtime
   - ../../base/knowledge
   - ../../base/telemetry
@@ -51,6 +52,9 @@ images:
     newTag: placeholder
   - name: ghcr.io/example/chat
     newName: registry.invalid/monorepo/chat
+    newTag: placeholder
+  - name: ghcr.io/example/tools
+    newName: registry.invalid/monorepo/tools
     newTag: placeholder
   - name: ghcr.io/example/runtime
     newName: registry.invalid/monorepo/runtime
@@ -97,6 +101,6 @@ replacements:
     targets:
       - select:
           kind: ConfigMap
-          name: runtime-worker-config
+          name: tools-config
         fieldPaths: [data.PUBLIC_GATEWAY_URL]
         options: { create: true }

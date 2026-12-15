@@ -18,7 +18,7 @@ import { delegatedTreeStream } from "../../../application/agent/runs/delegation.
 import type { ToolCatalog } from "../../../application/agent/tools/catalog.js";
 import { NotFoundError, RequestError } from "../../../application/errors.js";
 import { callSessionAppTool } from "../../../application/mcp-app-call.js";
-import { mediaCapabilitiesSchema, providerCapabilitySchema } from "../../../infrastructure/provider/capability.js";
+import { toolGrantSchema, providerCapabilitySchema } from "../../../infrastructure/provider/capability.js";
 
 export function createAgentsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
   const agentsRoutes = new Hono();
@@ -88,7 +88,7 @@ export function createAgentsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
   const capabilitiesSchema = z
     .object({
       provider: providerCapabilitySchema,
-      media: mediaCapabilitiesSchema,
+      toolGrant: toolGrantSchema,
       plugins: pluginSnapshotSchema,
       skills: z.array(skillSnapshotSchema).max(64),
       memories: z

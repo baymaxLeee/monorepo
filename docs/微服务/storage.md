@@ -14,6 +14,8 @@ Storage 是 Go 实现的平台文件控制面，监听 `8013`。它是唯一能�
 
 ## 调用约定
 
+[Tools](tools.md) 以独立 workload 准备上传、核验具体 revision 并申请签名素材交付。两端只提交各自获准读取的字节。生成后由对应宿主持有发布结果，详见[素材边界](../ADR/files-and-assets.md#上传引用与回收)。
+
 浏览器上传由 Canvas、Knowledge、Admin 各自的 prepare/finalize API 编排，不存在允许浏览器
 绕过业务 owner 的通用 Storage 上传入口。领域 prepare 返回不透明 upload plan；浏览器通过
 `PUT /api/storage-server/upload-sessions/{id}/content` 将同一个文件直接流式传给 Storage，再调用领域

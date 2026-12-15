@@ -111,10 +111,6 @@ func (sagaCapabilityResolver) ResolveTurn(context.Context, AuthContext, *string,
 	panic("unexpected Turn capability resolution")
 }
 
-func (sagaCapabilityResolver) ResolveMedia(context.Context, AuthContext) (RuntimeMediaCapabilities, error) {
-	panic("unexpected media capability resolution")
-}
-
 func (sagaCapabilityResolver) ResolvePlugins(context.Context, AuthContext, []ConversationPluginSelection) (map[string]any, error) {
 	panic("unexpected plugin capability resolution")
 }

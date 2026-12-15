@@ -22,7 +22,6 @@ import type { ChatTranscriptHandle } from "@repo/ai-elements/conversation/compon
 import { useIdempotentSubmission } from "@repo/ai-elements/conversation/hooks/useIdempotentSubmission";
 import { useChatStore } from "@repo/ai-elements/conversation/store/useChatStore";
 import type { PromptInputRef, PromptInputValue } from "@repo/ai-elements/prompt-input";
-import { getLocalInferenceConfig, type GetLocalInferenceConfig200 } from "@repo/api/chat";
 import { getErrorMessage, randomId } from "@repo/shared";
 import type { DesktopBridge, LocalSessionSnapshot } from "@repo/shared/desktop";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -57,7 +56,6 @@ export function LocalSession({
   const [contextCompaction, setContextCompaction] = useState<ChatUIDataTypes["context-compaction"] | null>(null);
   const [sessionSettingsNotice, setSessionSettingsNotice] = useState<ChatUIDataTypes["session-settings"] | null>(null);
   const sessionSettingsNoticeRef = useRef<ChatUIDataTypes["session-settings"] | null>(null);
-  const [inferenceConfig, setInferenceConfig] = useState<GetLocalInferenceConfig200 | null>(null);
   const appContext = useMemo(
     () =>
       createMCPAppContext(async (callId, _pluginId, name, args, signal) => {
@@ -191,19 +189,6 @@ export function LocalSession({
   );
   const [status, setStatus] = useState(chat.status);
   const scrollRef = useRef<ChatTranscriptHandle>(null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void getLocalInferenceConfig(
-      { provider_id: state.providerId, reasoning_effort: state.reasoningEffort },
-      { signal: controller.signal, skipErrorNotify: true },
-    )
-      .then((config) => {
-        if (!controller.signal.aborted) setInferenceConfig(config);
-      })
-      .catch(() => {});
-    return () => controller.abort();
-  }, [state.providerId, state.reasoningEffort]);
 
   useEffect(() => {
     const applySession = (sessionSnapshot: Parameters<typeof localSessionState>[0]) => {
@@ -370,8 +355,11 @@ export function LocalSession({
     setError(null);
     if (action.type !== "select") await chat.resumeStream();
   }
-  const verifyFeedbackReply = useCallback(
-    (id: string) => bridge.getFeedbackTarget(initial.id, id),
+  const feedbackStore = useMemo(
+    () => ({
+      list: () => bridge.listFeedback(initial.id),
+      set: (messageId: string, rating: "up" | "down" | null) => bridge.setFeedback(initial.id, messageId, rating),
+    }),
     [bridge, initial.id],
   );
   const readHistory = useCallback(
@@ -396,7 +384,7 @@ export function LocalSession({
           bridge,
           submitInteractionResponse: submitNativeInteraction,
         }}
-        verifyFeedbackReply={verifyFeedbackReply}
+        feedbackStore={feedbackStore}
         promptRef={promptRef}
         appContext={appContext}
         headerAction={headerAction}
@@ -463,7 +451,7 @@ export function LocalSession({
               <LocalComposerEndControls
                 fallbackModel={{
                   id: state.providerId,
-                  model: inferenceConfig?.model ?? "推理模型",
+                  model: state.model,
                 }}
                 state={state}
                 onModelChange={(providerId) => updateSettings({ providerId })}

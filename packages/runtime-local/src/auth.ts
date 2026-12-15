@@ -197,20 +197,25 @@ export class LocalAuth {
     return !!this.token && !!this.scope && this.expires > Date.now();
   }
   async fetch(path: string, init?: RequestInit) {
-    if (
-      !/^\/api\/chat-server\/local-inference\/(config\?provider_id=[^&]+&reasoning_effort=(?:none|minimal|low|medium|high|xhigh|max)|stream|media(?:\/(?:references|cancel))?|web-search|plugins\/resolve)$/.test(
-        path,
-      ) &&
-      !/^\/api\/storage-server\/upload-sessions\/[0-9a-f-]+\/content\?expires=\d+&signature=[A-Za-z0-9_-]+$/.test(path)
-    )
-      throw new Error("未授权的模型地址");
+    const method = init?.method ?? "GET";
+    const permitted =
+      (method === "GET" && /^\/api\/ai-gateway-server\/models\/[a-zA-Z0-9_-]{1,32}$/.test(path)) ||
+      (method === "POST" &&
+        (/^\/api\/ai-gateway-server\/models\/[a-zA-Z0-9_-]{1,32}\/responses$/.test(path) ||
+          path === "/api/admin-server/agent-plugins/resolve" ||
+          /^\/api\/tools-server\/(?:search|generations(?:\/references|\/cancel)?)$/.test(path))) ||
+      (method === "PUT" &&
+        /^\/api\/storage-server\/upload-sessions\/[0-9a-f-]+\/content\?expires=\d+&signature=[A-Za-z0-9_-]+$/.test(
+          path,
+        ));
+    if (!permitted) throw new Error("未授权的平台操作");
     if (!this.token || !this.scope) throw new Error("请先登录并选择工作区");
     const scope = this.scope;
     if (this.expires <= Date.now()) throw new Error("登录已过期，请重新登录");
     if (this.scope !== scope || !this.token) throw new Error("登录身份已改变");
     init?.signal?.throwIfAborted();
     const signal =
-      path === "/api/chat-server/local-inference/stream" || path === "/api/chat-server/local-inference/media"
+      path.endsWith("/responses") || path === "/api/tools-server/generations"
         ? init?.signal
         : AbortSignal.any([AbortSignal.timeout(5 * 60_000), ...(init?.signal ? [init.signal] : [])]);
     const response = await this.request(`${this.origin}${path}`, {

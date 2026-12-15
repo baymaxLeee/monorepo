@@ -76,7 +76,9 @@ sequenceDiagram
 
 ## 快照、增量和重连
 
-[SessionUIStream](../../packages/runtime-core/src/hosts/runtime/ui-message-stream.ts) 生成公开消息，[ActiveStreamProjection](../../packages/runtime-core/src/hosts/runtime/active-stream.ts) 生成活跃回复的合并快照。沿用 AI SDK 原生 `UIMessage` 和 `UIMessageChunk`，以及[已注册的扩展](../../schemas/streaming/chat-ui.ts)。CLI 只做终端呈现。推理中继的 provider 数据不能直接当作客户端回复流。
+[SessionUIStream](../../packages/runtime-core/src/hosts/runtime/ui-message-stream.ts) 生成公开消息，[ActiveStreamProjection](../../packages/runtime-core/src/hosts/runtime/active-stream.ts) 生成活跃回复的合并快照。沿用 AI SDK 原生 `UIMessage` 和 `UIMessageChunk`，以及[已注册的扩展](../../schemas/streaming/chat-ui.ts)。CLI 只做终端呈现。供应商事件只进入模型适配器，不能当作客户端回复流。
+
+模型菜单查询平台目录，已选模型与推理强度从宿主快照读取。[评分组件](../../apps/frontend/packages/ai-elements/src/Conversation/hooks/useMessageFeedback.ts)只调用当前宿主注入的读写端口。本地由[会话管理器](../../packages/runtime-local/src/runtime/session-manager.ts)核验已结束的回复，在身份分区内按会话和 Turn 保存、改写或撤销评分。重连读取本机结果，删除会话级联清理。评分不会触发采样或云端上报。
 
 1. **先注册，再取快照**。宿主先登记当前连接对 Session 的订阅，捕获切换点附近的通知。返回同一状态切面上的历史、设置、待答项和当前输出段。历史页与段快照不能同时包含同一份活跃回复。
 2. **接续同一段**。段内从快照给出的下一位置开始消费。已覆盖的旧事件不重复显示，缺口不能跳过。例：十个文本增量合并成一个快照片段，下一条仍按第十个增量之后的位置接续，不能用快照片段数推算。

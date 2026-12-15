@@ -508,6 +508,9 @@ func TestExternalAgentPluginPublicationRequiresSuperAdminAndNeverInstalls(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
+	if snapshot, deviceErr := service.ResolveForDevice(t.Context(), workspaceAdmin, []domain.AgentPluginActivation{resolved.Plugins[0].Activation}); deviceErr == nil || len(snapshot.ConnectionGrants) != 0 {
+		t.Fatal("device received installation secrets")
+	}
 	for header := range resolved.ConnectionGrants[0].Headers {
 		if strings.HasPrefix(strings.ToLower(header), "x-auth-") || strings.EqualFold(header, "X-Caller-Service") {
 			t.Fatalf("external MCP received internal identity header %s", header)
@@ -537,5 +540,38 @@ func TestImmutableReleaseSurvivesJSONBKeyReordering(t *testing.T) {
 	manifest.MCPServers[0].Tools[0].InputSchema = json.RawMessage(`{"additionalProperties": false, "type": "object", "properties": {}}`)
 	if err := ValidateAgentPluginManifest(manifest); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDevicePluginResolution(t *testing.T) {
+	service, _, system := testAgentPluginService(t)
+	actor := Actor{UserID: "user", TenantID: "tenant", WorkspaceID: "workspace", WorkspaceRole: "workspace_admin"}
+	_, err := service.Install(t.Context(), actor, InstallAgentPluginInput{PluginID: system.ID, Enabled: true, Secrets: map[string]string{"access_token": "secret"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	activation := domain.AgentPluginActivation{PluginID: system.ID, Bindings: map[string]string{"project_id": "p", "canvas_id": "c"}}
+	if _, err = service.ResolveForDevice(t.Context(), actor, []domain.AgentPluginActivation{activation}); err == nil {
+		t.Fatal("system plugin available to device")
+	}
+	external := testAgentPluginManifest(t, "public@example", "search")
+	external.Source = domain.AgentPluginSourceExternalMCP
+	external.Trust = domain.AgentPluginTrustUnverified
+	external.Digest = ""
+	external.MCPServers[0].Tools[0].Policy.Trust = "open-world"
+	external.MCPServers[0].SecretHeaders = nil
+	_, release, err := service.PublishRelease(t.Context(), Actor{Roles: map[string]bool{"super_admin": true}}, PublishAgentPluginInput{
+		Manifest: external, InstallPolicy: domain.AgentPluginAvailable, Availability: "available", Listed: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = service.Install(t.Context(), actor, InstallAgentPluginInput{PluginID: release.ID, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	activation.PluginID = release.ID
+	result, err := service.ResolveForDevice(t.Context(), actor, []domain.AgentPluginActivation{activation})
+	if err != nil || len(result.Plugins) != 1 || result.Plugins[0].Manifest.ID != release.ID {
+		t.Fatalf("invalid device resolution: %v", err)
 	}
 }

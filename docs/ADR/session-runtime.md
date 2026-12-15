@@ -1,38 +1,38 @@
-# Session Runtime：单一执行内核与三运行角色
+# Session Runtime：单一执行内核与宿主边界
 
-状态：**accepted and implemented**。三角色与 BFF owner 已存在；统一 Session journal、shared Session Kernel、Cloud/Desktop action drivers、审批和恢复入口均使用 Turn/ModelRun/Call/Attempt/Effect/Interaction 终态，且没有并行兼容协议。
+状态为已采纳。云端 Runtime 有 server、sandbox 两个角色。[本机执行](client-resource-boundaries.md)与云端分别实例化共享内核。[Tools](durable-execution.md) 独立部署。
 
-决策键：如何让交互式 Agent loop、消息、Sandbox 与 detached durable Job 具有一个 owner，同时保持执行恢复与高权限计算的进程隔离？
+决策键：谁持有交互式执行、会话历史、工具结算与沙箱权限，如何把独立媒体任务交给平台？
 
 工具执行与审批的精确状态机由 [工具执行、授权与阻塞交互](tool-execution-and-interactions.md)定义。
 
 ## 决定
 
-`runtime` 是唯一云端 Agent 执行 app。它拥有 Session、messages、Turn journal、云端 execution/workspace 和 durable Job；Turn/ModelRun/Call/Interaction 内核复用 `@repo/runtime-core`，与 Desktop host 共用同一状态机。`chat` 是 Web 产品 BFF，只拥有产品 conversation 元数据及 `conversation_id -> runtime_session_id` 映射。
+`runtime` 是唯一云端 Agent 执行 app。它拥有 Session、messages、Turn journal、云端 execution/workspace 和工具结算；Turn/ModelRun/Call/Interaction 内核复用 `@repo/runtime-core`，与 Desktop host 共用同一状态机。`chat` 是 Web 产品 BFF，只拥有产品 conversation 元数据及 `conversation_id -> runtime_session_id` 映射。
 
-Runtime 使用一个镜像、三个显式 command 入口。结构参照 Canvas 的 `cmd` 装配方式：入口负责选择进程角色和该角色配置，业务模块仍统一位于 Runtime 顶层 `api/application/domain/infrastructure`，不存在嵌套的 worker 子项目，也不通过 `RUNTIME_ROLE` 在运行时分支：
+本地 Session 的配置、采样、搜索和媒体请求均不进入云端 Runtime。相同 journal 契约表示相同的提交与恢复语义，两端分别持有状态。禁止为本地恢复创建云端 Session、Job 或 conversation 映射。
 
-| 角色 | 端口 | 核心职责 | 隔离原因 |
-| --- | --: | --- | --- |
-| `runtime-server` | 8015 | Hono API、Session/messages、共享执行宿主、ModelRun、local calls、stream/interaction | 交互主路径；状态机在 shared package，不存在独立 `runtime-agent` |
-| `runtime-worker` | 8011 | Nitro + Workflow，执行 detached durable Job、等待、重试和恢复 | 独立扩缩、部署恢复和长任务资源预算 |
-| `runtime-sandbox` | 8014 | 创建、限制、查询与回收 Docker/Kubernetes guest | 单独 ServiceAccount/容器权限；不持有业务或 provider 凭据 |
-
-三个角色复用 `runtime` image 和版本，但不共享进程内状态。生产分别部署 Pod/容器；本地分别启动三个命令。Sandbox guest 是 controller 创建的第四类临时 workload，不是 Runtime 服务角色。
-
-配置同样按入口装配：server 使用 `getServerSettings()`，worker 使用 `getWorkerSettings()`，sandbox 使用 `getSandboxSettings()`；server/worker 只共享 PostgreSQL 基础解析。进程配置在启动时校验并缓存，业务层不得反向依赖 `bootstrap/`。不能为了“同一镜像”把三个角色的凭据、端口或启动校验合成一份全局配置。
+### 依赖关系
 
 ```mermaid
 flowchart LR
-  Web[Web Chat] --> Chat[chat BFF]
-  Chat --> Server[runtime-server\nHono + Session runtime host]
-  Server --> DB[(runtime DB)]
-  Server --> Worker[runtime-worker\nNitro + Workflow]
-  Worker --> DB
-  Worker --> World[(workflow DB)]
-  Server --> Sandbox[runtime-sandbox]
+  Web[Web / Desktop 云端] --> Chat[Chat BFF]
+  Chat --> Server[Runtime server]
+  Server --> DB[(云端 Session 库)]
+  Server --> Sandbox[Runtime sandbox]
   Sandbox --> Guest[isolated guest]
+  Server -->|工作负载与工具授权| Media[Tools]
+  Local[本机 App Server] --> Gateway --> Media
+  Local --> SQLite[(本机 journal)]
+  Media --> Jobs[(媒体任务库)]
+  Media --> World[(Workflow World)]
+  Media --> Storage
+  Media --> AI[AI Gateway]
+  Gateway --> AI
+  Server --> AI
 ```
+
+两个宿主分别提交和结算 ToolCall。Tools 只接受搜索和媒体操作，操作引用不能代替审批或授权。
 
 ## 交互 loop 与 Workflow 边界
 
@@ -40,11 +40,7 @@ Cloud 和 Desktop 共用 `runSessionLoop`。已领取的 Turn 由 `createSession
 
 Workflow 只用于必须跨进程、重启、部署或长等待继续的 durable operation；它不承载整个 Agent loop。durable operation 可以被 detached Job 消费，也可以由当前 tool call 持续附着直到终态。图片和视频生成采用后者：`generate_images` / `generate_video` 用稳定 owner identity 提交一次任务，断流后读取同一任务并重新订阅，直到生成结果发布为普通 Session file 才向模型一次性返回终态 `ToolOutcome`；它们没有模型可见的进度协议。只有 root 可用 `ask_user` 补齐缺失选择；child 通过 `send_message` 询问 parent 后结束当前 Turn，parent 需要用户判断时创建自己的 question Interaction，并在 child idle 后通过 `followup_task` 开启同一 ChildSession 的下一 Turn。Runtime 不再维护 storyboard、production projection、审批工作台或“提交后先跳过工具结果”的特殊路径。不得为了“可能耗时”把普通工具或整个 Agent loop 包进 Workflow，也不引入 `WorkflowAgent`。
 
-Server 通过内部 role transport 调用 worker。Worker 先把幂等 task admission 写入 Runtime 业务库，再启动 Workflow；`owner_service=runtime` 与稳定 `owner_ref` 防止同一 tool call 重复创建任务。Workflow World 是引擎恢复数据，不是 messages 或 Job 业务真源，Runtime 代码不得查询 World 表来回答产品 API。
-
-Worker 不可用时，普通 Turn 和 inline tools 仍可运行。确定未受理的提交可以失败；请求超时或响应丢失则必须按原幂等键查询，不能假定未受理，也不能换键重提。已有 admission 可以是 queued，不能伪装成执行中。Workflow step 的 at-least-once 语义不等于外部副作用 exactly-once；付费或不可逆操作必须使用稳定 operation ID、远端幂等键或可查询关联 ID。
-
-Job admission 与 dispatch intent 必须在同一 Runtime 事务提交；worker 用持久派发记录恢复启动。`start()` 异常可能表示结果未知，不能直接记为确定失败。run 绑定在等待期间持续有效；重复 run 的唯一 claim 不能代替同一 run 内每次副作用的取消、冻结 execution capability 与幂等检查。完成/失败通过幂等 settlement 写入业务状态，reconciler 修复引擎终态与业务未收口的窗口，不能仅依赖内存 completion watcher。
+[Tools](durable-execution.md) 负责受理、派发、步骤认领、取消补偿和结果交付。断流重连沿用原操作引用，不能换键重提或读取 Workflow World。普通 Turn 和本地文件工具不依赖 Tools 就绪。
 
 审批和外部结果先结算持久 Interaction，再恢复 parked Turn；早到 decision、重复 settlement 和丢响应都按 subject/idempotency 对账。敏感副作用实际执行前重新验证 Call、accepted FrozenExecutionPlan、Clearance、ExecutionPermit、冻结 capability 的 operation/resource binding 与取消状态。产品用户授权由上层 App 在签发 capability 前完成，Runtime 不在恢复中反查 tenant、workspace 或用户。未知付费结果进入 reconciliation，不能由默认 retry 再次收费。
 
@@ -61,7 +57,7 @@ Chat 继续向浏览器提供 `/conversations` 产品 API：
 - Chat 负责列表、手动命名和项目/Canvas 绑定。共享 Runtime 在接收首条用户消息的同一笔提交里记录 `session.title-set`，两端从该事件读取自动标题。
 - 分叉沿用同一预留与绑定流程。Chat 将 `message_id` 和 `request_id` 连同源 Session 路径持久化，向浏览器返回新会话的 `id`、`source_conversation_id` 和 `source_message_id`。Runtime 用源 Session 和请求键确定分支身份，同键异起点拒绝。重放成功请求先返回既有分支，不受源会话后续运行或文件变化影响。
 - Chat 不持久化 messages、run journal、tool execution、Sandbox 或 Job；
-- Chat 或其他产品宿主负责解析 Admin/Knowledge/Storage/Canvas 的业务授权，并向 Runtime 投影短期 capability；Runtime worker/sandbox 只消费 tenant-neutral 的 Session/资源能力。
+- Chat 负责产品授权并投影短期能力。Runtime 只得到去身份的模型与工具能力，向 Tools 出示独立工具授权。Tools 在 AI Gateway 验证并取得主体，按当前权限选择媒体模型。
 
 Chat 与 Runtime 分别提交各自的 PostgreSQL 事务。创建和分叉按原请求键重试，Chat 从预留记录读取请求并绑定 Runtime 返回的 Session。删除先将本地映射置为 `deleting`，收到 Runtime 的 2xx 或 404 后才删除映射。远端结果未知时保留意图并记录错误，同一请求可以继续处理。这些顺序由 [Chat 用例](../../apps/backend/services/chat/internal/application/service.go)和[失败与重试测试](../../apps/backend/services/chat/internal/application/service_saga_test.go)约束。
 
@@ -105,7 +101,7 @@ Stop 可以只改变 attempt 状态，journal 位置保持不变。因此[提交
 
 ## Sandbox 边界
 
-`runtime-sandbox` 可以与另外两个角色使用同一 Node 镜像，但必须独立容器/Pod、Service 和 ServiceAccount。它只接受 `runtime` workload token；guest 不获得 Runtime DB、Workflow DB、Storage、模型或 provider 凭据。
+`runtime-sandbox` 可以与 Runtime server 使用同一 Node 镜像，但必须独立容器/Pod、Service 和 ServiceAccount。它只接受 `runtime` workload token；guest 不获得 Runtime DB、Workflow DB、Storage、模型或 provider 凭据。
 
 controller 通过 Docker 或 Kubernetes adapter 管理 guest。生产 K8s 使用 gVisor、独立执行 namespace、网络策略、配额和 egress proxy；缺失隔离条件时启动/执行失败，不回退宿主机。未来若需要预热池、跨节点调度、快照迁移或高密度编排，可在同一 role contract 后替换 Go control plane；Go 组件仍是计算 adapter，不成为 Session 或 Agent owner。
 
@@ -157,30 +153,11 @@ Interaction 结算沿用原 Turn，只有更换物理 owner 才增加 `session_t
 
 Chat 的数据库保存产品映射、用户记忆和消息评价，详见 [Chat 业务说明](../微服务/chat.md)。
 
-Workflow 使用自管理 PostgreSQL World 和官方 schema setup；Runtime 业务迁移与 World migration 分开执行、备份和恢复。
+### 部署与切换
 
-同一 Runtime image 必须同时包含：
+`runtime` 镜像提供 `src/cmd/server` 和 `src/cmd/sandbox`。server 持有 Session 库并注入模型、搜索、媒体和工作区端口。sandbox 独立部署和扩缩，只持有 guest 控制权限。两者均不启动 Workflow 或持有 World 数据库凭据。
 
-- server TypeScript source 与共享 runtime libraries；
-- Nitro 编译的顶层 `.output`；
-- sandbox controller 所需的 Docker/kubectl client；
-- worker durable Job 与其冻结 capability。
-
-角色启动命令分别为：
-
-- server：`node --import tsx src/cmd/server/main.ts`
-- worker：`node --import tsx src/cmd/worker/production.ts`
-- sandbox：`node --import tsx src/cmd/sandbox/main.ts`
-
-源码入口分别位于 `src/cmd/server`、`src/cmd/worker`、`src/cmd/sandbox`。worker 的开发入口负责加载 Workflow 开发产物；Nitro production build 生成 `.output/server/index.mjs` server，由 `production.ts` 在加载前固定 application-managed shutdown 模式。HTTP listener 与 Runtime bootstrap 各有一个明确 owner，但共享同一进程和 bundle lifecycle；不得从 bundle 外再次导入一份 bootstrap。`src/index.ts` role dispatcher、`RUNTIME_ROLE` 环境分支和 `/runtime/worker` 子包都属于禁止恢复的旧结构。
-
-部署使用同一个 `runtime:<immutable-tag>`，但分别配置 readiness、资源和凭据。Sandbox controller 不挂 Runtime/Workflow DB secret。Server、worker、sandbox 可以独立扩缩；发布必须同时验证三角色构建，不能只验证 server。
-
-独立 database 不等于独立故障域：同 PostgreSQL 集群仍共享容量和故障。World retention 覆盖活跃 Job、Hook 等待及恢复窗口；业务结果先持久化，不能靠仍未清理的引擎日志提供历史。备份恢复必须核对业务/引擎时间点和外部 operation，缺失 run 不自动触发重做。
-
-Postgres World 是自托管 reference implementation。flow route 必须只接受受保护的内部 delivery，Gateway 不公开转发，业务 middleware 不得消费其请求体；不假定引擎自带鉴权或端到端加密。shutdown 保持 flow handler/数据库可用直到 `world.close()` 收口，再关闭依赖。并发、队列积压、补偿 backlog、未知结果与资源回收均需可观测。
-
-durable Job 必须能跨正常部署继续：绑定 definition/release，兼容变更验证 replay；不兼容变更保留旧代码及其 delivery 路由直到旧 Job 收口。reference World 不自动提供版本路由；未验证该能力前采用兼容发布或停收 drain，不能用同一镜像标签掩盖恢复代码已经消失。
+`tools` 镜像运行 Nitro 和 Workflow。应用库与自管理的 PostgreSQL World 分别迁移、备份和恢复。旧受理停止、既有任务核对和归档见[切换规则](durable-execution.md#部署与切换)。
 
 ## 被否决方案
 
@@ -189,7 +166,7 @@ durable Job 必须能跨正常部署继续：绑定 definition/release，兼容�
 | 单独 `runtime-agent` | 本阶段不采用。server 内运行 loop 简化交接；未来若有资源/扩缩证据可拆进程，Session ownership 与协议保持不变 |
 | 每个 Turn 使用 Workflow/WorkflowAgent | 否决。增加 replay、版本与 World 耦合，且普通 artifact/Bash 没有 durable Job 需求 |
 | 保留独立 Executor/Sandbox 服务，Runtime 只做 facade | 否决。继续存在多执行 owner、独立数据库和跨服务胶水 |
-| 三角色放在一个进程 | 否决。worker 的恢复/扩缩与 sandbox 的权限边界需要进程隔离 |
+| 执行、媒体与沙箱放在一个进程 | 否决。worker 的恢复/扩缩与 sandbox 的权限边界需要进程隔离 |
 | Runtime server 同时用 Node 和 Go | 否决。单进程不混合语言；未来 Go 只作为独立 sandbox control-plane adapter |
 
 ## 实现与验证边界
@@ -197,7 +174,7 @@ durable Job 必须能跨正常部署继续：绑定 definition/release，兼容�
 事实入口：
 
 - Runtime server 与 Turn host：[server entry](../../apps/backend/services/runtime/src/cmd/server/main.ts)、Session journal adapter 与 [agent application](../../apps/backend/services/runtime/src/application/agent)
-- Runtime worker：[production wrapper](../../apps/backend/services/runtime/src/cmd/worker/production.ts)、[Nitro app and lifecycle owner](../../apps/backend/services/runtime/src/cmd/worker/app.ts)、[task application](../../apps/backend/services/runtime/src/application/tasks)、[workflows](../../apps/backend/services/runtime/workflows)
+- 平台任务见 [Tools 入口](../../apps/backend/services/tools/src/bootstrap/worker-app.ts)、[任务实现](../../apps/backend/services/tools/src/application/tasks)和[工作流](../../apps/backend/services/tools/workflows)。
 - Sandbox controller：[sandbox app assembly](../../apps/backend/services/runtime/src/bootstrap/sandbox-app.ts)、[engine](../../apps/backend/services/runtime/src/sandbox/engine.ts)
 - 启动装配：[bootstrap](../../apps/backend/services/runtime/src/bootstrap)
 - 进程配置：[config](../../apps/backend/services/runtime/src/config)；配置解析不属于 bootstrap，底层模块不得导入启动装配层
@@ -205,7 +182,7 @@ durable Job 必须能跨正常部署继续：绑定 definition/release，兼容�
 - 服务图：[services.yaml](../../services.yaml)
 - K8s 三角色：[runtime base](../../infra/k8s/base/runtime)
 
-完成门槛包括 Runtime/Chat tests 与 builds、三份 OpenAPI contract、transport codegen、fresh migration integration、service graph、K8s render、Single-VPS Compose、同一 Linux image 启动三个角色。类型检查或 mock 单测不能替代 Workflow World、Docker/gVisor/Kubernetes 与多进程故障验证。
+验证应分别覆盖 Runtime 两个入口、Tools 镜像和数据库、契约生成、服务图、Kubernetes 与 Single-VPS。单元测试不能代替真实 World、容器与多进程故障验证。
 
 当前实现已要求 Chat 与 Runtime 复用稳定 `request_id`。Runtime 先按 workload caller 与请求键查询既有 Session：同键同 canonical fingerprint 返回原结果，同键异参明确冲突；该键不含 tenant/workspace/user，也不把 workspace 当进程锁、并发锁或请求唯一键。durable task 的 `(owner_service, owner_ref)` 同时绑定 type 与规范化 payload。业务 task row 也是持久 dispatch intent：`start()` 结果未知时保持 queued，周期恢复可启动候选 run，首个 `claimTaskStep` 原子绑定唯一 run，其他候选在副作用前失败。
 
@@ -220,4 +197,4 @@ PostgreSQL integration case 需要启用集成环境。真实 Postgres World 恢
 - [Workflow 幂等](https://workflow-sdk.dev/docs/foundations/idempotency)、[版本管理](https://workflow-sdk.dev/docs/foundations/versioning)：区分 run 去重与副作用幂等；接口必须核对安装版本，托管版本路由不能套用于自托管 World。
 - [Postgres World](https://github.com/vercel/workflow/blob/main/packages/world-postgres/README.md)、[Hono integration](https://workflow-sdk.dev/docs/getting-started/hono)：验证自托管鉴权、shutdown、重投与官方构建路径。
 
-三角色、Session 聚合、执行权限与上层业务状态的分界是本项目决策；公开实践用于验证边界，不替代代码和目标环境验收。
+Session 聚合、执行权限与上层业务状态的分界由本项目决定。公开实践不能替代代码和目标环境验收。

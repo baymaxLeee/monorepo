@@ -1,4 +1,5 @@
-import { propagationHeaders } from "#runtime/foundation";
+import { propagationHeaders } from "@backend/platform-node/foundation";
+
 import {
   RuntimeSandboxClient,
   type SandboxContinue,

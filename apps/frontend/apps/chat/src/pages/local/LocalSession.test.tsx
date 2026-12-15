@@ -54,17 +54,6 @@ vi.mock("@repo/ai-elements", () => ({
     </span>
   ),
 }));
-vi.mock("@repo/api/chat", () => ({
-  getLocalInferenceConfig: vi.fn(async () => ({
-    providerId: "provider",
-    providerName: "comer",
-    reasoningEffort: "medium",
-    model: "test-model",
-    contextWindow: 100_000,
-    maxOutputTokens: 4000,
-    instructions: "",
-  })),
-}));
 vi.mock("@repo/api/ai-gateway", () => ({
   listProviders: vi.fn(async () => [{ id: "provider", model: "test-model", provider_kind: "chat", is_enabled: true }]),
 }));
@@ -217,6 +206,7 @@ function fixture(status: LocalSessionSnapshot["status"] = "idle", segment: Local
     mode: "local",
     title: "Local",
     workspace: "/project",
+    model: "test-model",
     providerId: "provider",
     reasoningEffort: "medium",
     authorizationMode: "ask-for-approval",

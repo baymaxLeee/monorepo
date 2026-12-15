@@ -35,9 +35,9 @@ COMER_HOME=/absolute/path/to/comer just app
 
 原生选择后，App Server 按身份分区安装个人插件，worker 解析平台选择并合并本机选择。模型调用前持久化去密的 Turn 快照，MCP 执行所需授权仅在内存中持有。
 
-Chat 部署需应用新增版本化迁移。本地和云端共用 IAM 身份与 Admin 模型授权，不需要本地专属额度配置。接纳请求记录预留用量，完成后按 usage 结算；取消、崩溃或未知结果保留预留用量用于 accounting，不以独立日配额拒绝本地请求。重复请求与并发请求仍受准入保护；每次模型重试使用新的 request ID 和独立预留记录。
+本机 App Server 经 Gateway 使用 IAM 登录、AI Gateway 模型及额度、Admin 平台插件、Tools 搜索及媒体、Storage 授权上传。会话、审批与评分在本机分区保存。打开云端会话走独立的 Chat 路径。验证[双向隔离](../../docs/ADR/client-resource-boundaries.md#两条业务路径的依赖边界)时阻断另一侧业务出口，从打包客户端冷启动。
 
-模型流在开始响应后中断时，Runtime relay 发送脱敏的 AI SDK 原生 `error` part 并完整结束 NDJSON；Desktop 遇到本机 HTTP body 截断时使用同一终态语义，不把 `ERR_INCOMPLETE_CHUNKED_ENCODING` 等 Chromium 传输细节暴露给会话。如果中断发生在任何正文、推理或工具协议输出之前，单 ModelRun adapter 最多按明确的可重试网络错误自动重连 3 次，使用约 200/400/800 ms 的指数退避并加入小幅抖动；界面显示当前次数，恢复后清除。第 4 次调用仍失败才终止本轮并提示用户。任何语义输出开始后都不自动重放，模型慢本身不是重试证据，未知结果仍保留预留用量。
+模型流断开时显示脱敏错误。只有在正文、推理与工具协议输出之前，[共享策略](../../packages/runtime-core/src/execution/model-port/call/retry.ts)才会对明确的暂时失败重试，最多五次。每次独立预占，已发送但结果未知的尝试按平台规则保守结算。已产生语义输出后不会自动重放。
 
 只支持 macOS 本地执行。managed 命令和文件 helper 使用 Seatbelt；`:workspace` 可修改所选项目的源码、构建产物和普通配置，[共享权限策略](../../packages/runtime-core/src/execution/policy/permissions.ts)列出的项目元数据目录默认只读，但不能读写 Desktop 控制目录，命令网络默认关闭。`:danger-full-access` 仍经过共享 `ExecPolicy` 与危险命令 admission，并编译为 disabled profile，其命令由 native supervisor 以当前 macOS 用户直接启动，不再施加 Seatbelt；因此文件、Unix socket、本机端口、Keychain、网络和其他用户资源与同一用户 shell 一致。普通复合 shell 在当前权限下执行。在受管模式下，Agent 会收到提示，使用 Chrome 或 Chromium 验证页面时，即使带有 `--headless`，也应单独为浏览器启动命令申请 `require_escalated` 并使用临时 `--user-data-dir`。验证结果以进程退出码和实际产物为准。命令继承登录 shell、真实 `HOME` 与 `TMPDIR`；安装到用户目录或 Homebrew 的 CLI 会对用户后续终端真实生效。terminal/process service 属于当前 Turn，命令完成、取消、Turn 结束或父进程退出后清理，后续 Turn 不能续接旧句柄。文件保存使用内容 hash 检查冲突，不静默覆盖外部编辑；外部编辑器不参与本应用队列，因此这不是对所有本机进程的文件系统事务。
 
@@ -47,7 +47,7 @@ Chat 部署需应用新增版本化迁移。本地和云端共用 IAM 身份与 
 
 本地 worker 崩溃后由 App Server 尝试替换。收到恢复事件后重新打开会话。在途请求失败后应先查看已提交结果。服务进程断开时，重新登录或重开客户端以发现宿主。
 
-云端与本地使用同一套 [Agent 内核](../../docs/ADR/agent-runtime.md)。桌面窗口、登录、目录选择、原生确认、文件预览与 IPC 在本包内。推理中继、SQLite、沙箱、工具审批、子任务和恢复由 [runtime-local](../../packages/runtime-local/src/server.ts) 统一持有。
+云端与本地使用同一套 [Agent 内核](../../docs/ADR/agent-runtime.md)。桌面窗口、登录、目录选择、原生确认、文件预览与 IPC 在本包内。模型传输、SQLite、沙箱、工具审批、子任务和恢复由 [runtime-local](../../packages/runtime-local/src/server.ts) 统一持有。
 
 插件 catalog/release/installation/activation 与凭据边界见 [Agent plugin ADR](../../docs/ADR/agent-plugins.md)。
 

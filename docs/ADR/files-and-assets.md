@@ -23,9 +23,15 @@ Storage 只把它与 `owner_service`、generation 和精确 Asset/revision 一�
 HMAC 的 upload capability 上传，裸 session ID 不授权；最后由 owner 根据原 intent finalize。浏览器
 不能绕过 owner 直接构造通用上传。稳定 client_ref 支持中断重试；finalize 前不是可见业务资源。
 
+[媒体参考](durable-execution.md#媒体生成)由 [Tools](../../apps/backend/services/tools/src/api/http/routes/generations.ts) 以独立 workload 准备。两端通过[共同客户端](../../packages/platform-client/src/tools.ts)上传各自获准读取的文件，裸资产 ID 不能转移权限。
+
+1. 上传意图绑定调用方、用户及作用域、稳定操作引用、槽位、路径和内容摘要。宿主只获限时上传计划。
+2. Tools 校验上传归属、文件名、类型、大小、完成状态与实际 revision 的 SHA-256。音视频需要供应商可访问的签名地址，见[素材交付](../../apps/backend/services/tools/src/infrastructure/clients/storage-media.ts)。AI Gateway 不签名或回查 Storage。
+3. 生成结果使用供应商限时地址。宿主在有效期内取得字节、验证后分别发布。云端登记会话文件，本机写入授权目录。供应商临时地址不能作为会话文件引用，过期失败不能重做付费调用。
+
 Web Chat 通过已授权的产品会话申请上传。Runtime 将身份、Session 和前端的 `client_ref` 绑定到 Storage 上传凭据。上传完成后，Runtime 校验归属和状态，在同一个事务中登记固定 revision 的会话文件和 strong Claim intent。重复完成会返回同一个 `file_id`。同名文件按上传 ID 分目录，原件在沙箱中的稳定只读路径为 `/workspace/sources/attachments/<upload-id>/<filename>`。
 
-用户附件使用 AI SDK 原生 `file`。工具发布的文件由共享 Runtime 从已提交结果投影为[正文文件引用](chat-ui-protocol.md#91-文件身份与正文引用)。Chat 将当前产品会话的文件路由映射到 Runtime Session，Runtime 从文件记录取得文件名、类型和路径。模型通过工作区工具读取普通文件，视觉输入按需从 Storage 的原件生成有尺寸上限的图片。显式导入知识时，Knowledge 管理相应文档。生成媒体的会话引用由 Runtime 持有。
+用户附件使用 AI SDK 原生 `file`。工具发布的文件由共享 Runtime 从已提交结果投影为[正文文件引用](chat-ui-protocol.md#91-文件身份与正文引用)。Chat 将当前产品会话的文件路由映射到 Runtime Session，Runtime 从文件记录取得文件名、类型和路径。模型通过工作区工具读取普通文件，视觉输入按需从 Storage 的原件生成有尺寸上限的图片。显式导入知识时，Knowledge 管理相应文档。云端生成媒体的会话引用由 Runtime 持有。
 
 服务上传使用 caller-scoped 幂等键；相同键/元数据重放返回已有 revision，冲突元数据拒绝。上传完成
 时 Storage 为 caller 创建覆盖精确 revision 的 24 小时 active lease，作为该 workload 接纳资源的

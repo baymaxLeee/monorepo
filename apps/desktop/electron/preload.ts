@@ -44,7 +44,8 @@ if (process.isMainFrame && expected && location.origin === decodeURIComponent(ex
     openDelegatedTaskStream: (id, taskId, parentSessionId) =>
       call("openDelegatedTaskStream", { id, taskId, parentSessionId }),
     closeDelegatedTaskStream: (subscriptionId) => call("closeDelegatedTaskStream", subscriptionId),
-    getFeedbackTarget: (id, target) => call("getFeedbackTarget", { id, target }),
+    listFeedback: (id) => call("listFeedback", id),
+    setFeedback: (id, target, rating) => call("setFeedback", { id, target, rating }),
     getSession: (id, cursor) => call("get", { id, cursor }),
     forkSession: (id, target) => call("forkSession", { id, target }),
     changeHistory: (id, expectedLeaf, action, clientCapabilities) =>

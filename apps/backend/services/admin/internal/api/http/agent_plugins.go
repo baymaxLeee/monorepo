@@ -343,3 +343,28 @@ func (h *Handler) UninstallAgentPlugin(c *gin.Context, pluginID string) {
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+func (h *Handler) ResolveAgentPlugins(c *gin.Context) {
+	w, r := c.Writer, c.Request
+	a, err := actor(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	var input struct {
+		Activations []domain.AgentPluginActivation `json:"activations"`
+	}
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&input) != nil || len(input.Activations) == 0 {
+		writeError(w, application.BadRequest("plugin activations required"))
+		return
+	}
+	snapshot, err := h.Plugins.ResolveForDevice(r.Context(), a, input.Activations)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, snapshot)
+}

@@ -48,6 +48,15 @@ func (service *Service) proxyTokenRequest(input ProxyInput, path, expectedKind s
 	if !provider.IsEnabled || provider.Kind != expectedKind {
 		return ProxyResult{}, fmt.Errorf("provider is not an enabled %s provider", expectedKind)
 	}
+	if (input.Stateless || input.ExpectedBinding != "") && input.ExpectedBinding != modelBinding(provider) {
+		return ProxyResult{}, Conflict("model configuration changed")
+	}
+	if input.Stateless {
+		input.Body, err = validateStateless(input.Body, provider)
+		if err != nil {
+			return ProxyResult{}, err
+		}
+	}
 	input.Model = provider.Model
 	input.ProviderID = provider.ID
 	input.Now = service.Clock.Now()
@@ -85,6 +94,9 @@ func (service *Service) proxyTokenRequest(input ProxyInput, path, expectedKind s
 	requestContext, stopHeartbeat := service.maintainCapture(input.Context, attempt)
 	defer stopHeartbeat()
 	request = request.WithContext(requestContext)
+	if input.OnCapture != nil {
+		input.OnCapture()
+	}
 	response, err := service.Transport.Do(request)
 	if err != nil {
 		settled, settleErr := service.Repository.Settle(context.WithoutCancel(input.Context), attempt, domain.Usage{}, false, service.Clock.Now())
@@ -94,7 +106,21 @@ func (service *Service) proxyTokenRequest(input ProxyInput, path, expectedKind s
 	if input.StartResponse != nil {
 		input.StartResponse(response.StatusCode, response.Header)
 	}
-	usage, exact, copyErr := forwardAndObserve(response.Body, input.Downstream, input.Flush, response.Header.Get("Content-Type"))
+	var usage domain.Usage
+	var exact bool
+	var copyErr error
+	if input.Stateless {
+		if response.StatusCode != http.StatusOK || !strings.Contains(response.Header.Get("Content-Type"), "text/event-stream") {
+			copyErr = NewError(http.StatusBadGateway, "AI_PROVIDER_UNAVAILABLE", "模型服务暂时不可用")
+			if response.StatusCode >= 400 && response.StatusCode < 600 {
+				copyErr = NewError(response.StatusCode, "AI_PROVIDER_REJECTED", "模型服务拒绝了请求")
+			}
+		} else {
+			usage, exact, copyErr = forwardResponses(response.Body, input.Downstream)
+		}
+	} else {
+		usage, exact, copyErr = forwardAndObserve(response.Body, input.Downstream, input.Flush, response.Header.Get("Content-Type"))
+	}
 	settled, settleErr := service.Repository.Settle(context.WithoutCancel(input.Context), attempt, usage, exact, service.Clock.Now())
 	return ProxyResult{Status: response.StatusCode, Header: response.Header, Balance: settled}, errors.Join(copyErr, settleErr)
 }

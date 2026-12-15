@@ -6,7 +6,7 @@ Requests carry a UUID, a method and optional parameters. Responses correlate by 
 
 [bridge.ts](bridge.ts) owns shared session commands and event types plus the capability-only Electron preload interface. The renderer can use an approved directory picker, request a file reference, confirm removal or issue previews without gaining a raw local transport. The CLI uses the local client directly. Run `just sync` to generate bindings in `packages/runtime-local/contracts` and `@repo/shared/desktop`.
 
-The native plugin picker installs a user-selected package into the authenticated scope. Listing and import return only a plugin ID and display name. Local thread creation marks personal activations with `origin: "local"`. Only platform activations cross the inference relay's plugin resolver.
+The native picker installs a package in the authenticated scope. Listing and import expose only its ID and display name. Personal activations use `origin: "local"`. Empty and personal-only selections stay on the device. Only explicit platform selections are sent to [Admin](../../docs/ADR/agent-plugins.md).
 
 Messages use AI SDK UIMessage and UIMessageChunk. Register the listener before requesting a snapshot or sending a message. The segment holds coalesced chunks, transient status and nextIndex. Ignore earlier indices in the same segment. Recover a gap by taking a fresh snapshot. A null chunk closes this segment. A session-changed notification invites other viewers to attach to a new segment or reload history. Remove invalidates the session on other clients.
 
@@ -14,9 +14,13 @@ Stop requires the session ID and expectedTurnId. The worker rechecks it after ad
 
 The App Server owns worker replacement. Interrupted calls fail. A runtime-ready event tells connected clients to reload state after a worker reopens its partition. Losing the server connection requires a new handshake.
 
-[inference.ts](inference.ts) defines the separate LanguageModelV4 relay. Cloud Runtime and the local host compile the same validators. The App Server forwards approved platform requests including config, plugin resolution, inference, media and search. The relay emits one stream-start, progress records and heartbeats. Each UTF-8 NDJSON record including LF is bounded by the contract. Only the local model adapter converts provider events into UI events. Provider credentials and MCP connection grants never cross preload.
+## Model transport
 
-Only `POST /local-inference/stream` accepts a larger JSON body. The [request limit](inference.ts) allows for the Base64 expansion of 20 MiB of source material plus 64 KiB of JSON overhead (28,027,563 bytes in total). This is one budget for the whole serialized request. The local host measures UTF-8 before sending. Runtime checks the envelope again after Chat resolves the provider and re-encodes the request, including when Content-Length is absent. Ordinary local inference routes retain the 2 MiB limit. The independent 8 MiB response record limit is unchanged.
+[inference.ts](inference.ts) owns the public model configuration and byte limits. The App Server fetches the binding from AI Gateway and supplies the quoted digest in `If-Match` on the stateless Responses request. The SDK runs in the partition worker. The host attaches platform credentials and reads the SSE transport on demand. Cancellation closes the upstream reader. Authentication and provider credentials never cross preload.
+
+The serialized request limit is 28,027,563 UTF-8 bytes including encoded images, history, JSON and tools. The host measures the final body. AI Gateway also checks bodies without Content-Length and bounds SSE event data at 8 MiB. [Model events](../../docs/ADR/sandbox-execution-modes.md#本地推理与-provider-凭据), connection frames and UI messages have distinct consumers.
+
+The local feedback methods read or mutate the partition database. Search and generation use Tools. The trusted host uploads selected references to the signed Storage destination.
 
 A local size rejection or HTTP 413 maps to `model_request_too_large` with `reason: "context"`. It never retriggers an identical network request. Before semantic output, a main model step can recover once by compacting and projecting again. A failed approval review denies the pending action.
 

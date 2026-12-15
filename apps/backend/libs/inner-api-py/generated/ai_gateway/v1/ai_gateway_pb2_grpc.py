@@ -4,6 +4,7 @@ import grpc
 import warnings
 
 from ai_gateway.v1 import ai_gateway_pb2 as ai__gateway_dot_v1_dot_ai__gateway__pb2
+from common.v1 import context_pb2 as common_dot_v1_dot_context__pb2
 
 GRPC_GENERATED_VERSION = '1.85.1'
 GRPC_VERSION = grpc.__version__
@@ -46,6 +47,11 @@ class CapabilityServiceStub:
                 request_serializer=ai__gateway_dot_v1_dot_ai__gateway__pb2.ListProviderCapabilitiesRequest.SerializeToString,
                 response_deserializer=ai__gateway_dot_v1_dot_ai__gateway__pb2.ListProviderCapabilitiesResponse.FromString,
                 _registered_method=True)
+        self.ResolveToolGrant = channel.unary_unary(
+                '/ai_gateway.v1.CapabilityService/ResolveToolGrant',
+                request_serializer=ai__gateway_dot_v1_dot_ai__gateway__pb2.ResolveToolGrantRequest.SerializeToString,
+                response_deserializer=common_dot_v1_dot_context__pb2.ActorContext.FromString,
+                _registered_method=True)
         self.ListProviderCatalog = channel.unary_unary(
                 '/ai_gateway.v1.CapabilityService/ListProviderCatalog',
                 request_serializer=ai__gateway_dot_v1_dot_ai__gateway__pb2.ListProviderCatalogRequest.SerializeToString,
@@ -70,6 +76,12 @@ class CapabilityServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ResolveToolGrant(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def ListProviderCatalog(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
@@ -88,6 +100,11 @@ def add_CapabilityServiceServicer_to_server(servicer, server):
                     servicer.ListProviderCapabilities,
                     request_deserializer=ai__gateway_dot_v1_dot_ai__gateway__pb2.ListProviderCapabilitiesRequest.FromString,
                     response_serializer=ai__gateway_dot_v1_dot_ai__gateway__pb2.ListProviderCapabilitiesResponse.SerializeToString,
+            ),
+            'ResolveToolGrant': grpc.unary_unary_rpc_method_handler(
+                    servicer.ResolveToolGrant,
+                    request_deserializer=ai__gateway_dot_v1_dot_ai__gateway__pb2.ResolveToolGrantRequest.FromString,
+                    response_serializer=common_dot_v1_dot_context__pb2.ActorContext.SerializeToString,
             ),
             'ListProviderCatalog': grpc.unary_unary_rpc_method_handler(
                     servicer.ListProviderCatalog,
@@ -151,6 +168,33 @@ class CapabilityService:
             '/ai_gateway.v1.CapabilityService/ListProviderCapabilities',
             ai__gateway_dot_v1_dot_ai__gateway__pb2.ListProviderCapabilitiesRequest.SerializeToString,
             ai__gateway_dot_v1_dot_ai__gateway__pb2.ListProviderCapabilitiesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ResolveToolGrant(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ai_gateway.v1.CapabilityService/ResolveToolGrant',
+            ai__gateway_dot_v1_dot_ai__gateway__pb2.ResolveToolGrantRequest.SerializeToString,
+            common_dot_v1_dot_context__pb2.ActorContext.FromString,
             options,
             channel_credentials,
             insecure,
