@@ -119,8 +119,7 @@ a narrower result would be unreliable.
 code gate sequentially with `CI=true`, stops on the first failure and writes logs plus
 `result.json` under the worktree's Git directory (`git rev-parse --git-path agent-ci`).
 The default base is `origin/main`; fetch it first when using these diagnostic
-commands. Missing bases fail closed. Results are diagnostic evidence, never a
-reusable push permission.
+commands. Missing bases fail closed. Results are diagnostic evidence.
 
 The code gate installs only the dependency families selected by the diff, then
 runs scoped lint/type checks, affected tests and affected application builds.
@@ -180,10 +179,10 @@ Agent procedure:
    snapshot; committing is not a reason to repeat tests or builds. Generated-contract
    differences need review and commit; `sync-check` compares generated files with
    the Git index and reports new untracked outputs.
-5. For an authorized push run `just push origin <current-branch>`. The command
-   records the current HEAD and leaves staged, unstaged and untracked changes
-   untouched. It fetches remote main and the destination and rejects a branch
-   behind main or a diverged destination. It rechecks HEAD and the remote refs
+5. `just push origin <current-branch>` records the current HEAD and leaves
+   staged, unstaged and untracked changes untouched. It fetches remote main
+   and the destination and rejects a branch behind main or a diverged
+   destination. It rechecks HEAD and the remote refs
    before pushing the recorded SHA. If a ref moved, review the new commits
    before retrying. It runs no lint, test or build. New feature branches are
    supported. Main is the integration branch. Custom release destinations are

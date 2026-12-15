@@ -122,9 +122,8 @@ Do not invent limits or orchestration policy.
   the owning tool, inspect and re-stage intentional fixes when committing.
 - Prefer source, logs, tests and local APIs. Use computer/browser tools only
   for requested interaction or claims that require real rendering.
-- Ask only for unresolved decisions affecting scope, product behavior or
-  external state. Reuse existing authorization. Destructive recovery requires
-  explicit authorization, exact targets and the owning runbook.
-- Commit and push only when authorized. Use scoped Conventional Commits and
-  the [local CI loop](scripts/README.md#local-ci-and-fast-push). Push via
+- Destructive recovery requires explicit authorization, exact targets and the
+  owning runbook.
+- Use scoped Conventional Commits and the
+  [local CI loop](scripts/README.md#local-ci-and-fast-push). Push via
   `just push` only. Never bypass failures with raw Git, force or hook overrides.

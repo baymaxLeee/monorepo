@@ -34,8 +34,7 @@ Node workspace dependency/dev/peer/optional 构成源码依赖图，应用保持
 空套件与 runner 政策由[测试规范](../开发规范/testing.md)维护；缺环境/跳过不得
 算通过。测试工具变更执行全量入口；仅文档变更不需要应用构建。
 
-推送授权与验证生命周期由[本地验证与受控推送](verified-push.md)维护；
-模型负责诊断修复，推送命令检查 Git 引用并发送固定提交，远端 CI 对该 SHA 执行代码门禁。
+[本地验证与受控推送](verified-push.md)说明 Git 引用检查与远端 CI 的分工。
 
 ## 端到端代码规范与提交前自检
 
