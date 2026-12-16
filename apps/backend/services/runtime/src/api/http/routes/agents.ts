@@ -118,12 +118,6 @@ export function createAgentsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
         .min(8)
         .max(64)
         .regex(/^[a-zA-Z0-9_-]+$/),
-      client_capabilities: z
-        .object({
-          ui_agent: z.literal("ui-sdk").optional(),
-        })
-        .strict()
-        .optional(),
       capabilities: capabilitiesSchema,
     })
     .strict();
@@ -168,7 +162,7 @@ export function createAgentsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
 
       const capabilities = {
         ...payload.capabilities,
-        ...(payload.client_capabilities?.ui_agent ? { client: { uiAgent: payload.client_capabilities.ui_agent } } : {}),
+        ...(c.req.header("X-Caller-Service") === "canvas" ? { client: { uiAgent: "ui-sdk" } } : {}),
       } satisfies TurnCapabilities;
       const principalId = c.req.header("X-Authenticated-User-ID");
       if (!principalId) return c.json({ code: "unauthorized", message: "authenticated requester is required" }, 401);

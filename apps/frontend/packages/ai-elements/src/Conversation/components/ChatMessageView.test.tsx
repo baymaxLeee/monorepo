@@ -1,5 +1,5 @@
 import * as chatApi from "@repo/api/chat";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import type { DynamicToolUIPart } from "ai";
 import { expect, test, vi } from "vitest";
 
@@ -8,6 +8,7 @@ import type {
   InteractionResponseController,
 } from "../hooks/useInteractionResponseController";
 import { useChatStore } from "../store/useChatStore";
+import { renderConversation as render } from "../test/render";
 import { ChatImagePreview } from "./ChatImagePreview";
 import { ChatMessageView, type ChatMessageViewProps } from "./ChatMessageView";
 import { SessionApproval } from "./SessionApproval";
@@ -848,7 +849,9 @@ test("message actions keep copy, edit, regenerate, checkpoint, and branch operat
   expect(screen.queryByRole("button", { name: "点踩" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "重新生成" }));
   await waitFor(() => expect(onRegenerate).toHaveBeenCalledWith("assistant-b"));
-  fireEvent.click(screen.getByRole("button", { name: "上一个分支" }));
+  const previous = screen.getByRole("button", { name: "上一个分支" });
+  await waitFor(() => expect(previous.matches(":disabled, [aria-disabled=true]")).toBe(false));
+  fireEvent.click(previous);
   await waitFor(() => expect(onSelectBranch).toHaveBeenCalledWith("leaf-a"));
   fireEvent.click(screen.getByRole("button", { name: "从此处创建分支" }));
   await waitFor(() => expect(onFork).toHaveBeenCalledWith("assistant-b"));

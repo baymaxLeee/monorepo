@@ -101,7 +101,7 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: allow-chat-to-runtime
+  name: allow-products-to-runtime
 spec:
   podSelector:
     matchLabels:
@@ -111,8 +111,10 @@ spec:
   ingress:
     - from:
         - podSelector:
-            matchLabels:
-              app: chat
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [chat, canvas, canvas-worker]
       ports:
         - protocol: TCP
           port: 8015

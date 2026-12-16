@@ -51,7 +51,7 @@ Production deployment of the full backend stack. **Do not** `kubectl apply -k` t
      --from-literal=POSTGRES_USER=runtime \
      --from-literal=POSTGRES_PASSWORD=<from-1Password> \
      --from-literal=INTERNAL_API_TOKEN="$RUNTIME_TOKEN" \
-     --from-literal=INTERNAL_SERVICE_TOKENS="{\"chat\":\"$CHAT_TOKEN\"}"
+     --from-literal=INTERNAL_SERVICE_TOKENS="{\"chat\":\"$CHAT_TOKEN\",\"canvas\":\"$CANVAS_TOKEN\"}"
    ```
    Add or migrate the following keys in the same out-of-band Secret manager.
    The JSON receiver maps are exact; all references to one caller must use that
@@ -65,7 +65,7 @@ Production deployment of the full backend stack. **Do not** `kubectl apply -k` t
    | `canvas-secrets` | `INTERNAL_API_TOKEN=$CANVAS_TOKEN`; `INTERNAL_SERVICE_TOKENS={"runtime":"$RUNTIME_TOKEN"}` |
    | `chat-secrets` | `INTERNAL_API_TOKEN=$CHAT_TOKEN`, `INTERNAL_SERVICE_TOKENS={"runtime":"$RUNTIME_TOKEN"}` |
    | `knowledge-secrets` | `INTERNAL_API_TOKEN=$KNOWLEDGE_TOKEN`; `INTERNAL_SERVICE_TOKENS={"runtime":"$RUNTIME_TOKEN"}` |
-   | `runtime-server-secrets` | `INTERNAL_API_TOKEN=$RUNTIME_TOKEN`; `INTERNAL_SERVICE_TOKENS={"chat":"$CHAT_TOKEN"}` |
+   | `runtime-server-secrets` | `INTERNAL_API_TOKEN=$RUNTIME_TOKEN`; `INTERNAL_SERVICE_TOKENS={"chat":"$CHAT_TOKEN","canvas":"$CANVAS_TOKEN"}` |
    | `tools-secrets` | `INTERNAL_API_TOKEN=$TOOLS_TOKEN` and `INTERNAL_SERVICE_TOKENS={"gateway":"$GATEWAY_TOKEN","runtime":"$RUNTIME_TOKEN"}` |
    | `runtime-sandbox-secrets` | `INTERNAL_SERVICE_TOKENS={"runtime":"$RUNTIME_TOKEN"}`; `SANDBOX_EGRESS_AUTH_SECRET=$SANDBOX_EGRESS_AUTH_SECRET` |
    | `sandbox-egress-secrets` | `SANDBOX_EGRESS_AUTH_SECRET=$SANDBOX_EGRESS_AUTH_SECRET` (same value as Runtime Sandbox) |

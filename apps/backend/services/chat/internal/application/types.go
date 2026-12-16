@@ -3,17 +3,12 @@ package application
 import (
 	"context"
 	"encoding/json"
-	"io"
-	"net/http"
 	"time"
+
+	"github.com/example/monorepo/inner-api-go/sessionhost"
 )
 
-type AuthContext struct {
-	UserID        string
-	TenantID      string
-	WorkspaceID   string
-	WorkspaceRole string
-}
+type AuthContext = sessionhost.AuthContext
 
 type Conversation struct {
 	ID                   string
@@ -29,13 +24,12 @@ type Conversation struct {
 	TenantID             string
 	WorkspaceID          string
 	Title                string
-	PluginSelections     []ConversationPluginSelection
-	PluginBindingsSource PluginBindingsSource
-	AttemptCount         int
-	NextAttemptAt        time.Time
-	LastError            *string
-	CreatedAt            time.Time
-	UpdatedAt            time.Time
+
+	AttemptCount  int
+	NextAttemptAt time.Time
+	LastError     *string
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 type ConversationSummary struct {
@@ -71,39 +65,14 @@ const (
 )
 
 type CreateConversationInput struct {
-	RequestID            string                        `json:"request_id"`
-	Title                *string                       `json:"title,omitempty"`
-	ProviderID           *string                       `json:"provider_id,omitempty"`
-	ReasoningEffort      *string                       `json:"reasoning_effort,omitempty"`
-	AuthorizationMode    *string                       `json:"authorization_mode,omitempty"`
-	PluginSelections     []ConversationPluginSelection `json:"plugin_selections,omitempty"`
-	PluginBindingsSource PluginBindingsSource          `json:"-"`
+	RequestID         string  `json:"request_id"`
+	Title             *string `json:"title,omitempty"`
+	ProviderID        *string `json:"provider_id,omitempty"`
+	ReasoningEffort   *string `json:"reasoning_effort,omitempty"`
+	AuthorizationMode *string `json:"authorization_mode,omitempty"`
 }
 
-type CreateCanvasConversationInput struct {
-	RequestID       string  `json:"request_id"`
-	Title           *string `json:"title,omitempty"`
-	ProviderID      *string `json:"provider_id,omitempty"`
-	ReasoningEffort *string `json:"reasoning_effort,omitempty"`
-	ProjectID       string  `json:"project_id"`
-	CanvasID        string  `json:"canvas_id"`
-}
-
-// ConversationPluginSelection stores only trusted product-host resource
-// bindings. Endpoint, header, credential, release and tool policy data never
-// enter Chat persistence.
-type ConversationPluginSelection struct {
-	PluginID string            `json:"plugin_id"`
-	Bindings map[string]string `json:"bindings,omitempty"`
-}
-
-type PluginBindingsSource string
-
-const (
-	PluginBindingsNone          PluginBindingsSource = "none"
-	PluginBindingsTrustedCanvas PluginBindingsSource = "trusted-canvas-host"
-)
-
+type ConversationPluginSelection = sessionhost.ConversationPluginSelection
 type ConversationIntent struct {
 	Operation            ConversationOperation
 	Input                CreateConversationInput
@@ -129,17 +98,8 @@ type Repository interface {
 	Close()
 }
 
-type RuntimeRequest struct {
-	Method              string
-	Path                string
-	Headers             http.Header
-	Body                io.Reader
-	AuthenticatedUserID string
-}
-
-type RuntimeClient interface {
-	Do(context.Context, RuntimeRequest) (*http.Response, error)
-}
+type RuntimeRequest = sessionhost.RuntimeRequest
+type RuntimeClient = sessionhost.RuntimeClient
 
 type InteractionResponseValue struct {
 	OptionID *string         `json:"optionId,omitempty"`
@@ -154,28 +114,6 @@ type InteractionResponseInput struct {
 	Value           *InteractionResponseValue `json:"value,omitempty"`
 }
 
-type RuntimeProviderCapability struct {
-	ToolGrant          string `json:"-"`
-	ID                 string `json:"id"`
-	Model              string `json:"model"`
-	BaseURL            string `json:"baseUrl"`
-	AccessToken        string `json:"accessToken"`
-	ContextWindow      int    `json:"contextWindow"`
-	MaxOutputTokens    int    `json:"maxOutputTokens"`
-	SupportsImageInput bool   `json:"supportsImageInput"`
-	ProviderKind       string `json:"providerKind,omitempty"`
-}
-
-type TurnCapabilities struct {
-	Provider  RuntimeProviderCapability `json:"provider"`
-	ToolGrant string                    `json:"toolGrant"`
-	Plugins   map[string]any            `json:"plugins"`
-	Skills    []map[string]any          `json:"skills"`
-	Memories  []UserMemory              `json:"memories"`
-}
-
-type TurnCapabilityResolver interface {
-	ResolveTurn(context.Context, AuthContext, *string, []ConversationPluginSelection) (TurnCapabilities, error)
-	ResolveProvider(context.Context, AuthContext, *string) (RuntimeProviderCapability, error)
-	ResolvePlugins(context.Context, AuthContext, []ConversationPluginSelection) (map[string]any, error)
-}
+type RuntimeProviderCapability = sessionhost.RuntimeProviderCapability
+type TurnCapabilities = sessionhost.TurnCapabilities
+type TurnCapabilityResolver = sessionhost.TurnCapabilityResolver

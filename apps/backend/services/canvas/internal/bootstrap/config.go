@@ -19,6 +19,7 @@ type Config struct {
 	Port               string
 	DatabaseURL        string
 	RedisURL           string
+	RuntimeServiceURL  string
 	PublicGatewayURL   string
 	AdminRPCTarget     string
 	AIGatewayRPCTarget string
@@ -49,6 +50,7 @@ func Load() (Config, error) {
 		PostgresDatabase      string `env:"POSTGRES_DATABASE" envDefault:"canvas"`
 		PostgresSSLMode       string `env:"POSTGRES_SSLMODE" envDefault:"disable"`
 		RedisURL              string `env:"REDIS_URL" envDefault:"redis://localhost:6379/0"`
+		RuntimeServiceURL     string `env:"RUNTIME_SERVICE_URL" envDefault:"http://localhost:8015"`
 		PublicGatewayURL      string `env:"PUBLIC_GATEWAY_URL" envDefault:"http://localhost:8000"`
 		AdminRPCTarget        string `env:"ADMIN_RPC_TARGET" envDefault:"localhost:9001"`
 		AIGatewayRPCTarget    string `env:"AI_GATEWAY_RPC_TARGET" envDefault:"localhost:9017"`
@@ -67,7 +69,7 @@ func Load() (Config, error) {
 	}
 	deployed := environment != "development"
 	if deployed {
-		for _, key := range []string{"POSTGRES_HOST", "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DATABASE", "REDIS_URL", "PUBLIC_GATEWAY_URL", "ADMIN_RPC_TARGET", "AI_GATEWAY_RPC_TARGET", "STORAGE_RPC_TARGET", "INTERNAL_API_TOKEN", "INTERNAL_SERVICE_TOKENS"} {
+		for _, key := range []string{"POSTGRES_HOST", "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DATABASE", "REDIS_URL", "RUNTIME_SERVICE_URL", "PUBLIC_GATEWAY_URL", "ADMIN_RPC_TARGET", "AI_GATEWAY_RPC_TARGET", "STORAGE_RPC_TARGET", "INTERNAL_API_TOKEN", "INTERNAL_SERVICE_TOKENS"} {
 			value, exists := os.LookupEnv(key)
 			if !exists || strings.TrimSpace(value) == "" {
 				return Config{}, fmt.Errorf("%s is required outside development", key)
@@ -103,6 +105,10 @@ func Load() (Config, error) {
 	if deployed && strings.HasPrefix(raw.StorageRPCTarget, "localhost:") {
 		return Config{}, fmt.Errorf("STORAGE_RPC_TARGET must not use localhost outside development")
 	}
+	runtimeURL, err := serviceURL("RUNTIME_SERVICE_URL", raw.RuntimeServiceURL)
+	if err != nil {
+		return Config{}, err
+	}
 	publicGatewayURL, err := serviceURL("PUBLIC_GATEWAY_URL", raw.PublicGatewayURL)
 	if err != nil {
 		return Config{}, err
@@ -111,9 +117,9 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("production PUBLIC_GATEWAY_URL must use https")
 	}
 	return Config{
-		Environment:        environment,
-		Port:               raw.Port,
-		PublicGatewayURL:   publicGatewayURL,
+		Environment:       environment,
+		Port:              raw.Port,
+		RuntimeServiceURL: runtimeURL, PublicGatewayURL: publicGatewayURL,
 		RedisURL:           raw.RedisURL,
 		AdminRPCTarget:     raw.AdminRPCTarget,
 		AIGatewayRPCTarget: raw.AIGatewayRPCTarget,
@@ -123,6 +129,7 @@ func Load() (Config, error) {
 		DatabaseURL:        fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s sslmode=%s", raw.PostgresHost, raw.PostgresPort, raw.PostgresUser, raw.PostgresPassword, raw.PostgresDatabase, raw.PostgresSSLMode),
 	}, nil
 }
+
 func Connect(ctx context.Context, cfg Config) (*pgxpool.Pool, error) {
 	config, err := pgxpool.ParseConfig(cfg.DatabaseURL)
 	if err != nil {

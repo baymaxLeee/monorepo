@@ -1,7 +1,13 @@
 import { authFetch } from "@repo/api";
-import { completeConversationAttachment, prepareConversationAttachment } from "@repo/api/chat";
 
-export async function uploadConversationFile(conversationId: string, clientRef: string, file: File) {
+import type { ConversationProduct } from "./product";
+
+export async function uploadConversationFile(
+  conversationId: string,
+  clientRef: string,
+  file: File,
+  { api: { completeConversationAttachment, prepareConversationAttachment } }: ConversationProduct,
+) {
   const mediaType = file.type || "application/octet-stream";
   const plan = await prepareConversationAttachment(conversationId, {
     client_ref: clientRef,

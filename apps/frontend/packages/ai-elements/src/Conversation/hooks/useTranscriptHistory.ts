@@ -1,9 +1,9 @@
-import type { MessageBranchGroup } from "@repo/api/chat";
 import { getErrorMessage } from "@repo/shared";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useCallback, useMemo, useState } from "react";
 
 import type { ChatUIMessage } from "../lib/chat-message";
+import type { MessageBranchGroup } from "../lib/product";
 
 export interface TranscriptPage {
   messages: ChatUIMessage[];

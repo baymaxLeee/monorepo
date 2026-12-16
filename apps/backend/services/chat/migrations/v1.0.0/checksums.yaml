@@ -5,3 +5,12 @@ steps:
       checksum: 3b522f3f0131f95c407b0d0459fa0e4d43bee7fec7f6e4dae27b6ccf12d47948
       files:
         v1.0.0.0.up.sql: 3e55e54c8b57ee2660e1d4802fe48d5b98a927c21bac2bcf123ab02883294e19
+    - version: v1.0.0.1
+      checksum: 8d3f2b1f96d6ce38917e7ece9b03b4b93628be74d8629b050f733ab64fc89e7e
+      files:
+        v1.0.0.1.down.sql: 47a564768fa3d870a100cc284a68a40ab9705ba93f7c1a4e101ca4e674fde79b
+        v1.0.0.1.up.sql: 323e3836b4fdacb5b9feb5973253f8d458900ea29a872d75275621ef8b406a4c
+    - version: v1.0.0.2
+      checksum: 1c6cf58d4a5fcc6a665eeb44fd1cf7adaab31d84f5f669fb2bcbb08049bfc902
+      files:
+        v1.0.0.2.up.sql: b6a4b1aeaadd297ea8c0882b8e01e13d1ba618e327f731b12a5a9e066abc4591

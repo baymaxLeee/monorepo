@@ -202,16 +202,50 @@ class MigrationTest(unittest.TestCase):
                     str(len(list(source.glob("v*/*.up.sql")))),
                 )
 
-    def test_canvas_reinstall_baseline_installs_terminal_schema_and_repeats(self):
+    def test_chat_replays_audited_rollback_and_retires_the_canvas_marker(self):
+        service = self.fixtures / "chat_replay"
+        shutil.copytree(ROOT / "apps/backend/services/chat/migrations", service / "migrations")
+        self.success(self.migrate(service, "v1.0.0.0", refresh=False))
+        self.sql(
+            service.name,
+            """INSERT INTO conversations (
+                id, operation, state, runtime_session_id, create_request_id, create_fingerprint, runtime_request,
+                user_id, tenant_id, workspace_id, plugin_selections_json, plugin_bindings_source,
+                next_attempt_at, created_at, updated_at
+            ) VALUES ('old','create','ready','sid','req','hash','{}','user','tenant','workspace',
+                '[{"plugin_id":"canvas@platform"}]','trusted-canvas-host',now(),now(),now());""",
+        )
+        self.success(self.migrate(service, "v1.0.0.1", refresh=False))
+        self.success(self.migrate(service, "v1.0.0.0", direction="down", refresh=False))
+        for _ in range(2):
+            self.success(self.migrate(service, refresh=False))
+        self.assertEqual(
+            self.sql(service.name, "SELECT runtime_session_id,plugin_bindings_source FROM conversations;"),
+            "sid|trusted-canvas-host",
+        )
+        self.assertEqual(
+            self.sql(
+                service.name,
+                "SELECT count(*) FROM information_schema.columns "
+                "WHERE table_name='conversations' AND column_name='canvas_primary';",
+            ),
+            "0",
+        )
+        self.assertEqual(
+            self.sql(service.name, "SELECT direction FROM migration_audit WHERE version='v1.0.0.1' ORDER BY id;"),
+            "up\ndown\nup",
+        )
+
+    def test_canvas_baseline_upgrades_to_shared_assistants_and_repeats(self):
         source = ROOT / "apps/backend/services/canvas/migrations"
         service = self.fixtures / "canvas"
         shutil.copytree(source, service / "migrations")
         self.assertEqual(
-            [path.relative_to(source).as_posix() for path in source.glob("v*/*.up.sql")],
-            ["v1.0.0/v1.0.0.0.up.sql"],
+            sorted(path.relative_to(source).as_posix() for path in source.glob("v*/*.up.sql")),
+            ["v1.0.0/v1.0.0.0.up.sql", "v1.0.0/v1.0.0.1.up.sql"],
         )
         self.assertEqual(list(source.glob("v*/*.down.sql")), [])
-        self.success(self.migrate(service))
+        self.success(self.migrate(service, "v1.0.0.0"))
         self.assertEqual(
             self.sql("canvas", "SELECT version FROM public.migration WHERE id=1;"),
             "v1.0.0.0",
@@ -232,6 +266,10 @@ class MigrationTest(unittest.TestCase):
             "9",
         )
         self.success(self.migrate(service, tcp=True))
+        self.success(self.migrate(service))
+        self.assertEqual(self.sql("canvas", "SELECT version FROM public.migration WHERE id=1;"), "v1.0.0.1")
+        self.assertEqual(self.sql("canvas", "SELECT count(*) FROM public.migration_history;"), "2")
+        self.assertEqual(self.sql("canvas", "SELECT count(*) FROM canvas_assistant_sessions;"), "0")
 
     def test_search_path_does_not_leak_between_pending_steps(self):
         service = self.service(

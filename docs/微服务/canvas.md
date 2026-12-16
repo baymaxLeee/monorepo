@@ -8,8 +8,8 @@ Canvas 自有的 durable 任务由同一镜像的 `worker` 进程领取，模型
 ## 运行配置
 
 本地配置源是 `apps/backend/services/canvas/.env.example`。`staging`、`single-vps`
-和 `production` 不允许使用本地默认值，必须显式提供数据库、Redis、内部令牌、两个
-服务 binding 以及 `PUBLIC_GATEWAY_URL`。后者必须是浏览器可访问的 Gateway origin；
+和 `production` 不允许使用本地默认值，必须显式提供数据库、Redis、内部令牌、
+服务 binding（含 `RUNTIME_SERVICE_URL`）以及 `PUBLIC_GATEWAY_URL`。后者必须是浏览器可访问的 Gateway origin；
 不能写容器内部地址或 `localhost`。`production` 要求 HTTPS。
 
 Canvas 的 `/livez` 只表示进程存活；`/readyz` 和 `/healthz` 同时检查 PostgreSQL 与
@@ -20,6 +20,12 @@ Redis。K8s 的 readiness probe 必须使用 `/readyz`。
 poll schedules、async dispatches、deletion jobs、Asset claim relay、配额收敛与定时清理。
 两者复用 domain、application 和 infrastructure，且共享 Canvas 数据库，但使用独立的
 Deployment、容器入口、资源、探针和扩缩容生命周期。
+
+## 画布助手
+
+Studio 通过 `/api/canvas-server` 访问助手。打开时 `GET /projects/{projectId}/canvases/{canvasId}/assistant` 返回已绑定的 `id` 或空对象。首次发送调用同路径 POST。服务验证项目权限与租户、工作区、画布归属，在 [绑定表](../../apps/backend/services/canvas/migrations/v1.0.0/v1.0.0.1.up.sql) 预留唯一 ID 和非敏感的初始化参数。锁定预留行后创建 Runtime Session，确认成功才清除参数并对读取方可见。请求中断后下次发送重用同一预留记录。附件上传或首次消息提交中断时可能已有一条空会话。
+
+`/conversations/{id}` 及其子资源每次重新查找有效项目和画布并校验权限。协作者共用历史、模型和审批档位。打开助手读取 Runtime 消息和未解决的交互，活动 Turn 可通过 [SSE 续流](../ADR/chat-stream-resumption.md)。已空闲的页面没有跨设备新消息通知。只有原始提交页面执行本轮页面工具。画布或项目软删除后拒绝访问，画布物理删除时级联移除绑定。此流程不清除 Runtime journal。
 
 ## Agent MCP surface
 

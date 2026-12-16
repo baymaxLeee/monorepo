@@ -6,16 +6,17 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/example/monorepo/admin/internal/application"
-	"github.com/example/monorepo/admin/internal/domain"
-	adminv1 "github.com/example/monorepo/inner-api-go/gen/admin/v1"
-	commonv1 "github.com/example/monorepo/inner-api-go/gen/common/v1"
-	innerruntime "github.com/example/monorepo/inner-api-go/runtime"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/example/monorepo/admin/internal/application"
+	"github.com/example/monorepo/admin/internal/domain"
+	adminv1 "github.com/example/monorepo/inner-api-go/gen/admin/v1"
+	commonv1 "github.com/example/monorepo/inner-api-go/gen/common/v1"
+	innerruntime "github.com/example/monorepo/inner-api-go/runtime"
 )
 
 type Server struct {
@@ -45,15 +46,20 @@ func Authorizer() innerruntime.Authorizer {
 			adminv1.AgentPluginService_ResolveAgentPlugins_FullMethodName:                true,
 		},
 		"canvas": {
-			adminv1.ConfigurationService_GetCanvasSettings_FullMethodName:             true,
-			adminv1.BenefitPackageService_ListAvailableBenefitPackages_FullMethodName: true,
-			adminv1.BenefitPackageService_ReserveReview_FullMethodName:                true,
-			adminv1.BenefitPackageService_TransitionReview_FullMethodName:             true,
-			adminv1.BenefitPackageService_BeginReviewCleanup_FullMethodName:           true,
-			adminv1.BenefitPackageService_CompleteReviewCleanup_FullMethodName:        true,
-			adminv1.BenefitPackageService_SubmitReviewedAsset_FullMethodName:          true,
-			adminv1.BenefitPackageService_GetReviewedAsset_FullMethodName:             true,
-			adminv1.BenefitPackageService_DeleteReviewedAsset_FullMethodName:          true,
+			adminv1.ConfigurationService_ListSkills_FullMethodName:                       true,
+			adminv1.ConfigurationService_GetSkill_FullMethodName:                         true,
+			adminv1.ConfigurationService_GetSkillFile_FullMethodName:                     true,
+			adminv1.AgentPluginService_GetAgentPluginRuntimeConfiguration_FullMethodName: true,
+			adminv1.AgentPluginService_ResolveAgentPlugins_FullMethodName:                true,
+			adminv1.ConfigurationService_GetCanvasSettings_FullMethodName:                true,
+			adminv1.BenefitPackageService_ListAvailableBenefitPackages_FullMethodName:    true,
+			adminv1.BenefitPackageService_ReserveReview_FullMethodName:                   true,
+			adminv1.BenefitPackageService_TransitionReview_FullMethodName:                true,
+			adminv1.BenefitPackageService_BeginReviewCleanup_FullMethodName:              true,
+			adminv1.BenefitPackageService_CompleteReviewCleanup_FullMethodName:           true,
+			adminv1.BenefitPackageService_SubmitReviewedAsset_FullMethodName:             true,
+			adminv1.BenefitPackageService_GetReviewedAsset_FullMethodName:                true,
+			adminv1.BenefitPackageService_DeleteReviewedAsset_FullMethodName:             true,
 		},
 	}
 	return innerruntime.AuthorizeFunc(func(caller, method string) bool { return methods[caller][method] })

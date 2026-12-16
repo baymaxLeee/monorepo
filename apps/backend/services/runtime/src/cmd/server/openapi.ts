@@ -718,11 +718,6 @@ const openapi = {
           messageId: { type: "string", minLength: 1, maxLength: 32 },
           expected_revision: { type: "integer", minimum: 0 },
           request_id: { type: "string", minLength: 8, maxLength: 64, pattern: "^[a-zA-Z0-9_-]+$" },
-          client_capabilities: {
-            type: "object",
-            additionalProperties: false,
-            properties: { ui_agent: { type: "string", enum: ["ui-sdk"] } },
-          },
           capabilities: ref("TurnCapabilities"),
         },
       },

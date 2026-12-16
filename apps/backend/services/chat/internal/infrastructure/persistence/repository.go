@@ -4,16 +4,16 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
-	"github.com/example/monorepo/chat/internal/application"
-	"github.com/example/monorepo/chat/internal/infrastructure/persistence/sqlc"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/example/monorepo/chat/internal/application"
+	"github.com/example/monorepo/chat/internal/infrastructure/persistence/sqlc"
 )
 
 type Repository struct {
@@ -47,10 +47,6 @@ func (repository *Repository) Reserve(
 	if intent.Input.Title != nil {
 		title = *intent.Input.Title
 	}
-	pluginSelectionsJSON, err := json.Marshal(intent.Input.PluginSelections)
-	if err != nil {
-		return application.Conversation{}, fmt.Errorf("encode conversation plugin selections: %w", err)
-	}
 	now := time.Now()
 	for range 2 {
 		id, err := conversationID()
@@ -69,9 +65,8 @@ func (repository *Repository) Reserve(
 			TenantID:             scope.TenantID,
 			WorkspaceID:          scope.WorkspaceID,
 			Title:                title,
-			PluginSelectionsJson: pluginSelectionsJSON,
-			PluginBindingsSource: string(intent.Input.PluginBindingsSource),
-			NextAttemptAt:        timestamp(now),
+
+			NextAttemptAt: timestamp(now),
 		})
 		if err == nil {
 			return conversationFromRow(row)
@@ -87,7 +82,7 @@ func (repository *Repository) Reserve(
 			CreateRequestID: intent.Input.RequestID,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
-			// The only remaining conflict is the randomly generated primary key.
+			// A conflicting key outside the visible product scope must never return a session.
 			continue
 		}
 		if err != nil {
@@ -279,10 +274,6 @@ func conversationFromRow(row sqlc.Conversation) (application.Conversation, error
 	if row.RuntimeSessionID != nil {
 		runtimeSessionID = *row.RuntimeSessionID
 	}
-	var pluginSelections []application.ConversationPluginSelection
-	if err := json.Unmarshal(row.PluginSelectionsJson, &pluginSelections); err != nil {
-		return application.Conversation{}, fmt.Errorf("decode conversation plugin selections: %w", err)
-	}
 	return application.Conversation{
 		ID:                   row.ID,
 		State:                application.ConversationState(row.State),
@@ -297,13 +288,12 @@ func conversationFromRow(row sqlc.Conversation) (application.Conversation, error
 		TenantID:             row.TenantID,
 		WorkspaceID:          row.WorkspaceID,
 		Title:                row.Title,
-		PluginSelections:     pluginSelections,
-		PluginBindingsSource: application.PluginBindingsSource(row.PluginBindingsSource),
-		AttemptCount:         int(row.AttemptCount),
-		NextAttemptAt:        row.NextAttemptAt.Time,
-		LastError:            row.LastError,
-		CreatedAt:            row.CreatedAt.Time,
-		UpdatedAt:            row.UpdatedAt.Time,
+
+		AttemptCount:  int(row.AttemptCount),
+		NextAttemptAt: row.NextAttemptAt.Time,
+		LastError:     row.LastError,
+		CreatedAt:     row.CreatedAt.Time,
+		UpdatedAt:     row.UpdatedAt.Time,
 	}, nil
 }
 

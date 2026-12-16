@@ -2,7 +2,7 @@
 
 状态：当前。React + Rspack + Module Federation，按真实 workspace 包名消费能力。
 
-Platform 是 Web 与 Electron 共用的渲染入口、RouterProvider 和身份/应用准入边界。Remotes 暴露相对 `RouteObject[]`，页面 lazy module 导出 Component，不另建 Router。Admin 应用注册中心提供 base path、remote name、expose key 和 manifest entry；Platform 按导航发现/挂载路由，不静态导入 remote 业务代码。
+Platform 是 Web 与 Electron 共用的渲染入口、RouterProvider 和身份/应用准入边界。Remotes 暴露相对 `RouteObject[]`，页面 lazy module 导出 Component，不另建 Router。Admin 应用注册中心提供 base path、remote name、expose key 和 manifest entry；Platform 按导航发现并挂载路由，不静态导入 remote 业务代码。本地启动 Platform 无需等待其他应用的 manifest，访问相应路由时才需要该应用在线。
 
 认证和 workspace/app 策略在 host router 执行，可见页面外壳由各 remote 自己拥有。[Platform 入口](../../apps/frontend/apps/platform/src/router/index.tsx)与 [Chat 首页](../../apps/frontend/apps/chat/src/router/index.tsx)在路由加载阶段重定向。初次导航等待身份恢复和远程页面就绪时持续显示宿主加载视图，Chat 布局与新会话页面并行加载。拓扑按页面生命周期缓存；scope 切换重新判断访问权，不重复注册 remote。新增应用和可见性扩大在刷新后生效。
 
@@ -30,7 +30,7 @@ Platform 在当前来源的 localStorage 中用 `comer.theme` 记录主题偏好
 
 Overlay 层级按 React 所有权和 portal-layer 管理，不维护业务 z-index 表。AI UI 消费原生消息/工具/审批/来源/文件部分，依据 metadata 选择展示，不靠工具名称硬编码另一套协议。AI Elements 保持源码组合和重型子路径边界。
 
-Canvas Studio 独占 [UI SDK Agent Bridge](../../apps/frontend/apps/canvas/src/pages/studio/agent/bridge.tsx)。Chat 的云端和本地页面均不注册页面工具或声明页面能力。Studio 的内嵌云端会话通过 `client_capabilities.ui_agent = "ui-sdk"` 选择现有的 `snapshot`、`query`、`act`。只有发起请求的页面能通过 POST 流取得本轮页面执行资格。[会话恢复](chat-stream-resumption.md)时，原页面可从续流或详情补读中接收同一轮尚未处理的调用，核对开放的 Runtime Interaction 和工具元数据后执行并回传结果。刷新后的页面、其他标签页和历史轮次仅展示状态。停止或卸载会撤销执行资格并取消待确认操作。
+Canvas Studio 独占 [UI SDK Agent Bridge](../../apps/frontend/apps/canvas/src/pages/studio/agent/bridge.tsx)。Chat 的云端和本地页面均不注册页面工具或声明页面能力。Studio 打开助手仅查询当前画布绑定，首次提交才创建共享会话。界面不提供会话切换、分叉或 Chat 反馈。两个应用分别注入自己的生成客户端，组件只使用两份生成契约共有的会话操作。缺少宿主时在请求前报错。详情、附件授权、消息、子任务和审批均使用当前产品的端点。Chat 自行接入分叉导航、反馈和侧栏摘要更新。Runtime 按受信 Canvas 服务身份启用 `snapshot`、`query`、`act`，浏览器无法声明这一能力。只有发起请求的页面能通过 POST 流取得本轮页面执行资格。[会话恢复](chat-stream-resumption.md)时，原页面可从续流或详情补读中接收同一轮尚未处理的调用，核对开放的 Runtime Interaction 和工具元数据后执行并回传结果。刷新后的页面、其他标签页和历史轮次仅展示状态。停止或卸载会撤销执行资格并取消待确认操作。
 
 [画布控件](../../apps/frontend/apps/canvas/src/pages/studio/agent/CanvasAgentBoard.tsx)按调用读取 Studio 的正式节点、位置、版本、正文或提示词、文本结果、连接关系以及 XYFlow 选区和当前编辑节点标识。它不发送屏幕图像、媒体签名地址或未保存的正文。页面状态来自[画布事件投影](0077-canvas-event-projection.md)，模型需要时重新读取。后台的只读 Canvas MCP 与页面动作分工独立。
 

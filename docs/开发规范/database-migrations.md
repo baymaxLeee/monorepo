@@ -117,7 +117,7 @@ just dev
 先在隔离数据库恢复代表性旧数据，运行升级、重复执行、失败回滚及业务读写验证。
 
 Admin、AI Gateway、Canvas、Chat、IAM、Knowledge、Runtime、Storage、Telemetry、Tools
-各自以 `v1.0.0/v1.0.0.0.up.sql` 单步建库。Workflow World 单独由官方 setup 初始化。
+各自以 `v1.0.0/v1.0.0.0.up.sql` 为起点，按顺序安装后续步骤。Workflow World 单独由官方 setup 初始化。
 本基线面向空库。迁移历史或校验值不一致时停止部署，不覆盖旧记录，也不尝试就地升级。
 重建需明确授权目标环境与数据范围。开发环境获准清空全部数据后才可执行 `just reset dev`。
 核对每个服务的 `migration_history`、`migration` 当前版本和 UP 文件校验值，并验证种子数据。

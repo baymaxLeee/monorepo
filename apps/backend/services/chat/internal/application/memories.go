@@ -1,8 +1,12 @@
 package application
 
-import "context"
+import (
+	"context"
 
-type MemoryCategory string
+	"github.com/example/monorepo/inner-api-go/sessionhost"
+)
+
+type MemoryCategory = sessionhost.MemoryCategory
 
 const (
 	MemoryPreference  MemoryCategory = "preference"
@@ -11,13 +15,7 @@ const (
 	MemoryInstruction MemoryCategory = "instruction"
 )
 
-type UserMemory struct {
-	ID         string         `json:"id"`
-	Category   MemoryCategory `json:"category"`
-	Content    string         `json:"content"`
-	Confidence int32          `json:"confidence"`
-}
-
+type UserMemory = sessionhost.UserMemory
 type MemoryCandidate struct {
 	ID           string         `json:"id"`
 	Category     MemoryCategory `json:"category"`

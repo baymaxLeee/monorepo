@@ -1,5 +1,6 @@
 import { authFetch } from "./auth-fetch";
-import { authorizeConversationFileDelivery } from "./chat-server";
+import type { authorizeConversationFileDelivery as canvasFileDelivery } from "./canvas-server";
+import type { authorizeConversationFileDelivery } from "./chat-server";
 import { API_BASE_URL } from "./http";
 import { authorizeDocumentDelivery } from "./knowledge-server";
 
@@ -11,7 +12,13 @@ export interface StorageRevisionRef {
 export interface StorageDeliveryRef extends StorageRevisionRef {
   owner:
     | { kind: "conversation-document"; conversationId: string; documentId: string }
-    | { kind: "conversation-file"; conversationId: string; fileId: string }
+    | {
+        kind: "conversation-file";
+        authorize: typeof canvasFileDelivery | typeof authorizeConversationFileDelivery;
+        product: "canvas" | "chat";
+        conversationId: string;
+        fileId: string;
+      }
     | { kind: "knowledge-document"; documentId: string };
 }
 
@@ -46,7 +53,7 @@ export async function executeStorageUploadPlan(plan: AssetUploadPlan, file: File
   }
 }
 
-/** Public, owner-authorized projection returned by Chat or Knowledge. */
+/** Public, owner-authorized projection returned by the resource owner. */
 export interface StorageDownloadCapability {
   asset_id: string;
   revision_id: string;
@@ -67,16 +74,9 @@ export async function createStorageDownloadUrl(
   const owner = ref.owner;
   const options = { signal, skipErrorNotify: true };
   const capability =
-    owner.kind === "knowledge-document"
+    owner.kind !== "conversation-file"
       ? await authorizeDocumentDelivery(owner.documentId, options)
-      : owner.kind === "conversation-document"
-        ? await authorizeDocumentDelivery(owner.documentId, options)
-        : await authorizeConversationFileDelivery(
-            owner.conversationId,
-            owner.fileId,
-            { revision_id: ref.revisionId },
-            options,
-          );
+      : await owner.authorize(owner.conversationId, owner.fileId, { revision_id: ref.revisionId }, options);
   return { ...capability, url: new URL(capability.url, API_BASE_URL || window.location.origin).toString() };
 }
 

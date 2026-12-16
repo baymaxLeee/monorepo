@@ -1,9 +1,10 @@
 import { createStorageDownloadUrl, fetchAssetText } from "@repo/api";
 import { getConversationFile } from "@repo/api/chat";
 import { getMyDocument } from "@repo/api/knowledge";
-import { render, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
+import { renderConversation as render } from "../test/render";
 import { ChatDocumentArtifactPanel } from "./ChatDocumentArtifactPanel";
 import { ChatFileArtifactPanel } from "./ChatFileArtifactPanel";
 
@@ -27,6 +28,7 @@ vi.mock("@repo/api", () => ({
   fetchAssetText: vi.fn(async () => "<h1>Stored page</h1>"),
 }));
 vi.mock("@repo/api/chat", () => ({
+  authorizeConversationFileDelivery: vi.fn(),
   getConversationFile: vi.fn(async () => ({
     id: "file",
     conversation_id: "conversation",

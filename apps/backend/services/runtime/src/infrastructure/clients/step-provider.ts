@@ -6,6 +6,7 @@ import {
 import { z } from "zod";
 
 import type { RuntimeProviderCapability, TurnCapabilities } from "../../application/agent/runs/capabilities.js";
+import { sessionProduct } from "../../application/product.js";
 import { getServerSettings } from "../../config/server.js";
 import { toolGrantSchema, providerCapabilitySchema } from "../provider/capability.js";
 
@@ -74,22 +75,34 @@ export function matchesModel(provider: Pick<RuntimeProviderCapability, "id" | "m
   return provider.id === selected.providerId && provider.model === selected.model;
 }
 
+function productServiceUrl(sessionId: string) {
+  const settings = getServerSettings();
+  const product = sessionProduct(sessionId);
+  if (!settings.productTokens[product]) throw new TurnPreparationRejectedError("Session product is not configured");
+  return product === "canvas" ? settings.canvasServiceUrl : settings.chatServiceUrl;
+}
+
 export async function resolveStepProvider(
   sessionId: string,
   selected: ModelSelection,
   current: RuntimeProviderCapability,
   signal?: AbortSignal,
+  userId?: string,
 ): Promise<RuntimeProviderCapability> {
   if (matchesModel(current, selected)) return current;
   const { providerId } = selected;
   const settings = getServerSettings();
   const response = await fetch(
-    `${settings.chatServiceUrl}/internal/sessions/${encodeURIComponent(sessionId)}/providers/${encodeURIComponent(providerId)}`,
+    `${productServiceUrl(sessionId)}/internal/sessions/${encodeURIComponent(sessionId)}/providers/${encodeURIComponent(providerId)}`,
     {
       method: "POST",
       signal,
       redirect: "error",
-      headers: { "X-Caller-Service": "runtime", "X-Internal-Token": settings.internalApiToken },
+      headers: {
+        ...(userId ? { "X-Authenticated-User-ID": userId } : {}),
+        "X-Caller-Service": "runtime",
+        "X-Internal-Token": settings.internalApiToken,
+      },
     },
   );
   if (!response.ok) throw new Error(`Step provider authorization failed (HTTP ${response.status})`);
@@ -102,28 +115,25 @@ export async function resolveStepProvider(
 export async function renewTurnCapabilities(
   sessionId: string,
   providerId: string,
-  pluginActivations: readonly { pluginId: string; bindings?: Readonly<Record<string, string>> }[],
   signal?: AbortSignal,
   fetcher: typeof fetch = fetch,
+  userId?: string,
 ): Promise<TurnCapabilities> {
   const settings = getServerSettings();
   const response = await fetcher(
-    `${settings.chatServiceUrl}/internal/sessions/${encodeURIComponent(sessionId)}/capabilities`,
+    `${productServiceUrl(sessionId)}/internal/sessions/${encodeURIComponent(sessionId)}/capabilities`,
     {
       method: "POST",
       signal,
       redirect: "error",
       headers: {
         "Content-Type": "application/json",
+        ...(userId ? { "X-Authenticated-User-ID": userId } : {}),
         "X-Caller-Service": "runtime",
         "X-Internal-Token": settings.internalApiToken,
       },
       body: JSON.stringify({
         provider_id: providerId,
-        plugin_activations: pluginActivations.map((activation) => ({
-          plugin_id: activation.pluginId,
-          ...(activation.bindings === undefined ? {} : { bindings: activation.bindings }),
-        })),
       }),
     },
   );

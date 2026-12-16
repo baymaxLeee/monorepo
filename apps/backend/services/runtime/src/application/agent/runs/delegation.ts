@@ -4,6 +4,7 @@ import { and, eq, ne, or } from "drizzle-orm";
 import { getDb } from "../../../infrastructure/persistence/index.js";
 import { sessionChildSessions, sessionTasks, sessions } from "../../../infrastructure/persistence/schema.js";
 import { NotFoundError } from "../../errors.js";
+import { isCanvasSession } from "../../product.js";
 import { findStoredChild, runtimeSession } from "../../session-runtime.js";
 
 export function listDelegatedTaskWork(): Promise<Array<{ parentSessionId: string; taskId: string }>> {
@@ -134,4 +135,27 @@ export async function delegatedTreeStream(rootSessionId: string, requestSignal?:
       "Content-Type": "text/event-stream; charset=utf-8",
     },
   });
+}
+
+// Recover authority from the delivery that started this work. The canvas creator
+// and the latest speaker may both be different from this turn's principal.
+export async function canvasTurnActor(root: string, sessionId: string, turnId: string) {
+  if (!isCanvasSession(root)) return undefined;
+  while (sessionId !== root) {
+    const parent = await delegatedParent(sessionId);
+    if (!parent) throw new Error("Missing delegation owner");
+    const { view } = await runtimeSession(parent.sessionId).load();
+    const task = view.tasks[parent.taskId];
+    let owner = task && view.calls[task.startedBy.callId]?.owner;
+    while (owner && "callId" in owner) owner = view.calls[owner.callId]?.owner;
+    const source = owner && "modelRunId" in owner ? view.modelRuns[owner.modelRunId]?.owner : owner;
+    if (!source || !("turnId" in source)) throw new Error("Missing delegation turn");
+    turnId = source.turnId;
+    sessionId = parent.sessionId;
+  }
+  const { view } = await runtimeSession(root).load();
+  const cause = view.turns[turnId]?.cause;
+  const actor = cause && "deliveryId" in cause ? view.deliveries[cause.deliveryId]?.principal : undefined;
+  if (actor?.type !== "user" || !actor.id) throw new Error("Missing canvas turn principal");
+  return actor.id;
 }

@@ -1,10 +1,11 @@
 import * as chatApi from "@repo/api/chat";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { readUIMessageStream, type UIMessageChunk } from "ai";
 import { afterEach, expect, test, vi } from "vitest";
 
 import type { ChatUIMessage } from "../lib/chat-message";
 import { useChatStore } from "../store/useChatStore";
+import { renderConversation as render } from "../test/render";
 import { ChatImagePreview } from "./ChatImagePreview";
 import { ChatMessageView, type ChatMessageViewProps } from "./ChatMessageView";
 import { createTranscriptIndex } from "./transcript-rows";

@@ -1,14 +1,18 @@
-import type { ChatUIMessage } from "@repo/ai-elements/conversation";
-import { buildUserFilePart } from "@repo/ai-elements/conversation/lib/file-parts";
-import { uploadConversationFile } from "@repo/ai-elements/conversation/lib/upload-conversation-file";
 import type { PromptInputValue } from "@repo/ai-elements/prompt-input";
+
+import type { ChatUIMessage } from "./chat-message";
+import { buildUserFilePart } from "./file-parts";
+import { type ConversationProduct } from "./product";
+import { uploadConversationFile } from "./upload-conversation-file";
 
 export async function prepareCloudConversationRequest({
   conversationId,
   value,
+  host,
 }: {
   conversationId: string;
   value: PromptInputValue;
+  host: ConversationProduct;
 }) {
   const parts: ChatUIMessage["parts"] = [];
   for (const segment of value.segments) {
@@ -18,9 +22,10 @@ export async function prepareCloudConversationRequest({
     }
     const file = value.files[segment.token.id];
     if (!file) throw new Error("找不到所选附件，请重新选择文件");
-    const attachment = await uploadConversationFile(conversationId, segment.token.id, file);
+    const attachment = await uploadConversationFile(conversationId, segment.token.id, file, host);
     parts.push(
       buildUserFilePart({
+        product: host.product,
         conversationId,
         fileId: attachment.id,
         filename: attachment.filename,

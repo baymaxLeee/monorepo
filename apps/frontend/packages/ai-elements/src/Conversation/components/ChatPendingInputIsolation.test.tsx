@@ -196,48 +196,6 @@ test("twenty text updates reuse the settled plan and files until their outputs c
   expect(onActivePlanChange).toHaveBeenLastCalledWith(null);
 });
 
-test("preliminary outputs do not refresh the canvas, even when the progress count reaches its total", () => {
-  const onCanvasChange = vi.fn();
-  const onStatusChange = vi.fn();
-  const chat = {} as Chat<ChatUIMessage>;
-  const content = (preliminary: boolean, count: number) => {
-    sdk.messages = [
-      {
-        id: "reply",
-        role: "assistant",
-        parts: [
-          {
-            type: "tool-update_canvas_node",
-            toolCallId: "canvas",
-            state: "output-available",
-            input: {},
-            preliminary,
-            output: preliminary
-              ? { ok: true, status: "running", progress: { progress: count, total: 2 } }
-              : { ok: true, status: "completed", data: {} },
-          },
-        ],
-      },
-    ] satisfies ChatUIMessage[];
-    return (
-      <ChatStreamContent
-        chat={chat}
-        conversationId="chat"
-        loading={false}
-        branches={[]}
-        onCanvasChange={onCanvasChange}
-        onStatusChange={onStatusChange}
-      />
-    );
-  };
-  const view = render(content(true, 1));
-  view.rerender(content(true, 2));
-  expect(onCanvasChange).not.toHaveBeenCalled();
-  view.rerender(content(false, 2));
-  view.rerender(content(false, 2));
-  expect(onCanvasChange).toHaveBeenCalledOnce();
-});
-
 test("tool input snapshots reach the transcript without a stale deferred commit", () => {
   const onStatusChange = vi.fn();
   const content = (loading: boolean) => (

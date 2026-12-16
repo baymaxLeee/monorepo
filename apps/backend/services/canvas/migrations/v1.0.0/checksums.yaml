@@ -5,3 +5,7 @@ steps:
       checksum: 3f29a5466b095df56a81004f816285e8b9059507af46d3c16d94dac0b98786be
       files:
         v1.0.0.0.up.sql: 28c5bb438767ce4dd03bab8ede596b6974c292463a7d21904b256acffdaffd53
+    - version: v1.0.0.1
+      checksum: d27e3029c22b87ffa78cbca77aa628f8c114bb8fe8c3244147f584a44800f9b5
+      files:
+        v1.0.0.1.up.sql: 4eb18b6040a6d7596b40cf1a59ee4e9c51317ae3a1fdc035968954a7e7cf5e08

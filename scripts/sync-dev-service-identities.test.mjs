@@ -40,7 +40,7 @@ function fixture(t) {
   return { env, set, run };
 }
 
-test("the remaining HTTP streaming identity passes validation", (t) => {
+test("each HTTP streaming identity passes validation", (t) => {
   const { run } = fixture(t);
   const result = run();
   assert.equal(result.status, 0, result.stdout + result.stderr);
@@ -85,7 +85,10 @@ test("custom Chat credential must match Runtime's inbound map", (t) => {
   const fixed = run("--fix");
   assert.equal(fixed.status, 0, fixed.stdout + fixed.stderr);
   assert.match(readFileSync(env("chat"), "utf8"), /INTERNAL_API_TOKEN=custom-chat-token/);
-  assert.match(readFileSync(env("runtime"), "utf8"), /INTERNAL_SERVICE_TOKENS=\{"chat":"custom-chat-token"\}/);
+  assert.match(
+    readFileSync(env("runtime"), "utf8"),
+    /INTERNAL_SERVICE_TOKENS=\{"chat":"custom-chat-token","canvas":"dev-canvas-internal-token"\}/,
+  );
 });
 
 test("custom caller credentials pass when every receiver map agrees", (t) => {
@@ -116,7 +119,7 @@ test("custom caller credentials pass when every receiver map agrees", (t) => {
   set("canvas", "INTERNAL_SERVICE_TOKENS", JSON.stringify({ runtime: tokens.runtime }));
   set("chat", "INTERNAL_SERVICE_TOKENS", JSON.stringify({ runtime: tokens.runtime }));
   set("knowledge", "INTERNAL_SERVICE_TOKENS", JSON.stringify({ runtime: tokens.runtime }));
-  set("runtime", "INTERNAL_SERVICE_TOKENS", JSON.stringify({ chat: tokens.chat }));
+  set("runtime", "INTERNAL_SERVICE_TOKENS", JSON.stringify({ chat: tokens.chat, canvas: tokens.canvas }));
   set(
     "storage",
     "INTERNAL_SERVICE_TOKENS",

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within, render as renderRoot } from "@testing-library/react";
 import { Profiler, StrictMode, type ComponentProps, type ReactElement } from "react";
 import { beforeEach, expect, test, vi } from "vitest";
 
@@ -6,6 +6,7 @@ import type { InteractionPresentationBinding } from "../hooks/useInteractionResp
 import type { ChatUIMessage } from "../lib/chat-message";
 import { followCloudAgentTree, type DelegatedTaskStreamFrame } from "../lib/delegated-task-stream";
 import { ConversationHostContext, type ConversationHost } from "../lib/session-host";
+import { ChatTestHost, renderConversation as render } from "../test/render";
 import { AgentTreeProvider, AgentTreeObserver } from "./AgentTreeView";
 import { ChatMessageView } from "./ChatMessageView";
 import { ChatPrompt } from "./ChatPrompt";
@@ -357,9 +358,11 @@ test("StrictMode reinstalls observation and ignores frames from the disposed sub
       }}
     />
   );
-  const view = render(
+  const view = renderRoot(
     <StrictMode>
-      <TestConversation value={{ submitInteractionResponse: vi.fn(async () => {}) }}>{child}</TestConversation>
+      <ChatTestHost>
+        <TestConversation value={{ submitInteractionResponse: vi.fn(async () => {}) }}>{child}</TestConversation>
+      </ChatTestHost>
     </StrictMode>,
   );
   expect(streamCalls).toHaveLength(2);

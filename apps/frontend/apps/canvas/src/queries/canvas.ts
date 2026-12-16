@@ -1,6 +1,5 @@
 import { getCanvasSettings } from "@repo/api/admin";
-import { canvasGetProject, canvasListCanvases, CanvasSortDirection } from "@repo/api/canvas";
-import { createCanvasConversation } from "@repo/api/chat";
+import { canvasGetAssistant, canvasGetProject, canvasListCanvases, CanvasSortDirection } from "@repo/api/canvas";
 import { listWorkspaceMembers } from "@repo/api/iam";
 import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 
@@ -254,14 +253,13 @@ export const canvasQueries = {
       enabled: assetIds.length > 0,
       refetchInterval: assetIds.length ? 3000 : false,
     }),
-  conversation: (projectId: string, canvasId: string, requestId: string) =>
+  conversation: (projectId: string, canvasId: string) =>
     queryOptions({
       queryKey: canvasQueryKeys.conversation(projectId, canvasId),
-      queryFn: ({ signal }) =>
-        createCanvasConversation(
-          { request_id: requestId, project_id: projectId, canvas_id: canvasId },
-          { signal, skipErrorNotify: true },
-        ),
+      queryFn: ({ signal }) => canvasGetAssistant(projectId, canvasId, { signal, skipErrorNotify: true }),
+      staleTime: 0,
+      gcTime: 0,
+      refetchOnMount: "always",
       retry: false,
     }),
 };

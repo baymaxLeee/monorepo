@@ -18,34 +18,43 @@ type titleRepositoryStub struct {
 func (*titleRepositoryStub) StepProviderOwner(context.Context, string) (AuthContext, error) {
 	panic("unexpected step provider lookup")
 }
+
 func (*titleRepositoryStub) Ping(context.Context) error { return nil }
 func (*titleRepositoryStub) Close()                     {}
 func (*titleRepositoryStub) Reserve(context.Context, AuthContext, ConversationIntent) (Conversation, error) {
 	return Conversation{}, nil
 }
+
 func (*titleRepositoryStub) BindRuntimeSession(context.Context, AuthContext, string, string) (Conversation, error) {
 	return Conversation{}, nil
 }
+
 func (*titleRepositoryStub) RecordSagaFailure(context.Context, AuthContext, string, ConversationState, error) error {
 	return nil
 }
+
 func (*titleRepositoryStub) List(context.Context, AuthContext, *ConversationCursor, int32) ([]ConversationSummary, error) {
 	return nil, nil
 }
+
 func (stub *titleRepositoryStub) RecordActivity(_ context.Context, _ AuthContext, _ string, at time.Time) error {
 	stub.activity = append(stub.activity, at)
 	return nil
 }
+
 func (stub *titleRepositoryStub) Get(context.Context, AuthContext, string) (*Conversation, error) {
 	value := stub.conversation
 	return &value, nil
 }
+
 func (*titleRepositoryStub) UpdateTitle(context.Context, AuthContext, string, string) (*Conversation, error) {
 	return nil, nil
 }
+
 func (*titleRepositoryStub) BeginDelete(context.Context, AuthContext, string) (*Conversation, error) {
 	return nil, nil
 }
+
 func (*titleRepositoryStub) CompleteDelete(context.Context, AuthContext, string, string) error {
 	return nil
 }
@@ -70,9 +79,11 @@ type titleCapabilityResolverStub struct{}
 func (titleCapabilityResolverStub) ResolveTurn(context.Context, AuthContext, *string, []ConversationPluginSelection) (TurnCapabilities, error) {
 	return TurnCapabilities{}, nil
 }
+
 func (titleCapabilityResolverStub) ResolveProvider(context.Context, AuthContext, *string) (RuntimeProviderCapability, error) {
 	return RuntimeProviderCapability{}, nil
 }
+
 func (titleCapabilityResolverStub) ResolvePlugins(context.Context, AuthContext, []ConversationPluginSelection) (map[string]any, error) {
 	return map[string]any{}, nil
 }
@@ -102,7 +113,7 @@ func TestProxyConversationForwardsTitleSSEUnchanged(t *testing.T) {
 	}
 	payload := strings.Join(payloadChunks, "")
 	repository := &titleRepositoryStub{conversation: Conversation{
-		ID: "conversation", State: ConversationReady, PluginBindingsSource: PluginBindingsNone, Operation: ConversationCreate, RuntimeSessionID: "session",
+		ID: "conversation", State: ConversationReady, Operation: ConversationCreate, RuntimeSessionID: "session",
 		UserID: "user", TenantID: "tenant", WorkspaceID: "workspace",
 		Title: "新对话", CreatedAt: time.Now(), UpdatedAt: time.Now(),
 	}}
@@ -148,7 +159,7 @@ func TestSessionTitlesSurviveMissedStreamAndPreserveExplicitNames(t *testing.T) 
 
 func TestAdmittedTurnUpdatesConversationRecency(t *testing.T) {
 	admitted := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	repository := &titleRepositoryStub{conversation: Conversation{ID: "conversation", State: ConversationReady, PluginBindingsSource: PluginBindingsNone, RuntimeSessionID: "session", Title: "Already titled"}}
+	repository := &titleRepositoryStub{conversation: Conversation{ID: "conversation", State: ConversationReady, RuntimeSessionID: "session", Title: "Already titled"}}
 	upstream := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: http.NoBody}
 	upstream.Header.Set("Content-Type", "text/event-stream")
 	service := NewService(repository, titleRuntimeStub{response: upstream}, titleCapabilityResolverStub{})

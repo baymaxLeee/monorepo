@@ -1,7 +1,7 @@
-import { type ConversationMessage } from "@repo/api/chat";
 import { validateUIMessages } from "ai";
 
 import { chatDataPartSchemas, chatMessageMetadataSchema, type ChatUIMessage } from "./chat-message";
+import { type ConversationMessage } from "./product";
 
 export function validateConversationMessages(messages: ConversationMessage[]): Promise<ChatUIMessage[]> {
   return validateChatMessages(

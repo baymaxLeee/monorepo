@@ -1,6 +1,6 @@
 import { authFetch } from "@repo/api";
 import type * as Api from "@repo/api";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 
 import {
@@ -11,6 +11,7 @@ import {
 import type { ChatUIMessage } from "../lib/chat-message";
 import type { DelegatedTaskStreamFrame } from "../lib/delegated-task-stream";
 import { ConversationHostContext, type ConversationHost } from "../lib/session-host";
+import { renderConversation as render } from "../test/render";
 import { AgentTreeProvider, AgentTreeObserver } from "./AgentTreeView";
 import { ChatPrompt } from "./ChatPrompt";
 

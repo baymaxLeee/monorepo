@@ -1,8 +1,8 @@
 import { ContextUsage } from "@repo/ai-elements";
-import { type ConversationContextView, getConversationContext } from "@repo/api/chat";
 import { useEffect, useState } from "react";
 
 import type { ChatUIDataTypes } from "../lib/chat-message";
+import { type ConversationContextView, useConversationProduct } from "../lib/product";
 
 export function ChatContextUsage({
   conversationId,
@@ -15,6 +15,7 @@ export function ChatContextUsage({
   running: boolean;
   live: ChatUIDataTypes["context-usage"] | null;
 }) {
+  const { api } = useConversationProduct();
   const [state, setState] = useState<{
     conversationId: string;
     context: ConversationContextView | null;
@@ -30,10 +31,11 @@ export function ChatContextUsage({
     }
     const controller = new AbortController();
     setLoading(true);
-    void getConversationContext(conversationId, {
-      signal: controller.signal,
-      skipErrorNotify: true,
-    })
+    void api
+      .getConversationContext(conversationId, {
+        signal: controller.signal,
+        skipErrorNotify: true,
+      })
       .then((response) => {
         if (!controller.signal.aborted) {
           setState({ conversationId, context: response.context });

@@ -1,4 +1,4 @@
-package admin
+package sessionhost
 
 import (
 	"context"
@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/example/monorepo/chat/internal/application"
-	adminv1 "github.com/example/monorepo/inner-api-go/gen/admin/v1"
-	innerruntime "github.com/example/monorepo/inner-api-go/runtime"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	adminv1 "github.com/example/monorepo/inner-api-go/gen/admin/v1"
+	innerruntime "github.com/example/monorepo/inner-api-go/runtime"
 )
 
 type pluginClientStub struct {
@@ -42,7 +42,7 @@ func TestAdminRPCErrorExposesDependencyFailuresWithoutLeakingGRPCDetails(t *test
 		{codes.DeadlineExceeded, 503, "capability_service_unavailable"},
 	}
 	for _, test := range tests {
-		var applicationError *application.Error
+		var applicationError *Error
 		err := adminRPCError("resolve provider", status.Error(test.code, "sensitive upstream detail"))
 		if !errors.As(err, &applicationError) {
 			t.Fatalf("%s returned %T, want application error", test.code, err)
@@ -66,7 +66,7 @@ func TestAdminRPCErrorMapsOnlyWorkloadIdentityFailuresToBadGateway(t *testing.T)
 			t.Fatalf("test setup returned unmarked %v", code)
 		}
 
-		var applicationError *application.Error
+		var applicationError *Error
 		err := adminRPCError("resolve provider", dependencyError)
 		if !errors.As(err, &applicationError) {
 			t.Fatalf("%s returned %T, want application error", code, err)
@@ -118,7 +118,7 @@ func (stub *pluginClientStub) ResolveAgentPlugins(_ context.Context, request *ad
 }
 
 func TestResolvePluginsValidatesBusinessScopeBeforeProjectingRuntimeCapability(t *testing.T) {
-	scope := application.AuthContext{
+	scope := AuthContext{
 		UserID: "user-1", TenantID: "tenant-1", WorkspaceID: "workspace-1", WorkspaceRole: "member",
 	}
 	client := &pluginClientStub{response: &adminv1.ResolveAgentPluginsResponse{
@@ -140,7 +140,7 @@ func TestResolvePluginsValidatesBusinessScopeBeforeProjectingRuntimeCapability(t
 }
 
 func TestTurnPluginsUseCachedWorkspaceConfigurationAndHostBindings(t *testing.T) {
-	scope := application.AuthContext{UserID: "user-1", TenantID: "tenant-1", WorkspaceID: "workspace-1", WorkspaceRole: "member"}
+	scope := AuthContext{UserID: "user-1", TenantID: "tenant-1", WorkspaceID: "workspace-1", WorkspaceRole: "member"}
 	client := &pluginClientStub{
 		configurations: []*adminv1.GetAgentPluginRuntimeConfigurationResponse{{
 			WorkspaceRevision: 7,
@@ -156,7 +156,7 @@ func TestTurnPluginsUseCachedWorkspaceConfigurationAndHostBindings(t *testing.T)
 		}},
 	}
 	resolver := &CapabilityResolver{plugins: client}
-	hostBindings := []application.ConversationPluginSelection{{
+	hostBindings := []ConversationPluginSelection{{
 		PluginID: "canvas@platform", Bindings: map[string]string{"project_id": "project", "canvas_id": "canvas"},
 	}}
 	for range 2 {
@@ -178,7 +178,7 @@ func TestTurnPluginsUseCachedWorkspaceConfigurationAndHostBindings(t *testing.T)
 }
 
 func TestPluginConfigurationConflictRefreshesOnce(t *testing.T) {
-	scope := application.AuthContext{UserID: "user-1", TenantID: "tenant-1", WorkspaceID: "workspace-1", WorkspaceRole: "member"}
+	scope := AuthContext{UserID: "user-1", TenantID: "tenant-1", WorkspaceID: "workspace-1", WorkspaceRole: "member"}
 	client := &pluginClientStub{
 		configurations: []*adminv1.GetAgentPluginRuntimeConfigurationResponse{
 			{WorkspaceRevision: 3, CatalogGeneration: 5, Plugins: []*adminv1.AgentPluginRuntimeConfigurationEntry{{PluginId: "knowledge@platform"}}},
@@ -200,7 +200,7 @@ func TestPluginConfigurationConflictRefreshesOnce(t *testing.T) {
 }
 
 func TestPluginConfigurationSecondConflictInvalidatesRefreshedEntry(t *testing.T) {
-	scope := application.AuthContext{UserID: "user-1", TenantID: "tenant-1", WorkspaceID: "workspace-1", WorkspaceRole: "member"}
+	scope := AuthContext{UserID: "user-1", TenantID: "tenant-1", WorkspaceID: "workspace-1", WorkspaceRole: "member"}
 	client := &pluginClientStub{
 		configurations: []*adminv1.GetAgentPluginRuntimeConfigurationResponse{
 			{WorkspaceRevision: 3, CatalogGeneration: 5},
@@ -229,7 +229,7 @@ func TestPluginConfigurationSecondConflictInvalidatesRefreshedEntry(t *testing.T
 }
 
 func TestPluginConfigurationLoadSurvivesFirstWaiterCancellation(t *testing.T) {
-	scope := application.AuthContext{UserID: "user", TenantID: "tenant", WorkspaceID: "workspace"}
+	scope := AuthContext{UserID: "user", TenantID: "tenant", WorkspaceID: "workspace"}
 	started, release := make(chan struct{}), make(chan struct{})
 	client := &pluginClientStub{configurationStarted: started, configurationRelease: release}
 	resolver := &CapabilityResolver{plugins: client, pluginConfigurationLoadTimeout: time.Second}
@@ -268,9 +268,9 @@ func TestPluginConfigurationCacheExpiresAndEvictsLeastRecentlyUsedWorkspace(t *t
 		plugins: client, pluginConfigurationClock: func() time.Time { return now },
 		pluginConfigurationTTL: time.Minute, pluginConfigurationMaxEntries: 1,
 	}
-	first := application.AuthContext{UserID: "user", TenantID: "tenant", WorkspaceID: "first"}
-	second := application.AuthContext{UserID: "user", TenantID: "tenant", WorkspaceID: "second"}
-	for _, scope := range []application.AuthContext{first, second, first} {
+	first := AuthContext{UserID: "user", TenantID: "tenant", WorkspaceID: "first"}
+	second := AuthContext{UserID: "user", TenantID: "tenant", WorkspaceID: "second"}
+	for _, scope := range []AuthContext{first, second, first} {
 		if _, err := resolver.loadPluginConfiguration(t.Context(), scope, false); err != nil {
 			t.Fatal(err)
 		}
@@ -288,7 +288,7 @@ func TestPluginConfigurationCacheExpiresAndEvictsLeastRecentlyUsedWorkspace(t *t
 }
 
 func TestResolvePluginsProjectsTenantNeutralRuntimeCapability(t *testing.T) {
-	scope := application.AuthContext{UserID: "user-1", TenantID: "tenant-1", WorkspaceID: "workspace-1"}
+	scope := AuthContext{UserID: "user-1", TenantID: "tenant-1", WorkspaceID: "workspace-1"}
 	client := &pluginClientStub{response: &adminv1.ResolveAgentPluginsResponse{
 		Snapshot: &adminv1.ResolvedAgentPluginSnapshot{
 			SchemaVersion:     1,

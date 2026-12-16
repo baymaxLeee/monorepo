@@ -1,8 +1,7 @@
+import { useIdempotentSubmission } from "@repo/ai-elements/conversation/hooks/useIdempotentSubmission";
 import { forkConversation } from "@repo/api/chat";
 import { useCallback } from "react";
 import { useNavigate } from "react-router-dom";
-
-import { useIdempotentSubmission } from "./useIdempotentSubmission";
 
 export function useForkConversation(conversationId: string) {
   const navigate = useNavigate();

@@ -33,7 +33,9 @@ export class AgentTreeStream {
   private rootMessages: readonly ChatUIMessage[] = [];
 
   constructor(
-    private readonly host: { kind: "cloud" } | Parameters<typeof followDelegatedTaskStream>[0],
+    private readonly host:
+      | { kind: "cloud"; product: "chat" | "canvas" }
+      | Parameters<typeof followDelegatedTaskStream>[0],
     private readonly conversationId: string,
   ) {}
 
@@ -116,7 +118,7 @@ export class AgentTreeStream {
   }
 
   private followCloud() {
-    if (!this.active || this.cloudSubscription) return;
+    if (!this.active || this.cloudSubscription || this.host.kind !== "cloud") return;
     const stop = new AbortController();
     this.cloudSubscription = stop;
     void followCloudAgentTree(
@@ -127,6 +129,7 @@ export class AgentTreeStream {
         this.publishFrame(key, { taskId, parentSessionId, name }, frame);
       },
       stop.signal,
+      this.host.product,
     ).catch((cause: unknown) => {
       if (stop.signal.aborted) return;
       this.cloudSubscription = undefined;

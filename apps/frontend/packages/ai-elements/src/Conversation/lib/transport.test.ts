@@ -3,7 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 
 vi.mock("@repo/api", () => ({
   authFetch: vi.fn(),
-  conversationStreamUrl: (id: string) => `/api/chat-server/conversations/${id}/stream`,
+  conversationStreamUrl: (id: string, product = "chat") => `/api/${product}-server/conversations/${id}/stream`,
 }));
 
 import { createConversationTransport } from "./transport";
@@ -18,7 +18,7 @@ function emptySseResponse() {
 
 test("the official transport request preserves operation identity and concurrency controls", async () => {
   const fetch = vi.fn<typeof globalThis.fetch>(async () => emptySseResponse());
-  const transport = createConversationTransport<UIMessage>("conversation", { fetch });
+  const transport = createConversationTransport<UIMessage>("conversation", { product: "chat", fetch });
   const messages: UIMessage[] = [
     { id: "user", role: "user", parts: [{ type: "text", text: "question" }] },
     {
@@ -65,7 +65,7 @@ test("the official transport request preserves operation identity and concurrenc
 
 test("resume GET uses the same conversation stream resource as POST", async () => {
   const fetch = vi.fn<typeof globalThis.fetch>(async () => emptySseResponse());
-  const transport = createConversationTransport<UIMessage>("conversation", { fetch });
+  const transport = createConversationTransport<UIMessage>("conversation", { product: "chat", fetch });
 
   const stream = await transport.reconnectToStream({
     chatId: "conversation",
@@ -81,7 +81,7 @@ test("resume GET uses the same conversation stream resource as POST", async () =
 
 test("regeneration retains its target even though the SDK sends only the parent history", async () => {
   const fetch = vi.fn<typeof globalThis.fetch>(async () => emptySseResponse());
-  const transport = createConversationTransport<UIMessage>("conversation", { fetch });
+  const transport = createConversationTransport<UIMessage>("conversation", { product: "chat", fetch });
   const messages: UIMessage[] = [{ id: "user", role: "user", parts: [{ type: "text", text: "question" }] }];
 
   await transport.sendMessages({
@@ -107,6 +107,7 @@ test("an explicit retry preserves the entire original operation and request id",
   const fetch = vi.fn<typeof globalThis.fetch>(async () => emptySseResponse());
   let revision = 7;
   const transport = createConversationTransport<UIMessage>("conversation", {
+    product: "chat",
     fetch,
     getExpectedRevision: () => revision,
   });
@@ -140,7 +141,7 @@ test("an explicit retry preserves the entire original operation and request id",
 
 test("SDK edit keeps the new message id aligned between the local snapshot and wire", async () => {
   const fetch = vi.fn<typeof globalThis.fetch>(async () => emptySseResponse());
-  const transport = createConversationTransport<UIMessage>("conversation", { fetch });
+  const transport = createConversationTransport<UIMessage>("conversation", { product: "chat", fetch });
   const edited: UIMessage = { id: "new-user", role: "user", parts: [{ type: "text", text: "edited" }] };
   await transport.sendMessages({
     trigger: "submit-message",
@@ -159,7 +160,7 @@ test("the official transport rejects structurally invalid UIMessage chunks", asy
         headers: { "content-type": "text/event-stream" },
       }),
   );
-  const transport = createConversationTransport<UIMessage>("conversation", { fetch });
+  const transport = createConversationTransport<UIMessage>("conversation", { product: "chat", fetch });
   const stream = await transport.sendMessages({
     trigger: "submit-message",
     chatId: "conversation",
@@ -172,4 +173,22 @@ test("the official transport rejects structurally invalid UIMessage chunks", asy
       // Parsing itself is the assertion: invalid chunks must fail before reaching Chat.
     }
   }).rejects.toThrow();
+});
+
+test("Canvas submission and replay never go through Chat", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => emptySseResponse());
+  const transport = createConversationTransport<UIMessage>("canvas-session", { product: "canvas", fetch });
+  const response = await transport.sendMessages({
+    chatId: "canvas-session",
+    trigger: "submit-message",
+    messageId: undefined,
+    messages: [{ role: "user", id: "message", parts: [{ type: "text", text: "hello" }] }],
+    abortSignal: undefined,
+  });
+  await response.cancel();
+  const stream = await transport.reconnectToStream({ chatId: "canvas-session" });
+  await stream?.cancel();
+  expect(fetch.mock.calls.map(([url, init]) => [url, init?.method])).toEqual(
+    ["POST", "GET"].map((method) => ["/api/canvas-server/conversations/canvas-session/stream", method]),
+  );
 });

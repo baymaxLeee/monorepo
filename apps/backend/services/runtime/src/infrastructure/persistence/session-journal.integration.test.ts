@@ -20,6 +20,7 @@ import {
 } from "@repo/runtime-core/testing";
 
 import { createAgentsRoutes } from "../../api/http/routes/agents.js";
+import { canvasTurnActor } from "../../application/agent/runs/delegation.js";
 import { cancelRun, registerRunController, releaseRun } from "../../application/agent/runs/lease.js";
 import { releaseRunLease } from "../../application/agent/runs/ownership.js";
 import {
@@ -50,6 +51,8 @@ import { trackModelRunSettings } from "../../application/model-run-settings.js";
 import {
   deleteSession,
   openDelegatedSession,
+  createSession,
+  getSession,
   getSessionTitles,
   getSessionRecord,
   submitSessionInteractionResponse,
@@ -1490,6 +1493,34 @@ test(
     } finally {
       await tree.close();
       await sql`DELETE FROM sessions WHERE id IN ${sql([...ids])}`;
+    }
+  },
+);
+
+test(
+  "canvas reopens its committed message with the original collaborator as recovery principal",
+  { skip: !enabled },
+  async () => {
+    const id = "cv" + randomUUID().replaceAll("-", "").slice(0, 30);
+    const input = { request_id: id, provider_id: "provider", model: "model" };
+    try {
+      const session = await createSession(input, "canvas");
+      assert.equal(session.id, id);
+      const claim = await claimSessionTurn({
+        ...submission(await getSessionRecord(id)),
+        principal: { type: "user", id: "collaborator" },
+      });
+      assert.ok("token" in claim);
+      await settleSessionTurnAttempt(claim.token, { status: "cancelled", reason: "test" });
+      await releaseRunLease(claim.token);
+      assert.equal(await canvasTurnActor(id, id, claim.token.runId), "collaborator");
+      const detail = await getSession(id);
+      assert.equal(detail.messages[0]?.role, "user");
+      assert.match(JSON.stringify(detail.messages[0]?.content), /hello/);
+      assert.equal((await createSession(input, "canvas")).id, id);
+      assert.equal((await getSession(id)).messages.length, detail.messages.length);
+    } finally {
+      await getSql()`DELETE FROM sessions WHERE id=${id}`;
     }
   },
 );

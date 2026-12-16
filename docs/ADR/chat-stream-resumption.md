@@ -6,7 +6,7 @@
 
 PostgreSQL journal 是 assistant UIMessage、tool 终态、run 状态和 usage 的唯一恢复权威。Runtime 不再把 active run 的原始 SSE 复制到 Redis，也不存在按单会话 replay bytes/entries 终止 Turn 的容量规则。Redis 故障、淘汰或实例容量不能取消模型、Sandbox、tool 或 journal finalizer。
 
-`POST /conversations/{id}/stream` 发起 Turn；`GET /conversations/{id}/stream` 恢复当前 active Turn。云端宿主为当前 physical attempt 建立 active stream hub。宿主先发布 journal 一致快照，再由 `SessionCommitPublisher` 按位置补读，并将提交投影为 UIMessage chunks。模型的实时输出与这些提交共用一个流。hub 合并当前消息并向订阅者广播；断开 HTTP 只移除该订阅。精确重复的 POST 可以订阅本进程内已有的 hub。
+Chat 和 Canvas 分别在 `/api/chat-server` 和 `/api/canvas-server` 下使用相同的流协议，各自授权并解析绑定。`POST /conversations/{id}/stream` 发起 Turn；`GET /conversations/{id}/stream` 恢复当前 active Turn。云端宿主为当前 physical attempt 建立 active stream hub。宿主先发布 journal 一致快照，再由 `SessionCommitPublisher` 按位置补读，并将提交投影为 UIMessage chunks。模型的实时输出与这些提交共用一个流。hub 合并当前消息并向订阅者广播；断开 HTTP 只移除该订阅。精确重复的 POST 可以订阅本进程内已有的 hub。
 
 active 投影不是累计 wire log：文本、reasoning 和 partial tool input delta 被合并，tool output、稳定 data id 与 message metadata 只保留当前语义状态，瞬时 data part 不进入 replay。投影严格复用 AI SDK 的归并语义：`message-metadata` 递归合并 object，数组和 primitive 替换；text/reasoning delta 保留最后一个非空 `providerMetadata`。索引随投影维护，逐 token 更新不扫描历史 chunk。GET 在同一个同步临界区内复制投影并登记 subscriber，因此一个 live chunk 必然位于 snapshot 或 subscription tail 之一。返回的是从 `start` 开始的完整 AI SDK replay，`DefaultChatTransport` 使用默认 replay reset 语义重建当前 assistant message，然后继续接收同一 Run 的 live chunks。
 

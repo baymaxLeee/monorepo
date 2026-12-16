@@ -10,6 +10,7 @@ import {
 } from "../hooks/useInteractionResponseController";
 import { AgentTreeStream, childStreamKey, type ChildStreamSnapshot } from "../lib/agent-tree-stream";
 import type { ChatUIMessage } from "../lib/chat-message";
+import { useConversationProduct } from "../lib/product";
 import { ConversationHostContext } from "../lib/session-host";
 import { isExecutionRequest, SessionApproval } from "./SessionApproval";
 
@@ -35,10 +36,11 @@ export function AgentTreeProvider({
   children: ReactNode;
 }) {
   const host = useContext(ConversationHostContext);
+  const { product } = useConversationProduct();
   const bridge = host?.kind === "local" ? host.bridge : undefined;
   const tree = useMemo(
-    () => new AgentTreeStream(bridge ? { kind: "local", bridge } : { kind: "cloud" }, conversationId),
-    [bridge, conversationId],
+    () => new AgentTreeStream(bridge ? { kind: "local", bridge } : { kind: "cloud", product }, conversationId),
+    [bridge, conversationId, product],
   );
   useEffect(() => {
     tree.start();

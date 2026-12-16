@@ -38,6 +38,7 @@ type Querier interface {
 	ArchiveSnapshot(ctx context.Context, arg ArchiveSnapshotParams) ([]ArchiveSnapshotRow, error)
 	ArchiveSuccess(ctx context.Context, arg ArchiveSuccessParams) (int64, error)
 	AssetSlotNameExists(ctx context.Context, arg AssetSlotNameExistsParams) (bool, error)
+	AssistantOwner(ctx context.Context, sessionID string) (AssistantOwnerRow, error)
 	BeginCanvasProjectionCapture(ctx context.Context) error
 	BeginUsageReconciliation(ctx context.Context, arg BeginUsageReconciliationParams) (int64, error)
 	ChangeQuotaObjectClass(ctx context.Context, arg ChangeQuotaObjectClassParams) error
@@ -61,6 +62,7 @@ type Querier interface {
 	CompleteExpiredDispatch(ctx context.Context, arg CompleteExpiredDispatchParams) error
 	CompletePoll(ctx context.Context, arg CompletePollParams) (int64, error)
 	CompleteReviewCleanupJob(ctx context.Context, arg CompleteReviewCleanupJobParams) (int64, error)
+	ConfirmAssistant(ctx context.Context, sessionID string) error
 	CountActiveCanvases(ctx context.Context, arg CountActiveCanvasesParams) (int64, error)
 	CountAssetsForReview(ctx context.Context, arg CountAssetsForReviewParams) (int64, error)
 	CountFilteredCanvases(ctx context.Context, arg CountFilteredCanvasesParams) (int64, error)
@@ -158,6 +160,7 @@ type Querier interface {
 	LockAssetResourceOwner(ctx context.Context, arg LockAssetResourceOwnerParams) (string, error)
 	LockAssetsForReferences(ctx context.Context, arg LockAssetsForReferencesParams) ([]string, error)
 	LockAssetsForRetirement(ctx context.Context, arg LockAssetsForRetirementParams) ([]Asset, error)
+	LockAssistantCreation(ctx context.Context, sessionID string) ([]byte, error)
 	LockCanvasStatistics(ctx context.Context, arg LockCanvasStatisticsParams) (string, error)
 	LockClaimIntent(ctx context.Context, arg LockClaimIntentParams) (AssetClaimIntent, error)
 	LockEventHead(ctx context.Context, canvasID string) (LockEventHeadRow, error)
@@ -182,6 +185,7 @@ type Querier interface {
 	LockSlotBySequence(ctx context.Context, arg LockSlotBySequenceParams) (ResourceAsset, error)
 	LockTaskRun(ctx context.Context, id string) (TaskRun, error)
 	LockUsageRecord(ctx context.Context, taskRunID string) (LockUsageRecordRow, error)
+	LookupAssistant(ctx context.Context, arg LookupAssistantParams) (LookupAssistantRow, error)
 	MarkQuotaObjectReleasing(ctx context.Context, arg MarkQuotaObjectReleasingParams) (int64, error)
 	MarkReviewCleanupJobDead(ctx context.Context, arg MarkReviewCleanupJobDeadParams) (int64, error)
 	MatchAssetReferences(ctx context.Context, arg MatchAssetReferencesParams) ([]MatchAssetReferencesRow, error)
@@ -297,6 +301,7 @@ type Querier interface {
 	ReschedulePoll(ctx context.Context, arg ReschedulePollParams) (int64, error)
 	RescheduleReviewCleanupJob(ctx context.Context, arg RescheduleReviewCleanupJobParams) (int64, error)
 	RescheduleTaskDispatch(ctx context.Context, arg RescheduleTaskDispatchParams) (AsyncDispatch, error)
+	ReserveAssistant(ctx context.Context, arg ReserveAssistantParams) error
 	ReserveReview(ctx context.Context, arg ReserveReviewParams) (int64, error)
 	ResetReviewSubmission(ctx context.Context, arg ResetReviewSubmissionParams) (int64, error)
 	ResolveUsageUserName(ctx context.Context, arg ResolveUsageUserNameParams) error

@@ -1,6 +1,7 @@
 import { type FileUIPart, type ReasoningFileUIPart, type UIMessage } from "ai";
 
 import { RequestError } from "../../errors.js";
+import { sessionProduct } from "../../product.js";
 import { getSessionAttachment } from "../../session-files.js";
 
 export async function authorizedUserFilePart(
@@ -26,12 +27,12 @@ export function documentIdFromFilePart(part: FileUIPart | ReasoningFileUIPart): 
 }
 
 export function sessionFileIdFromUrl(url: string, sessionId: string): string | null {
-  const match = /^\/api\/chat-server\/sessions\/([^/]+)\/files\/([a-zA-Z0-9_-]{1,32})\/content$/.exec(url);
-  return match?.[1] === sessionId ? match[2]! : null;
+  const match = /^\/api\/(chat|canvas)-server\/sessions\/([^/]+)\/files\/([a-zA-Z0-9_-]{1,32})\/content$/.exec(url);
+  return match?.[1] === sessionProduct(sessionId) && match[2] === sessionId ? match[3]! : null;
 }
 
 export function sessionFileUrl(sessionId: string, fileId: string) {
-  return `/api/chat-server/sessions/${encodeURIComponent(sessionId)}/files/${encodeURIComponent(fileId)}/content`;
+  return `/api/${sessionProduct(sessionId)}-server/sessions/${encodeURIComponent(sessionId)}/files/${encodeURIComponent(fileId)}/content`;
 }
 
 /** Skill the user explicitly invoked via `/`, carried as a persisted message

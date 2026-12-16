@@ -12,6 +12,7 @@ import {
   useInteractionResponseController,
 } from "../hooks/useInteractionResponseController";
 import type { ChatUIMessage } from "../lib/chat-message";
+import { ChatTestHost } from "../test/render";
 import { ChatActivePlan } from "./ChatActivePlan";
 import type { ActiveTodoList } from "./ChatPlanState";
 
@@ -74,7 +75,11 @@ import { ConversationSessionView } from "./ConversationSessionView";
 function render(element: ReactElement) {
   const client = new QueryClient();
   return renderUI(element, {
-    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>
+        <ChatTestHost>{children}</ChatTestHost>
+      </QueryClientProvider>
+    ),
   });
 }
 

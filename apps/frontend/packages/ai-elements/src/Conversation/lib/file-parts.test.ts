@@ -3,6 +3,7 @@ import { expect, test } from "vitest";
 import { buildUserFilePart, conversationFileIdFromFilePart } from "./file-parts";
 test("a composed attachment renders using its stable file ID", () => {
   const part = buildUserFilePart({
+    product: "chat",
     conversationId: "chat",
     fileId: "upload",
     filename: "photo.png",

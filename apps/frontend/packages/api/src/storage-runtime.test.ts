@@ -30,7 +30,13 @@ it("binds conversation file delivery to the revision paired with the editor ETag
   await createStorageDownloadUrl({
     assetId: "asset",
     revisionId: "revision",
-    owner: { kind: "conversation-file", conversationId: "c", fileId: "f" },
+    owner: {
+      kind: "conversation-file",
+      authorize: authorizeConversationFileDelivery,
+      product: "chat",
+      conversationId: "c",
+      fileId: "f",
+    },
   });
   expect(authorizeConversationFileDelivery).toHaveBeenCalledWith(
     "c",

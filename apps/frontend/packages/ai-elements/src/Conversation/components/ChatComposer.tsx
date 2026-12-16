@@ -4,7 +4,6 @@ import {
   type PromptInputValue,
   type PromptSlashCommand,
 } from "@repo/ai-elements/prompt-input";
-import { type ConversationFile } from "@repo/api/chat";
 import { Badge, toast } from "@repo/design-system";
 import { getErrorMessage } from "@repo/shared";
 import { XIcon } from "lucide-react";
@@ -12,6 +11,7 @@ import { memo, type RefObject, useState } from "react";
 
 import { useChatModels } from "../hooks/useChatModels";
 import type { ChatUIDataTypes } from "../lib/chat-message";
+import { type ConversationFile, useConversationProduct } from "../lib/product";
 import { uploadConversationFile } from "../lib/upload-conversation-file";
 import { ChatComposerControls, type ReasoningEffort } from "./ChatComposerControls";
 import { ChatContextUsage } from "./ChatContextUsage";
@@ -122,6 +122,7 @@ export const ChatComposer = memo(function ChatComposer({
   onStop,
   activePlan,
 }: ChatComposerProps) {
+  const host = useConversationProduct();
   const choices = useChatModels();
   return (
     <ChatPrompt
@@ -140,7 +141,7 @@ export const ChatComposer = memo(function ChatComposer({
           return;
         }
         for (const { token, file } of items) {
-          void uploadConversationFile(id, token.id, file)
+          void uploadConversationFile(id, token.id, file, host)
             .then((attachment) => {
               promptRef.current?.updateToken(token.id, {
                 status: "ready",

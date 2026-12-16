@@ -1,3 +1,5 @@
+export { ConversationProductContext, type ConversationProduct } from "./lib/product";
+export { prepareCloudConversationRequest } from "./lib/prepare-cloud-request";
 export { ChatSession, type ExternalChatRequest } from "./pages/chat/Chat";
 export { ChatArtifactPanel } from "./components/ChatArtifactPanel";
 export {

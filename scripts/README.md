@@ -354,7 +354,6 @@ Repository commands enforce pass/fail; the agent diagnoses and repairs failures.
 
 - `build-target.sh`: dispatches root `just build [target]` to frontend/backend
   build recipes.
-- `wait-for-url.sh`: waits for an HTTP endpoint, used for MFE startup ordering.
 
 ## Scaffolding
 

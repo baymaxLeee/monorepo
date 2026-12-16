@@ -465,13 +465,7 @@ test(
         bootCloudTurn(
           childId,
           async () => {
-            await renewTurnCapabilities(
-              parentId,
-              "provider",
-              [],
-              undefined,
-              async () => new Response(null, { status }),
-            );
+            await renewTurnCapabilities(parentId, "provider", undefined, async () => new Response(null, { status }));
             assert.fail("the test provider did not authorize a Turn");
           },
           async () => assert.fail(),

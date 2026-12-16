@@ -48,7 +48,7 @@ func (service *Service) SetFeedback(ctx context.Context, scope FeedbackSession, 
 		return err
 	}
 	var target FeedbackTarget
-	response, err := service.runtime.Do(ctx, RuntimeRequest{Method: http.MethodGet, Path: runtimePath(*conversation, "/messages/"+messageID+"/feedback-target")})
+	response, err := service.runtime.Do(ctx, RuntimeRequest{Method: http.MethodGet, Path: conversation.binding().RuntimePath("/messages/" + messageID + "/feedback-target")})
 	if err != nil {
 		return err
 	}

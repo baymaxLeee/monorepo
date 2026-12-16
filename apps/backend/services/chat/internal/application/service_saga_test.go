@@ -6,25 +6,10 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
 )
-
-func TestNormalizePluginSelectionsEncodesEmptySelectionAsJSONArray(t *testing.T) {
-	selections, err := normalizePluginSelections(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	encoded, err := json.Marshal(selections)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(encoded) != "[]" {
-		t.Fatalf("empty plugin selections = %s, want []", encoded)
-	}
-}
 
 type sagaRepositoryStub struct {
 	FeedbackRepository
@@ -39,32 +24,41 @@ type sagaRepositoryStub struct {
 func (*sagaRepositoryStub) StepProviderOwner(context.Context, string) (AuthContext, error) {
 	panic("unexpected step provider lookup")
 }
+
 func (*sagaRepositoryStub) Ping(context.Context) error { return nil }
 func (*sagaRepositoryStub) Close()                     {}
 func (stub *sagaRepositoryStub) Reserve(_ context.Context, _ AuthContext, intent ConversationIntent) (Conversation, error) {
 	return stub.reserve(intent)
 }
+
 func (stub *sagaRepositoryStub) BindRuntimeSession(_ context.Context, _ AuthContext, id, sessionID string) (Conversation, error) {
 	return stub.bind(id, sessionID)
 }
+
 func (stub *sagaRepositoryStub) RecordSagaFailure(_ context.Context, _ AuthContext, id string, state ConversationState, cause error) error {
 	return stub.recordFailure(id, state, cause)
 }
+
 func (*sagaRepositoryStub) List(context.Context, AuthContext, *ConversationCursor, int32) ([]ConversationSummary, error) {
 	return nil, nil
 }
+
 func (stub *sagaRepositoryStub) Get(_ context.Context, _ AuthContext, id string) (*Conversation, error) {
 	return stub.get(id)
 }
+
 func (*sagaRepositoryStub) RecordActivity(context.Context, AuthContext, string, time.Time) error {
 	return nil
 }
+
 func (*sagaRepositoryStub) UpdateTitle(context.Context, AuthContext, string, string) (*Conversation, error) {
 	return nil, nil
 }
+
 func (stub *sagaRepositoryStub) BeginDelete(_ context.Context, _ AuthContext, id string) (*Conversation, error) {
 	return stub.beginDelete(id)
 }
+
 func (stub *sagaRepositoryStub) CompleteDelete(_ context.Context, _ AuthContext, id, sessionID string) error {
 	return stub.complete(id, sessionID)
 }
@@ -133,10 +127,9 @@ func pendingConversation(intent ConversationIntent) Conversation {
 		TenantID:             "tenant",
 		WorkspaceID:          "workspace",
 		Title:                "新对话",
-		PluginSelections:     clonePluginSelections(intent.Input.PluginSelections),
-		PluginBindingsSource: intent.Input.PluginBindingsSource,
-		CreatedAt:            time.Now(),
-		UpdatedAt:            time.Now(),
+
+		CreatedAt: time.Now(),
+		UpdatedAt: time.Now(),
 	}
 }
 
@@ -218,93 +211,15 @@ func TestCreateConversationReservesBeforeRuntimeAndBindsSession(t *testing.T) {
 	}
 }
 
-func TestCreateCanvasConversationNormalizesProductBindingIntoPluginSelection(t *testing.T) {
-	var reserved Conversation
-	repository := &sagaRepositoryStub{
-		reserve: func(intent ConversationIntent) (Conversation, error) {
-			want := []ConversationPluginSelection{{
-				PluginID: canvasPluginID,
-				Bindings: map[string]string{"project_id": "project", "canvas_id": "canvas"},
-			}}
-			if !reflect.DeepEqual(intent.Input.PluginSelections, want) {
-				t.Fatalf("plugin selections = %#v, want %#v", intent.Input.PluginSelections, want)
-			}
-			if intent.Input.PluginBindingsSource != PluginBindingsTrustedCanvas {
-				t.Fatalf("plugin binding source = %q", intent.Input.PluginBindingsSource)
-			}
-			reserved = pendingConversation(intent)
-			return reserved, nil
-		},
-		bind: func(_ string, sessionID string) (Conversation, error) {
-			reserved.State = ConversationReady
-			reserved.RuntimeSessionID = sessionID
-			return reserved, nil
-		},
-		recordFailure: func(string, ConversationState, error) error {
-			t.Fatal("unexpected saga failure")
-			return nil
-		},
-	}
-	runtime := &sagaRuntimeStub{do: func(request RuntimeRequest) (*http.Response, error) {
-		body, err := io.ReadAll(request.Body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var input map[string]any
-		if err := json.Unmarshal(body, &input); err != nil {
-			t.Fatal(err)
-		}
-		if _, exists := input["plugin_selections"]; exists {
-			t.Fatalf("Runtime Session input leaked Chat plugin selections: %#v", input)
-		}
-		return runtimeJSON(http.StatusCreated, `{"id":"runtime-session"}`), nil
-	}}
-
-	result, err := NewService(repository, runtime, sagaCapabilityResolver{}).CreateCanvas(
-		context.Background(), sagaScope(), make(http.Header),
-		CreateCanvasConversationInput{RequestID: "request-1234", ProjectID: "project", CanvasID: "canvas"},
-	)
+func TestConversationIntentFreezesProviderWithoutChangingRequestIdentity(t *testing.T) {
+	input := CreateConversationInput{RequestID: "request-1234"}
+	left, err := createConversationIntent(input, sagaProvider())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result["id"] != "conversation" || result["project_id"] != "project" || result["canvas_id"] != "canvas" {
-		t.Fatalf("Canvas binding = %#v", result)
-	}
-}
-
-func TestConversationIntentFingerprintIncludesTrustedBindingProvenance(t *testing.T) {
-	left, err := createConversationIntent(CreateConversationInput{
-		RequestID:            "request-1234",
-		PluginBindingsSource: PluginBindingsTrustedCanvas,
-		PluginSelections: []ConversationPluginSelection{{
-			PluginID: canvasPluginID, Bindings: map[string]string{"canvas_id": "canvas", "project_id": "project"},
-		}},
-	}, sagaProvider())
-	if err != nil {
-		t.Fatal(err)
-	}
-	right, err := createConversationIntent(CreateConversationInput{
-		RequestID:            "request-1234",
-		PluginBindingsSource: PluginBindingsTrustedCanvas,
-		PluginSelections: []ConversationPluginSelection{{
-			PluginID: canvasPluginID, Bindings: map[string]string{"project_id": "project", "canvas_id": "canvas"},
-		}},
-	}, sagaProvider())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if left.CreateFingerprint != right.CreateFingerprint {
-		t.Fatalf("equivalent selection order changed fingerprint: %q != %q", left.CreateFingerprint, right.CreateFingerprint)
-	}
-	driftedProvider := sagaProvider()
-	driftedProvider.Model = "model-v2"
-	drifted, err := createConversationIntent(CreateConversationInput{
-		RequestID:            "request-1234",
-		PluginBindingsSource: PluginBindingsTrustedCanvas,
-		PluginSelections: []ConversationPluginSelection{{
-			PluginID: canvasPluginID, Bindings: map[string]string{"project_id": "project", "canvas_id": "canvas"},
-		}},
-	}, driftedProvider)
+	provider := sagaProvider()
+	provider.Model = "model-v2"
+	drifted, err := createConversationIntent(input, provider)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,33 +228,6 @@ func TestConversationIntentFingerprintIncludesTrustedBindingProvenance(t *testin
 	}
 	if string(left.RuntimeRequest) == string(drifted.RuntimeRequest) {
 		t.Fatal("durable Runtime create request did not freeze the resolved model")
-	}
-	changed, err := createConversationIntent(CreateConversationInput{
-		RequestID:            "request-1234",
-		PluginBindingsSource: PluginBindingsTrustedCanvas,
-		PluginSelections: []ConversationPluginSelection{{
-			PluginID: canvasPluginID, Bindings: map[string]string{"project_id": "project", "canvas_id": "other"},
-		}},
-	}, sagaProvider())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if left.CreateFingerprint == changed.CreateFingerprint {
-		t.Fatal("different plugin bindings reused the same conversation fingerprint")
-	}
-
-}
-
-func TestConversationIntentRejectsClientSuppliedPluginBindingsWithoutTrustedProvenance(t *testing.T) {
-	_, err := createConversationIntent(CreateConversationInput{
-		RequestID: "request-1234",
-		PluginSelections: []ConversationPluginSelection{{
-			PluginID: canvasPluginID,
-			Bindings: map[string]string{"project_id": "project", "canvas_id": "canvas"},
-		}},
-	}, sagaProvider())
-	if err == nil || !strings.Contains(err.Error(), "trusted product host") {
-		t.Fatalf("untrusted bindings error = %v", err)
 	}
 }
 
@@ -425,10 +313,6 @@ func TestForkConversationReservesDurableRequestBeforeRuntime(t *testing.T) {
 	source := Conversation{
 		ID: "source", State: ConversationReady, Operation: ConversationCreate, RuntimeSessionID: "source-session",
 		UserID: "user", TenantID: "tenant", WorkspaceID: "workspace", Title: "Source",
-		PluginBindingsSource: PluginBindingsTrustedCanvas,
-		PluginSelections: []ConversationPluginSelection{{
-			PluginID: "canvas@platform", Bindings: map[string]string{"project_id": "project", "canvas_id": "canvas"},
-		}},
 	}
 	var reserved Conversation
 	repository := &sagaRepositoryStub{
@@ -444,12 +328,6 @@ func TestForkConversationReservesDurableRequestBeforeRuntime(t *testing.T) {
 			if intent.Operation != ConversationFork || intent.SourceConversationID == nil || *intent.SourceConversationID != source.ID ||
 				intent.SourceMessageID == nil || *intent.SourceMessageID != "message" {
 				t.Fatalf("fork intent = %#v", intent)
-			}
-			if !reflect.DeepEqual(intent.Input.PluginSelections, source.PluginSelections) {
-				t.Fatalf("fork plugin selections = %#v, want %#v", intent.Input.PluginSelections, source.PluginSelections)
-			}
-			if intent.Input.PluginBindingsSource != source.PluginBindingsSource {
-				t.Fatalf("fork binding source = %q, want %q", intent.Input.PluginBindingsSource, source.PluginBindingsSource)
 			}
 			reserved = pendingConversation(intent)
 			return reserved, nil
@@ -495,58 +373,6 @@ func TestForkConversationReservesDurableRequestBeforeRuntime(t *testing.T) {
 	}
 	if strings.Join(order, ",") != "reserve,runtime,bind" {
 		t.Fatalf("order = %v", order)
-	}
-}
-
-func TestForkConversationRejectsUnverifiedBindingsBeforeRuntime(t *testing.T) {
-	source := Conversation{
-		ID: "source", State: ConversationReady, RuntimeSessionID: "source-session",
-		PluginBindingsSource: "unverified",
-		PluginSelections: []ConversationPluginSelection{{
-			PluginID: canvasPluginID,
-			Bindings: map[string]string{"project_id": "project", "canvas_id": "canvas"},
-		}},
-	}
-	repository := &sagaRepositoryStub{
-		get: func(string) (*Conversation, error) { return &source, nil },
-		reserve: func(ConversationIntent) (Conversation, error) {
-			t.Fatal("unverified bindings reached reservation")
-			return Conversation{}, nil
-		},
-	}
-	runtime := &sagaRuntimeStub{do: func(RuntimeRequest) (*http.Response, error) {
-		t.Fatal("unverified bindings reached Runtime")
-		return nil, nil
-	}}
-
-	_, err := NewService(repository, runtime).Fork(
-		context.Background(), sagaScope(), make(http.Header), source.ID, "message", "fork-request",
-	)
-	if err == nil || !strings.Contains(err.Error(), "unknown plugin binding source") {
-		t.Fatalf("unverified binding error = %#v", err)
-	}
-}
-
-func TestStreamConversationRejectsUnverifiedBindingsBeforeRuntime(t *testing.T) {
-	product := Conversation{
-		ID: "conversation", State: ConversationReady, RuntimeSessionID: "runtime-session",
-		PluginBindingsSource: "unverified",
-		PluginSelections: []ConversationPluginSelection{{
-			PluginID: canvasPluginID,
-			Bindings: map[string]string{"project_id": "project", "canvas_id": "canvas"},
-		}},
-	}
-	repository := &sagaRepositoryStub{get: func(string) (*Conversation, error) { return &product, nil }}
-	runtime := &sagaRuntimeStub{do: func(RuntimeRequest) (*http.Response, error) {
-		t.Fatal("unverified bindings reached Runtime")
-		return nil, nil
-	}}
-
-	_, err := NewService(repository, runtime, titleCapabilityResolverStub{}).ProxyConversation(
-		context.Background(), sagaScope(), make(http.Header), http.MethodPost, product.ID, "/stream", "", strings.NewReader(`{}`),
-	)
-	if err == nil || !strings.Contains(err.Error(), "unknown plugin binding source") {
-		t.Fatalf("unverified binding error = %#v", err)
 	}
 }
 

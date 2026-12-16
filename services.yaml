@@ -148,6 +148,7 @@ services:
     publicRoutes:
       - /api/canvas-server/*
     bindings:
+      runtime: [http]
       admin: [rpc]
       storage: [rpc]
       ai-gateway: [rpc]

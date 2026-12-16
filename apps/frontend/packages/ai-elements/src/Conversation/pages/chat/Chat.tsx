@@ -1,15 +1,5 @@
 import { type PromptInputRef, type PromptInputValue, type PromptSlashCommand } from "@repo/ai-elements/prompt-input";
 import { listSkills } from "@repo/api/admin";
-import {
-  listMessageFeedback,
-  setMessageFeedback,
-  callConversationAppTool,
-  getConversationHistory,
-  type ConversationFile,
-  type ReasoningEffort,
-  updateConversationAuthorizationMode,
-  updateConversationModel,
-} from "@repo/api/chat";
 import { toast } from "@repo/design-system";
 import { randomId } from "@repo/shared";
 import type { Experimental_SteeringMessageUIPart } from "ai";
@@ -23,46 +13,45 @@ import { ConversationSessionView } from "../../components/ConversationSessionVie
 import type { AuthorizationMode } from "../../components/ExecutionPolicy";
 import { useAgentRunInputs } from "../../hooks/useAgentRunInputs";
 import { useConversationChat } from "../../hooks/useConversationChat";
-import { useForkConversation } from "../../hooks/useForkConversation";
+import type { FeedbackStore } from "../../hooks/useMessageFeedback";
 import type { ChatUIMessage } from "../../lib/chat-message";
 import { validateConversationMessages } from "../../lib/conversation-messages";
 import { buildUserFilePart } from "../../lib/file-parts";
 import { createMCPAppContext } from "../../lib/mcp-app-context";
 import type { ClientToolExecutor } from "../../lib/page-tools";
+import { type ConversationFile, type ReasoningEffort, useConversationProduct } from "../../lib/product";
 import { useChatStore } from "../../store/useChatStore";
 
 const EMPTY_ATTACHMENTS: ConversationFile[] = [];
 
-export type ExternalChatRequest =
-  | {
-      id: string;
-      parts: ChatUIMessage["parts"];
-    }
-  | { id: string; text: string };
-
-const EMPTY_REQUEST_BODY: Record<string, unknown> = {};
+export type ExternalChatRequest = { id: string; parts: ChatUIMessage["parts"] };
 
 export function ChatSession({
   conversationId: id,
-  onCanvasChange,
   externalRequest,
-  requestBody = EMPTY_REQUEST_BODY,
   clientToolExecutor,
+  onFork,
+  feedbackStore,
 }: {
   conversationId: string;
-  onCanvasChange?: () => void;
   externalRequest?: ExternalChatRequest | null;
-  requestBody?: Record<string, unknown>;
   clientToolExecutor?: ClientToolExecutor;
+  onFork?: (messageId: string) => Promise<void>;
+  feedbackStore?: FeedbackStore;
 }) {
-  const forkConversation = useForkConversation(id);
+  const { api, product } = useConversationProduct();
+
   const [activatedSkillName, setActivatedSkillName] = useState<string | null>(null);
   const appContext = useMemo(
     () =>
       createMCPAppContext((callId, pluginId, name, args, signal) =>
-        callConversationAppTool(id, { tool_call_id: callId, plugin_id: pluginId, name, arguments: args }, { signal }),
+        api.callConversationAppTool(
+          id,
+          { tool_call_id: callId, plugin_id: pluginId, name, arguments: args },
+          { signal },
+        ),
       ),
-    [id],
+    [api, id],
   );
   const promptRef = useRef<PromptInputRef>(null);
   const conversationScrollRef = useRef<ChatTranscriptHandle | null>(null);
@@ -167,7 +156,7 @@ export function ChatSession({
   const busy = pageToolWaiting || !historyReady || historyMutationPending || canAppend;
   const updateModelBinding = useCallback(
     async (providerId: string, effort: ComposerReasoningEffort) => {
-      await updateConversationModel(id, {
+      await api.updateConversationModel(id, {
         provider_id: providerId,
         reasoning_effort: effort as ReasoningEffort,
       });
@@ -176,7 +165,7 @@ export function ChatSession({
   );
   const updateAuthorizationMode = useCallback(
     async (authorizationMode: AuthorizationMode) => {
-      await updateConversationAuthorizationMode(id, { authorization_mode: authorizationMode });
+      await api.updateConversationAuthorizationMode(id, { authorization_mode: authorizationMode });
     },
     [id],
   );
@@ -194,14 +183,12 @@ export function ChatSession({
       return;
     }
     handledExternalRequestRef.current = externalRequest.id;
-    const parts =
-      "parts" in externalRequest ? externalRequest.parts : [{ type: "text" as const, text: externalRequest.text }];
-    const sent = sendMessage({ parts }, { body: requestBody });
+    const sent = sendMessage({ parts: externalRequest.parts });
     conversationScrollRef.current?.scrollToEnd();
     void sent.catch(() => {
       handledExternalRequestRef.current = null;
     });
-  }, [canStartHistoryMutation, detail?.id, externalRequest, id, loading, requestBody, sendMessage]);
+  }, [canStartHistoryMutation, detail?.id, externalRequest, id, loading, sendMessage]);
 
   useEffect(() => {
     closeArtifactPreview();
@@ -244,6 +231,7 @@ export function ChatSession({
         if (typeof fileId !== "string") throw new Error("请等待附件上传完成后再发送");
         return [
           buildUserFilePart({
+            product,
             conversationId: id,
             fileId,
             filename: segment.token.label,
@@ -277,7 +265,7 @@ export function ChatSession({
       try {
         const context = appContext.prepare();
         if (context) parts.push({ type: "text", text: context.text });
-        const sent = sendMessage({ parts }, { body: requestBody });
+        const sent = sendMessage({ parts });
         // Sending returns to the live edge even when the user was reading paged history.
         conversationScrollRef.current?.scrollToEnd();
         await sent;
@@ -295,7 +283,7 @@ export function ChatSession({
       canStartHistoryMutation,
       chat,
       id,
-      requestBody,
+
       canAppend,
       sendMessage,
     ],
@@ -323,7 +311,7 @@ export function ChatSession({
 
   const readHistory = useCallback(
     async (cursor: string, signal?: AbortSignal) => {
-      const page = await getConversationHistory(id, { cursor }, { signal, skipErrorNotify: true });
+      const page = await api.getConversationHistory(id, { cursor }, { signal, skipErrorNotify: true });
       return {
         messages: await validateConversationMessages(page.messages),
         branches: page.branches,
@@ -352,17 +340,17 @@ export function ChatSession({
     async (messageId: string, parts: ChatUIMessage["parts"]) => {
       if (!canStartHistoryMutation() || !(await prepareTarget(messageId, false))) return;
       conversationScrollRef.current?.scrollToEnd();
-      await sendMessage({ id: randomId().replaceAll("-", ""), messageId, parts }, { body: requestBody });
+      await sendMessage({ id: randomId().replaceAll("-", ""), messageId, parts });
     },
-    [canStartHistoryMutation, prepareTarget, requestBody, sendMessage],
+    [canStartHistoryMutation, prepareTarget, sendMessage],
   );
   const regenerateMessage = useCallback(
     async (messageId: string) => {
       if (!canStartHistoryMutation() || !(await prepareTarget(messageId, true))) return;
       conversationScrollRef.current?.scrollToEnd();
-      await regenerate({ messageId, body: requestBody });
+      await regenerate({ messageId });
     },
-    [canStartHistoryMutation, prepareTarget, regenerate, requestBody],
+    [canStartHistoryMutation, prepareTarget, regenerate],
   );
   return (
     <ConversationSessionView
@@ -370,17 +358,12 @@ export function ChatSession({
       promptRef={promptRef}
       appContext={appContext}
       title={detail?.title ?? "新对话"}
-      onFork={forkConversation}
+      onFork={onFork}
       chat={chat}
       resume={!loading && detail?.id === id && resumeOnLoad}
       runActive={runActive}
       conversationId={id}
-      feedbackStore={{
-        list: (signal) => listMessageFeedback(id, { signal, skipErrorNotify: true }),
-        set: async (messageId, rating) => {
-          await setMessageFeedback(id, { message_id: messageId, rating: rating ?? "clear" }, { skipErrorNotify: true });
-        },
-      }}
+      feedbackStore={feedbackStore}
       loading={loading}
       branches={detail?.branches ?? []}
       historyCursor={detail?.history_cursor}
@@ -391,7 +374,6 @@ export function ChatSession({
       onPendingInputsDelivered={acknowledgeDeliveredRunInputs}
       scrollRef={conversationScrollRef}
       onStatusChange={setStatus}
-      onCanvasChange={onCanvasChange}
       onOpenArtifact={openArtifact}
       onOpenFile={openFile}
       onSelectBranch={selectHistory}

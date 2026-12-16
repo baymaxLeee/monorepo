@@ -18,6 +18,9 @@
 flowchart LR
   Web[Web / Desktop 云端] --> Chat[Chat BFF]
   Chat --> Server[Runtime server]
+  Studio[Canvas Studio] --> Canvas[Canvas server]
+  Canvas --> Server
+  Canvas --> Bindings[(Canvas 画布会话绑定)]
   Server --> DB[(云端 Session 库)]
   Server --> Sandbox[Runtime sandbox]
   Sandbox --> Guest[isolated guest]
@@ -54,10 +57,12 @@ Chat 继续向浏览器提供 `/conversations` 产品 API：
 
 - 创建时，Chat 先在本地预留产品会话并保存 Runtime 请求，取得 Session ID 后绑定映射；
 - 查询和所有 conversation 子资源按映射转发；Chat 在边界把 Session 标识、资源 URL 和上下文分类投影为 conversation-facing wire contract，不能把 `runtime_session_id` 暴露给浏览器；
-- Chat 负责列表、手动命名和项目/Canvas 绑定。共享 Runtime 在接收首条用户消息的同一笔提交里记录 `session.title-set`，两端从该事件读取自动标题。
+- Chat 负责个人会话列表与手动命名。共享 Runtime 在接收首条用户消息的同一笔提交里记录 `session.title-set`，两端从该事件读取自动标题。
 - 分叉沿用同一预留与绑定流程。Chat 将 `message_id` 和 `request_id` 连同源 Session 路径持久化，向浏览器返回新会话的 `id`、`source_conversation_id` 和 `source_message_id`。Runtime 用源 Session 和请求键确定分支身份，同键异起点拒绝。重放成功请求先返回既有分支，不受源会话后续运行或文件变化影响。
 - Chat 不持久化 messages、run journal、tool execution、Sandbox 或 Job；
 - Chat 负责产品授权并投影短期能力。Runtime 只得到去身份的模型与工具能力，向 Tools 出示独立工具授权。Tools 在 AI Gateway 验证并取得主体，按当前权限选择媒体模型。
+
+[Canvas](../微服务/canvas.md) 在自己的库内按画布唯一绑定一条根会话，所有授权协作者共享历史和会话设置。首次发送才预留绑定。Canvas 不读写 Chat 会话、记忆或反馈。两个宿主共用 [Session HTTP 适配层](../../apps/backend/libs/inner-api-go/sessionhost)，各自负责授权和数据库事务。Runtime 只接受已配置产品的 workload 令牌，单独启用任一产品即可运行。未配置的产品不能接入或发起续签。Chat 根 ID 是十六进制字符串，Canvas 根 ID 使用 `cv` 加 30 位十六进制字符。根路由校验调用产品，子任务通过所属根进行授权。只有 Canvas 能启用页面工具。恢复与模型切换通过所属产品重新取得授权，Canvas 使用发起工作的用户身份并重新检查项目权限。
 
 Chat 与 Runtime 分别提交各自的 PostgreSQL 事务。创建和分叉按原请求键重试，Chat 从预留记录读取请求并绑定 Runtime 返回的 Session。删除先将本地映射置为 `deleting`，收到 Runtime 的 2xx 或 404 后才删除映射。远端结果未知时保留意图并记录错误，同一请求可以继续处理。这些顺序由 [Chat 用例](../../apps/backend/services/chat/internal/application/service.go)和[失败与重试测试](../../apps/backend/services/chat/internal/application/service_saga_test.go)约束。
 
@@ -184,7 +189,7 @@ Chat 的数据库保存产品映射、用户记忆和消息评价，详见 [Chat
 
 验证应分别覆盖 Runtime 两个入口、Tools 镜像和数据库、契约生成、服务图、Kubernetes 与 Single-VPS。单元测试不能代替真实 World、容器与多进程故障验证。
 
-当前实现已要求 Chat 与 Runtime 复用稳定 `request_id`。Runtime 先按 workload caller 与请求键查询既有 Session：同键同 canonical fingerprint 返回原结果，同键异参明确冲突；该键不含 tenant/workspace/user，也不把 workspace 当进程锁、并发锁或请求唯一键。durable task 的 `(owner_service, owner_ref)` 同时绑定 type 与规范化 payload。业务 task row 也是持久 dispatch intent：`start()` 结果未知时保持 queued，周期恢复可启动候选 run，首个 `claimTaskStep` 原子绑定唯一 run，其他候选在副作用前失败。
+创建请求按产品使用稳定的 `request_id`。Chat 从预留意图重放请求，Runtime 按请求键确定根 ID。Canvas 用服务端预留的根 ID 重放。同一 ID 的初始化必须匹配已持久化的模型和审批设置。durable task 的 `(owner_service, owner_ref)` 同时绑定 type 与规范化 payload。业务 task row 也是持久 dispatch intent：`start()` 结果未知时保持 queued，周期恢复可启动候选 run，首个 `claimTaskStep` 原子绑定唯一 run，其他候选在副作用前失败。
 
 PostgreSQL integration case 需要启用集成环境。真实 Postgres World 恢复、Docker/gVisor/Kubernetes guest 生命周期和同一 Linux image 三入口启动属于部署验收项。
 

@@ -1,3 +1,4 @@
+import * as chat from "@repo/api/chat";
 import { expect, test, vi } from "vitest";
 
 import { uploadConversationFile } from "./upload-conversation-file";
@@ -15,8 +16,12 @@ test("retry after a lost completion reuses the uploaded bytes and stable file ID
   api.prepare.mockResolvedValueOnce({ ...plan, completed: false }).mockResolvedValueOnce({ ...plan, completed: true });
   api.upload.mockResolvedValue(new Response(null, { status: 201 }));
   api.complete.mockRejectedValueOnce(new Error("timeout")).mockResolvedValueOnce({ id: "file" });
-  await expect(uploadConversationFile("chat", "intent", file)).rejects.toThrow("timeout");
-  await expect(uploadConversationFile("chat", "intent", file)).resolves.toEqual({ id: "file" });
+  await expect(uploadConversationFile("chat", "intent", file, { product: "chat", api: chat })).rejects.toThrow(
+    "timeout",
+  );
+  await expect(uploadConversationFile("chat", "intent", file, { product: "chat", api: chat })).resolves.toEqual({
+    id: "file",
+  });
   expect(api.upload).toHaveBeenCalledTimes(1);
   expect(api.complete.mock.calls).toEqual(Array(2).fill(["chat", { client_ref: "intent", upload_id: "transfer" }]));
 });

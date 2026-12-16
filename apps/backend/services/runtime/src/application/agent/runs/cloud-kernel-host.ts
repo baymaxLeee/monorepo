@@ -19,6 +19,7 @@ import type { UIMessageChunk } from "ai";
 import { resolveStepProvider } from "../../../infrastructure/clients/step-provider.js";
 import { createInferenceModel } from "../../inference/provider.js";
 import type { ModelRunSettings } from "../../model-run-settings.js";
+import { isCanvasSession } from "../../product.js";
 import { getSessionAttachment } from "../../session-files.js";
 import { RunSandbox } from "../adapters/cloud-sandbox.js";
 import { sessionFileUrl } from "../context/file-parts.js";
@@ -27,6 +28,7 @@ import { transformFilePartsForModel } from "../context/model-files.js";
 import { publishNativeFile } from "../streams/native-parts.js";
 import type { ToolCatalog } from "../tools/catalog.js";
 import type { RuntimeProviderCapability, TurnCapabilities } from "./capabilities.js";
+import { canvasTurnActor, delegationRootSessionId } from "./delegation.js";
 import type { RunLeaseToken } from "./ownership.js";
 import { currentModelRunSettings, parkTurnAttempt } from "./physical.js";
 
@@ -137,7 +139,7 @@ export class CloudKernelHost implements SessionRuntimeHost {
       input.pluginSnapshot,
       { activeSkillName: input.activeSkillName, skills },
       input.initialSettings.authorizationMode,
-      { uiAgent: input.capabilities.client?.uiAgent === "ui-sdk" },
+      { uiAgent: isCanvasSession(input.lease.sessionId) && input.capabilities.client?.uiAgent === "ui-sdk" },
     );
     const toolContext = {
       runId: input.lease.runId,
@@ -250,7 +252,16 @@ export class CloudKernelHost implements SessionRuntimeHost {
   async prepareModel(_view: SessionView, revision: number, signal: AbortSignal) {
     const cached = this.#input.latestSettings();
     const selected = cached.revision === BigInt(revision) ? cached : await this.#settingsAt(revision);
-    const provider = await resolveStepProvider(this.#input.lease.sessionId, selected, this.#provider, signal);
+    const { sessionId, runId } = this.#input.lease;
+    const changed = this.#provider.id !== selected.providerId || this.#provider.model !== selected.model;
+    const root = changed ? await delegationRootSessionId(sessionId) : sessionId;
+    const provider = await resolveStepProvider(
+      root,
+      selected,
+      this.#provider,
+      signal,
+      changed ? await canvasTurnActor(root, sessionId, runId) : undefined,
+    );
     if (selected.authorizationMode !== this.#preparedSettings.authorizationMode) {
       this.#sandbox.setHelperPermissionProfile(
         await this.#catalog.activateAuthorizationMode(selected.authorizationMode),

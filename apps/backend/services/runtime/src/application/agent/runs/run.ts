@@ -19,7 +19,7 @@ import {
   type PersistedTurnRecoverySnapshot,
   RUNTIME_CONTEXT_PROJECTION_VERSION,
 } from "@repo/runtime-core";
-import { createUIMessageStream, type UIMessage, validateUIMessages } from "ai";
+import { createUIMessageStream, type UIMessage, safeValidateUIMessages } from "ai";
 
 import { type ReasoningEffort } from "#runtime/provider-model";
 
@@ -64,7 +64,7 @@ import type { ToolCatalog } from "../tools/catalog.js";
 import type { DelegationToolContext } from "../tools/context.js";
 import type { RuntimeProviderCapability, TurnCapabilities } from "./capabilities.js";
 import { CloudKernelHost } from "./cloud-kernel-host.js";
-import { delegationRootSessionId, listDelegatedTaskWork, delegatedParent } from "./delegation.js";
+import { canvasTurnActor, delegationRootSessionId, listDelegatedTaskWork, delegatedParent } from "./delegation.js";
 import { abortRun, cancelRun, registerRunController, releaseRun } from "./lease.js";
 import { assertRunLease, type RunLeaseToken } from "./ownership.js";
 import {
@@ -180,14 +180,18 @@ export async function wakeCloudSession(sessionId: string, toolCatalog: ToolCatal
     const turnId = (await runtimeSession(source).load()).view.session.latestTurnId;
     if (!turnId) throw new TurnPreparationRejectedError("Queued Turn has no capability source");
     const boundary = await latestTurnRecoveryBoundary(source, turnId);
+    const root = await delegationRootSessionId(sessionId);
     const renewed = await renewTurnCapabilities(
-      await delegationRootSessionId(sessionId),
+      root,
       selected.providerId,
-      boundary.snapshot.execution.pluginActivations,
+      undefined,
+      fetch,
+      await canvasTurnActor(root, source, turnId),
     );
     if (!matchesModel(renewed.provider, selected))
       throw new TurnPreparationRejectedError("Queued provider differs from Session settings");
-    return inherited ? { ...renewed, client: inherited.client } : renewed;
+    const client = inherited?.client ?? (!parent ? boundary.snapshot.execution.clientCapabilities : undefined);
+    return client ? { ...renewed, client } : renewed;
   }
 }
 
@@ -320,12 +324,13 @@ export async function createAgentRunResponse(
   }
 
   const session = await getSessionRecord(sessionId);
-  const uiMessages = await validateUIMessages<AnyUIMessage>({
+  const validated = await safeValidateUIMessages<AnyUIMessage>({
     messages: uiMessagesInput,
     metadataSchema: chatMessageMetadataSchema.optional(),
     dataSchemas: chatDataPartSchemas,
   });
-  const latestMessage = uiMessages.at(-1);
+  if (!validated.success) throw new RequestError("invalid UI message");
+  const latestMessage = validated.data.at(-1);
   if (!latestMessage) {
     throw new RequestError("agent prompt is required");
   }
@@ -359,7 +364,13 @@ export async function createAgentRunResponse(
   const activeSkillName = submittedUser ? activatedSkillNameFromParts(submittedUser.parts) : null;
   const capabilities = {
     ...input.capabilities,
-    provider: await resolveStepProvider(sessionId, session, input.capabilities.provider),
+    provider: await resolveStepProvider(
+      sessionId,
+      session,
+      input.capabilities.provider,
+      undefined,
+      input.principal?.id,
+    ),
   };
   const recoverySnapshot = cloudRecoverySnapshot({
     operation,
@@ -613,7 +624,7 @@ export interface ClaimedRecoveryDependencies {
   getSession: typeof getSessionRecord;
   getRun: typeof getAgentRunById;
   renewCapabilities(
-    boundary: Pick<TurnRecoveryBoundary, "snapshot" | "sessionId">,
+    boundary: Pick<TurnRecoveryBoundary, "snapshot" | "sessionId" | "turnId">,
     signal: AbortSignal,
   ): Promise<TurnCapabilities>;
   start(execution: ClaimedAgentRunExecution): void;
@@ -631,8 +642,9 @@ const claimedRecoveryDefaults: ClaimedRecoveryDependencies = {
     return renewTurnCapabilities(
       ownerSessionId,
       boundary.snapshot.execution.providerBinding.id,
-      boundary.snapshot.execution.pluginActivations,
       signal,
+      fetch,
+      await canvasTurnActor(ownerSessionId, boundary.sessionId, boundary.turnId),
     );
   },
   start: startClaimedAgentRun,

@@ -8,15 +8,15 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/joho/godotenv"
+
 	httpapi "github.com/example/monorepo/chat/internal/api/http"
 	"github.com/example/monorepo/chat/internal/application"
-	adminclient "github.com/example/monorepo/chat/internal/infrastructure/admin"
 	"github.com/example/monorepo/chat/internal/infrastructure/analytics"
 	"github.com/example/monorepo/chat/internal/infrastructure/persistence"
-	runtimeclient "github.com/example/monorepo/chat/internal/infrastructure/runtime"
 	innerruntime "github.com/example/monorepo/inner-api-go/runtime"
+	"github.com/example/monorepo/inner-api-go/sessionhost"
 	"github.com/example/monorepo/observability-go"
-	"github.com/joho/godotenv"
 )
 
 func Run(ctx context.Context) error {
@@ -54,8 +54,8 @@ func Run(ctx context.Context) error {
 	defer aiGatewayConnection.Close()
 	service := application.NewService(
 		repository,
-		runtimeclient.New(config.RuntimeURL, config.InternalAPIToken),
-		adminclient.NewCapabilityResolver(adminConnection, aiGatewayConnection),
+		sessionhost.NewClient("chat", config.RuntimeURL, config.InternalAPIToken),
+		sessionhost.NewCapabilityResolver("chat", adminConnection, aiGatewayConnection),
 	)
 	defer service.Close()
 	if err := service.Ping(ctx); err != nil {

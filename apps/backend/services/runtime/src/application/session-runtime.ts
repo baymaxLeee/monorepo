@@ -33,8 +33,9 @@ import {
 import { PostgresRuntimeSessionJournal } from "../infrastructure/persistence/session-journal.js";
 import { sessionFileUrl } from "./agent/context/file-parts.js";
 import { coordinateCloudWorkspaceUserEdit } from "./cloud-workspace-edit.js";
-import { ConflictError, NotFoundError } from "./errors.js";
+import { RequestError, ConflictError, NotFoundError } from "./errors.js";
 import { assertEditableFileSize } from "./file-edit-limits.js";
+import { isCanvasSession } from "./product.js";
 import {
   getSessionFileForPreview,
   listSessionFiles,
@@ -339,14 +340,19 @@ export async function getSession(sessionId: string): Promise<SessionDetail> {
   };
 }
 
-export async function createSession(input: {
-  request_id: string;
-  provider_id: string;
-  model: string;
-  reasoning_effort?: ReasoningEffort | null;
-  authorization_mode?: AuthorizationMode | null;
-}): Promise<Session> {
-  const sessionId = deterministicSessionId(input.request_id);
+export async function createSession(
+  input: {
+    request_id: string;
+    provider_id: string;
+    model: string;
+    reasoning_effort?: ReasoningEffort | null;
+    authorization_mode?: AuthorizationMode | null;
+  },
+  product: "canvas" | "chat" = "chat",
+): Promise<Session> {
+  if (product === "canvas" && !isCanvasSession(input.request_id))
+    throw new RequestError("invalid canvas session identity");
+  const sessionId = product === "canvas" ? input.request_id : deterministicSessionId(input.request_id);
   await journal.createSession({
     sessionId,
     settings: {

@@ -17,10 +17,12 @@ func (w *deadlineRecorder) SetWriteDeadline(deadline time.Time) error {
 	w.writeCleared = deadline.IsZero()
 	return nil
 }
+
 func (w *deadlineRecorder) SetReadDeadline(deadline time.Time) error {
 	w.readCleared = deadline.IsZero()
 	return nil
 }
+
 func TestCanvasEventStreamClearsEdgeWriteDeadline(t *testing.T) {
 	for _, tc := range []struct {
 		method string
@@ -89,6 +91,8 @@ func TestGatewayDefaultTimeoutExcludesLongLivedTransfers(t *testing.T) {
 	}{
 		{"chat-server", http.MethodGet, "/api/chat-server", "/api/chat-server/conversations/c", true},
 		{"chat-server", http.MethodPost, "/api/chat-server", "/api/chat-server/conversations/c/stream", false},
+		{"canvas-server", http.MethodPost, "/api/canvas-server", "/api/canvas-server/conversations/c/stream", false},
+		{"canvas-server", http.MethodGet, "/api/canvas-server", "/api/canvas-server/conversations/c/agents/stream", false},
 		{"ai-gateway-server", http.MethodPost, "/api/ai-gateway-server", "/api/ai-gateway-server/models/id/responses", false},
 		{"tools-server", http.MethodPost, "/api/tools-server", "/api/tools-server/generations", false},
 		{"canvas-server", http.MethodGet, "/api/canvas-server", "/api/canvas-server/projects/p/canvases/c/events", false},

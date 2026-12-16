@@ -1,4 +1,4 @@
-type MessageRating = "up" | "down";
+export type MessageRating = "up" | "down";
 type MessageFeedbackList = { ratings: Record<string, MessageRating> };
 export interface FeedbackStore {
   list(signal: AbortSignal): Promise<MessageFeedbackList>;
@@ -8,7 +8,7 @@ import { usePlatformStore } from "@repo/shared/platform";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
 
-export function useMessageFeedback(mode: "cloud" | "local", sessionId: string, store: FeedbackStore) {
+export function useMessageFeedback(mode: "cloud" | "local", sessionId: string, store: FeedbackStore | undefined) {
   const user = usePlatformStore((state) => state.user);
   const workspace = user?.activeWorkspace;
   const key = useMemo(
@@ -18,12 +18,14 @@ export function useMessageFeedback(mode: "cloud" | "local", sessionId: string, s
   const client = useQueryClient();
   const query = useQuery({
     queryKey: key,
-    queryFn: ({ signal }) => store.list(signal),
+    enabled: !!store,
+    queryFn: ({ signal }) => store!.list(signal),
     staleTime: 0,
     refetchOnWindowFocus: true,
   });
   const { mutateAsync } = useMutation({
     mutationFn: async ({ messageId, rating }: { messageId: string; rating: MessageRating | null }) => {
+      if (!store) return;
       await store.set(messageId, rating);
     },
     onSuccess: async (_data, { messageId, rating }) => {

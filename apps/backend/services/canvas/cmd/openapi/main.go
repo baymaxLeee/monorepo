@@ -10,7 +10,15 @@ import (
 func main() {
 	encoder := json.NewEncoder(os.Stdout)
 	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(openapi.Spec()); err != nil {
+	document, err := os.ReadFile("../../../../schemas/openapi/runtime-server.json")
+	if err != nil {
+		panic(err)
+	}
+	spec := openapi.Spec()
+	if err := openapi.AddAssistant(spec, document); err != nil {
+		panic(err)
+	}
+	if err := encoder.Encode(spec); err != nil {
 		panic(err)
 	}
 }

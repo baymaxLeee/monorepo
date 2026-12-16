@@ -8,6 +8,7 @@ import { delegationRootSessionId } from "../../../application/agent/runs/delegat
 import { cancelRun } from "../../../application/agent/runs/lease.js";
 import type { ToolCatalog } from "../../../application/agent/tools/catalog.js";
 import { editableFileByteLimit } from "../../../application/file-edit-limits.js";
+import { isCanvasSession } from "../../../application/product.js";
 import { completeSessionAttachment, prepareSessionAttachment } from "../../../application/session-attachments.js";
 import { forkSession } from "../../../application/session-fork.js";
 import {
@@ -89,13 +90,15 @@ export function createSessionsRoutes(dependencies: { toolCatalog: ToolCatalog })
 
   sessionsRoutes.post(
     "/",
-    defineHandler({ json: createSchema })(async (c, { json }) => c.json(await createSession(json), 201)),
+    defineHandler({ json: createSchema })(async (c, { json }) =>
+      c.json(await createSession(json, c.req.header("X-Caller-Service") === "canvas" ? "canvas" : "chat"), 201),
+    ),
   );
 
   sessionsRoutes.post(
     "/titles",
     defineHandler({ json: z.object({ ids: z.array(z.string().min(1)).min(1).max(100) }).strict() })(
-      async (c, { json }) => c.json(await getSessionTitles(json.ids)),
+      async (c, { json }) => c.json(await getSessionTitles(json.ids.filter((id) => !isCanvasSession(id)))),
     ),
   );
 

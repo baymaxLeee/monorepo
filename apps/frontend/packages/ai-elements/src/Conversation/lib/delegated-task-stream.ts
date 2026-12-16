@@ -28,10 +28,11 @@ export async function followCloudAgentTree(
   conversationId: string,
   onFrame: (event: DelegatedTreeStreamEvent) => void,
   signal: AbortSignal,
+  product: "canvas" | "chat",
 ) {
   while (!signal.aborted) {
     try {
-      const response = await authFetch(conversationDelegatedTreeStreamUrl(conversationId), {
+      const response = await authFetch(conversationDelegatedTreeStreamUrl(conversationId, product), {
         signal,
         headers: { Accept: "text/event-stream" },
       });

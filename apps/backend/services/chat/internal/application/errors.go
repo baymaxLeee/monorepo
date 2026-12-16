@@ -1,17 +1,13 @@
 package application
 
 import (
-	"fmt"
 	"net/http"
+
+	"github.com/example/monorepo/inner-api-go/sessionhost"
 )
 
-type Error struct {
-	Status  int
-	Code    string
-	Message string
-}
-
-func (err *Error) Error() string { return err.Message }
+type Error = sessionhost.Error
+type RuntimeResponseError = sessionhost.RuntimeResponseError
 
 func BadRequest(message string) error {
 	return &Error{Status: http.StatusBadRequest, Code: "bad_request", Message: message}
@@ -23,12 +19,4 @@ func Conflict(code, message string) error {
 
 func NotFound(message string) error {
 	return &Error{Status: http.StatusNotFound, Code: "not_found", Message: message}
-}
-
-type RuntimeResponseError struct {
-	Response *http.Response
-}
-
-func (err *RuntimeResponseError) Error() string {
-	return fmt.Sprintf("Runtime request failed with status %d", err.Response.StatusCode)
 }

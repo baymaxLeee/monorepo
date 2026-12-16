@@ -3,6 +3,7 @@ kind: ConfigMap
 metadata:
   name: canvas-config
 data:
+  RUNTIME_SERVICE_URL: "http://runtime:8015"
   PORT: "8012"
   ENVIRONMENT: "development"
   POSTGRES_PORT: "5432"

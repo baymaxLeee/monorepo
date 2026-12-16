@@ -1,4 +1,4 @@
-package runtime
+package sessionhost
 
 import (
 	"context"
@@ -9,8 +9,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/example/monorepo/chat/internal/application"
 )
 
 func TestClientForwardsRequestMetadataAndUsesOnlyChatIdentity(t *testing.T) {
@@ -23,7 +21,7 @@ func TestClientForwardsRequestMetadataAndUsesOnlyChatIdentity(t *testing.T) {
 		writer.WriteHeader(http.StatusAccepted)
 	}))
 	defer server.Close()
-	client := New(server.URL, "chat-token")
+	client := NewClient("chat", server.URL, "chat-token")
 	headers := make(http.Header)
 	headers.Set("X-Auth-User-ID", "user")
 	headers.Set("X-Auth-Name", "User")
@@ -39,7 +37,7 @@ func TestClientForwardsRequestMetadataAndUsesOnlyChatIdentity(t *testing.T) {
 	headers.Set("tracestate", "vendor=value")
 	headers.Set("X-Caller-Service", "untrusted")
 	headers.Set("X-Internal-Token", "untrusted")
-	response, err := client.Do(context.Background(), application.RuntimeRequest{
+	response, err := client.Do(context.Background(), RuntimeRequest{
 		Method: http.MethodPost, Path: "/v1/sessions/session/forks?cursor=3",
 		Headers:             headers,
 		Body:                strings.NewReader(`{"ok":true}`),
@@ -91,7 +89,7 @@ func (fn roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error)
 }
 
 func TestClientHasNoBlanketResponseTimeout(t *testing.T) {
-	client := New("http://runtime", "token")
+	client := NewClient("chat", "http://runtime", "token")
 
 	if client.httpClient.Timeout != 0 {
 		t.Fatalf("client timeout = %s, want no blanket timeout", client.httpClient.Timeout)
@@ -99,7 +97,7 @@ func TestClientHasNoBlanketResponseTimeout(t *testing.T) {
 }
 
 func TestClientPropagatesCallerCancellation(t *testing.T) {
-	client := New("http://runtime", "token")
+	client := NewClient("chat", "http://runtime", "token")
 	started := make(chan struct{})
 	client.httpClient.Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
 		close(started)
@@ -109,7 +107,7 @@ func TestClientPropagatesCallerCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	result := make(chan error, 1)
 	go func() {
-		_, err := client.Do(ctx, application.RuntimeRequest{Method: http.MethodGet, Path: "/stream"})
+		_, err := client.Do(ctx, RuntimeRequest{Method: http.MethodGet, Path: "/stream"})
 		result <- err
 	}()
 
@@ -132,9 +130,9 @@ func TestClientPropagatesCallerCancellation(t *testing.T) {
 func TestUnavailableRuntimeIsReportedAsAnUpstreamOutage(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	server.Close()
-	client := New(server.URL, "token")
-	_, err := client.Do(context.Background(), application.RuntimeRequest{Method: http.MethodPost, Path: "/sessions"})
-	var failure *application.Error
+	client := NewClient("chat", server.URL, "token")
+	_, err := client.Do(context.Background(), RuntimeRequest{Method: http.MethodPost, Path: "/sessions"})
+	var failure *Error
 	if !errors.As(err, &failure) || failure.Status != http.StatusServiceUnavailable || failure.Code != "runtime_unavailable" {
 		t.Fatalf("relay error = %v", err)
 	}

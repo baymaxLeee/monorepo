@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { downloadConversationDocument } from "../hooks/useDocumentSource";
+import { useConversationProduct } from "../lib/product";
 import { useChatStore } from "../store/useChatStore";
 import { ChatArtifactPreview } from "./ChatArtifactPreview";
 
@@ -27,6 +28,7 @@ function isEditableMarkdown(artifact: ConversationDocumentDetail | null) {
 }
 
 export function ChatDocumentArtifactPanel({ onClose }: { onClose?: () => void }) {
+  const host = useConversationProduct();
   const { artifactPreview, closeArtifactPreview } = useChatStore(
     useShallow((s) => ({
       artifactPreview: s.artifactPreview,
@@ -173,13 +175,13 @@ export function ChatDocumentArtifactPanel({ onClose }: { onClose?: () => void })
         downloadAssetUrl(capability.url, capability.filename);
         return;
       }
-      await downloadConversationDocument(conversationId, documentId, artifact);
+      await downloadConversationDocument(conversationId, documentId, artifact, host);
     } catch (error) {
       toast.add({ type: "error", title: getErrorMessage(error, "下载失败") });
     } finally {
       setDownloading(false);
     }
-  }, [artifact, conversationId, documentId, editable]);
+  }, [artifact, conversationId, documentId, editable, host]);
 
   const runSave = useCallback(async (did: string, content: string) => {
     setSaveState("saving");

@@ -4,17 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 
 	maturehttp "github.com/example/monorepo/canvas/internal/api/handler"
 	mcpapi "github.com/example/monorepo/canvas/internal/api/mcp"
 	"github.com/example/monorepo/canvas/internal/api/openapi"
 	applicationasset "github.com/example/monorepo/canvas/internal/application/asset"
 	applicationassetclaim "github.com/example/monorepo/canvas/internal/application/assetclaim"
+	"github.com/example/monorepo/canvas/internal/application/assistant"
 	applicationpackage "github.com/example/monorepo/canvas/internal/application/benefitpackage"
 	applicationcanvas "github.com/example/monorepo/canvas/internal/application/canvas"
 	applicationcanvasarchive "github.com/example/monorepo/canvas/internal/application/canvasarchive"
@@ -72,7 +74,7 @@ import (
 	"github.com/example/monorepo/canvas/internal/infrastructure/storageclient"
 	"github.com/example/monorepo/canvas/internal/infrastructure/usageobserver"
 	innerruntime "github.com/example/monorepo/inner-api-go/runtime"
-	"github.com/redis/go-redis/v9"
+	"github.com/example/monorepo/inner-api-go/sessionhost"
 )
 
 func buildModules(
@@ -488,6 +490,7 @@ func buildModules(
 	)
 	if role == roleServer {
 		serverMux := http.NewServeMux()
+		openapi.RegisterAssistant(serverMux, assistant.Service{Store: canvasRepository, Access: access, Host: sessionhost.Host{Runtime: sessionhost.NewClient("canvas", cfg.RuntimeServiceURL, cfg.InternalAPIToken), Capabilities: sessionhost.NewCapabilityResolver("canvas", adminConnection, aiGatewayConnection)}}, cfg.RuntimeCallerToken)
 		serverMux.Handle("/mcp", mcpapi.NewHandler(nodeHandler, access, cfg.RuntimeCallerToken, cfg.InternalAPIToken))
 		serverMux.Handle("/", handler)
 		handler = serverMux

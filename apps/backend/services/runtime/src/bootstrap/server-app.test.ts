@@ -81,3 +81,24 @@ void test("malformed JSON remains a client error at the Hono handler boundary", 
   assert.equal(response.status, 400);
   assert.equal(await response.text(), "Malformed JSON in request body");
 });
+
+void test("product credentials are distinct and session ownership applies to detail and streams", async () => {
+  markBootReady();
+  const app = createApp();
+  for (const [caller, id] of [
+    ["chat", "cv" + "a".repeat(30)],
+    ["canvas", "b".repeat(32)],
+  ] as const) {
+    const headers = { "X-Caller-Service": caller, "X-Internal-Token": "dev-" + caller + "-internal-token" };
+    for (const suffix of ["", "/stream", "/agents/stream"]) {
+      const response = await app.request("/v1/sessions/" + id + suffix, { headers });
+      assert.equal(response.status, 404);
+      assert.equal(((await response.json()) as { message: string }).message, "session not found");
+    }
+  }
+  const response = await app.request("/v1/sessions", {
+    method: "POST",
+    headers: { "X-Caller-Service": "canvas", "X-Internal-Token": "dev-chat-internal-token" },
+  });
+  assert.equal(response.status, 401);
+});

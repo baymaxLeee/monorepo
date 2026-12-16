@@ -37,22 +37,15 @@ test("the same provider ID cannot bind a stale model to new settings", async (t)
 
 test("recovery renews complete capabilities with workload identity and no submitted credential", async () => {
   let request: Request | undefined;
-  const result = await renewTurnCapabilities(
-    "session",
-    "provider",
-    [{ pluginId: "plugin", bindings: { project: "trusted" } }],
-    undefined,
-    async (input, init) => {
-      request = new Request(input, init);
-      return Response.json(capability);
-    },
-  );
+  const result = await renewTurnCapabilities("session", "provider", undefined, async (input, init) => {
+    request = new Request(input, init);
+    return Response.json(capability);
+  });
   assert.equal(result.provider.accessToken, "renewed-secret");
   assert.equal(request?.headers.get("X-Caller-Service"), "runtime");
   const body = await request?.json();
   assert.deepEqual(body, {
     provider_id: "provider",
-    plugin_activations: [{ plugin_id: "plugin", bindings: { project: "trusted" } }],
   });
   assert.equal(JSON.stringify(body).includes("accessToken"), false);
   assert.equal(JSON.stringify(body).includes("renewed-secret"), false);
@@ -60,11 +53,11 @@ test("recovery renews complete capabilities with workload identity and no submit
 
 test("recovery capability renewal fails closed on ownership denial and provider mismatch", async () => {
   await assert.rejects(
-    renewTurnCapabilities("session", "provider", [], undefined, async () => new Response(null, { status: 404 })),
+    renewTurnCapabilities("session", "provider", undefined, async () => new Response(null, { status: 404 })),
     /authorization failed.*404/,
   );
   await assert.rejects(
-    renewTurnCapabilities("session", "provider", [], undefined, async () =>
+    renewTurnCapabilities("session", "provider", undefined, async () =>
       Response.json({ ...capability, provider: { ...capability.provider, id: "other" } }),
     ),
     /different model provider/,
@@ -73,9 +66,27 @@ test("recovery capability renewal fails closed on ownership denial and provider 
 
 test("invalid capability data refuses preparation without including response contents", async () => {
   await assert.rejects(
-    renewTurnCapabilities("session", "provider", [], undefined, async () =>
+    renewTurnCapabilities("session", "provider", undefined, async () =>
       Response.json({ ...capability, provider: { accessToken: "private-value" } }),
     ),
     (error) => error instanceof TurnPreparationRejectedError && !error.reason.includes("private-value"),
   );
+});
+
+test("canvas renews through its product with the original actor", async () => {
+  const id = "cv" + "a".repeat(30);
+  const renewed = await renewTurnCapabilities(
+    id,
+    "provider",
+    undefined,
+    async (input, init) => {
+      const request = new Request(input, init);
+      assert.equal(new URL(request.url).port, "8012");
+      assert.equal(request.headers.get("X-Authenticated-User-ID"), "collaborator");
+      assert.deepEqual(await request.json(), { provider_id: "provider" });
+      return Response.json(capability);
+    },
+    "collaborator",
+  );
+  assert.equal(renewed.provider.id, "provider");
 });

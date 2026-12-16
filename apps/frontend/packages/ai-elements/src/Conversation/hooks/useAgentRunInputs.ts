@@ -1,13 +1,8 @@
-import {
-  getConversationAgentRunInput,
-  listConversationAgentRunInputs,
-  submitConversationAgentRunInput,
-  type AgentRunInputStatus,
-} from "@repo/api/chat";
 import type { Experimental_SteeringMessageUIPart } from "ai";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { PendingAgentInput } from "../components/PendingInputStack";
+import { type AgentRunInputStatus, useConversationProduct } from "../lib/product";
 import { useIdempotentSubmission } from "./useIdempotentSubmission";
 
 type PendingInput = AgentRunInputStatus;
@@ -56,6 +51,7 @@ export function useAgentRunInputs({
   activeRunId: string | null;
   recoveryRunId: string | null;
 }) {
+  const { api } = useConversationProduct();
   const [pending, setPending] = useState<PendingInput[]>([]);
 
   useEffect(() => {
@@ -65,7 +61,8 @@ export function useAgentRunInputs({
   useEffect(() => {
     if (!recoveryRunId) return;
     let active = true;
-    void listConversationAgentRunInputs(conversationId, recoveryRunId, { skipErrorNotify: true })
+    void api
+      .listConversationAgentRunInputs(conversationId, recoveryRunId, { skipErrorNotify: true })
       .then((inputs) => {
         if (!active) return;
         setPending((current) => {
@@ -88,7 +85,7 @@ export function useAgentRunInputs({
     async (parts: Experimental_SteeringMessageUIPart["parts"], mode: "follow-up" | "next-turn" = "follow-up") => {
       if (!activeRunId) throw new Error("当前运行标识尚未确认，请稍后重试");
       return submitDraft(JSON.stringify([conversationId, activeRunId, mode, parts]), async (clientMessageId) => {
-        const input = await submitConversationAgentRunInput(
+        const input = await api.submitConversationAgentRunInput(
           conversationId,
           activeRunId,
           {
@@ -119,9 +116,11 @@ export function useAgentRunInputs({
     const poll = async () => {
       const results = await Promise.all(
         pollable.map((input) =>
-          getConversationAgentRunInput(conversationId, input.runId, input.clientMessageId, {
-            skipErrorNotify: true,
-          }).catch(() => null),
+          api
+            .getConversationAgentRunInput(conversationId, input.runId, input.clientMessageId, {
+              skipErrorNotify: true,
+            })
+            .catch(() => null),
         ),
       );
       if (cancelled) return;

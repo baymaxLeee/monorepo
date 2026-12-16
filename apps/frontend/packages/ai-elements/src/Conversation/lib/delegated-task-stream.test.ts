@@ -54,7 +54,7 @@ test("observing the SDK tail does not rescan settled tool calls and still discov
       return read();
     },
   };
-  const tree = new AgentTreeStream({ kind: "cloud" }, "root");
+  const tree = new AgentTreeStream({ kind: "cloud", product: "chat" }, "root");
   authFetch.mockReset().mockImplementation(() => new Promise(() => {}));
   try {
     tree.observe([stable]);
@@ -88,7 +88,7 @@ test("a cloud reconnect replays snapshots without rolling back a source's cursor
   authFetch.mockReset();
   authFetch.mockResolvedValueOnce(eventStream(frame(2)));
   authFetch.mockResolvedValueOnce(eventStream(frame(1), frame(2), frame(3, "ended")));
-  const tree = new AgentTreeStream({ kind: "cloud" }, "root");
+  const tree = new AgentTreeStream({ kind: "cloud", product: "chat" }, "root");
   const seen: number[] = [];
   tree.subscribe(() => {
     const cursor = tree.getSnapshot().get(childStreamKey("task"))?.frame?.cursor;
@@ -237,7 +237,7 @@ test("a failed cloud connection stays stopped until one tree retry and then expo
   authFetch
     .mockResolvedValueOnce(new Response(null, { status: 404 }))
     .mockResolvedValueOnce(eventStream(frame(1, "ended")));
-  const tree = new AgentTreeStream({ kind: "cloud" }, "root");
+  const tree = new AgentTreeStream({ kind: "cloud", product: "chat" }, "root");
   const key = childStreamKey("task");
   try {
     tree.observe([{ ...messages[0], metadata: { fork: { conversationId: "original", messageId: "spawn" } } }]);

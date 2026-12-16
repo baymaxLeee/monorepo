@@ -1,10 +1,15 @@
+import { ConversationProductContext } from "@repo/ai-elements/conversation/lib/product";
 import { TooltipProvider } from "@repo/design-system";
 import { Navigate, Outlet, replace, type RouteObject } from "react-router-dom";
+
+import { chatProduct } from "../product";
 
 function ChatRoot() {
   return (
     <TooltipProvider>
-      <Outlet />
+      <ConversationProductContext.Provider value={chatProduct}>
+        <Outlet />
+      </ConversationProductContext.Provider>
     </TooltipProvider>
   );
 }

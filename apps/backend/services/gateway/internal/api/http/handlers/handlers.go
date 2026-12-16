@@ -12,9 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/example/monorepo/httpserver-go"
 	"github.com/gin-gonic/gin"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+
+	"github.com/example/monorepo/httpserver-go"
 )
 
 func Index(c *gin.Context) {
@@ -157,7 +158,7 @@ func (t *routeAwareTransport) RoundTrip(request *http.Request) (*http.Response, 
 }
 
 func isLongLivedRequest(service, method, path string) bool {
-	return (service == "chat-server" && strings.HasPrefix(path, "/conversations/") && strings.HasSuffix(path, "/stream")) ||
+	return ((service == "chat-server" || service == "canvas-server") && strings.HasPrefix(path, "/conversations/") && strings.HasSuffix(path, "/stream")) ||
 		(method == http.MethodPost && ((service == "ai-gateway-server" && strings.HasPrefix(path, "/models/") && strings.HasSuffix(path, "/responses")) || (service == "tools-server" && path == "/generations"))) ||
 		(service == "canvas-server" && method == http.MethodGet && strings.HasSuffix(path, "/events"))
 }

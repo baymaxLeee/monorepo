@@ -1,3 +1,4 @@
+import { prepareCloudConversationRequest } from "@repo/ai-elements/conversation";
 import { ChatComposerControls } from "@repo/ai-elements/conversation/components/ChatComposerControls";
 import { ChatPromptInput } from "@repo/ai-elements/conversation/components/ChatPromptInput";
 import { ExecutionPolicy, type AuthorizationMode } from "@repo/ai-elements/conversation/components/ExecutionPolicy";
@@ -11,10 +12,10 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 
 import { useDesktopInfo } from "../../hooks/localHistoryQueries";
 import { useConversationLocation } from "../../hooks/useConversationLocation";
+import { chatProduct } from "../../product";
 import { localPromptMessageParts, localUIMessageParts } from "../local/local-user-message";
 import { DesktopNewConversationPrompt } from "./DesktopNewConversationPrompt";
 import { localProjectLabel, NewConversationHero } from "./NewConversationHero";
-import { prepareCloudConversationRequest } from "./prepare-cloud-request";
 import { useDesktopProjects } from "./useDesktopProjects";
 
 export function ConversationListPage() {
@@ -95,6 +96,7 @@ export function ConversationListPage() {
         authorization_mode: authorizationMode,
       });
       const parts = await prepareCloudConversationRequest({
+        host: chatProduct,
         conversationId: conversation.id,
         value,
       });

@@ -73,17 +73,6 @@ export interface AgentRunInputStatus {
   text: string;
 }
 
-export type AgentRunRequestClientCapabilitiesUiAgent =
-  (typeof AgentRunRequestClientCapabilitiesUiAgent)[keyof typeof AgentRunRequestClientCapabilitiesUiAgent];
-
-export const AgentRunRequestClientCapabilitiesUiAgent = {
-  "ui-sdk": "ui-sdk",
-} as const;
-
-export type AgentRunRequestClientCapabilities = {
-  ui_agent?: AgentRunRequestClientCapabilitiesUiAgent;
-};
-
 export type AgentRunRequestMessage = { [key: string]: unknown };
 
 export type AgentRunRequestTrigger = (typeof AgentRunRequestTrigger)[keyof typeof AgentRunRequestTrigger];
@@ -93,122 +82,7 @@ export const AgentRunRequestTrigger = {
   "regenerate-message": "regenerate-message",
 } as const;
 
-export interface MemoryDatum {
-  /**
-   * @minLength 1
-   * @maxLength 40
-   */
-  category: string;
-  /**
-   * @minimum 0
-   * @maximum 100
-   */
-  confidence: number;
-  /**
-   * @minLength 1
-   * @maxLength 2000
-   */
-  content: string;
-  /**
-   * @minLength 1
-   * @maxLength 32
-   */
-  id: string;
-}
-
-export interface RuntimeProviderCapability {
-  /**
-   * @minLength 1
-   * @maxLength 16384
-   */
-  accessToken: string;
-  /** @maxLength 2048 */
-  baseUrl: string;
-  /** @minimum 1 */
-  contextWindow: number;
-  /**
-   * @minLength 1
-   * @maxLength 32
-   */
-  id: string;
-  /** @minimum 0 */
-  maxOutputTokens: number;
-  /**
-   * @minLength 1
-   * @maxLength 128
-   */
-  model: string;
-  /** @maxLength 64 */
-  providerKind?: string;
-  supportsImageInput: boolean;
-}
-
-export type FrozenSkillFile =
-  | {
-      content: string;
-      /** @nullable */
-      mimeType: string | null;
-      storageKind: "inline";
-    }
-  | {
-      /** @minLength 1 */
-      assetId: string;
-      /** @nullable */
-      mimeType: string | null;
-      /** @minLength 1 */
-      revisionId: string;
-      /** @pattern ^[a-f0-9]{64}$ */
-      sha256: string;
-      /** @minimum 0 */
-      sizeBytes: number;
-      storageKind: "asset";
-      /** @minLength 1 */
-      url: string;
-    };
-
-export type FrozenSkillSnapshotFiles = { [key: string]: FrozenSkillFile };
-
-export interface FrozenSkillSnapshot {
-  /**
-   * @minLength 1
-   * @maxLength 1048576
-   */
-  body: string;
-  /** @maxLength 4096 */
-  description: string;
-  files: FrozenSkillSnapshotFiles;
-  /**
-   * @minLength 1
-   * @maxLength 128
-   */
-  id: string;
-  /**
-   * @minLength 1
-   * @maxLength 128
-   */
-  name: string;
-}
-
-/**
- * Validated immutable plugin snapshot with ephemeral opaque connection grants
- */
-export type TurnCapabilitiesPlugins = { [key: string]: unknown };
-
-export interface TurnCapabilities {
-  /** @maxItems 64 */
-  memories: MemoryDatum[];
-  /** Validated immutable plugin snapshot with ephemeral opaque connection grants */
-  plugins: TurnCapabilitiesPlugins;
-  provider: RuntimeProviderCapability;
-  /** @maxItems 64 */
-  skills: FrozenSkillSnapshot[];
-  /** @minLength 1 */
-  toolGrant: string;
-}
-
 export interface AgentRunRequest {
-  capabilities: TurnCapabilities;
-  client_capabilities?: AgentRunRequestClientCapabilities;
   /** @minimum 0 */
   expected_revision: number;
   id?: string;
@@ -330,28 +204,9 @@ export const AuthorizationMode = {
   "full-access": "full-access",
 } as const;
 
-export interface CanvasConversationBinding {
-  canvas_id: string;
-  id: string;
-  project_id: string;
-}
-
-export type ConversationPluginSelectionBindings = { [key: string]: string };
-
-export interface ConversationPluginSelection {
-  bindings?: ConversationPluginSelectionBindings;
-  /**
-   * @minLength 3
-   * @maxLength 129
-   * @pattern ^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?@[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$
-   */
-  plugin_id: string;
-}
-
 export interface Conversation {
   created_at: string;
   id: string;
-  plugin_selections: ConversationPluginSelection[];
   tenant_id: string;
   title: string;
   updated_at: string;
@@ -619,7 +474,6 @@ export interface ConversationDetail {
   latest_run_id: string | null;
   messages: ConversationMessage[];
   model: string;
-  plugin_selections: ConversationPluginSelection[];
   provider_id: string;
   reasoning_effort: ReasoningEffort;
   /** @minimum 0 */
@@ -642,33 +496,18 @@ export interface ConversationPage {
   next_cursor: string | null;
 }
 
-export interface CreateCanvasConversationInput {
-  /**
-   * @minLength 1
-   * @maxLength 36
-   */
-  canvas_id: string;
-  /**
-   * @minLength 1
-   * @maxLength 36
-   */
-  project_id: string;
-  /**
-   * @maxLength 32
-   * @nullable
-   */
-  provider_id?: string | null;
-  reasoning_effort?: ReasoningEffort | null;
-  /**
-   * @minLength 8
-   * @maxLength 64
-   */
-  request_id: string;
-  /**
-   * @minLength 1
-   * @maxLength 200
-   */
-  title?: string;
+export interface ConversationSettings {
+  authorization_mode: AuthorizationMode;
+  created_at: string;
+  id: string;
+  model: string;
+  provider_id: string;
+  reasoning_effort: ReasoningEffort;
+  /** @minimum 0 */
+  revision: number;
+  /** @nullable */
+  selected_message_id: string | null;
+  updated_at: string;
 }
 
 export interface CreateConversationInput {
@@ -693,6 +532,52 @@ export interface CreateConversationInput {
 
 export interface DeletedMemory {
   deleted: boolean;
+}
+
+export type FrozenSkillFile =
+  | {
+      content: string;
+      /** @nullable */
+      mimeType: string | null;
+      storageKind: "inline";
+    }
+  | {
+      /** @minLength 1 */
+      assetId: string;
+      /** @nullable */
+      mimeType: string | null;
+      /** @minLength 1 */
+      revisionId: string;
+      /** @pattern ^[a-f0-9]{64}$ */
+      sha256: string;
+      /** @minimum 0 */
+      sizeBytes: number;
+      storageKind: "asset";
+      /** @minLength 1 */
+      url: string;
+    };
+
+export type FrozenSkillSnapshotFiles = { [key: string]: FrozenSkillFile };
+
+export interface FrozenSkillSnapshot {
+  /**
+   * @minLength 1
+   * @maxLength 1048576
+   */
+  body: string;
+  /** @maxLength 4096 */
+  description: string;
+  files: FrozenSkillSnapshotFiles;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  id: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  name: string;
 }
 
 export interface HistoryPage {
@@ -770,6 +655,29 @@ export interface MemoryCandidateList {
   candidates: MemoryCandidate[];
 }
 
+export interface MemoryDatum {
+  /**
+   * @minLength 1
+   * @maxLength 40
+   */
+  category: string;
+  /**
+   * @minimum 0
+   * @maximum 100
+   */
+  confidence: number;
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
+  content: string;
+  /**
+   * @minLength 1
+   * @maxLength 32
+   */
+  id: string;
+}
+
 export type MessageRating = (typeof MessageRating)[keyof typeof MessageRating];
 
 export const MessageRating = {
@@ -790,6 +698,33 @@ export interface RejectedMemory {
 export interface RunCancellation {
   cancelled: boolean;
   status?: string;
+}
+
+export interface RuntimeProviderCapability {
+  /**
+   * @minLength 1
+   * @maxLength 16384
+   */
+  accessToken: string;
+  /** @maxLength 2048 */
+  baseUrl: string;
+  /** @minimum 1 */
+  contextWindow: number;
+  /**
+   * @minLength 1
+   * @maxLength 32
+   */
+  id: string;
+  /** @minimum 0 */
+  maxOutputTokens: number;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  model: string;
+  /** @maxLength 64 */
+  providerKind?: string;
+  supportsImageInput: boolean;
 }
 
 export interface SelectHistoryInput {
@@ -1000,21 +935,6 @@ export const createConversation = (
   );
 };
 
-export const createCanvasConversation = (
-  createCanvasConversationInput: CreateCanvasConversationInput,
-  options?: SecondParameter<typeof apiMutator<CanvasConversationBinding>>,
-) => {
-  return apiMutator<CanvasConversationBinding>(
-    {
-      url: `/api/chat-server/conversations/canvas`,
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      data: createCanvasConversationInput,
-    },
-    options,
-  );
-};
-
 export const deleteConversation = (conversationId: string, options?: SecondParameter<typeof apiMutator<void>>) => {
   return apiMutator<void>({ url: `/api/chat-server/conversations/${conversationId}`, method: "DELETE" }, options);
 };
@@ -1155,9 +1075,9 @@ export const prepareConversationAttachment = (
 export const updateConversationAuthorizationMode = (
   conversationId: string,
   updateConversationAuthorizationModeInput: UpdateConversationAuthorizationModeInput,
-  options?: SecondParameter<typeof apiMutator<Conversation>>,
+  options?: SecondParameter<typeof apiMutator<ConversationSettings>>,
 ) => {
-  return apiMutator<Conversation>(
+  return apiMutator<ConversationSettings>(
     {
       url: `/api/chat-server/conversations/${conversationId}/authorization-mode`,
       method: "PATCH",
@@ -1311,9 +1231,9 @@ export const callConversationAppTool = (
 export const updateConversationModel = (
   conversationId: string,
   updateConversationModelInput: UpdateConversationModelInput,
-  options?: SecondParameter<typeof apiMutator<Conversation>>,
+  options?: SecondParameter<typeof apiMutator<ConversationSettings>>,
 ) => {
-  return apiMutator<Conversation>(
+  return apiMutator<ConversationSettings>(
     {
       url: `/api/chat-server/conversations/${conversationId}/model`,
       method: "PATCH",
@@ -1421,7 +1341,6 @@ export const deleteMemory = (id: string, options?: SecondParameter<typeof apiMut
 
 export type ListConversationsResult = NonNullable<Awaited<ReturnType<typeof listConversations>>>;
 export type CreateConversationResult = NonNullable<Awaited<ReturnType<typeof createConversation>>>;
-export type CreateCanvasConversationResult = NonNullable<Awaited<ReturnType<typeof createCanvasConversation>>>;
 export type DeleteConversationResult = NonNullable<Awaited<ReturnType<typeof deleteConversation>>>;
 export type GetConversationResult = NonNullable<Awaited<ReturnType<typeof getConversation>>>;
 export type UpdateConversationResult = NonNullable<Awaited<ReturnType<typeof updateConversation>>>;

@@ -17,7 +17,6 @@ type ChatStreamProps = Omit<ComponentProps<typeof ChatTranscript>, "messages" | 
   resume?: boolean;
   scrollRef?: Ref<ChatTranscriptHandle>;
   onStatusChange: (status: Chat<ChatUIMessage>["status"]) => void;
-  onCanvasChange?: () => void;
   onPageToolWaiting?: (waiting: boolean) => void;
   onActivePlanChange?: (plan: ActiveTodoList | null) => void;
   onPendingInputsDelivered?: (ids: ReadonlySet<string>) => void;
@@ -25,7 +24,6 @@ type ChatStreamProps = Omit<ComponentProps<typeof ChatTranscript>, "messages" | 
 
 type ChatStreamContentProps = ChatStreamProps & { inputReceipts?: readonly PendingAgentInput[] };
 
-const canvasCompletionCountByMessage = new WeakMap<ChatUIMessage, number>();
 const steeringIdsByMessage = new WeakMap<ChatUIMessage, readonly string[]>();
 
 function steeringIds(message: ChatUIMessage) {
@@ -49,23 +47,6 @@ function sameIds(previous: ReadonlySet<string>, next: ReadonlySet<string>) {
   return previous.size === next.size && [...previous].every((id) => next.has(id));
 }
 
-function countMessageCanvasCompletions(message: ChatUIMessage) {
-  let count = canvasCompletionCountByMessage.get(message);
-  if (count === undefined) {
-    count = message.parts.filter(
-      (part) =>
-        (part.type === "tool-create_canvas_storyboard_drafts" ||
-          part.type === "tool-generate_canvas_nodes" ||
-          part.type === "tool-update_canvas_node") &&
-        "state" in part &&
-        part.state === "output-available" &&
-        !part.preliminary,
-    ).length;
-    canvasCompletionCountByMessage.set(message, count);
-  }
-  return count;
-}
-
 function extendActivePlan(previous: ActiveTodoList | null, message: ChatUIMessage) {
   const messagePlan = projectMessageActiveTodoList(message);
   if (messagePlan !== undefined) return messagePlan;
@@ -85,7 +66,6 @@ export const ChatStreamContent = memo(function ChatStreamContent({
   chat,
   resume = false,
   onStatusChange,
-  onCanvasChange,
   onPageToolWaiting,
   onActivePlanChange,
   onPendingInputsDelivered,
@@ -110,15 +90,6 @@ export const ChatStreamContent = memo(function ChatStreamContent({
     [],
   );
   const activePlan = projectActivePlan(transcript.messages);
-  const projectCanvasCompletions = useMemo(
-    () =>
-      createSnapshotTailProjection<ChatUIMessage, number>(
-        0,
-        (count, message) => count + countMessageCanvasCompletions(message),
-      ),
-    [],
-  );
-  const canvasCompletions = projectCanvasCompletions(messages);
   const projectDeliveredSteeringIds = useMemo(
     () => createSnapshotTailProjection<ChatUIMessage, ReadonlySet<string>>(new Set(), addSteeringIds, sameIds),
     [],
@@ -132,17 +103,10 @@ export const ChatStreamContent = memo(function ChatStreamContent({
   useEffect(() => {
     onPageToolWaiting?.(waiting);
   }, [onPageToolWaiting, waiting]);
-  const canvasCallback = useRef(onCanvasChange);
   const pendingInputsDeliveredCallback = useRef(onPendingInputsDelivered);
-  useEffect(() => {
-    canvasCallback.current = onCanvasChange;
-  }, [onCanvasChange]);
   useEffect(() => {
     pendingInputsDeliveredCallback.current = onPendingInputsDelivered;
   }, [onPendingInputsDelivered]);
-  useEffect(() => {
-    if (canvasCompletions) canvasCallback.current?.();
-  }, [canvasCompletions]);
   useEffect(() => {
     onStatusChange(status);
   }, [status, onStatusChange]);

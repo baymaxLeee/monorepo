@@ -6,7 +6,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { canvasQueries, canvasQueryKeys } from "./canvas";
 
 const api = vi.hoisted(() => ({
-  createConversation: vi.fn(async () => ({ id: "conversation" })),
+  lookup: vi.fn(async () => ({ id: "conversation" })),
   getProject: vi.fn(async () => ({ project: { name: "Project" } })),
   listProjects: vi.fn(async () => ({
     items: [
@@ -25,10 +25,10 @@ const api = vi.hoisted(() => ({
 
 vi.mock("@repo/api/canvas", async (importOriginal) => ({
   ...(await importOriginal<typeof CanvasApi>()),
+  canvasGetAssistant: api.lookup,
   canvasGetProject: api.getProject,
   canvasListProjects: api.listProjects,
 }));
-vi.mock("@repo/api/chat", () => ({ createCanvasConversation: api.createConversation }));
 
 const clients: QueryClient[] = [];
 
@@ -64,16 +64,16 @@ test("canvas conversations are isolated by project and canvas while duplicate ob
   const client = createClient();
 
   await Promise.all([
-    client.query(canvasQueries.conversation("project", "canvas-a", "request-a")),
-    client.query(canvasQueries.conversation("project", "canvas-a", "request-b")),
-    client.query(canvasQueries.conversation("project", "canvas-b", "request-c")),
+    client.query(canvasQueries.conversation("project", "canvas-a")),
+    client.query(canvasQueries.conversation("project", "canvas-a")),
+    client.query(canvasQueries.conversation("project", "canvas-b")),
   ]);
 
-  expect(api.createConversation).toHaveBeenCalledTimes(2);
-  expect(api.createConversation).toHaveBeenCalledWith(
-    { request_id: "request-a", project_id: "project", canvas_id: "canvas-a" },
-    { signal: expect.any(AbortSignal), skipErrorNotify: true },
-  );
+  expect(api.lookup).toHaveBeenCalledTimes(2);
+  expect(api.lookup).toHaveBeenCalledWith("project", "canvas-a", {
+    signal: expect.any(AbortSignal),
+    skipErrorNotify: true,
+  });
   expect(client.getQueryData(canvasQueryKeys.conversation("project", "canvas-a"))).toEqual({ id: "conversation" });
   expect(client.getQueryData(canvasQueryKeys.conversation("project", "canvas-b"))).toEqual({ id: "conversation" });
 });

@@ -1,6 +1,7 @@
-import { authorizeConversationFileDelivery } from "@repo/api/chat";
 import { type Document, authorizeDocumentDelivery } from "@repo/api/knowledge";
 import { useEffect, useState } from "react";
+
+import { type ConversationProduct, useConversationProduct } from "../lib/product";
 
 const MAX_CACHED_DOCUMENTS = 8;
 
@@ -30,13 +31,14 @@ function cacheKey(conversationId: string, documentId: string, version: string, m
   return `${docPrefix(conversationId, documentId)}${variant}:${version}`;
 }
 
-export function fetchCachedDocumentSource(
+function fetchCachedDocumentSource(
   conversationId: string,
   documentId: string,
-  versionOrOptions?: string | DocumentSourceOptions,
+  versionOrOptions: string | DocumentSourceOptions | undefined,
+  host: ConversationProduct,
 ): Promise<Blob> {
   const { version = "", maxDim, kind = "document" } = normalizeSourceOptions(versionOrOptions);
-  const key = kind + ":" + cacheKey(conversationId, documentId, version, maxDim);
+  const key = host.product + ":" + kind + ":" + cacheKey(conversationId, documentId, version, maxDim);
   const cached = sourceCache.get(key);
   if (cached) {
     sourceCache.delete(key);
@@ -45,7 +47,7 @@ export function fetchCachedDocumentSource(
   }
 
   const variant = maxDim ? `thumb-${maxDim}` : "full";
-  const variantPrefix = `${kind}:${docPrefix(conversationId, documentId)}${variant}:`;
+  const variantPrefix = `${host.product}:${kind}:${docPrefix(conversationId, documentId)}${variant}:`;
   for (const existing of sourceCache.keys()) {
     if (existing.startsWith(variantPrefix)) {
       sourceCache.delete(existing);
@@ -54,7 +56,7 @@ export function fetchCachedDocumentSource(
 
   const request = (
     kind === "file"
-      ? authorizeConversationFileDelivery(conversationId, documentId, maxDim ? { max_dim: maxDim } : undefined)
+      ? host.api.authorizeConversationFileDelivery(conversationId, documentId, maxDim ? { max_dim: maxDim } : undefined)
       : authorizeDocumentDelivery(documentId)
   )
     .then(async (capability) => {
@@ -80,8 +82,9 @@ export async function downloadConversationDocument(
   conversationId: string,
   documentId: string,
   document: ConversationDocumentDetail,
+  host: ConversationProduct,
 ) {
-  const blob = await fetchCachedDocumentSource(conversationId, documentId, document.updated_at);
+  const blob = await fetchCachedDocumentSource(conversationId, documentId, document.updated_at, host);
   const url = URL.createObjectURL(blob);
   const anchor = window.document.createElement("a");
   anchor.href = url;
@@ -99,6 +102,7 @@ export function useDocumentBlobUrl(
   versionOrOptions?: string | DocumentSourceOptions,
 ) {
   const { version = "", maxDim, kind = "document" } = normalizeSourceOptions(versionOrOptions);
+  const host = useConversationProduct();
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -114,11 +118,16 @@ export function useDocumentBlobUrl(
     let objectUrl: string | null = null;
     setLoading(true);
     setError(null);
-    void fetchCachedDocumentSource(conversationId, documentId, {
-      version,
-      maxDim,
-      kind,
-    })
+    void fetchCachedDocumentSource(
+      conversationId,
+      documentId,
+      {
+        version,
+        maxDim,
+        kind,
+      },
+      host,
+    )
       .then((blob) => {
         if (!active) {
           return;
@@ -142,7 +151,7 @@ export function useDocumentBlobUrl(
         URL.revokeObjectURL(objectUrl);
       }
     };
-  }, [conversationId, documentId, enabled, maxDim, version, kind]);
+  }, [conversationId, documentId, enabled, maxDim, version, kind, host]);
 
   return { blobUrl, loading, error };
 }

@@ -1,9 +1,9 @@
 import { resolveArtifactPreviewKind } from "@repo/ai-elements/artifact-preview";
 import { ApiError, createStorageDownloadUrl, fetchAssetText } from "@repo/api";
-import { getConversationFile, type ConversationFile, updateConversationFileContent } from "@repo/api/chat";
 import { getErrorMessage, randomId } from "@repo/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { type ConversationFile, type ConversationProduct, useConversationProduct } from "../lib/product";
 import { registerArtifactNavigationGuard } from "../store/artifactNavigationGuard";
 
 type SaveState = "idle" | "dirty" | "saving" | "saved" | "conflict" | "error";
@@ -13,11 +13,22 @@ function opensInEditor(metadata: ConversationFile) {
   return metadata.editable && (kind === "markdown" || kind === "text");
 }
 
-async function fetchEditingContent(metadata: ConversationFile, conversationId: string, fileId: string) {
+async function fetchEditingContent(
+  metadata: ConversationFile,
+  conversationId: string,
+  fileId: string,
+  { product, api }: ConversationProduct,
+) {
   const capability = await createStorageDownloadUrl({
     assetId: metadata.asset_id,
     revisionId: metadata.revision_id,
-    owner: { kind: "conversation-file", conversationId, fileId },
+    owner: {
+      kind: "conversation-file",
+      authorize: api.authorizeConversationFileDelivery,
+      product,
+      conversationId,
+      fileId,
+    },
   });
   return fetchAssetText(capability.url, undefined, metadata.edit_max_bytes);
 }
@@ -28,6 +39,8 @@ export function useConversationFileEditor(
   open: boolean,
   token: number,
 ) {
+  const host = useConversationProduct();
+  const { api } = host;
   const [file, setFile] = useState<ConversationFile | null>(null);
   const [loading, setLoading] = useState(false);
   const [draft, setDraft] = useState("");
@@ -55,14 +68,15 @@ export function useConversationFileEditor(
     setError(null);
     if (!open || !conversationId || !fileId) return;
     setLoading(true);
-    void getConversationFile(conversationId, fileId, { signal: controller.signal })
+    void api
+      .getConversationFile(conversationId, fileId, { signal: controller.signal })
       .then(async (metadata) => {
         if (epoch.current !== generation) return;
         state.current.file = metadata;
         setFile(metadata);
         if (!opensInEditor(metadata)) return;
         try {
-          const content = await fetchEditingContent(metadata, conversationId, fileId);
+          const content = await fetchEditingContent(metadata, conversationId, fileId, host);
           if (epoch.current !== generation) return;
           state.current = { file: metadata, draft: content, saved: content };
           setDraft(content);
@@ -83,7 +97,7 @@ export function useConversationFileEditor(
       ++epoch.current;
       controller.abort();
     };
-  }, [conversationId, fileId, open, token, reload]);
+  }, [conversationId, fileId, open, token, reload, host, api]);
 
   const beginEditing = useCallback(async () => {
     if (state.current.saved !== null) {
@@ -95,9 +109,9 @@ export function useConversationFileEditor(
     setLoading(true);
     setError(null);
     try {
-      const metadata = await getConversationFile(conversationId, fileId);
+      const metadata = await api.getConversationFile(conversationId, fileId);
       if (!metadata.editable) throw new Error("此文件不支持编辑或超过文本编辑大小限制");
-      const content = await fetchEditingContent(metadata, conversationId, fileId);
+      const content = await fetchEditingContent(metadata, conversationId, fileId, host);
       if (epoch.current !== generation) return;
       state.current = { file: metadata, draft: content, saved: content };
       setFile(metadata);
@@ -108,7 +122,7 @@ export function useConversationFileEditor(
     } finally {
       if (epoch.current === generation) setLoading(false);
     }
-  }, [conversationId, fileId]);
+  }, [conversationId, fileId, host, api]);
 
   const runSave = useCallback(async (): Promise<boolean> => {
     if (pending.current) return pending.current;
@@ -123,11 +137,12 @@ export function useConversationFileEditor(
     operation.current = request;
     setSaveState("saving");
     setError(null);
-    const task = updateConversationFileContent(conversationId, fileId, {
-      content,
-      expected_etag: request.etag,
-      operation_id: request.id,
-    })
+    const task = api
+      .updateConversationFileContent(conversationId, fileId, {
+        content,
+        expected_etag: request.etag,
+        operation_id: request.id,
+      })
       .then((updated) => {
         if (epoch.current !== generation) return false;
         state.current.saved = content;
@@ -149,7 +164,7 @@ export function useConversationFileEditor(
       });
     pending.current = task;
     return task;
-  }, [conversationId, fileId]);
+  }, [conversationId, fileId, api]);
 
   const requestNavigation = useCallback(async (): Promise<boolean> => {
     if (pending.current) await pending.current;

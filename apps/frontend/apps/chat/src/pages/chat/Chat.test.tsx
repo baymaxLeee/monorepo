@@ -23,7 +23,7 @@ test("consumes the first-message request without publishing a second history ref
           pathname: "/platform/chat/conversations/cloud",
           state: {
             refreshConversationHistory: true,
-            externalRequest: { id: "first-message", text: "hello" },
+            externalRequest: { id: "first-message", parts: [{ type: "text", text: "hello" }] },
           },
         },
       ]}

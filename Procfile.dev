@@ -1,11 +1,7 @@
 # Procfile for `just dev` (read by overmind / mprocs / honcho / foreman).
 # Each line = one process. Prefix becomes the label in the multiplexer.
 #
-# Startup ordering note:
-#   - platform depends on each MFE's mf-manifest.json at boot.
-#   - We don't wait for backend (gateway/svc-admin) — frontend can render before they
-#     come online; the API call only fires when the user clicks/loads the list.
-#   - We DO wait for every MFE manifest before starting platform.
+# Platform discovers each remote on navigation. A stopped remote must not block other apps.
 
 ai-gateway: cd apps/backend/services/ai-gateway && PORT=8017 RPC_PORT=9017 go run ./cmd/server
 svc-admin: cd apps/backend/services/admin && PORT=8001 RPC_PORT=9001 AI_GATEWAY_RPC_TARGET=localhost:9017 STORAGE_RPC_TARGET=localhost:9013 go run ./cmd/server
@@ -23,4 +19,4 @@ runtime-sandbox: cd apps/backend/services/runtime && PORT=8014 pnpm dev:sandbox
 mfe-admin: cd apps/frontend && PORT=3001 pnpm -F admin dev
 mfe-chat:  cd apps/frontend && PORT=3005 pnpm -F chat dev
 mfe-canvas: cd apps/frontend && PORT=3006 pnpm -F canvas dev
-platform:  ./scripts/wait-for-url.sh http://localhost:3001/mf-manifest.json mfe-admin && ./scripts/wait-for-url.sh http://localhost:3005/mf-manifest.json mfe-chat && ./scripts/wait-for-url.sh http://localhost:3006/mf-manifest.json mfe-canvas && cd apps/frontend && PORT=3000 pnpm -F platform dev
+platform:  cd apps/frontend && PORT=3000 pnpm -F platform dev

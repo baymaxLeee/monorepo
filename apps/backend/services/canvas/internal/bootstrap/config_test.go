@@ -12,6 +12,7 @@ var deployedEnvironment = map[string]string{
 	"POSTGRES_PASSWORD":       "test-password",
 	"POSTGRES_DATABASE":       "canvas",
 	"REDIS_URL":               "redis://redis:6379/3",
+	"RUNTIME_SERVICE_URL":     "http://runtime:8015",
 	"PUBLIC_GATEWAY_URL":      "http://example.test:8080",
 	"ADMIN_RPC_TARGET":        "admin:9001",
 	"AI_GATEWAY_RPC_TARGET":   "ai-gateway:9017",

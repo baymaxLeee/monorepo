@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+
+	"github.com/example/monorepo/inner-api-go/sessionhost"
 )
 
 func TestProjectionMatchesPublishedChatContract(t *testing.T) {
@@ -90,7 +92,7 @@ func TestProjectionPublishesInteractionTransport(t *testing.T) {
 	if len(operation) == 0 {
 		t.Fatal("structured conversation Interaction response operation is missing")
 	}
-	if !reflect.DeepEqual(operation, projectRuntimeContract(runtimeOperation)) {
+	if !reflect.DeepEqual(operation, sessionhost.ProjectRuntimeContract(runtimeOperation)) {
 		t.Fatal("Chat Interaction response operation is not an exact Runtime projection")
 	}
 	schemas := object(object(contract["components"])["schemas"])
@@ -101,7 +103,7 @@ func TestProjectionPublishesInteractionTransport(t *testing.T) {
 		"InteractionResponseResult",
 		"InteractionResponseValue",
 	} {
-		if !reflect.DeepEqual(schemas[name], projectRuntimeContract(runtimeSchemas[name])) {
+		if !reflect.DeepEqual(schemas[name], sessionhost.ProjectRuntimeContract(runtimeSchemas[name])) {
 			t.Fatalf("Chat %s is not an exact Runtime projection", name)
 		}
 	}
@@ -113,7 +115,7 @@ func TestProjectionPublishesInteractionTransport(t *testing.T) {
 	if _, ok := properties["interaction_bindings"]; !ok {
 		t.Fatal("ConversationDetail interaction_bindings schema is missing")
 	}
-	if !reflect.DeepEqual(properties["interaction_bindings"], projectRuntimeContract(runtimeBinding)) {
+	if !reflect.DeepEqual(properties["interaction_bindings"], sessionhost.ProjectRuntimeContract(runtimeBinding)) {
 		t.Fatal("ConversationDetail interaction_bindings is not an exact Runtime projection")
 	}
 	stream := object(object(paths["/conversations/{conversation_id}/agents/stream"])["get"])

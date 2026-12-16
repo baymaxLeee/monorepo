@@ -17,7 +17,7 @@ RECEIVER_CALLERS = {
     "admin": ("canvas", "chat"),
     "canvas": ("runtime",),
     "knowledge": ("runtime",),
-    "runtime": ("chat",),
+    "runtime": ("chat", "canvas"),
     "tools": ("gateway", "runtime"),
     "runtime-sandbox": ("runtime",),
     "storage": ("admin", "canvas", "knowledge", "runtime", "tools"),

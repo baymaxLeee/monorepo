@@ -1,12 +1,5 @@
 import { Chat } from "@ai-sdk/react";
 import { authFetch } from "@repo/api";
-import {
-  type ConversationDetail,
-  cancelConversationAgentRun,
-  getConversation,
-  respondToConversationInteraction,
-  selectConversationHistory,
-} from "@repo/api/chat";
 import { getErrorMessage } from "@repo/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -19,6 +12,7 @@ import {
 } from "../lib/chat-message";
 import { validateConversationMessages } from "../lib/conversation-messages";
 import { PageToolSession, type ClientToolExecutor } from "../lib/page-tools";
+import { type ConversationDetail, useConversationProduct } from "../lib/product";
 import { nextSessionSettingsNotice, type SessionIssue } from "../lib/runtime-status";
 import { createConversationTransport } from "../lib/transport";
 import { useChatStore } from "../store/useChatStore";
@@ -63,7 +57,11 @@ function startsLogicalTurn(body: BodyInit | null | undefined) {
 }
 
 export function useConversationChat(id: string, executor?: ClientToolExecutor) {
-  const page = useMemo(() => executor && new PageToolSession(executor), [id, executor]);
+  const { api, product, onSummary } = useConversationProduct();
+  const page = useMemo(
+    () => (product === "canvas" && executor ? new PageToolSession(executor) : undefined),
+    [product, id, executor],
+  );
   const [detail, setDetail] = useState<ReturnType<typeof chatDetail> | null>(null);
   const [resumeOnLoad, setResumeOnLoad] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -89,12 +87,11 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
   const historySelectionRef = useRef(0);
   const historySelectionPendingRef = useRef(false);
   const retryRequestPendingRef = useRef(false);
-  const { setTraceRun, clearTraceRun, bumpTraceRefresh, applyConversationSummary } = useChatStore(
+  const { setTraceRun, clearTraceRun, bumpTraceRefresh } = useChatStore(
     useShallow((s) => ({
       setTraceRun: s.setTraceRun,
       clearTraceRun: s.clearTraceRun,
       bumpTraceRefresh: s.bumpTraceRefresh,
-      applyConversationSummary: s.applyConversationSummary,
     })),
   );
   useEffect(() => {
@@ -111,6 +108,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
   const transport = useMemo(
     () =>
       createConversationTransport<ChatUIMessage>(id ?? "missing", {
+        product,
         getExpectedRevision: () => historyRevisionRef.current,
         fetch: async (input, init) => {
           const response = await authFetch(input, init);
@@ -124,7 +122,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
           const method = init?.method?.toUpperCase();
           if (method === "POST" && response.ok && startsLogicalTurn(init?.body)) {
             setIssue(null);
-            applyConversationSummary(id, { updatedAt: new Date().toISOString() });
+            onSummary?.(id, { updatedAt: new Date().toISOString() });
           }
           const runState = response.headers.get("x-agent-run-state");
           if (method === "GET") {
@@ -146,7 +144,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
           return response;
         },
       }),
-    [applyConversationSummary, attachedStream, id, setTraceRun],
+    [onSummary, attachedStream, id, product, setTraceRun],
   );
 
   const applyRuntimeTitle = useCallback(
@@ -157,9 +155,9 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
           ? { ...current, title }
           : current,
       );
-      applyConversationSummary(conversationId, { title });
+      onSummary?.(conversationId, { title });
     },
-    [applyConversationSummary],
+    [onSummary],
   );
 
   const chat: Chat<ChatUIMessage> = useMemo(
@@ -237,7 +235,8 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
           if (isAbort) return;
           if (isError || isDisconnect) {
             const snapshot = chat.messages;
-            void getConversation(id, { skipErrorNotify: true })
+            void api
+              .getConversation(id, { skipErrorNotify: true })
               .then(async (next) => {
                 // Keep partial output while its attempt can replay, or a POST is unclaimed.
                 const pending = transport.getPendingRequest?.();
@@ -285,7 +284,8 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
           setIssue(null);
           const finished = chat.messages;
           const finishedEpoch = attachedStream.epoch;
-          void getConversation(id, { skipErrorNotify: true })
+          void api
+            .getConversation(id, { skipErrorNotify: true })
             .then(async (next) => {
               const messages = await validateConversationMessages(next.messages);
               if (connectedChatRef.current !== chat || chat.messages !== finished || isRunning(chat.status)) return;
@@ -337,7 +337,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
               },
         );
       try {
-        const response = await respondToConversationInteraction(id, command.interactionId, {
+        const response = await api.respondToConversationInteraction(id, command.interactionId, {
           source_session_id: command.sourceSessionId,
           subject_revision: command.subjectRevision,
           idempotency_key: command.idempotencyKey,
@@ -403,7 +403,8 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
     historySelectionPendingRef.current = false;
     retryRequestPendingRef.current = false;
     clearTraceRun();
-    getConversation(id, { skipErrorNotify: true })
+    api
+      .getConversation(id, { skipErrorNotify: true })
       .then(async (next) => {
         const messages = await validateConversationMessages(next.messages);
         if (!active) {
@@ -431,12 +432,12 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
     return () => {
       active = false;
     };
-  }, [id, chat, clearTraceRun, setTraceRun]);
+  }, [api, id, chat, clearTraceRun, setTraceRun]);
 
   const refresh = useCallback(
     async (observed?: ConversationDetail) => {
       const snapshot = chat.messages;
-      const next = observed ?? (await getConversation(id, { skipErrorNotify: true }));
+      const next = observed ?? (await api.getConversation(id, { skipErrorNotify: true }));
       const messages = await validateConversationMessages(next.messages);
       if (connectedChatRef.current !== chat || chat.messages !== snapshot || isRunning(chat.status)) return;
       if (next.revision < (historyRevisionRef.current ?? 0)) return;
@@ -455,7 +456,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
       setIssue(null);
       return next.active_run_id;
     },
-    [chat, id, transport],
+    [api, chat, id, transport],
   );
   useEffect(() => {
     if (!streamProbe) return;
@@ -513,7 +514,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
     retryRequestPendingRef.current = true;
     setHistoryMutationPending(true);
     try {
-      const next = await getConversation(id, { skipErrorNotify: true });
+      const next = await api.getConversation(id, { skipErrorNotify: true });
       if (connectedChatRef.current !== chat) return;
       if (next.active_run_id || next.revision !== pending.body.expected_revision) {
         await recover();
@@ -540,14 +541,14 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
     try {
       page?.stop();
       await chat.stop();
-      const observed = await getConversation(id, { skipErrorNotify: true });
+      const observed = await api.getConversation(id, { skipErrorNotify: true });
       const runId = observed.active_run_id;
       // A POST may have been claimed before its headers arrived. Once known,
       // the Stop target cannot move to a successor while the request is pending.
       const matches = runId && (!activeRunId || runId === activeRunId);
       if (matches) {
         if (connectedChatRef.current === chat) setActiveRunId(runId);
-        const { cancelled } = await cancelConversationAgentRun(id, runId, { skipErrorNotify: true });
+        const { cancelled } = await api.cancelConversationAgentRun(id, runId, { skipErrorNotify: true });
         if (!cancelled) throw new Error("停止请求已提交，服务端尚未确认结束。请重试确认。");
       }
       confirmed = true;
@@ -581,7 +582,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
       historySelectionPendingRef.current = true;
       setHistoryMutationPending(true);
       try {
-        const next = await selectConversationHistory(id, {
+        const next = await api.selectConversationHistory(id, {
           leaf_message_id: leafMessageId,
           expected_revision: expectedRevision,
         });

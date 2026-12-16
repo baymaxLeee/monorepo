@@ -11,7 +11,6 @@ import {
   MessageToolbar,
   type SourceItem,
 } from "@repo/ai-elements";
-import { type MessageRating, type MessageBranchGroup } from "@repo/api/chat";
 import { Button, Spinner } from "@repo/design-system";
 import { Textarea } from "@repo/design-system/shadcn/textarea";
 import { TraceCollapsible, TraceCollapsibleTrigger } from "@repo/design-system/shadcn/trace";
@@ -29,9 +28,11 @@ import {
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { InteractionResponseController } from "../hooks/useInteractionResponseController";
+import type { MessageRating } from "../hooks/useMessageFeedback";
 import type { ChatUIMessage } from "../lib/chat-message";
 import { conversationFileIdFromFilePart, documentIdFromFilePart, inlineImageUrl } from "../lib/file-parts";
 import { indexMessageFiles, type MessageFiles } from "../lib/message-files";
+import { type MessageBranchGroup } from "../lib/product";
 import { workspaceFileRef } from "../lib/workspace-file-path";
 import { shallowEqualSnapshot, shallowEqualSnapshotList } from "./chat-render-cache";
 import { ChatCheckpoint } from "./ChatCheckpoint";

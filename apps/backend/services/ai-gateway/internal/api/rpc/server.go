@@ -7,13 +7,14 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/example/monorepo/ai-gateway/internal/application"
 	aigatewayv1 "github.com/example/monorepo/inner-api-go/gen/ai_gateway/v1"
 	commonv1 "github.com/example/monorepo/inner-api-go/gen/common/v1"
 	innerruntime "github.com/example/monorepo/inner-api-go/runtime"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 type Server struct {
@@ -58,7 +59,8 @@ func (s *Server) IssueProviderCapability(ctx context.Context, request *aigateway
 	if request.Audience != nil {
 		audience = strings.TrimSpace(request.GetAudience())
 	}
-	if audience != caller && !(caller == "chat" && audience == "runtime") {
+	delegated := audience == "runtime" && (caller == "chat" || caller == "canvas" && request.GetProductKey() == "canvas")
+	if audience != caller && !delegated {
 		return nil, status.Error(codes.PermissionDenied, "capability audience is not allowed for caller")
 	}
 	providerID := ""
@@ -72,6 +74,12 @@ func (s *Server) IssueProviderCapability(ctx context.Context, request *aigateway
 			return nil, status.Error(codes.InvalidArgument, "provider kind is invalid")
 		}
 	}
+	if delegated && caller == "canvas" {
+		if kind != "" && kind != "chat" {
+			return nil, status.Error(codes.PermissionDenied, "chat provider required")
+		}
+		kind = "chat"
+	}
 	if caller == "tools" && (providerID == "" || (kind != "image" && kind != "video") || request.GetProductKey() != "tools") {
 		return nil, status.Error(codes.PermissionDenied, "media provider required")
 	}
@@ -83,7 +91,7 @@ func (s *Server) IssueProviderCapability(ctx context.Context, request *aigateway
 		return nil, rpcError(err)
 	}
 	response := &aigatewayv1.IssueProviderCapabilityResponse{Provider: capability(value)}
-	if caller == "chat" && audience == "runtime" && value.Provider.Kind == "chat" {
+	if delegated && value.Provider.Kind == "chat" {
 		response.ToolGrant, err = s.Providers.IssueToolGrant(actor, time.Now().UTC())
 		if err != nil {
 			return nil, rpcError(err)

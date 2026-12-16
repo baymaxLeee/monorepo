@@ -1,9 +1,13 @@
 import { useChat } from "@ai-sdk/react";
+import * as canvas from "@repo/api/canvas";
+import * as chatApi from "@repo/api/chat";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { UIMessageChunk } from "ai";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import type { ChatUIMessage } from "../lib/chat-message";
+import { ConversationProductContext } from "../lib/product";
 import { useConversationChat } from "./useConversationChat";
 
 const mocks = vi.hoisted(() => ({
@@ -22,6 +26,26 @@ const mocks = vi.hoisted(() => ({
   transportFetch: null as typeof fetch | null,
 }));
 vi.mock("@repo/api", () => ({ authFetch: mocks.auth }));
+vi.mock("@repo/api/canvas", () => ({
+  getConversation: mocks.fetch,
+  respondToConversationInteraction: mocks.respond,
+  selectConversationHistory: mocks.select,
+  cancelConversationAgentRun: mocks.cancel,
+}));
+function ChatHost({ children }: { children: ReactNode }) {
+  return (
+    <ConversationProductContext.Provider value={{ product: "chat", api: chatApi, onSummary: mocks.activity }}>
+      {children}
+    </ConversationProductContext.Provider>
+  );
+}
+function CanvasHost({ children }: { children: ReactNode }) {
+  return (
+    <ConversationProductContext.Provider value={{ product: "canvas", api: canvas }}>
+      {children}
+    </ConversationProductContext.Provider>
+  );
+}
 vi.mock("@repo/api/chat", () => ({
   getConversation: mocks.fetch,
   respondToConversationInteraction: mocks.respond,
@@ -48,7 +72,6 @@ vi.mock("../store/useChatStore", () => {
     setTraceRun: mocks.action,
     clearTraceRun: mocks.action,
     bumpTraceRefresh: mocks.action,
-    applyConversationSummary: mocks.activity,
   };
   return { useChatStore: (select: (s: typeof store) => unknown) => select(store) };
 });
@@ -87,10 +110,13 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 async function mount() {
   const renders = vi.fn();
-  const view = renderHook(() => {
-    renders();
-    return useConversationChat("one");
-  });
+  const view = renderHook(
+    () => {
+      renders();
+      return useConversationChat("one");
+    },
+    { wrapper: ChatHost },
+  );
   await waitFor(() => expect(view.result.current.loading).toBe(false));
   expect(view.result.current.issue).toBeNull();
   renders.mockClear();
@@ -539,14 +565,17 @@ test("loading resumes a persisted run once; unmount disconnects without server c
     attachments: [],
     active_run_id: "run",
   });
-  const view = renderHook(() => {
-    const owner = useConversationChat("one");
-    useChat({
-      chat: owner.chat,
-      resume: !owner.loading && owner.resumeOnLoad,
-    });
-    return owner;
-  });
+  const view = renderHook(
+    () => {
+      const owner = useConversationChat("one");
+      useChat({
+        chat: owner.chat,
+        resume: !owner.loading && owner.resumeOnLoad,
+      });
+      return owner;
+    },
+    { wrapper: ChatHost },
+  );
   await waitFor(() => expect(mocks.reconnect).toHaveBeenCalledOnce());
   view.rerender();
   expect(mocks.reconnect).toHaveBeenCalledOnce();
@@ -557,14 +586,17 @@ test("loading resumes a persisted run once; unmount disconnects without server c
 });
 
 test("an idle hydrated conversation does not probe stream recovery", async () => {
-  const view = renderHook(() => {
-    const owner = useConversationChat("one");
-    useChat({
-      chat: owner.chat,
-      resume: !owner.loading && owner.resumeOnLoad,
-    });
-    return owner;
-  });
+  const view = renderHook(
+    () => {
+      const owner = useConversationChat("one");
+      useChat({
+        chat: owner.chat,
+        resume: !owner.loading && owner.resumeOnLoad,
+      });
+      return owner;
+    },
+    { wrapper: ChatHost },
+  );
   await waitFor(() => expect(view.result.current.loading).toBe(false));
   expect(mocks.reconnect).not.toHaveBeenCalled();
 });
@@ -665,7 +697,7 @@ test("history mutations stay gated until the authoritative history validates", a
       resolveHistory = resolve;
     }),
   );
-  const view = renderHook(() => useConversationChat("one"));
+  const view = renderHook(() => useConversationChat("one"), { wrapper: ChatHost });
   expect(view.result.current.historyReady).toBe(false);
   expect(view.result.current.canStartHistoryMutation()).toBe(false);
   await act(async () => {
@@ -691,7 +723,7 @@ test("invalid initial history keeps all history mutations gated", async () => {
     attachments: [],
     active_run_id: null,
   });
-  const view = renderHook(() => useConversationChat("one"));
+  const view = renderHook(() => useConversationChat("one"), { wrapper: ChatHost });
   await waitFor(() => expect(view.result.current.loading).toBe(false));
   expect(view.result.current.historyReady).toBe(false);
   expect(view.result.current.canStartHistoryMutation()).toBe(false);
@@ -1466,7 +1498,7 @@ test("Stop aborts a live page tool after the SDK stream has already paused", asy
         signal.addEventListener("abort", () => resolve(), { once: true });
       }),
   );
-  const view = renderHook(() => useConversationChat("one", execute));
+  const view = renderHook(() => useConversationChat("one", execute), { wrapper: CanvasHost });
   await waitFor(() => expect(view.result.current.loading).toBe(false));
   let sent!: Promise<void>;
   await act(async () => {
@@ -1515,7 +1547,7 @@ test("Stop aborts a live page tool after the SDK stream has already paused", asy
 async function parkPageAction(revision: number, requireApproval = false) {
   const deferred = Promise.withResolvers<unknown>();
   const execute = vi.fn(async (name: string) => (name === "snapshot" ? [] : deferred.promise));
-  const view = renderHook(() => useConversationChat("one", execute));
+  const view = renderHook(() => useConversationChat("one", execute), { wrapper: CanvasHost });
   await waitFor(() => expect(view.result.current.loading).toBe(false));
   let sent!: Promise<void>;
   await act(async () => {
@@ -1663,7 +1695,7 @@ test("only the submitting page runs a call that parked between detached and idle
   expect(mocks.respond).toHaveBeenCalledTimes(2);
   view.unmount();
   vi.useRealTimers();
-  const observer = renderHook(() => useConversationChat("one", execute));
+  const observer = renderHook(() => useConversationChat("one", execute), { wrapper: CanvasHost });
   await waitFor(() => expect(observer.result.current.loading).toBe(false));
   expect(observer.result.current.detail?.bindings).toHaveLength(1);
   expect(execute).toHaveBeenCalledTimes(2);
@@ -1683,4 +1715,25 @@ test("an approved page action still waits for client dispatch and returns its re
     "interaction",
     expect.objectContaining({ idempotency_key: "response" }),
   );
+});
+
+test("canvas titles stay in the canvas and never publish Chat sidebar activity", async () => {
+  const view = renderHook(() => useConversationChat("one"), { wrapper: CanvasHost });
+  await waitFor(() => expect(view.result.current.loading).toBe(false));
+  await act(async () => {
+    void view.result.current.chat.sendMessage({ text: "画布创作" });
+  });
+  await chunk({ type: "start", messageId: "assistant" });
+  await chunk({ type: "data-conversation-title", data: { title: "画布创作" }, transient: true });
+  expect(view.result.current.detail?.title).toBe("画布创作");
+  expect(mocks.activity).not.toHaveBeenCalled();
+  await act(async () => {
+    mocks.controller!.close();
+  });
+});
+
+test("a missing product fails before any session request", () => {
+  mocks.fetch.mockClear();
+  expect(() => renderHook(() => useConversationChat("one"))).toThrow("Missing conversation product provider");
+  expect(mocks.fetch).not.toHaveBeenCalled();
 });

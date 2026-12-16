@@ -2,39 +2,22 @@ package openapi
 
 import (
 	"encoding/json"
-	"errors"
 	"os"
 	"reflect"
-	"regexp"
-	"strings"
+
+	"github.com/example/monorepo/inner-api-go/sessionhost"
 )
 
-var sessionPath = regexp.MustCompile(`^/(?:v1/)?sessions`)
-
 func Project(runtimeDocument []byte) ([]byte, error) {
-	var runtimeContract any
-	if err := json.Unmarshal(runtimeDocument, &runtimeContract); err != nil {
+	contract, err := sessionhost.ProjectContract(runtimeDocument)
+	if err != nil {
 		return nil, err
 	}
-	contract, ok := projectRuntimeContract(runtimeContract).(map[string]any)
-	if !ok {
-		return nil, errors.New("Runtime OpenAPI document must be an object")
-	}
-	paths := object(contract["paths"])
-	projectedPaths := make(map[string]any, len(paths)+1)
-	for path, operation := range paths {
-		projectedPaths[sessionPath.ReplaceAllString(path, "/conversations")] = operation
-	}
-	delete(projectedPaths, "/conversations/titles")
-	contract["paths"] = projectedPaths
+	projectedPaths := object(contract["paths"])
 	info := object(contract["info"])
 	info["title"] = "Chat Product API"
 	info["description"] = "Thin Web conversation product facade over Runtime"
 	contract["info"] = info
-
-	startStream := object(object(projectedPaths["/conversations/{conversation_id}/stream"])["post"])
-	startOK := object(object(startStream["responses"])["200"])
-	delete(object(startOK["headers"]), "x-agent-run-started-at")
 
 	health := object(object(projectedPaths["/healthz"])["get"])
 	health["operationId"] = "chatHealthz"
@@ -42,16 +25,23 @@ func Project(runtimeDocument []byte) ([]byte, error) {
 
 	components := object(contract["components"])
 	schemas := object(components["schemas"])
-	appCall := object(schemas["MCPAppCallInput"])
-	delete(object(appCall["properties"]), "plugins")
-	object(appCall["properties"])["plugin_id"] = map[string]any{"type": "string", "minLength": 1}
-	appCall["required"] = []any{"tool_call_id", "plugin_id", "name", "arguments"}
-	// These are internal Chat -> Runtime orchestration fields. The browser-facing
-	// contract cannot override conversation-owned plugin selection or host policy.
-	agentRunProperties := object(object(schemas["AgentRunRequest"])["properties"])
-	delete(agentRunProperties, "plugin_activations")
-	delete(agentRunProperties, "host_context")
 	stringSchema := map[string]any{"type": "string"}
+	schemas["ConversationSettings"] = schemas["Conversation"]
+	for _, suffix := range []string{"/model", "/authorization-mode"} {
+		operation := object(object(projectedPaths["/conversations/{conversation_id}"+suffix])["patch"])
+		ok := object(object(operation["responses"])["200"])
+		object(object(ok["content"])["application/json"])["schema"] = map[string]any{"$ref": "#/components/schemas/ConversationSettings"}
+	}
+	schemas["Conversation"] = map[string]any{
+		"type":     "object",
+		"required": []any{"id", "user_id", "tenant_id", "workspace_id", "title", "created_at", "updated_at"},
+		"properties": map[string]any{
+			"id": stringSchema, "user_id": stringSchema, "tenant_id": stringSchema, "workspace_id": stringSchema,
+			"title":      stringSchema,
+			"created_at": map[string]any{"type": "string", "format": "date-time"},
+			"updated_at": map[string]any{"type": "string", "format": "date-time"},
+		},
+	}
 	// Fork is a Chat-owned response. Interaction source_session_id fields,
 	// in contrast, must keep their Runtime identities.
 	fork := object(object(projectedPaths["/conversations/{conversation_id}/forks"])["post"])
@@ -62,20 +52,6 @@ func Project(runtimeDocument []byte) ([]byte, error) {
 			"id": stringSchema, "source_conversation_id": stringSchema, "source_message_id": stringSchema,
 		},
 	}
-	pluginSelectionSchema := map[string]any{
-		"type": "object", "required": []any{"plugin_id"}, "additionalProperties": false,
-		"properties": map[string]any{
-			"plugin_id": map[string]any{
-				"type": "string", "minLength": float64(3), "maxLength": float64(129),
-				"pattern": `^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?@[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$`,
-			},
-			"bindings": map[string]any{
-				"type":                 "object",
-				"additionalProperties": map[string]any{"type": "string", "minLength": float64(1), "maxLength": float64(256)},
-			},
-		},
-	}
-	schemas["ConversationPluginSelection"] = pluginSelectionSchema
 	schemas["CreateConversationInput"] = map[string]any{
 		"type": "object", "required": []any{"request_id"}, "additionalProperties": false,
 		"properties": map[string]any{
@@ -86,68 +62,9 @@ func Project(runtimeDocument []byte) ([]byte, error) {
 			"authorization_mode": map[string]any{"$ref": "#/components/schemas/AuthorizationMode", "nullable": true},
 		},
 	}
-	schemas["CreateCanvasConversationInput"] = map[string]any{
-		"type": "object", "required": []any{"request_id", "project_id", "canvas_id"}, "additionalProperties": false,
-		"properties": map[string]any{
-			"request_id":       map[string]any{"type": "string", "minLength": float64(8), "maxLength": float64(64)},
-			"title":            map[string]any{"type": "string", "minLength": float64(1), "maxLength": float64(200)},
-			"provider_id":      map[string]any{"type": "string", "maxLength": float64(32), "nullable": true},
-			"reasoning_effort": map[string]any{"$ref": "#/components/schemas/ReasoningEffort", "nullable": true},
-			"project_id":       map[string]any{"type": "string", "minLength": float64(1), "maxLength": float64(36)},
-			"canvas_id":        map[string]any{"type": "string", "minLength": float64(1), "maxLength": float64(36)},
-		},
-	}
 	schemas["UpdateConversationInput"] = map[string]any{
 		"type": "object", "required": []any{"title"}, "additionalProperties": false,
 		"properties": map[string]any{"title": map[string]any{"type": "string", "minLength": float64(1), "maxLength": float64(200)}},
-	}
-	schemas["UpdateConversationModelInput"] = map[string]any{
-		"type": "object", "required": []any{"provider_id", "reasoning_effort"}, "additionalProperties": false,
-		"properties": map[string]any{
-			"provider_id":      map[string]any{"type": "string", "minLength": float64(1), "maxLength": float64(32)},
-			"reasoning_effort": map[string]any{"$ref": "#/components/schemas/ReasoningEffort"},
-		},
-	}
-	schemas["Conversation"] = map[string]any{
-		"type":     "object",
-		"required": []any{"id", "user_id", "tenant_id", "workspace_id", "title", "plugin_selections", "created_at", "updated_at"},
-		"properties": map[string]any{
-			"id": stringSchema, "user_id": stringSchema, "tenant_id": stringSchema, "workspace_id": stringSchema,
-			"title": stringSchema,
-			"plugin_selections": map[string]any{
-				"type": "array", "items": map[string]any{"$ref": "#/components/schemas/ConversationPluginSelection"},
-			},
-			"created_at": map[string]any{"type": "string", "format": "date-time"},
-			"updated_at": map[string]any{"type": "string", "format": "date-time"},
-		},
-	}
-	conversationDetail := object(schemas["ConversationDetail"])
-	conversationDetail["required"] = append(array(conversationDetail["required"]), "title", "plugin_selections")
-	detailProperties := object(conversationDetail["properties"])
-	detailProperties["title"] = stringSchema
-	detailProperties["has_custom_title"] = map[string]any{"type": "boolean"}
-	detailProperties["plugin_selections"] = map[string]any{
-		"type": "array", "items": map[string]any{"$ref": "#/components/schemas/ConversationPluginSelection"},
-	}
-	conversationDetail["properties"] = detailProperties
-	schemas["ConversationDetail"] = conversationDetail
-
-	contextCategory := object(schemas["ConversationContextCategory"])
-	contextProperties := object(contextCategory["properties"])
-	contextID := object(contextProperties["id"])
-	values := array(contextID["enum"])
-	for index, value := range values {
-		if value == "session" {
-			values[index] = "conversation"
-		}
-	}
-	contextID["enum"] = values
-	contextProperties["id"] = contextID
-	contextCategory["properties"] = contextProperties
-	schemas["ConversationContextCategory"] = contextCategory
-	schemas["CanvasConversationBinding"] = map[string]any{
-		"type": "object", "required": []any{"id", "project_id", "canvas_id"},
-		"properties": map[string]any{"id": stringSchema, "project_id": stringSchema, "canvas_id": stringSchema},
 	}
 	addMemorySchemas(schemas)
 	components["schemas"] = schemas
@@ -196,18 +113,6 @@ func Project(runtimeDocument []byte) ([]byte, error) {
 		},
 	}
 	projectedPaths["/conversations"] = conversationsPath
-	projectedPaths["/conversations/canvas"] = map[string]any{"post": map[string]any{
-		"operationId": "createCanvasConversation",
-		"requestBody": map[string]any{"required": true, "content": map[string]any{
-			"application/json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/CreateCanvasConversationInput"}},
-		}},
-		"responses": map[string]any{"201": map[string]any{
-			"description": "Canvas-bound conversation", "content": map[string]any{
-				"application/json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/CanvasConversationBinding"}},
-			},
-		}},
-	}}
-	delete(projectedPaths, "/conversations/{conversation_id}/messages/{message_id}/feedback-target")
 	rating := map[string]any{"type": "string", "enum": []string{"up", "down"}}
 	schemas["MessageRating"] = rating
 	refRating := map[string]any{"$ref": "#/components/schemas/MessageRating"}
@@ -325,50 +230,6 @@ func Equivalent(left, right []byte) bool {
 		return false
 	}
 	return reflect.DeepEqual(leftValue, rightValue)
-}
-
-func productName(value string) string {
-	const sourceSessionCamel = "__RUNTIME_OWNER_CAMEL__"
-	const sourceSessionSnake = "__RUNTIME_OWNER_SNAKE__"
-	const parentSessionCamel = "__RUNTIME_PARENT_CAMEL__"
-	const parentSessionSnake = "__RUNTIME_PARENT_SNAKE__"
-	value = strings.ReplaceAll(value, "sourceSessionId", sourceSessionCamel)
-	value = strings.ReplaceAll(value, "source_session_id", sourceSessionSnake)
-	value = strings.ReplaceAll(value, "parentSessionId", parentSessionCamel)
-	value = strings.ReplaceAll(value, "parent_session_id", parentSessionSnake)
-	value = strings.ReplaceAll(value, "Sessions", "Conversations")
-	value = strings.ReplaceAll(value, "Session", "Conversation")
-	value = strings.ReplaceAll(value, "sessionId", "conversationId")
-	value = strings.ReplaceAll(value, "session_id", "conversation_id")
-	value = strings.ReplaceAll(value, sourceSessionCamel, "sourceSessionId")
-	value = strings.ReplaceAll(value, sourceSessionSnake, "source_session_id")
-	value = strings.ReplaceAll(value, parentSessionCamel, "parentSessionId")
-	return strings.ReplaceAll(value, parentSessionSnake, "parent_session_id")
-}
-
-func projectRuntimeContract(value any) any {
-	switch typed := value.(type) {
-	case []any:
-		result := make([]any, 0, len(typed))
-		for _, child := range typed {
-			parameter := object(child)
-			if parameter["in"] == "header" && parameter["name"] == "X-Authenticated-User-ID" {
-				continue
-			}
-			result = append(result, projectRuntimeContract(child))
-		}
-		return result
-	case map[string]any:
-		result := make(map[string]any, len(typed))
-		for key, child := range typed {
-			result[productName(key)] = projectRuntimeContract(child)
-		}
-		return result
-	case string:
-		return productName(typed)
-	default:
-		return value
-	}
 }
 
 func object(value any) map[string]any {

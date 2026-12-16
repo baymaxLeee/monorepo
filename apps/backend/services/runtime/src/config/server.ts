@@ -17,7 +17,7 @@ export interface ServerSettings extends DatabaseSettings {
   storageServiceUrl: string;
   sandboxRoleUrl: string;
   internalApiToken: string;
-  chatCallerToken: string;
+  productTokens: Readonly<Partial<Record<"chat" | "canvas", string>>>;
   toolApprovalSecret: string;
 }
 
@@ -55,26 +55,36 @@ export function parseServerSettings(env: NodeJS.ProcessEnv): ServerSettings {
   const internalApiToken = envOr(env, "INTERNAL_API_TOKEN", DEV_INTERNAL_TOKEN);
   let internalServiceTokens: unknown;
   try {
-    internalServiceTokens = JSON.parse(envOr(env, "INTERNAL_SERVICE_TOKENS", '{"chat":"dev-chat-internal-token"}'));
+    internalServiceTokens = JSON.parse(
+      envOr(env, "INTERNAL_SERVICE_TOKENS", '{"chat":"dev-chat-internal-token","canvas":"dev-canvas-internal-token"}'),
+    );
   } catch {
     throw new Error("INTERNAL_SERVICE_TOKENS must be a JSON object");
   }
-  const chatCallerToken =
-    internalServiceTokens && typeof internalServiceTokens === "object" && !Array.isArray(internalServiceTokens)
-      ? (internalServiceTokens as Record<string, unknown>).chat
-      : undefined;
   if (
-    typeof chatCallerToken !== "string" ||
-    !chatCallerToken ||
-    Object.keys(internalServiceTokens as Record<string, unknown>).join() !== "chat"
+    !internalServiceTokens ||
+    typeof internalServiceTokens !== "object" ||
+    Array.isArray(internalServiceTokens) ||
+    !Object.keys(internalServiceTokens).length
   ) {
-    throw new Error("INTERNAL_SERVICE_TOKENS must define exactly chat");
+    throw new Error("INTERNAL_SERVICE_TOKENS requires at least one product");
+  }
+  const productTokens: Partial<Record<"chat" | "canvas", string>> = {};
+  for (const [product, token] of Object.entries(internalServiceTokens)) {
+    if (
+      (product !== "chat" && product !== "canvas") ||
+      typeof token !== "string" ||
+      !token.trim() ||
+      (environment !== "development" && (token.length < 32 || token.startsWith("dev-")))
+    ) {
+      throw new Error("INTERNAL_SERVICE_TOKENS contains an invalid product credential");
+    }
+    if (Object.values(productTokens).includes(token))
+      throw new Error("INTERNAL_SERVICE_TOKENS requires distinct product credentials");
+    productTokens[product] = token;
   }
   if (environment !== "development" && (internalApiToken.length < 32 || internalApiToken.startsWith("dev-"))) {
     throw new Error("INTERNAL_API_TOKEN must be a strong workload credential outside development");
-  }
-  if (environment !== "development" && (chatCallerToken.length < 32 || chatCallerToken.startsWith("dev-"))) {
-    throw new Error("INTERNAL_SERVICE_TOKENS contains an invalid Chat credential");
   }
   return {
     environment,
@@ -91,7 +101,7 @@ export function parseServerSettings(env: NodeJS.ProcessEnv): ServerSettings {
     storageServiceUrl: serviceUrl(env, "STORAGE_SERVICE_URL", "http://localhost:8013"),
     sandboxRoleUrl: envOr(env, "RUNTIME_SANDBOX_URL", "http://localhost:8014"),
     internalApiToken,
-    chatCallerToken,
+    productTokens,
     toolApprovalSecret: toolApprovalSecret || DEV_INTERNAL_TOKEN,
   };
 }

@@ -1,7 +1,7 @@
 # Chat
 
 Chat 是 Web 产品边界，不是 Agent Runtime。它保留产品 conversation 元数据、手动标题（自动标题由 Runtime 提供）、
-Canvas/Project 绑定，以及 product conversation 到 Runtime Session 的映射；消息投影、Turn、Session
+以及 product conversation 到 Runtime Session 的映射；消息投影、Turn、Session
 journal、工具、文件执行、Sandbox 和 detached durable Job 都由 [Runtime](runtime.md) 持有。
 
 ## 模块结构
@@ -12,7 +12,7 @@ Chat 沿用后端服务的模块聚合规范，但每层只保留产品层职责
 - `internal/api/http/`：浏览器-facing `/conversations` 路由、请求校验、Gateway scope 鉴权与统一错误边界；
 - `internal/application/`：产品 conversation 用例编排、Runtime Session 映射、响应投影与代理授权；
 - `internal/bootstrap/`：配置、依赖装配、健康检查与进程生命周期；
-- `internal/infrastructure/`：Chat PostgreSQL repository 与 Runtime HTTP client。
+- `internal/infrastructure/`：Chat PostgreSQL repository。Runtime HTTP client 与能力解析由[共享宿主适配层](../../apps/backend/libs/inner-api-go/sessionhost)提供。
 
 HTTP route 不直接访问 PostgreSQL 或拼装 Runtime workload identity；application 负责用例顺序，
 infrastructure 负责数据库与内部 HTTP adapter。Chat 变薄只减少业务所有权，不取消原有 server
@@ -26,6 +26,8 @@ Turn capability，并透明转发响应流和取消信号。proxy adapter 不向
 `X-Caller-Service`、`X-Internal-Token`，避免浏览器输入伪造 workload identity。
 
 ## 数据与 API
+
+Chat 升级至 `v1.0.0.2` 时移除旧画布主会话标记及相关索引和约束。`v1.0.0.1` 的 UP 和 DOWN 都保留供历史审计与重放。历史画布记录留在原库，只有 `plugin_bindings_source = none` 的个人会话允许查询、修改、分叉、执行与续签。画布从空会话开始，独立绑定见 [Canvas](canvas.md)。
 
 Chat PostgreSQL 保存产品会话及其 Runtime 映射（`conversations`）和用户记忆（`user_memories`）。当前 fresh baseline
 为 `v1.0.0.0`，不包含 messages、runs、files 或 durable tasks。

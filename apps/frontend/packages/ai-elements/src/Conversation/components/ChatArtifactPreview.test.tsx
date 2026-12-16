@@ -53,7 +53,13 @@ describe("conversation artifact rendering", () => {
         asset={{
           assetId: "asset",
           revisionId: "revision",
-          owner: { kind: "conversation-file", conversationId: "conversation", fileId: "file" },
+          owner: {
+            kind: "conversation-file",
+            authorize: vi.fn(),
+            product: "chat",
+            conversationId: "conversation",
+            fileId: "file",
+          },
         }}
         title="Stored page"
         filename="page.html"

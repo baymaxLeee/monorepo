@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/example/monorepo/inner-api-go/sessionhost"
 )
 
 func testConversation() Conversation {
@@ -31,25 +33,22 @@ func TestProjectRuntimeValue(t *testing.T) {
 		"nested":          map[string]any{"conversationId": product.ID, "url": "/api/chat-server/conversations/chat-conversation/files/file/content"},
 		"context":         map[string]any{"id": "conversation", "tokens": float64(42)},
 	}
-	if got := ProjectRuntimeValue(product, input); !reflect.DeepEqual(got, want) {
+	if got := sessionhost.ProjectRuntimeValue(product.binding(), input); !reflect.DeepEqual(got, want) {
 		t.Fatalf("projection = %#v, want %#v", got, want)
 	}
 }
 
-func TestRuntimeRunBodyRejectsMismatchedConversationAndUsesStoredPluginSelections(t *testing.T) {
+func TestRuntimeRunBodyRejectsMismatchedConversationAndIgnoresForgedCapabilities(t *testing.T) {
 	product := testConversation()
-	product.PluginSelections = []ConversationPluginSelection{{
-		PluginID: "canvas@platform",
-		Bindings: map[string]string{"project_id": "project", "canvas_id": "canvas"},
-	}}
 	capabilities := TurnCapabilities{Provider: RuntimeProviderCapability{ID: "provider"}, Plugins: map[string]any{"snapshotId": "snapshot"}, Skills: []map[string]any{}}
-	if _, err := RuntimeRunBody(product, map[string]any{"id": "another"}, capabilities); err == nil {
+	if _, err := sessionhost.RuntimeRunBody(product.binding(), map[string]any{"id": "another"}, capabilities); err == nil {
 		t.Fatal("mismatched conversation id was accepted")
 	}
-	got, err := RuntimeRunBody(product, map[string]any{
-		"request_id":         "retry",
-		"host_context":       map[string]any{"project_id": "untrusted"},
-		"plugin_activations": []any{map[string]any{"plugin_id": "attacker@external"}},
+	got, err := sessionhost.RuntimeRunBody(product.binding(), map[string]any{
+		"request_id":          "retry",
+		"client_capabilities": map[string]any{"ui_agent": "ui-sdk"},
+		"host_context":        map[string]any{"project_id": "untrusted"},
+		"plugin_activations":  []any{map[string]any{"plugin_id": "attacker@external"}},
 	}, capabilities)
 	if err != nil {
 		t.Fatal(err)
@@ -71,7 +70,7 @@ func TestProjectRuntimeResponseLeavesSSEBytesUntouched(t *testing.T) {
 		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
 		Body:       io.NopCloser(strings.NewReader(payload)),
 	}
-	got, err := ProjectRuntimeResponse(testConversation(), response)
+	got, err := sessionhost.ProjectRuntimeResponse(testConversation().binding(), response)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +87,7 @@ func TestJSONNumberProjectionKeepsNumericEncoding(t *testing.T) {
 	if err := decoder.Decode(&input); err != nil {
 		t.Fatal(err)
 	}
-	got := ProjectRuntimeValue(testConversation(), input).(map[string]any)
+	got := sessionhost.ProjectRuntimeValue(testConversation().binding(), input).(map[string]any)
 	if got["id"] != "conversation" {
 		t.Fatalf("context id = %v", got["id"])
 	}
@@ -98,7 +97,7 @@ func TestRuntimeRunBodyResolvesUserAttachmentInMappedSession(t *testing.T) {
 	product := testConversation()
 	submit := func(raw string) (map[string]any, error) {
 		part := map[string]any{"type": "file", "url": raw}
-		return RuntimeRunBody(product, map[string]any{"message": map[string]any{"role": "user", "parts": []any{part}}}, TurnCapabilities{})
+		return sessionhost.RuntimeRunBody(product.binding(), map[string]any{"message": map[string]any{"role": "user", "parts": []any{part}}}, TurnCapabilities{})
 	}
 	result, err := submit("/api/chat-server/conversations/chat-conversation/files/upload/content")
 	if err != nil {
@@ -121,7 +120,7 @@ func TestRuntimeRunBodyResolvesUserAttachmentInMappedSession(t *testing.T) {
 
 func TestRuntimeRunBodyRejectsAssistantToolContinuation(t *testing.T) {
 	product := testConversation()
-	_, err := RuntimeRunBody(product, map[string]any{
+	_, err := sessionhost.RuntimeRunBody(product.binding(), map[string]any{
 		"trigger":   "submit-message",
 		"messageId": "answer",
 		"message": map[string]any{

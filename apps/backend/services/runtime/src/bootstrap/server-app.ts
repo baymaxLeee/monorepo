@@ -10,6 +10,7 @@ import { problemJson } from "../api/http/problem.js";
 import { createAgentsRoutes } from "../api/http/routes/agents.js";
 import { createSessionsRoutes } from "../api/http/routes/sessions.js";
 import { ToolCatalog } from "../application/agent/tools/catalog.js";
+import { sessionProduct } from "../application/product.js";
 import { getServerSettings } from "../config/server.js";
 import { checkReadiness, currentBootState, isBootReady } from "../infrastructure/health/readiness.js";
 import { logger } from "../infrastructure/observability/logger.js";
@@ -70,15 +71,25 @@ export function createApp(dependencies: { toolCatalog?: ToolCatalog; logger?: Lo
         return c.json({ code: "service_starting", message: "runtime server is not ready" }, 503);
       }
       const actual = Buffer.from(c.req.header("X-Internal-Token") ?? "");
-      const expected = Buffer.from(settings.chatCallerToken);
-      const valid =
-        c.req.header("X-Caller-Service") === "chat" &&
-        actual.length === expected.length &&
-        timingSafeEqual(actual, expected);
+      const caller = c.req.header("X-Caller-Service");
+      const token = caller === "canvas" || caller === "chat" ? settings.productTokens[caller] : undefined;
+      const expected = token && Buffer.from(token);
+      const valid = expected && actual.length === expected.length && timingSafeEqual(actual, expected);
       if (!valid) return c.json({ code: "unauthorized", message: "invalid Runtime caller" }, 401);
       await next();
     }),
   );
+  api.use("/v1/sessions/:sessionId/*", async (c, next) => {
+    const caller = c.req.header("X-Caller-Service");
+    const id = c.req.param("sessionId");
+    if (id && sessionProduct(id) !== caller) return c.json({ code: "not_found", message: "session not found" }, 404);
+    if (
+      caller === "canvas" &&
+      (c.req.path.endsWith("/titles") || c.req.path.endsWith("/forks") || c.req.method === "DELETE")
+    )
+      return c.json({ code: "forbidden", message: "unsupported operation" }, 403);
+    await next();
+  });
   api.route("/v1/sessions", createSessionsRoutes({ toolCatalog }));
   api.route("/v1/sessions", createAgentsRoutes({ toolCatalog }));
   app.route("/", api);

@@ -5,6 +5,184 @@
  * OpenAPI spec version: 2026-07-31
  */
 import { apiMutator } from "./orval-mutator";
+export type AgentRunInputMode = (typeof AgentRunInputMode)[keyof typeof AgentRunInputMode];
+
+export const AgentRunInputMode = {
+  "follow-up": "follow-up",
+  "next-turn": "next-turn",
+} as const;
+
+export type AgentRunInputPartsItem =
+  | {
+      /**
+       * @minLength 1
+       * @maxLength 64000
+       */
+      text: string;
+      type: "text";
+    }
+  | {
+      filename?: string;
+      mediaType: string;
+      type: "file";
+      url: string;
+    };
+
+export interface AgentRunInput {
+  /**
+   * @minLength 8
+   * @maxLength 64
+   * @pattern ^[a-zA-Z0-9_-]+$
+   */
+  client_message_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 32
+   */
+  expected_run_id: string;
+  mode: AgentRunInputMode;
+  /** @minItems 1 */
+  parts: AgentRunInputPartsItem[];
+}
+
+export type AgentRunInputStatusMode = (typeof AgentRunInputStatusMode)[keyof typeof AgentRunInputStatusMode];
+
+export const AgentRunInputStatusMode = {
+  "follow-up": "follow-up",
+  "next-turn": "next-turn",
+} as const;
+
+export type AgentRunInputStatusState = (typeof AgentRunInputStatusState)[keyof typeof AgentRunInputStatusState];
+
+export const AgentRunInputStatusState = {
+  accepted: "accepted",
+  delivered: "delivered",
+  not_delivered: "not_delivered",
+} as const;
+
+export interface AgentRunInputStatus {
+  clientMessageId: string;
+  mode: AgentRunInputStatusMode;
+  /** @nullable */
+  reason: string | null;
+  runId: string;
+  state: AgentRunInputStatusState;
+  /** @nullable */
+  stepNumber: number | null;
+  text: string;
+}
+
+export type AgentRunRequestMessage = { [key: string]: unknown };
+
+export type AgentRunRequestTrigger = (typeof AgentRunRequestTrigger)[keyof typeof AgentRunRequestTrigger];
+
+export const AgentRunRequestTrigger = {
+  "submit-message": "submit-message",
+  "regenerate-message": "regenerate-message",
+} as const;
+
+export interface AgentRunRequest {
+  /** @minimum 0 */
+  expected_revision: number;
+  id?: string;
+  message: AgentRunRequestMessage;
+  /**
+   * @minLength 1
+   * @maxLength 32
+   */
+  messageId?: string;
+  /**
+   * @minLength 8
+   * @maxLength 64
+   * @pattern ^[a-zA-Z0-9_-]+$
+   */
+  request_id: string;
+  trigger: AgentRunRequestTrigger;
+}
+
+/**
+ * @nullable
+ */
+export type AgentRunTraceStepsItemContextSnapshot = {
+  breakdownEstimated: true;
+  categories: {
+    id: "system" | "tools" | "rules" | "skills" | "mcp" | "memory" | "session";
+    tokens: number;
+  }[];
+  inputTokens: number;
+  retainedOutputTokens: number;
+  usedTokens: number;
+  version: 1;
+} | null;
+
+export type AgentRunTraceStepsItem = {
+  /** @nullable */
+  contextSnapshot: AgentRunTraceStepsItemContextSnapshot;
+  createdAt: string;
+  /** @nullable */
+  finishedAt: string | null;
+  id: string;
+  /** @nullable */
+  inputTokens: number | null;
+  kind: string;
+  /** @nullable */
+  outputTokens: number | null;
+  status: string;
+  stepIndex: number;
+  /** @nullable */
+  summary: string | null;
+  /** @nullable */
+  totalTokens: number | null;
+};
+
+export type AgentTraceToolCallStatus = (typeof AgentTraceToolCallStatus)[keyof typeof AgentTraceToolCallStatus];
+
+export const AgentTraceToolCallStatus = {
+  running: "running",
+  completed: "completed",
+  failed: "failed",
+} as const;
+
+export interface AgentTraceToolCall {
+  /** @nullable */
+  durationMs: number | null;
+  /** @nullable */
+  error: string | null;
+  id: string;
+  status: AgentTraceToolCallStatus;
+  /** @nullable */
+  stepIndex: number | null;
+  toolName: string;
+}
+
+export interface AgentRunTrace {
+  /** @nullable */
+  cachedInputTokens: number | null;
+  /** @nullable */
+  contextWindow: number | null;
+  /** @nullable */
+  inputTokens: number | null;
+  model: string;
+  /** @nullable */
+  outputTokens: number | null;
+  /** @nullable */
+  reasoningTokens: number | null;
+  runId: string;
+  status: string;
+  steps: AgentRunTraceStepsItem[];
+  toolCalls: AgentTraceToolCall[];
+  /** @nullable */
+  totalTokens: number | null;
+}
+
+export type AuthorizationMode = (typeof AuthorizationMode)[keyof typeof AuthorizationMode];
+
+export const AuthorizationMode = {
+  "ask-for-approval": "ask-for-approval",
+  "risk-based-approval": "risk-based-approval",
+  "full-access": "full-access",
+} as const;
+
 export interface CanvasAPIConfigDetails {
   enabled?: boolean;
   features?: string[];
@@ -1788,6 +1966,495 @@ export interface CanvasUploadedAsset {
   upload_session_id: string;
 }
 
+export type ReasoningEffort = (typeof ReasoningEffort)[keyof typeof ReasoningEffort];
+
+export const ReasoningEffort = {
+  none: "none",
+  minimal: "minimal",
+  low: "low",
+  medium: "medium",
+  high: "high",
+  xhigh: "xhigh",
+  max: "max",
+} as const;
+
+export interface Conversation {
+  authorization_mode: AuthorizationMode;
+  created_at: string;
+  id: string;
+  model: string;
+  provider_id: string;
+  reasoning_effort: ReasoningEffort;
+  /** @minimum 0 */
+  revision: number;
+  /** @nullable */
+  selected_message_id: string | null;
+  updated_at: string;
+}
+
+export type ConversationContextCategoryId =
+  (typeof ConversationContextCategoryId)[keyof typeof ConversationContextCategoryId];
+
+export const ConversationContextCategoryId = {
+  system: "system",
+  tools: "tools",
+  rules: "rules",
+  skills: "skills",
+  mcp: "mcp",
+  memory: "memory",
+  conversation: "conversation",
+} as const;
+
+export interface ConversationContextCategory {
+  id: ConversationContextCategoryId;
+  tokens: number;
+}
+
+export interface ConversationContextView {
+  /** @nullable */
+  autoCompactAt: number | null;
+  categories: ConversationContextCategory[];
+  compacted: boolean;
+  /** @nullable */
+  contextWindow: number | null;
+  estimated: boolean;
+  usedTokens: number;
+}
+
+export interface ConversationContextResponse {
+  context: ConversationContextView | null;
+}
+
+export type ConversationFileLastWriterType =
+  (typeof ConversationFileLastWriterType)[keyof typeof ConversationFileLastWriterType];
+
+export const ConversationFileLastWriterType = {
+  unknown: "unknown",
+  user: "user",
+  agent: "agent",
+} as const;
+
+export type ConversationFileLastWriter = {
+  /** @nullable */
+  id: string | null;
+  type: ConversationFileLastWriterType;
+};
+
+export interface ConversationFile {
+  asset_id: string;
+  conversation_id: string;
+  created_at: string;
+  /** @minimum 1 */
+  edit_max_bytes: number;
+  editable: boolean;
+  /** @pattern ^"[a-f0-9]{32}"$ */
+  etag: string;
+  filename: string;
+  id: string;
+  last_writer: ConversationFileLastWriter;
+  mime_type: string;
+  revision_id: string;
+  sha256: string;
+  size: number;
+  title: string;
+  updated_at: string;
+}
+
+export type MessageBranchCandidateRole = (typeof MessageBranchCandidateRole)[keyof typeof MessageBranchCandidateRole];
+
+export const MessageBranchCandidateRole = {
+  user: "user",
+  assistant: "assistant",
+  system: "system",
+} as const;
+
+export interface MessageBranchCandidate {
+  created_at: string;
+  leaf_message_id: string;
+  message_id: string;
+  role: MessageBranchCandidateRole;
+}
+
+export interface MessageBranchGroup {
+  candidates: MessageBranchCandidate[];
+  /** @nullable */
+  parent_message_id: string | null;
+  selected_message_id: string;
+}
+
+export interface InteractionApprovalOptions {
+  /** @minLength 1 */
+  accept_option_id: string;
+  /** @minLength 1 */
+  decline_option_id: string;
+  /** @minLength 1 */
+  session_option_id?: string;
+}
+
+export type InteractionPresentationRequestDisplay =
+  (typeof InteractionPresentationRequestDisplay)[keyof typeof InteractionPresentationRequestDisplay];
+
+export const InteractionPresentationRequestDisplay = {
+  confirmation: "confirmation",
+  select: "select",
+  text: "text",
+} as const;
+
+export type InteractionPresentationRequestKind =
+  (typeof InteractionPresentationRequestKind)[keyof typeof InteractionPresentationRequestKind];
+
+export const InteractionPresentationRequestKind = {
+  approval: "approval",
+  "network-approval": "network-approval",
+  "permission-grant": "permission-grant",
+  question: "question",
+  "client-result": "client-result",
+  "sign-in": "sign-in",
+  budget: "budget",
+} as const;
+
+export type InteractionPresentationRequestOptionsItemStyle =
+  (typeof InteractionPresentationRequestOptionsItemStyle)[keyof typeof InteractionPresentationRequestOptionsItemStyle];
+
+export const InteractionPresentationRequestOptionsItemStyle = {
+  primary: "primary",
+  danger: "danger",
+  default: "default",
+} as const;
+
+export type InteractionPresentationRequestLink = {
+  label?: string;
+  url: string;
+};
+
+export type InteractionPresentationRequestNetworkTarget = { [key: string]: unknown };
+
+export type InteractionPresentationRequestOptionsItem = {
+  description?: string;
+  id: string;
+  label: string;
+  style?: InteractionPresentationRequestOptionsItemStyle;
+};
+
+export type InteractionPresentationRequestSignIn = { [key: string]: unknown };
+
+export interface InteractionPresentationRequest {
+  allowFreeform?: boolean;
+  display?: InteractionPresentationRequestDisplay;
+  initialOptionId?: string;
+  kind: InteractionPresentationRequestKind;
+  link?: InteractionPresentationRequestLink;
+  networkTarget?: InteractionPresentationRequestNetworkTarget;
+  options?: InteractionPresentationRequestOptionsItem[];
+  prompt: string;
+  signIn?: InteractionPresentationRequestSignIn;
+  title?: string;
+}
+
+export type InteractionPresentationBindingStatus =
+  (typeof InteractionPresentationBindingStatus)[keyof typeof InteractionPresentationBindingStatus];
+
+export const InteractionPresentationBindingStatus = {
+  open: "open",
+  settled: "settled",
+} as const;
+
+export interface InteractionPresentationBinding {
+  approval_options?: InteractionApprovalOptions;
+  /** @minLength 1 */
+  assistant_message_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 256
+   */
+  idempotency_key: string;
+  /** @minLength 1 */
+  interaction_id: string;
+  request: InteractionPresentationRequest;
+  /** @minLength 1 */
+  source_session_id: string;
+  status: InteractionPresentationBindingStatus;
+  /** @minimum 0 */
+  subject_revision: number;
+  /** @minLength 1 */
+  tool_call_id: string;
+}
+
+export type PersistedMessageContentMetadata = { [key: string]: unknown };
+
+export type PersistedMessageContentPartsItem = { [key: string]: unknown };
+
+export interface PersistedMessageContent {
+  metadata?: PersistedMessageContentMetadata;
+  parts: PersistedMessageContentPartsItem[];
+  version: number;
+}
+
+export type ConversationMessageRole = (typeof ConversationMessageRole)[keyof typeof ConversationMessageRole];
+
+export const ConversationMessageRole = {
+  user: "user",
+  assistant: "assistant",
+  system: "system",
+} as const;
+
+export type ConversationMessageStatus = (typeof ConversationMessageStatus)[keyof typeof ConversationMessageStatus];
+
+export const ConversationMessageStatus = {
+  ok: "ok",
+  streaming: "streaming",
+  failed: "failed",
+} as const;
+
+export interface ConversationMessage {
+  /** @minimum 0 */
+  branch_index: number;
+  content: PersistedMessageContent;
+  conversation_id: string;
+  created_at: string;
+  id: string;
+  /** @nullable */
+  parent_message_id: string | null;
+  role: ConversationMessageRole;
+  status: ConversationMessageStatus;
+}
+
+export interface ConversationDetail {
+  /**
+   * @nullable
+   * @pattern ^[1-9]\d*$
+   */
+  active_attempt_epoch: string | null;
+  /** @nullable */
+  active_run_id: string | null;
+  attachments: ConversationFile[];
+  authorization_mode: AuthorizationMode;
+  branches: MessageBranchGroup[];
+  created_at: string;
+  has_custom_title?: boolean;
+  /** @nullable */
+  history_cursor: string | null;
+  id: string;
+  interaction_bindings: InteractionPresentationBinding[];
+  /** @nullable */
+  latest_run_id: string | null;
+  messages: ConversationMessage[];
+  model: string;
+  provider_id: string;
+  reasoning_effort: ReasoningEffort;
+  /** @minimum 0 */
+  revision: number;
+  /** @nullable */
+  selected_message_id: string | null;
+  title: string;
+  updated_at: string;
+}
+
+export type FrozenSkillFile =
+  | {
+      content: string;
+      /** @nullable */
+      mimeType: string | null;
+      storageKind: "inline";
+    }
+  | {
+      /** @minLength 1 */
+      assetId: string;
+      /** @nullable */
+      mimeType: string | null;
+      /** @minLength 1 */
+      revisionId: string;
+      /** @pattern ^[a-f0-9]{64}$ */
+      sha256: string;
+      /** @minimum 0 */
+      sizeBytes: number;
+      storageKind: "asset";
+      /** @minLength 1 */
+      url: string;
+    };
+
+export type FrozenSkillSnapshotFiles = { [key: string]: FrozenSkillFile };
+
+export interface FrozenSkillSnapshot {
+  /**
+   * @minLength 1
+   * @maxLength 1048576
+   */
+  body: string;
+  /** @maxLength 4096 */
+  description: string;
+  files: FrozenSkillSnapshotFiles;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  id: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  name: string;
+}
+
+export interface HistoryPage {
+  branches: MessageBranchGroup[];
+  /** @nullable */
+  history_cursor: string | null;
+  messages: ConversationMessage[];
+}
+
+export interface InteractionResponseValue {
+  data?: unknown;
+  /** @minLength 1 */
+  optionId?: string;
+  text?: string;
+}
+
+export interface InteractionResponseInput {
+  /**
+   * @minLength 1
+   * @maxLength 256
+   */
+  idempotency_key: string;
+  /** @minLength 1 */
+  source_session_id: string;
+  /** @minimum 0 */
+  subject_revision: number;
+  value?: InteractionResponseValue;
+}
+
+export type InteractionResponseResultOutcome =
+  (typeof InteractionResponseResultOutcome)[keyof typeof InteractionResponseResultOutcome];
+
+export const InteractionResponseResultOutcome = {
+  applied: "applied",
+  stale: "stale",
+  refused: "refused",
+  failed: "failed",
+  withdrawn: "withdrawn",
+  abandoned: "abandoned",
+  expired: "expired",
+} as const;
+
+export interface InteractionResponseResult {
+  outcome: InteractionResponseResultOutcome;
+  /** @minLength 1 */
+  response_id: string;
+  /** @minimum 0 */
+  revision: number;
+}
+
+export type MCPAppCallInputArguments = { [key: string]: unknown };
+
+export interface MCPAppCallInput {
+  arguments: MCPAppCallInputArguments;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  plugin_id: string;
+  /** @minLength 1 */
+  tool_call_id: string;
+}
+
+export interface MemoryDatum {
+  /**
+   * @minLength 1
+   * @maxLength 40
+   */
+  category: string;
+  /**
+   * @minimum 0
+   * @maximum 100
+   */
+  confidence: number;
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
+  content: string;
+  /**
+   * @minLength 1
+   * @maxLength 32
+   */
+  id: string;
+}
+
+export interface RunCancellation {
+  cancelled: boolean;
+  status?: string;
+}
+
+export interface RuntimeProviderCapability {
+  /**
+   * @minLength 1
+   * @maxLength 16384
+   */
+  accessToken: string;
+  /** @maxLength 2048 */
+  baseUrl: string;
+  /** @minimum 1 */
+  contextWindow: number;
+  /**
+   * @minLength 1
+   * @maxLength 32
+   */
+  id: string;
+  /** @minimum 0 */
+  maxOutputTokens: number;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  model: string;
+  /** @maxLength 64 */
+  providerKind?: string;
+  supportsImageInput: boolean;
+}
+
+export interface SelectHistoryInput {
+  /** @minimum 0 */
+  expected_revision: number;
+  /**
+   * @minLength 1
+   * @maxLength 32
+   */
+  leaf_message_id: string;
+}
+
+export interface StorageDelivery {
+  asset_id: string;
+  expires_at: string;
+  filename: string;
+  media_type: string;
+  revision_id: string;
+  size_bytes: number;
+  url: string;
+}
+
+export interface UpdateConversationAuthorizationModeInput {
+  authorization_mode: AuthorizationMode;
+}
+
+export interface UpdateConversationFileContentInput {
+  content: string;
+  /** @pattern ^"[a-f0-9]{32}"$ */
+  expected_etag: string;
+  /**
+   * @minLength 1
+   * @maxLength 80
+   */
+  operation_id: string;
+}
+
+export interface UpdateConversationModelInput {
+  /**
+   * @minLength 1
+   * @maxLength 32
+   */
+  provider_id: string;
+  reasoning_effort: ReasoningEffort;
+}
+
 export type CanvasAdminListProjectsParams = {
   page_size: number;
   page_num: number;
@@ -1806,6 +2473,77 @@ export type CanvasAdminUpdateProjectBody = {
   member_user_ids: string[];
   name: string;
   usage_limit?: number;
+};
+
+export type CompleteConversationAttachmentBody = {
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  client_ref: string;
+  /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
+  upload_id: string;
+};
+
+export type PrepareConversationAttachmentBody = {
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  client_ref: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  filename: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  media_type: string;
+  /**
+   * @minimum 0
+   * @maximum 9007199254740991
+   */
+  size_bytes: number;
+};
+
+export type PrepareConversationAttachment200 = {
+  completed: boolean;
+  upload_id: string;
+  upload_url: string;
+};
+
+export type AuthorizeConversationFileDeliveryParams = {
+  /**
+   * @minimum 1
+   * @maximum 4096
+   */
+  max_dim?: number;
+  revision_id?: string;
+};
+
+export type GetConversationHistoryParams = {
+  /**
+   * @minLength 1
+   * @maxLength 32
+   */
+  cursor: string;
+};
+
+export type CallConversationAppTool200 = { [key: string]: unknown };
+
+export type StartConversationStream409Code =
+  (typeof StartConversationStream409Code)[keyof typeof StartConversationStream409Code];
+
+export const StartConversationStream409Code = {
+  active_run_detached: "active_run_detached",
+  run_settled: "run_settled",
+} as const;
+
+export type StartConversationStream409 = {
+  code: StartConversationStream409Code;
+  message: string;
 };
 
 export type CanvasListProjectsParams = {
@@ -1874,6 +2612,21 @@ export type CanvasMaterializeAssetReferenceBody = {
 export type CanvasCreateAssetBody = {
   client_ref: string;
   upload_session_id: string;
+};
+
+export type CanvasGetAssistant200 = {
+  id?: string;
+};
+
+export type CanvasStartAssistantBody = {
+  authorization_mode?: AuthorizationMode;
+  /** @nullable */
+  provider_id?: string | null;
+  reasoning_effort?: ReasoningEffort;
+};
+
+export type CanvasStartAssistant200 = {
+  id?: string;
 };
 
 export type CanvasDeleteEdgeBody = {
@@ -2162,6 +2915,305 @@ export const canvasListAvailableBenefitPackages = (
   );
 };
 
+export const getConversation = (
+  conversationId: string,
+  options?: SecondParameter<typeof apiMutator<ConversationDetail>>,
+) => {
+  return apiMutator<ConversationDetail>(
+    { url: `/api/canvas-server/conversations/${conversationId}`, method: "GET" },
+    options,
+  );
+};
+
+export const cancelConversationAgentRun = (
+  conversationId: string,
+  runId: string,
+  options?: SecondParameter<typeof apiMutator<RunCancellation>>,
+) => {
+  return apiMutator<RunCancellation>(
+    { url: `/api/canvas-server/conversations/${conversationId}/agents/runs/${runId}/cancel`, method: "POST" },
+    options,
+  );
+};
+
+export const listConversationAgentRunInputs = (
+  conversationId: string,
+  runId: string,
+  options?: SecondParameter<typeof apiMutator<AgentRunInputStatus[]>>,
+) => {
+  return apiMutator<AgentRunInputStatus[]>(
+    { url: `/api/canvas-server/conversations/${conversationId}/agents/runs/${runId}/inputs`, method: "GET" },
+    options,
+  );
+};
+
+export const submitConversationAgentRunInput = (
+  conversationId: string,
+  runId: string,
+  agentRunInput: AgentRunInput,
+  options?: SecondParameter<typeof apiMutator<AgentRunInputStatus>>,
+) => {
+  return apiMutator<AgentRunInputStatus>(
+    {
+      url: `/api/canvas-server/conversations/${conversationId}/agents/runs/${runId}/inputs`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: agentRunInput,
+    },
+    options,
+  );
+};
+
+export const getConversationAgentRunInput = (
+  conversationId: string,
+  runId: string,
+  clientMessageId: string,
+  options?: SecondParameter<typeof apiMutator<AgentRunInputStatus>>,
+) => {
+  return apiMutator<AgentRunInputStatus>(
+    {
+      url: `/api/canvas-server/conversations/${conversationId}/agents/runs/${runId}/inputs/${clientMessageId}`,
+      method: "GET",
+    },
+    options,
+  );
+};
+
+export const getConversationAgentTrace = (
+  conversationId: string,
+  runId: string,
+  options?: SecondParameter<typeof apiMutator<AgentRunTrace>>,
+) => {
+  return apiMutator<AgentRunTrace>(
+    { url: `/api/canvas-server/conversations/${conversationId}/agents/runs/${runId}/trace`, method: "GET" },
+    options,
+  );
+};
+
+export const streamConversationDelegatedTree = (
+  conversationId: string,
+  options?: SecondParameter<typeof apiMutator<string>>,
+) => {
+  return apiMutator<string>(
+    { url: `/api/canvas-server/conversations/${conversationId}/agents/stream`, method: "GET" },
+    options,
+  );
+};
+
+export const completeConversationAttachment = (
+  conversationId: string,
+  completeConversationAttachmentBody: CompleteConversationAttachmentBody,
+  options?: SecondParameter<typeof apiMutator<ConversationFile>>,
+) => {
+  return apiMutator<ConversationFile>(
+    {
+      url: `/api/canvas-server/conversations/${conversationId}/attachments/complete`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: completeConversationAttachmentBody,
+    },
+    options,
+  );
+};
+
+export const prepareConversationAttachment = (
+  conversationId: string,
+  prepareConversationAttachmentBody: PrepareConversationAttachmentBody,
+  options?: SecondParameter<typeof apiMutator<PrepareConversationAttachment200>>,
+) => {
+  return apiMutator<PrepareConversationAttachment200>(
+    {
+      url: `/api/canvas-server/conversations/${conversationId}/attachments/prepare`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: prepareConversationAttachmentBody,
+    },
+    options,
+  );
+};
+
+export const updateConversationAuthorizationMode = (
+  conversationId: string,
+  updateConversationAuthorizationModeInput: UpdateConversationAuthorizationModeInput,
+  options?: SecondParameter<typeof apiMutator<Conversation>>,
+) => {
+  return apiMutator<Conversation>(
+    {
+      url: `/api/canvas-server/conversations/${conversationId}/authorization-mode`,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      data: updateConversationAuthorizationModeInput,
+    },
+    options,
+  );
+};
+
+export const getConversationContext = (
+  conversationId: string,
+  options?: SecondParameter<typeof apiMutator<ConversationContextResponse>>,
+) => {
+  return apiMutator<ConversationContextResponse>(
+    { url: `/api/canvas-server/conversations/${conversationId}/context`, method: "GET" },
+    options,
+  );
+};
+
+export const getConversationFile = (
+  conversationId: string,
+  fileId: string,
+  options?: SecondParameter<typeof apiMutator<ConversationFile>>,
+) => {
+  return apiMutator<ConversationFile>(
+    { url: `/api/canvas-server/conversations/${conversationId}/files/${fileId}`, method: "GET" },
+    options,
+  );
+};
+
+export const redirectConversationFileContent = (
+  conversationId: string,
+  fileId: string,
+  options?: SecondParameter<typeof apiMutator<unknown>>,
+) => {
+  return apiMutator<unknown>(
+    { url: `/api/canvas-server/conversations/${conversationId}/files/${fileId}/content`, method: "GET" },
+    options,
+  );
+};
+
+export const updateConversationFileContent = (
+  conversationId: string,
+  fileId: string,
+  updateConversationFileContentInput: UpdateConversationFileContentInput,
+  options?: SecondParameter<typeof apiMutator<ConversationFile>>,
+) => {
+  return apiMutator<ConversationFile>(
+    {
+      url: `/api/canvas-server/conversations/${conversationId}/files/${fileId}/content`,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      data: updateConversationFileContentInput,
+    },
+    options,
+  );
+};
+
+export const authorizeConversationFileDelivery = (
+  conversationId: string,
+  fileId: string,
+  params?: AuthorizeConversationFileDeliveryParams,
+  options?: SecondParameter<typeof apiMutator<StorageDelivery>>,
+) => {
+  return apiMutator<StorageDelivery>(
+    { url: `/api/canvas-server/conversations/${conversationId}/files/${fileId}/delivery`, method: "POST", params },
+    options,
+  );
+};
+
+export const getConversationHistory = (
+  conversationId: string,
+  params: GetConversationHistoryParams,
+  options?: SecondParameter<typeof apiMutator<HistoryPage>>,
+) => {
+  return apiMutator<HistoryPage>(
+    { url: `/api/canvas-server/conversations/${conversationId}/history`, method: "GET", params },
+    options,
+  );
+};
+
+export const selectConversationHistory = (
+  conversationId: string,
+  selectHistoryInput: SelectHistoryInput,
+  options?: SecondParameter<typeof apiMutator<ConversationDetail>>,
+) => {
+  return apiMutator<ConversationDetail>(
+    {
+      url: `/api/canvas-server/conversations/${conversationId}/history/select`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: selectHistoryInput,
+    },
+    options,
+  );
+};
+
+/**
+ * Settle one durable Interaction response and atomically admit the replacement physical attempt for the same logical Turn.
+ */
+export const respondToConversationInteraction = (
+  conversationId: string,
+  interactionId: string,
+  interactionResponseInput: InteractionResponseInput,
+  options?: SecondParameter<typeof apiMutator<InteractionResponseResult>>,
+) => {
+  return apiMutator<InteractionResponseResult>(
+    {
+      url: `/api/canvas-server/conversations/${conversationId}/interactions/${interactionId}/responses`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: interactionResponseInput,
+    },
+    options,
+  );
+};
+
+export const callConversationAppTool = (
+  conversationId: string,
+  mCPAppCallInput: MCPAppCallInput,
+  options?: SecondParameter<typeof apiMutator<CallConversationAppTool200>>,
+) => {
+  return apiMutator<CallConversationAppTool200>(
+    {
+      url: `/api/canvas-server/conversations/${conversationId}/mcp-apps/call`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: mCPAppCallInput,
+    },
+    options,
+  );
+};
+
+export const updateConversationModel = (
+  conversationId: string,
+  updateConversationModelInput: UpdateConversationModelInput,
+  options?: SecondParameter<typeof apiMutator<Conversation>>,
+) => {
+  return apiMutator<Conversation>(
+    {
+      url: `/api/canvas-server/conversations/${conversationId}/model`,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      data: updateConversationModelInput,
+    },
+    options,
+  );
+};
+
+export const resumeConversationStream = (
+  conversationId: string,
+  options?: SecondParameter<typeof apiMutator<string | void>>,
+) => {
+  return apiMutator<string | void>(
+    { url: `/api/canvas-server/conversations/${conversationId}/stream`, method: "GET" },
+    options,
+  );
+};
+
+export const startConversationStream = (
+  conversationId: string,
+  agentRunRequest: AgentRunRequest,
+  options?: SecondParameter<typeof apiMutator<string>>,
+) => {
+  return apiMutator<string>(
+    {
+      url: `/api/canvas-server/conversations/${conversationId}/stream`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: agentRunRequest,
+    },
+    options,
+  );
+};
+
 export const canvasListProjects = (
   params: CanvasListProjectsParams,
   options?: SecondParameter<typeof apiMutator<CanvasListProjectsByMemberResponse>>,
@@ -2409,6 +3461,34 @@ export const canvasCreateAsset = (
       method: "POST",
       headers: { "Content-Type": "application/json" },
       data: canvasCreateAssetBody,
+    },
+    options,
+  );
+};
+
+export const canvasGetAssistant = (
+  projectId: string,
+  canvasId: string,
+  options?: SecondParameter<typeof apiMutator<CanvasGetAssistant200>>,
+) => {
+  return apiMutator<CanvasGetAssistant200>(
+    { url: `/api/canvas-server/projects/${projectId}/canvases/${canvasId}/assistant`, method: "GET" },
+    options,
+  );
+};
+
+export const canvasStartAssistant = (
+  projectId: string,
+  canvasId: string,
+  canvasStartAssistantBody: CanvasStartAssistantBody,
+  options?: SecondParameter<typeof apiMutator<CanvasStartAssistant200>>,
+) => {
+  return apiMutator<CanvasStartAssistant200>(
+    {
+      url: `/api/canvas-server/projects/${projectId}/canvases/${canvasId}/assistant`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: canvasStartAssistantBody,
     },
     options,
   );
@@ -3199,6 +4279,48 @@ export type CanvasDownloadProjectUsageResult = NonNullable<Awaited<ReturnType<ty
 export type CanvasListAvailableBenefitPackagesResult = NonNullable<
   Awaited<ReturnType<typeof canvasListAvailableBenefitPackages>>
 >;
+export type GetConversationResult = NonNullable<Awaited<ReturnType<typeof getConversation>>>;
+export type CancelConversationAgentRunResult = NonNullable<Awaited<ReturnType<typeof cancelConversationAgentRun>>>;
+export type ListConversationAgentRunInputsResult = NonNullable<
+  Awaited<ReturnType<typeof listConversationAgentRunInputs>>
+>;
+export type SubmitConversationAgentRunInputResult = NonNullable<
+  Awaited<ReturnType<typeof submitConversationAgentRunInput>>
+>;
+export type GetConversationAgentRunInputResult = NonNullable<Awaited<ReturnType<typeof getConversationAgentRunInput>>>;
+export type GetConversationAgentTraceResult = NonNullable<Awaited<ReturnType<typeof getConversationAgentTrace>>>;
+export type StreamConversationDelegatedTreeResult = NonNullable<
+  Awaited<ReturnType<typeof streamConversationDelegatedTree>>
+>;
+export type CompleteConversationAttachmentResult = NonNullable<
+  Awaited<ReturnType<typeof completeConversationAttachment>>
+>;
+export type PrepareConversationAttachmentResult = NonNullable<
+  Awaited<ReturnType<typeof prepareConversationAttachment>>
+>;
+export type UpdateConversationAuthorizationModeResult = NonNullable<
+  Awaited<ReturnType<typeof updateConversationAuthorizationMode>>
+>;
+export type GetConversationContextResult = NonNullable<Awaited<ReturnType<typeof getConversationContext>>>;
+export type GetConversationFileResult = NonNullable<Awaited<ReturnType<typeof getConversationFile>>>;
+export type RedirectConversationFileContentResult = NonNullable<
+  Awaited<ReturnType<typeof redirectConversationFileContent>>
+>;
+export type UpdateConversationFileContentResult = NonNullable<
+  Awaited<ReturnType<typeof updateConversationFileContent>>
+>;
+export type AuthorizeConversationFileDeliveryResult = NonNullable<
+  Awaited<ReturnType<typeof authorizeConversationFileDelivery>>
+>;
+export type GetConversationHistoryResult = NonNullable<Awaited<ReturnType<typeof getConversationHistory>>>;
+export type SelectConversationHistoryResult = NonNullable<Awaited<ReturnType<typeof selectConversationHistory>>>;
+export type RespondToConversationInteractionResult = NonNullable<
+  Awaited<ReturnType<typeof respondToConversationInteraction>>
+>;
+export type CallConversationAppToolResult = NonNullable<Awaited<ReturnType<typeof callConversationAppTool>>>;
+export type UpdateConversationModelResult = NonNullable<Awaited<ReturnType<typeof updateConversationModel>>>;
+export type ResumeConversationStreamResult = NonNullable<Awaited<ReturnType<typeof resumeConversationStream>>>;
+export type StartConversationStreamResult = NonNullable<Awaited<ReturnType<typeof startConversationStream>>>;
 export type CanvasListProjectsResult = NonNullable<Awaited<ReturnType<typeof canvasListProjects>>>;
 export type CanvasCreateProjectResult = NonNullable<Awaited<ReturnType<typeof canvasCreateProject>>>;
 export type CanvasDeleteProjectResult = NonNullable<Awaited<ReturnType<typeof canvasDeleteProject>>>;
@@ -3222,6 +4344,8 @@ export type CanvasMaterializeAssetReferenceResult = NonNullable<
   Awaited<ReturnType<typeof canvasMaterializeAssetReference>>
 >;
 export type CanvasCreateAssetResult = NonNullable<Awaited<ReturnType<typeof canvasCreateAsset>>>;
+export type CanvasGetAssistantResult = NonNullable<Awaited<ReturnType<typeof canvasGetAssistant>>>;
+export type CanvasStartAssistantResult = NonNullable<Awaited<ReturnType<typeof canvasStartAssistant>>>;
 export type CanvasDeleteEdgeResult = NonNullable<Awaited<ReturnType<typeof canvasDeleteEdge>>>;
 export type CanvasConnectNodesResult = NonNullable<Awaited<ReturnType<typeof canvasConnectNodes>>>;
 export type CanvasSubscribeResult = NonNullable<Awaited<ReturnType<typeof canvasSubscribe>>>;

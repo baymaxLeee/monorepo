@@ -135,21 +135,6 @@
       "AgentRunRequest": {
         "additionalProperties": false,
         "properties": {
-          "capabilities": {
-            "$ref": "#/components/schemas/TurnCapabilities"
-          },
-          "client_capabilities": {
-            "additionalProperties": false,
-            "properties": {
-              "ui_agent": {
-                "enum": [
-                  "ui-sdk"
-                ],
-                "type": "string"
-              }
-            },
-            "type": "object"
-          },
           "expected_revision": {
             "minimum": 0,
             "type": "integer"
@@ -184,8 +169,7 @@
           "message",
           "trigger",
           "expected_revision",
-          "request_id",
-          "capabilities"
+          "request_id"
         ],
         "type": "object"
       },
@@ -424,25 +408,6 @@
         ],
         "type": "string"
       },
-      "CanvasConversationBinding": {
-        "properties": {
-          "canvas_id": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "project_id": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "project_id",
-          "canvas_id"
-        ],
-        "type": "object"
-      },
       "Conversation": {
         "properties": {
           "created_at": {
@@ -451,12 +416,6 @@
           },
           "id": {
             "type": "string"
-          },
-          "plugin_selections": {
-            "items": {
-              "$ref": "#/components/schemas/ConversationPluginSelection"
-            },
-            "type": "array"
           },
           "tenant_id": {
             "type": "string"
@@ -481,7 +440,6 @@
           "tenant_id",
           "workspace_id",
           "title",
-          "plugin_selections",
           "created_at",
           "updated_at"
         ],
@@ -622,12 +580,6 @@
           "model": {
             "type": "string"
           },
-          "plugin_selections": {
-            "items": {
-              "$ref": "#/components/schemas/ConversationPluginSelection"
-            },
-            "type": "array"
-          },
           "provider_id": {
             "type": "string"
           },
@@ -668,8 +620,7 @@
           "active_attempt_epoch",
           "latest_run_id",
           "interaction_bindings",
-          "title",
-          "plugin_selections"
+          "title"
         ],
         "type": "object"
       },
@@ -833,26 +784,50 @@
         ],
         "type": "object"
       },
-      "ConversationPluginSelection": {
-        "additionalProperties": false,
+      "ConversationSettings": {
         "properties": {
-          "bindings": {
-            "additionalProperties": {
-              "maxLength": 256,
-              "minLength": 1,
-              "type": "string"
-            },
-            "type": "object"
+          "authorization_mode": {
+            "$ref": "#/components/schemas/AuthorizationMode"
           },
-          "plugin_id": {
-            "maxLength": 129,
-            "minLength": 3,
-            "pattern": "^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?@[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$",
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "provider_id": {
+            "type": "string"
+          },
+          "reasoning_effort": {
+            "$ref": "#/components/schemas/ReasoningEffort"
+          },
+          "revision": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "selected_message_id": {
+            "nullable": true,
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
             "type": "string"
           }
         },
         "required": [
-          "plugin_id"
+          "id",
+          "model",
+          "provider_id",
+          "reasoning_effort",
+          "authorization_mode",
+          "created_at",
+          "updated_at",
+          "revision",
+          "selected_message_id"
         ],
         "type": "object"
       },
@@ -873,46 +848,6 @@
           "id",
           "title",
           "updated_at"
-        ],
-        "type": "object"
-      },
-      "CreateCanvasConversationInput": {
-        "additionalProperties": false,
-        "properties": {
-          "canvas_id": {
-            "maxLength": 36,
-            "minLength": 1,
-            "type": "string"
-          },
-          "project_id": {
-            "maxLength": 36,
-            "minLength": 1,
-            "type": "string"
-          },
-          "provider_id": {
-            "maxLength": 32,
-            "nullable": true,
-            "type": "string"
-          },
-          "reasoning_effort": {
-            "$ref": "#/components/schemas/ReasoningEffort",
-            "nullable": true
-          },
-          "request_id": {
-            "maxLength": 64,
-            "minLength": 8,
-            "type": "string"
-          },
-          "title": {
-            "maxLength": 200,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "request_id",
-          "project_id",
-          "canvas_id"
         ],
         "type": "object"
       },
@@ -1693,45 +1628,6 @@
         ],
         "type": "object"
       },
-      "TurnCapabilities": {
-        "additionalProperties": false,
-        "properties": {
-          "memories": {
-            "items": {
-              "$ref": "#/components/schemas/MemoryDatum"
-            },
-            "maxItems": 64,
-            "type": "array"
-          },
-          "plugins": {
-            "additionalProperties": true,
-            "description": "Validated immutable plugin snapshot with ephemeral opaque connection grants",
-            "type": "object"
-          },
-          "provider": {
-            "$ref": "#/components/schemas/RuntimeProviderCapability"
-          },
-          "skills": {
-            "items": {
-              "$ref": "#/components/schemas/FrozenSkillSnapshot"
-            },
-            "maxItems": 64,
-            "type": "array"
-          },
-          "toolGrant": {
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "provider",
-          "toolGrant",
-          "plugins",
-          "skills",
-          "memories"
-        ],
-        "type": "object"
-      },
       "UpdateConversationAuthorizationModeInput": {
         "additionalProperties": false,
         "properties": {
@@ -1921,33 +1817,6 @@
               }
             },
             "description": "created session"
-          }
-        }
-      }
-    },
-    "/conversations/canvas": {
-      "post": {
-        "operationId": "createCanvasConversation",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateCanvasConversationInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CanvasConversationBinding"
-                }
-              }
-            },
-            "description": "Canvas-bound conversation"
           }
         }
       }
@@ -2441,7 +2310,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Conversation"
+                  "$ref": "#/components/schemas/ConversationSettings"
                 }
               }
             },
@@ -2961,7 +2830,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Conversation"
+                  "$ref": "#/components/schemas/ConversationSettings"
                 }
               }
             },

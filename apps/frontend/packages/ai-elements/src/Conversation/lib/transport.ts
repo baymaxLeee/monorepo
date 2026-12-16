@@ -3,12 +3,12 @@ import { randomId } from "@repo/shared";
 import { DefaultChatTransport, type UIMessage } from "ai";
 export function createConversationTransport<MESSAGE extends UIMessage>(
   conversationId: string,
-  options: { fetch?: typeof fetch; getExpectedRevision?: () => number | undefined } = {},
+  options: { product: "chat" | "canvas"; fetch?: typeof fetch; getExpectedRevision?: () => number | undefined },
 ) {
   let pending: { body: Record<string, unknown>; messages: MESSAGE[] } | null = null;
   let retry = false;
   const transport = new DefaultChatTransport<MESSAGE>({
-    api: conversationStreamUrl(conversationId),
+    api: conversationStreamUrl(conversationId, options.product),
     credentials: "include",
     fetch: options.fetch ?? authFetch,
     prepareSendMessagesRequest: ({ messages, id, body, trigger, messageId }) => {

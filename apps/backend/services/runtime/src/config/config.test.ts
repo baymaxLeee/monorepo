@@ -16,7 +16,7 @@ test("each process parses only its own configuration contract", () => {
     ...database,
     REDIS_HOST: "redis",
     INTERNAL_API_TOKEN: strong("s"),
-    INTERNAL_SERVICE_TOKENS: JSON.stringify({ chat: strong("c") }),
+    INTERNAL_SERVICE_TOKENS: JSON.stringify({ chat: strong("c"), canvas: strong("v") }),
     TOOL_APPROVAL_SECRET: strong("a"),
     WORKFLOW_POSTGRES_WORKER_CONCURRENCY: "not-a-number",
     SANDBOX_BACKEND: "not-a-backend",
@@ -32,7 +32,7 @@ test("each process parses only its own configuration contract", () => {
     EXA_API_KEY: "must-not-be-read",
   });
 
-  assert.equal(server.chatCallerToken, strong("c"));
+  assert.equal(server.productTokens.chat, strong("c"));
   assert.equal(server.knowledgeServiceUrl, "http://localhost:8010");
   assert.equal(server.canvasServiceUrl, "http://localhost:8012");
   assert.equal("internalServiceTokens" in server, false);
@@ -45,7 +45,7 @@ test("invalid numeric configuration fails instead of silently selecting a defaul
     ...database,
     REDIS_HOST: "redis",
     INTERNAL_API_TOKEN: strong("s"),
-    INTERNAL_SERVICE_TOKENS: JSON.stringify({ chat: strong("c") }),
+    INTERNAL_SERVICE_TOKENS: JSON.stringify({ chat: strong("c"), canvas: strong("v") }),
     TOOL_APPROVAL_SECRET: strong("a"),
   };
   assert.throws(() => parseServerSettings({ ...server, PORT: "not-a-port" }), /PORT must be a positive integer/);
@@ -54,4 +54,30 @@ test("invalid numeric configuration fails instead of silently selecting a defaul
     () => parseServerSettings({ ...server, CANVAS_SERVICE_URL: "file:///tmp/canvas" }),
     /CANVAS_SERVICE_URL must be an absolute HTTP URL/,
   );
+});
+
+test("Runtime accepts either product alone and rejects absent, unknown, weak or reused credentials", () => {
+  const parse = (tokens: unknown) =>
+    parseServerSettings({
+      ...database,
+      REDIS_HOST: "redis",
+      INTERNAL_API_TOKEN: strong("s"),
+      TOOL_APPROVAL_SECRET: strong("a"),
+      INTERNAL_SERVICE_TOKENS: JSON.stringify(tokens),
+    });
+  for (const product of ["chat", "canvas"] as const) {
+    const tokens = { [product]: strong("p") };
+    assert.deepEqual(parse(tokens).productTokens, tokens);
+  }
+  for (const invalid of [
+    {},
+    [],
+    null,
+    { chat: "" },
+    { canvas: "weak" },
+    { other: strong("p") },
+    { chat: strong("p"), canvas: strong("p") },
+  ]) {
+    assert.throws(() => parse(invalid), /INTERNAL_SERVICE_TOKENS/);
+  }
 });

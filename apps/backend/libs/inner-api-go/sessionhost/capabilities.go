@@ -1,4 +1,4 @@
-package admin
+package sessionhost
 
 import (
 	"context"
@@ -7,17 +7,18 @@ import (
 	"sync"
 	"time"
 
-	"github.com/example/monorepo/chat/internal/application"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	adminv1 "github.com/example/monorepo/inner-api-go/gen/admin/v1"
 	aigatewayv1 "github.com/example/monorepo/inner-api-go/gen/ai_gateway/v1"
 	commonv1 "github.com/example/monorepo/inner-api-go/gen/common/v1"
 	innerruntime "github.com/example/monorepo/inner-api-go/runtime"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 type CapabilityResolver struct {
+	product                        string
 	providers                      aigatewayv1.CapabilityServiceClient
 	settings                       adminv1.ConfigurationServiceClient
 	plugins                        adminv1.AgentPluginServiceClient
@@ -72,8 +73,8 @@ type workspacePluginConfigurationCache struct {
 	sequence uint64
 }
 
-func NewCapabilityResolver(adminConnection, aiGatewayConnection grpc.ClientConnInterface) *CapabilityResolver {
-	return &CapabilityResolver{
+func NewCapabilityResolver(product string, adminConnection, aiGatewayConnection grpc.ClientConnInterface) *CapabilityResolver {
+	return &CapabilityResolver{product: product,
 		providers: aigatewayv1.NewCapabilityServiceClient(aiGatewayConnection),
 		settings:  adminv1.NewConfigurationServiceClient(adminConnection),
 		plugins:   adminv1.NewAgentPluginServiceClient(adminConnection),
@@ -82,37 +83,37 @@ func NewCapabilityResolver(adminConnection, aiGatewayConnection grpc.ClientConnI
 
 func (resolver *CapabilityResolver) ResolveTurn(
 	ctx context.Context,
-	scope application.AuthContext,
+	scope AuthContext,
 	providerID *string,
-	selections []application.ConversationPluginSelection,
-) (application.TurnCapabilities, error) {
+	selections []ConversationPluginSelection,
+) (TurnCapabilities, error) {
 	provider, err := resolver.ResolveProvider(ctx, scope, providerID)
 	if err != nil {
-		return application.TurnCapabilities{}, err
+		return TurnCapabilities{}, err
 	}
 	plugins, err := resolver.resolveTurnPlugins(ctx, scope, selections)
 	if err != nil {
-		return application.TurnCapabilities{}, err
+		return TurnCapabilities{}, err
 	}
 	skills, err := resolver.resolveSkills(ctx, scope)
 	if err != nil {
-		return application.TurnCapabilities{}, err
+		return TurnCapabilities{}, err
 	}
-	return application.TurnCapabilities{
-		Provider: provider, ToolGrant: provider.ToolGrant, Plugins: plugins, Skills: skills, Memories: []application.UserMemory{},
+	return TurnCapabilities{
+		Provider: provider, ToolGrant: provider.ToolGrant, Plugins: plugins, Skills: skills, Memories: []UserMemory{},
 	}, nil
 }
 
-func actor(scope application.AuthContext) *commonv1.ActorContext {
+func actor(scope AuthContext) *commonv1.ActorContext {
 	return &commonv1.ActorContext{UserId: scope.UserID, TenantId: scope.TenantID, WorkspaceId: scope.WorkspaceID}
 }
 
 func (resolver *CapabilityResolver) ResolveProvider(
 	ctx context.Context,
-	scope application.AuthContext,
+	scope AuthContext,
 	providerID *string,
-) (application.RuntimeProviderCapability, error) {
-	request := &aigatewayv1.IssueProviderCapabilityRequest{Actor: actor(scope), ProductKey: "chat"}
+) (RuntimeProviderCapability, error) {
+	request := &aigatewayv1.IssueProviderCapabilityRequest{Actor: actor(scope), ProductKey: resolver.product}
 	audience := "runtime"
 	request.Audience = &audience
 	if providerID != nil && *providerID != "" {
@@ -123,16 +124,16 @@ func (resolver *CapabilityResolver) ResolveProvider(
 	}
 	response, err := resolver.providers.IssueProviderCapability(ctx, request)
 	if err != nil {
-		return application.RuntimeProviderCapability{}, adminRPCError("resolve Runtime provider", err)
+		return RuntimeProviderCapability{}, adminRPCError("resolve Runtime provider", err)
 	}
 	provider := response.GetProvider()
 	if provider == nil {
-		return application.RuntimeProviderCapability{}, errors.New("AI Gateway returned no Runtime provider")
+		return RuntimeProviderCapability{}, errors.New("AI Gateway returned no Runtime provider")
 	}
 	if provider.GetProviderKind() != aigatewayv1.ProviderKind_PROVIDER_KIND_CHAT || !provider.GetIsEnabled() {
-		return application.RuntimeProviderCapability{}, errors.New("selected Runtime provider is not an enabled chat provider")
+		return RuntimeProviderCapability{}, errors.New("selected Runtime provider is not an enabled chat provider")
 	}
-	return application.RuntimeProviderCapability{
+	return RuntimeProviderCapability{
 		ID: provider.GetId(), Model: provider.GetModel(), BaseURL: provider.GetGatewayBaseUrl(),
 		ToolGrant: response.GetToolGrant(), AccessToken: provider.GetAccessToken(), ContextWindow: int(provider.GetContextWindow()),
 		MaxOutputTokens: int(provider.GetMaxOutputTokens()), SupportsImageInput: provider.GetSupportsImageInput(),
@@ -140,7 +141,7 @@ func (resolver *CapabilityResolver) ResolveProvider(
 	}, nil
 }
 
-func (resolver *CapabilityResolver) resolveSkills(ctx context.Context, scope application.AuthContext) ([]map[string]any, error) {
+func (resolver *CapabilityResolver) resolveSkills(ctx context.Context, scope AuthContext) ([]map[string]any, error) {
 	listed, err := resolver.settings.ListSkills(ctx, &adminv1.ListSkillsRequest{Actor: actor(scope)})
 	if err != nil {
 		return nil, adminRPCError("list Runtime skills", err)
@@ -208,22 +209,22 @@ func skillFileCapability(file *adminv1.SkillFile) (map[string]any, error) {
 
 func (resolver *CapabilityResolver) ResolvePlugins(
 	ctx context.Context,
-	scope application.AuthContext,
-	selections []application.ConversationPluginSelection,
+	scope AuthContext,
+	selections []ConversationPluginSelection,
 ) (map[string]any, error) {
-	return resolver.resolveConfiguredPlugins(ctx, scope, func(configuration workspacePluginConfiguration) ([]application.ConversationPluginSelection, error) {
+	return resolver.resolveConfiguredPlugins(ctx, scope, func(configuration workspacePluginConfiguration) ([]ConversationPluginSelection, error) {
 		enabled := make(map[string]workspacePluginOption, len(configuration.plugins))
 		for _, plugin := range configuration.plugins {
 			enabled[plugin.pluginID] = plugin
 		}
-		result := make([]application.ConversationPluginSelection, 0, len(selections))
+		result := make([]ConversationPluginSelection, 0, len(selections))
 		for _, selection := range selections {
 			plugin, ok := enabled[selection.PluginID]
 			if !ok {
-				return nil, &application.Error{Status: 403, Code: "capability_forbidden", Message: "plugin is not enabled in this workspace"}
+				return nil, &Error{Status: 403, Code: "capability_forbidden", Message: "plugin is not enabled in this workspace"}
 			}
 			if plugin.requiresBindings && len(selection.Bindings) == 0 {
-				return nil, &application.Error{Status: 400, Code: "request_error", Message: "plugin requires a product resource binding"}
+				return nil, &Error{Status: 400, Code: "request_error", Message: "plugin requires a product resource binding"}
 			}
 			result = append(result, selection)
 		}
@@ -233,21 +234,21 @@ func (resolver *CapabilityResolver) ResolvePlugins(
 
 func (resolver *CapabilityResolver) resolveTurnPlugins(
 	ctx context.Context,
-	scope application.AuthContext,
-	hostBindings []application.ConversationPluginSelection,
+	scope AuthContext,
+	hostBindings []ConversationPluginSelection,
 ) (map[string]any, error) {
-	return resolver.resolveConfiguredPlugins(ctx, scope, func(configuration workspacePluginConfiguration) ([]application.ConversationPluginSelection, error) {
+	return resolver.resolveConfiguredPlugins(ctx, scope, func(configuration workspacePluginConfiguration) ([]ConversationPluginSelection, error) {
 		bindings := make(map[string]map[string]string, len(hostBindings))
 		for _, selection := range hostBindings {
 			bindings[selection.PluginID] = selection.Bindings
 		}
-		result := make([]application.ConversationPluginSelection, 0, len(configuration.plugins))
+		result := make([]ConversationPluginSelection, 0, len(configuration.plugins))
 		for _, plugin := range configuration.plugins {
 			values := bindings[plugin.pluginID]
 			if plugin.requiresBindings && len(values) == 0 {
 				continue
 			}
-			result = append(result, application.ConversationPluginSelection{PluginID: plugin.pluginID, Bindings: values})
+			result = append(result, ConversationPluginSelection{PluginID: plugin.pluginID, Bindings: values})
 		}
 		return result, nil
 	})
@@ -255,8 +256,8 @@ func (resolver *CapabilityResolver) resolveTurnPlugins(
 
 func (resolver *CapabilityResolver) resolveConfiguredPlugins(
 	ctx context.Context,
-	scope application.AuthContext,
-	selectPlugins func(workspacePluginConfiguration) ([]application.ConversationPluginSelection, error),
+	scope AuthContext,
+	selectPlugins func(workspacePluginConfiguration) ([]ConversationPluginSelection, error),
 ) (map[string]any, error) {
 	configuration, err := resolver.loadPluginConfiguration(ctx, scope, false)
 	if err != nil {
@@ -287,7 +288,7 @@ func (resolver *CapabilityResolver) resolveConfiguredPlugins(
 }
 
 func (resolver *CapabilityResolver) invalidatePluginConfiguration(
-	scope application.AuthContext,
+	scope AuthContext,
 	stale workspacePluginConfiguration,
 ) {
 	key := workspacePluginConfigurationKey{tenantID: scope.TenantID, workspaceID: scope.WorkspaceID}
@@ -303,8 +304,8 @@ func (resolver *CapabilityResolver) invalidatePluginConfiguration(
 
 func (resolver *CapabilityResolver) resolvePluginsAtRevision(
 	ctx context.Context,
-	scope application.AuthContext,
-	selections []application.ConversationPluginSelection,
+	scope AuthContext,
+	selections []ConversationPluginSelection,
 	workspaceRevision int64,
 	catalogGeneration int64,
 ) (*adminv1.ResolveAgentPluginsResponse, error) {
@@ -318,7 +319,7 @@ func (resolver *CapabilityResolver) resolvePluginsAtRevision(
 	})
 }
 
-func projectPluginSnapshot(response *adminv1.ResolveAgentPluginsResponse, scope application.AuthContext, configuration workspacePluginConfiguration) (map[string]any, error) {
+func projectPluginSnapshot(response *adminv1.ResolveAgentPluginsResponse, scope AuthContext, configuration workspacePluginConfiguration) (map[string]any, error) {
 	snapshot := response.GetSnapshot()
 	if snapshot == nil || snapshot.GetTenantId() != scope.TenantID || snapshot.GetWorkspaceId() != scope.WorkspaceID {
 		return nil, errors.New("admin returned a Runtime plugin snapshot for another business scope")
@@ -360,7 +361,7 @@ func projectPluginSnapshot(response *adminv1.ResolveAgentPluginsResponse, scope 
 
 func (resolver *CapabilityResolver) loadPluginConfiguration(
 	ctx context.Context,
-	scope application.AuthContext,
+	scope AuthContext,
 	refresh bool,
 ) (workspacePluginConfiguration, error) {
 	if err := ctx.Err(); err != nil {
@@ -413,7 +414,7 @@ func (resolver *CapabilityResolver) loadPluginConfiguration(
 
 func (resolver *CapabilityResolver) fetchPluginConfiguration(
 	ctx context.Context,
-	scope application.AuthContext,
+	scope AuthContext,
 	key workspacePluginConfigurationKey,
 	load *workspacePluginConfigurationLoad,
 ) {
@@ -507,7 +508,7 @@ func (resolver *CapabilityResolver) evictPluginConfigurationLocked(cache *worksp
 
 func adminRPCError(operation string, err error) error {
 	if innerruntime.IsWorkloadIdentityError(err) {
-		return &application.Error{
+		return &Error{
 			Status:  502,
 			Code:    "internal_auth_failed",
 			Message: "internal capability service authentication failed",
@@ -515,25 +516,25 @@ func adminRPCError(operation string, err error) error {
 	}
 	switch status.Code(err) {
 	case codes.Unauthenticated:
-		return &application.Error{
+		return &Error{
 			Status:  401,
 			Code:    "capability_unauthorized",
 			Message: "capability request is not authenticated",
 		}
 	case codes.PermissionDenied:
-		return &application.Error{
+		return &Error{
 			Status:  403,
 			Code:    "capability_forbidden",
 			Message: "capability request is not allowed",
 		}
 	case codes.Aborted:
-		return &application.Error{
+		return &Error{
 			Status:  409,
 			Code:    "capability_configuration_changed",
 			Message: "capability configuration changed; retry the request",
 		}
 	case codes.Unavailable, codes.DeadlineExceeded:
-		return &application.Error{
+		return &Error{
 			Status:  503,
 			Code:    "capability_service_unavailable",
 			Message: "internal capability service is unavailable",

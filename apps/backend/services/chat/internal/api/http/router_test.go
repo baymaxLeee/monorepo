@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/example/monorepo/chat/internal/application"
+	"github.com/example/monorepo/inner-api-go/sessionhost"
 )
 
 type repositoryStub struct {
@@ -61,20 +62,25 @@ func (r repositoryStub) StepProviderOwner(_ context.Context, sessionID string) (
 	}
 	return application.AuthContext{UserID: r.conversation.UserID, TenantID: r.conversation.TenantID, WorkspaceID: r.conversation.WorkspaceID}, nil
 }
+
 func (repositoryStub) Ping(context.Context) error { return nil }
 func (repositoryStub) Close()                     {}
 func (repositoryStub) Reserve(context.Context, application.AuthContext, application.ConversationIntent) (application.Conversation, error) {
 	return application.Conversation{}, nil
 }
+
 func (repositoryStub) BindRuntimeSession(context.Context, application.AuthContext, string, string) (application.Conversation, error) {
 	return application.Conversation{}, nil
 }
+
 func (repositoryStub) RecordSagaFailure(context.Context, application.AuthContext, string, application.ConversationState, error) error {
 	return nil
 }
+
 func (repositoryStub) List(context.Context, application.AuthContext, *application.ConversationCursor, int32) ([]application.ConversationSummary, error) {
 	return []application.ConversationSummary{}, nil
 }
+
 func (stub repositoryStub) Get(_ context.Context, scope application.AuthContext, id string) (*application.Conversation, error) {
 	if id != stub.conversation.ID || scope.UserID != stub.conversation.UserID || scope.TenantID != stub.conversation.TenantID || scope.WorkspaceID != stub.conversation.WorkspaceID {
 		return nil, nil
@@ -82,33 +88,43 @@ func (stub repositoryStub) Get(_ context.Context, scope application.AuthContext,
 	value := stub.conversation
 	return &value, nil
 }
+
 func (repositoryStub) RecordActivity(context.Context, application.AuthContext, string, time.Time) error {
 	return nil
 }
+
 func (repositoryStub) UpdateTitle(context.Context, application.AuthContext, string, string) (*application.Conversation, error) {
 	return nil, nil
 }
+
 func (stub repositoryStub) ListActiveMemories(context.Context, application.AuthContext) ([]application.UserMemory, error) {
 	return stub.memories, nil
 }
+
 func (repositoryStub) ListMemoryCandidates(context.Context, application.AuthContext) ([]application.MemoryCandidate, error) {
 	return []application.MemoryCandidate{}, nil
 }
+
 func (repositoryStub) ApproveMemoryCandidate(context.Context, application.AuthContext, string) (*application.UserMemory, error) {
 	return nil, nil
 }
+
 func (repositoryStub) RejectMemoryCandidate(context.Context, application.AuthContext, string) (bool, error) {
 	return false, nil
 }
+
 func (repositoryStub) UpdateMemoryCandidate(context.Context, application.AuthContext, string, *application.MemoryCategory, *string) (*application.MemoryCandidate, error) {
 	return nil, nil
 }
+
 func (repositoryStub) DeleteMemory(context.Context, application.AuthContext, string) (bool, error) {
 	return false, nil
 }
+
 func (repositoryStub) BeginDelete(context.Context, application.AuthContext, string) (*application.Conversation, error) {
 	return nil, nil
 }
+
 func (repositoryStub) CompleteDelete(context.Context, application.AuthContext, string, string) error {
 	return nil
 }
@@ -503,7 +519,7 @@ func TestStreamingProxyWritesProtocolHeartbeatWhileUpstreamIsSilent(t *testing.T
 			body, bodyWriter := io.Pipe()
 			done := make(chan struct{})
 			go func() {
-				copyStreaming(response, body, tc.mediaType, time.Millisecond)
+				sessionhost.CopyStreaming(response, body, tc.mediaType, time.Millisecond)
 				close(done)
 			}()
 			select {
@@ -537,7 +553,7 @@ func TestStreamingProxyPreservesFragmentedRecords(t *testing.T) {
 			defer body.Close()
 			defer upstream.Close()
 			const interval = 15 * time.Millisecond
-			go copyStreaming(response, body, tc.media, interval)
+			go sessionhost.CopyStreaming(response, body, tc.media, interval)
 			if _, err := io.WriteString(upstream, tc.prefix); err != nil {
 				t.Fatal(err)
 			}
@@ -641,7 +657,7 @@ func TestStepProviderRequiresRuntimeIdentityAndMappedSession(t *testing.T) {
 
 func TestTurnCapabilityRenewalRequiresRuntimeIdentityAndMappedSession(t *testing.T) {
 	handler, _ := testRouter(nil)
-	body := `{"provider_id":"provider-1","plugin_activations":[]}`
+	body := `{"provider_id":"provider-1"}`
 	for _, tc := range []struct {
 		caller, token, session string
 		status                 int

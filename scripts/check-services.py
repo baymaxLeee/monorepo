@@ -399,14 +399,6 @@ def validate_binding_environment(services: dict[str, dict[str, Any]]) -> None:
 
 
 def validate_service_identities(services: dict[str, dict[str, Any]]) -> None:
-    chat_token = env_from_example("chat").get("INTERNAL_API_TOKEN", "")
-    if not chat_token:
-        fail("chat: .env.example must declare INTERNAL_API_TOKEN for the HTTP streaming edge")
-    expected = {"chat": chat_token}
-    actual = json.loads(env_from_example("runtime").get("INTERNAL_SERVICE_TOKENS", "{}"))
-    if actual != expected:
-        fail(f"runtime: .env.example HTTP caller map drift: expected={expected} actual={actual}")
-
     compose_services = load_yaml(SINGLE_VPS_PATH)["services"]
     rpc_consumers = {
         target: {source for source, config in services.items() if "rpc" in config["bindings"].get(target, [])}
@@ -414,7 +406,9 @@ def validate_service_identities(services: dict[str, dict[str, Any]]) -> None:
     }
     # Authenticated HTTP edges reuse the same exact workload identities as RPC.
     rpc_consumers["chat"].add("runtime")
-    rpc_consumers["runtime"].add("chat")
+    rpc_consumers["runtime"].update(
+        source for source, config in services.items() if "http" in config["bindings"].get("runtime", [])
+    )
     rpc_consumers["ai-gateway"].add("gateway")
     rpc_consumers["tools"].update(("gateway", "runtime"))
     credentialed_callers = {source for callers in rpc_consumers.values() for source in callers}

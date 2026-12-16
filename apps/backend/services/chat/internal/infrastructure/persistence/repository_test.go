@@ -52,6 +52,18 @@ func TestRecentConversationCursorWithTiedTimestamps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var oldID string
+	err = repo.pool.QueryRow(t.Context(), `INSERT INTO conversations(id,state,operation,runtime_session_id,create_request_id,create_fingerprint,runtime_request,user_id,tenant_id,workspace_id,title,plugin_bindings_source,plugin_selections_json,next_attempt_at,created_at,updated_at)
+ VALUES(md5($1::text),'ready','create',md5($1::text),md5($1::text),'legacy','{}','reader',$1,'workspace','legacy','trusted-canvas-host','[{"plugin_id":"canvas@platform","bindings":{"project_id":"p","canvas_id":"c"}}]',now(),now(),now()) RETURNING id`, scopeID).Scan(&oldID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old, err := repo.Get(t.Context(), scope, oldID); err != nil || old != nil {
+		t.Fatalf("legacy canvas visible: %v, %v", old, err)
+	}
+	if _, err := repo.StepProviderOwner(t.Context(), oldID); err == nil {
+		t.Fatal("legacy canvas authorized renewal")
+	}
 	service := application.NewService(repo, nil)
 	first, err := service.List(t.Context(), scope, "")
 	if err != nil || len(first.Items) != 40 || first.NextCursor == nil {

@@ -1,6 +1,7 @@
 import type * as AIElements from "@repo/ai-elements";
 import type { PromptInputValue } from "@repo/ai-elements/prompt-input";
 import type * as Api from "@repo/api";
+import * as canvas from "@repo/api/canvas";
 import { getConversation, type InteractionPresentationBinding } from "@repo/api/chat";
 import type * as DesignSystem from "@repo/design-system";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -17,6 +18,8 @@ import type { ChatMessageViewProps } from "../../components/ChatMessageView";
 import { ChatToolPart } from "../../components/ChatToolPart";
 import type * as ConversationModule from "../../hooks/useConversationChat";
 import type { InteractionResponseController } from "../../hooks/useInteractionResponseController";
+import { ConversationProductContext } from "../../lib/product";
+import { ChatTestHost } from "../../test/render";
 import { ChatSession } from "./Chat";
 
 const state = vi.hoisted(() => ({
@@ -79,6 +82,7 @@ vi.mock("@repo/api", async (original) => ({
   ...(await original<typeof Api>()),
   authFetch: vi.fn(),
 }));
+vi.mock("@repo/api/canvas", () => import("@repo/api/chat"));
 vi.mock("@repo/api/chat", () => ({
   listMessageFeedback: async () => ({ ratings: {} }),
   cancelConversationAgentRun: state.cancel,
@@ -337,7 +341,11 @@ async function mount() {
 function render(element: ReactElement) {
   const client = new QueryClient();
   return renderUI(element, {
-    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>
+        <ChatTestHost>{children}</ChatTestHost>
+      </QueryClientProvider>
+    ),
   });
 }
 
@@ -408,20 +416,17 @@ test("an attachment-only follow-up sends the uploaded document from the current 
   await mount();
   fireEvent.click(screen.getByRole("button", { name: "发送已有会话附件" }));
   await waitFor(() =>
-    expect(state.sendMessage).toHaveBeenCalledWith(
-      {
-        parts: [
-          {
-            type: "file",
-            mediaType: "text/markdown",
-            filename: "brief.md",
-            url: "/api/chat-server/conversations/conversation/files/upload/content",
-          },
-          { type: "text", text: "请阅读并处理我附加的文件。" },
-        ],
-      },
-      { body: {} },
-    ),
+    expect(state.sendMessage).toHaveBeenCalledWith({
+      parts: [
+        {
+          type: "file",
+          mediaType: "text/markdown",
+          filename: "brief.md",
+          url: "/api/chat-server/conversations/conversation/files/upload/content",
+        },
+        { type: "text", text: "请阅读并处理我附加的文件。" },
+      ],
+    }),
   );
 });
 
@@ -439,15 +444,16 @@ test("first request preserves composer parts after conversation creation", async
     </MemoryRouter>,
   );
 
-  await waitFor(() => expect(state.sendMessage).toHaveBeenCalledWith({ parts }, { body: {} }));
+  await waitFor(() => expect(state.sendMessage).toHaveBeenCalledWith({ parts }));
 });
 
 test("hydrating an advertised UI tool never executes an action or submits a result", async () => {
   const executor = vi.fn(async () => []);
-  const requestBody = { client_capabilities: { ui_agent: "ui-sdk" } };
   render(
     <MemoryRouter>
-      <ChatSession conversationId="conversation" requestBody={requestBody} clientToolExecutor={executor} />
+      <ConversationProductContext.Provider value={{ api: canvas, product: "canvas" }}>
+        <ChatSession conversationId="conversation" clientToolExecutor={executor} />
+      </ConversationProductContext.Provider>
     </MemoryRouter>,
   );
   await waitFor(() => expect(screen.getByText("Test")).toBeTruthy());
@@ -556,10 +562,11 @@ test("editing a message on HTTP preserves its target and generates a new message
   await mount();
   const parts = [{ type: "text" as const, text: "edited" }];
   await act(async () => state.editMessage!("original-user", parts));
-  expect(state.sendMessage).toHaveBeenCalledWith(
-    { id: expect.stringMatching(/^[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}$/), messageId: "original-user", parts },
-    { body: {} },
-  );
+  expect(state.sendMessage).toHaveBeenCalledWith({
+    id: expect.stringMatching(/^[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}$/),
+    messageId: "original-user",
+    parts,
+  });
 });
 
 test("text deltas do not rerender the composer, and typing/stop remain available", async () => {

@@ -1,6 +1,7 @@
 import type { FileUIPart, ReasoningFileUIPart } from "ai";
 
 export function buildUserFilePart(input: {
+  product: "chat" | "canvas";
   conversationId: string;
   fileId: string;
   filename: string;
@@ -10,7 +11,7 @@ export function buildUserFilePart(input: {
     type: "file",
     mediaType: input.mimeType,
     filename: input.filename,
-    url: `/api/chat-server/conversations/${encodeURIComponent(input.conversationId)}/files/${encodeURIComponent(input.fileId)}/content`,
+    url: `/api/${input.product}-server/conversations/${encodeURIComponent(input.conversationId)}/files/${encodeURIComponent(input.fileId)}/content`,
   };
 }
 
@@ -24,7 +25,7 @@ export function documentIdFromFilePart(part: FileUIPart | ReasoningFileUIPart): 
 
 export function conversationFileIdFromFilePart(part: FileUIPart | ReasoningFileUIPart): string | null {
   return (
-    /^\/api\/chat-server\/(?:conversations|sessions)\/[^/]+\/files\/([a-zA-Z0-9_-]{1,32})\/content$/.exec(
+    /^\/api\/(?:chat|canvas)-server\/(?:conversations|sessions)\/[^/]+\/files\/([a-zA-Z0-9_-]{1,32})\/content$/.exec(
       part.url,
     )?.[1] ?? null
   );
