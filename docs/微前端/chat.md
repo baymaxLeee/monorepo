@@ -10,7 +10,7 @@
 - 云端与本地会话共用[运行状态区](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatRuntimeStatus.tsx)。压缩和模型重连独立结束，提交补充不会清除重连进度。状态区显示后端的实际次数和原因，保留配置待生效通知。已确认失败的请求不再提供连接恢复或请求重放。
 - App 与 Web 共用[会话列表](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatTranscript.tsx)。每轮结束后可通过“执行过程”查看中间步骤，失败或停止提示始终可见。展开和收起保留阅读位置，复制回复只复制最终正文。
 - [消息视图](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatMessageView.tsx)按 `metadata.notice.level` 展示宿主提供的文案。额度警告留在对应消息上，允许继续输入。本地首个输出前收到警告时，仅在输入框仍为空时恢复原草稿。真实故障在当前状态区或对应历史消息上显示一次。
-- 恢复云端消息流时，持久化消息加载并确认 `active_run_id` 后才调用 `resumeStream()`；空闲会话不做探针。`GET /conversations/{id}/stream` 先完整 replay 当前 active message 的语义投影，再接同一 Run 的 live tail；`204 active-detached` 只以 2 秒起步、最长 30 秒退避重试轻量 GET，不轮询完整会话，`204 idle` 才从 PostgreSQL journal 补读一次已提交状态。重复 POST 遇到 `409 active_run_detached` 时转入同一 GET resume 流程。
+- 恢复云端消息流时，持久化消息加载并确认 `active_run_id` 后才调用 `resumeStream()`；空闲会话不做探针。`GET /conversations/{id}/stream` 先完整 replay 当前 active message 的语义投影，再接同一 Run 的 live tail；`204 active-detached` 只以 2 秒起步、最长 30 秒退避重试轻量 GET，不轮询完整会话，`204 idle` 才从 PostgreSQL journal 补读一次已提交状态。若两次探测之间出现新的页面调用，[原 Canvas 页面](../ADR/chat-stream-resumption.md)仍可按同一轮的开放绑定执行一次。重复 POST 遇到 `409 active_run_detached` 时转入同一 GET resume 流程。
 - 新会话、云端和本地输入框通过[同一查询](../../apps/frontend/packages/ai-elements/src/Conversation/hooks/useChatModels.ts)读取启用的对话模型。模型列表按用户、租户和工作区隔离，沿用平台 QueryClient 的有效期。切换会话复用新鲜数据，首次加载失败可原地重试。各会话独立保留所选模型、推理深度和授权策略。
 - 新建会话时，云端和此计算机各自默认「请求批准」。每个位置都需单独确认「完全访问」。切换位置保留当前草稿和各自的选择，创建请求只使用所选位置的策略。
 - 普通 MCP 调用和知识库检索复用[工具进度](../../apps/frontend/packages/ai-elements/src/Conversation/components/MCPToolProgress.tsx)。同一调用只显示最新的进度数值、可选总量和消息，总量未知时不推算百分比。进度达到总量后仍等待终态。失败或取消时移除进度，保留可查看的原因。

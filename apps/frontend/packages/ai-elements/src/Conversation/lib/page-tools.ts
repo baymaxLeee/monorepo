@@ -1,5 +1,5 @@
 import { getErrorMessage } from "@repo/shared";
-import type { ChatTransport, UIMessageChunk } from "ai";
+import { getToolName, isToolUIPart, type ChatTransport, type UIMessageChunk } from "ai";
 
 import type {
   InteractionPresentationBinding,
@@ -7,6 +7,7 @@ import type {
   InteractionResponseValue,
 } from "../hooks/useInteractionResponseController";
 import type { ChatUIMessage } from "./chat-message";
+import { isClientTool, toolUiKind } from "./conversation-messages";
 
 export type ClientToolExecutor = (name: string, input: unknown, options: { signal: AbortSignal }) => Promise<unknown>;
 export type PreparePageContext = () => { text: string; acknowledge(): void } | undefined;
@@ -14,7 +15,6 @@ export type PreparePageContext = () => { text: string; acknowledge(): void } | u
 /** Only the renderer that submitted the request can execute its live page calls.
  * Resume streams and hydrated journal messages are also shown in other tabs. */
 export class PageToolSession {
-  private admitted = new Set<string>();
   private ownerMessageId?: string;
   private turnInput?: string;
   private handled = new Set<string>();
@@ -25,11 +25,7 @@ export class PageToolSession {
   transport(base: ChatTransport<ChatUIMessage>): ChatTransport<ChatUIMessage> {
     return {
       resumeStreamIsReplay: base.resumeStreamIsReplay,
-      reconnectToStream: async (options) => {
-        const { signal } = this.lifetime;
-        const stream = await base.reconnectToStream(options);
-        return stream && this.observe(stream, signal, false);
-      },
+      reconnectToStream: (options) => base.reconnectToStream(options),
       sendMessages: async (options) => {
         this.stop();
         const latest = options.messages.at(-1);
@@ -39,67 +35,55 @@ export class PageToolSession {
         }
         this.lifetime = new AbortController();
         const { signal } = this.lifetime;
-        return this.observe(await base.sendMessages(options), signal, true);
+        const stream = await base.sendMessages(options);
+        // Only the originating POST grants ownership. A GET or detail read can
+        // deliver another pending call, but cannot transfer the Turn to a new page.
+        return stream.pipeThrough(
+          new TransformStream<UIMessageChunk, UIMessageChunk>({
+            transform: (chunk, controller) => {
+              if (!signal.aborted && chunk.type === "start") this.ownerMessageId ??= chunk.messageId;
+              controller.enqueue(chunk);
+            },
+          }),
+        );
       },
     };
   }
 
-  // A client result can end the POST stream. Only its original page can
-  // receive further calls on the same Turn's next physical attempt.
-  private observe(stream: ReadableStream<UIMessageChunk>, signal: AbortSignal, submitted: boolean) {
-    let messageId: string | undefined;
-    return stream.pipeThrough(
-      new TransformStream<UIMessageChunk, UIMessageChunk>({
-        transform: (chunk, controller) => {
-          if (!signal.aborted && chunk.type === "start") {
-            messageId = chunk.messageId;
-            if (submitted) this.ownerMessageId ??= messageId;
-          }
-          if (
-            !signal.aborted &&
-            messageId &&
-            messageId === this.ownerMessageId &&
-            chunk.type === "tool-input-available" &&
-            !chunk.providerExecuted &&
-            !this.handled.has(chunk.toolCallId)
-          ) {
-            const policy = chunk.toolMetadata?.agent;
-            if (
-              policy &&
-              typeof policy === "object" &&
-              "execution" in policy &&
-              "uiKind" in policy &&
-              policy.execution === "client" &&
-              policy.uiKind === "agent-ui"
-            ) {
-              this.admitted.add(chunk.toolCallId);
-            }
-          }
-          controller.enqueue(chunk);
-        },
-      }),
-    );
-  }
-
   async respond(
-    call: { toolCallId: string; toolName: string; input: unknown },
+    messages: readonly ChatUIMessage[],
     binding: InteractionPresentationBinding,
     controller: InteractionResponseController,
   ) {
+    const { assistantMessageId, toolCallId } = binding;
     if (
+      assistantMessageId !== this.ownerMessageId ||
       binding.request.kind !== "client-result" ||
-      binding.assistantMessageId !== this.ownerMessageId ||
-      binding.toolCallId !== call.toolCallId ||
-      !controller.canSubmit(binding) ||
-      !this.admitted.delete(call.toolCallId) ||
-      this.handled.has(call.toolCallId)
+      this.handled.has(toolCallId) ||
+      !controller.canSubmit(binding)
     )
       return;
-    this.handled.add(call.toolCallId);
+
+    // A whole attempt can park between two GET probes. Check the same SDK
+    // part and current binding whether they arrived live or via journal hydration.
+    const message = messages.find((candidate) => candidate.id === assistantMessageId);
+    if (message?.role !== "assistant") return;
+    const part = message.parts.find((candidate) => isToolUIPart(candidate) && candidate.toolCallId === toolCallId);
+    if (
+      !part ||
+      !isToolUIPart(part) ||
+      part.state !== "input-available" ||
+      part.providerExecuted ||
+      !isClientTool(part) ||
+      toolUiKind(part) !== "agent-ui"
+    )
+      return;
+
+    this.handled.add(toolCallId);
     const { signal } = this.lifetime;
     let value: InteractionResponseValue;
     try {
-      const data = await this.execute(call.toolName, call.input, { signal });
+      const data = await this.execute(getToolName(part), part.input, { signal });
       value = { data: { ok: true, status: "completed", data } };
     } catch (error) {
       value = {
@@ -116,6 +100,5 @@ export class PageToolSession {
   stop() {
     this.ownerMessageId = undefined;
     this.lifetime.abort();
-    this.admitted.clear();
   }
 }

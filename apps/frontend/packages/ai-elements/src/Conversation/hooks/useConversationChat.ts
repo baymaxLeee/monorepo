@@ -8,7 +8,6 @@ import {
   selectConversationHistory,
 } from "@repo/api/chat";
 import { getErrorMessage } from "@repo/shared";
-import { getToolName, isToolUIPart } from "ai";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
@@ -370,20 +369,9 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
   useEffect(() => {
     if (!page || !bindings) return;
     for (const binding of bindings) {
-      const message = chat.messages.find((candidate) => candidate.id === binding.assistantMessageId);
-      const part = message?.parts.find(
-        (candidate) => isToolUIPart(candidate) && candidate.toolCallId === binding.toolCallId,
-      );
-      if (!part || !isToolUIPart(part) || part.state !== "input-available") continue;
-      void page
-        .respond(
-          { toolCallId: part.toolCallId, toolName: getToolName(part), input: part.input },
-          binding,
-          interactionController,
-        )
-        .catch((error) => {
-          if (connectedChatRef.current === chat) setIssue({ kind: "connection", message: getErrorMessage(error) });
-        });
+      void page.respond(chat.messages, binding, interactionController).catch((error) => {
+        if (connectedChatRef.current === chat) setIssue({ kind: "connection", message: getErrorMessage(error) });
+      });
     }
   }, [bindings, chat, interactionController, page]);
 

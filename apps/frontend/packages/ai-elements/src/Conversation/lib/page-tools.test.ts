@@ -61,7 +61,7 @@ function renderer(execute: ClientToolExecutor, resumeId = "assistant") {
     transport: page.transport(base),
     onToolCall: ({ toolCall }) => {
       void page.respond(
-        toolCall,
+        chat.messages,
         toolCall.toolCallId === "call"
           ? binding
           : {
@@ -74,7 +74,7 @@ function renderer(execute: ClientToolExecutor, resumeId = "assistant") {
       );
     },
   });
-  return { chat, page, submit };
+  return { chat, page, submit, interactionController };
 }
 
 test("only the originating page executes a live call, even with duplicate chunks and a second renderer", async () => {
@@ -121,3 +121,38 @@ test.each([
     if (count === 2) expect(execute).toHaveBeenLastCalledWith("query", {}, expect.anything());
   },
 );
+
+test("only an open client page call with available input can execute after hydration", async () => {
+  const execute = vi.fn(async () => "done");
+  const { chat, page, submit, interactionController } = renderer(execute);
+  await chat.sendMessage({ text: "change it" });
+  const next = { ...binding, toolCallId: "next", interactionId: "next-interaction" };
+  const part = {
+    type: "tool-act",
+    toolCallId: next.toolCallId,
+    input: call.input,
+    state: "input-available",
+    toolMetadata: call.toolMetadata,
+  } as const;
+  const respond = (candidate: ChatUIMessage["parts"][number]) =>
+    page.respond([{ id: "assistant", role: "assistant", parts: [candidate] }], next, interactionController);
+  await respond({ ...part, providerExecuted: true });
+  await respond({ ...part, toolMetadata: { agent: { execution: "server", uiKind: "agent-ui" } } });
+  await respond({ ...part, toolMetadata: { agent: { execution: "client", uiKind: "question" } } });
+  await respond({ ...part, state: "output-available", output: {} });
+  await respond({ ...part, toolCallId: "other" });
+  interactionController.canSubmit = () => false;
+  await respond(part);
+  expect(execute).toHaveBeenCalledOnce();
+  expect(submit).toHaveBeenCalledOnce();
+
+  interactionController.canSubmit = () => true;
+  execute.mockRejectedValueOnce(new Error("page failed"));
+  await Promise.all([respond(part), respond(part)]);
+  await respond(part);
+  expect(execute).toHaveBeenCalledTimes(2);
+  expect(submit).toHaveBeenCalledTimes(2);
+  expect(submit).toHaveBeenLastCalledWith(next, {
+    data: { ok: false, status: "failed", error: { message: "page failed" } },
+  });
+});
