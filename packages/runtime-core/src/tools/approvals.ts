@@ -44,7 +44,16 @@ export async function reviewAction(
     case "approve":
       return { type: "approved" as const, reason: reviewed.reason };
     case "deny":
-      return { type: "denied" as const, reason: reviewed.reason };
+      return {
+        type: "denied",
+        reason: [
+          `Automatic review rejected the action. ${reviewed.reason}`,
+          "Do not bypass this decision by changing tools or retrying indirectly. Continue unaffected work and use a safer approach where possible.",
+          reviewed.riskLevel === "critical"
+            ? "Stop this action. User consent cannot override this restriction."
+            : "If completion still requires this action and policy permits it, explain the exact target and risk to the user and ask for explicit approval before proposing it again.",
+        ].join("\n"),
+      };
     case "error":
       return { type: "denied" as const, reason: `automatic risk review failed: ${reviewed.reason}` };
   }

@@ -830,6 +830,50 @@ test("official SDK file methods preserve bytes and keep source snapshots read-on
   await run.dispose();
 });
 
+test("review commands cannot inherit writable roots, denied reads or network grants", async () => {
+  const f = fixture();
+  const run = new RunSandbox(context, f.deps);
+  run.setHelperPermissionProfile({ type: "disabled" });
+  f.client.start = async (_id, input) => {
+    assert.deepEqual(input.sandbox.launch, {
+      type: "linux-seccomp",
+      file_system: { root: "read", entries: [{ path: "/workspace/private", access: "deny" }] },
+      network: { type: "managed", environment_id: "cloud", endpoints: [] },
+    });
+    assert.equal(input.sandbox.review_network, undefined);
+    assert.equal(input.retain_output, false);
+    return {
+      session_id: "inspect",
+      stdout: "ok",
+      stderr: "",
+      stdout_offset: 0,
+      stderr_offset: 0,
+      truncated: false,
+      termination: { type: "exit", exit_code: 0 },
+    };
+  };
+  try {
+    const result = await run.runReviewCommand(
+      "ls",
+      {
+        type: "managed",
+        fileSystem: {
+          type: "restricted",
+          entries: [
+            { path: "/", access: "write" },
+            { path: "/workspace/private", access: "deny" },
+          ],
+        },
+        network: { type: "public" },
+      },
+      new AbortController().signal,
+    );
+    assert.equal(result.stdout, "ok");
+  } finally {
+    await run.dispose();
+  }
+});
+
 test("a full-access file helper keeps file authority while binding no network route", async () => {
   const f = fixture();
   const run = new RunSandbox(context, f.deps);

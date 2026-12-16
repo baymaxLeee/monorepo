@@ -5,6 +5,7 @@ import {
   applyAdditionalPermissions,
   compilePermissionProfile,
   permissionProfileHasDeniedReads,
+  reviewPermissionProfile,
   type PermissionProfile,
 } from "./permissions.js";
 
@@ -150,4 +151,36 @@ test("permission profiles normalize filesystem conflicts and reject invalid path
       }),
     /permission path must be absolute/,
   );
+});
+
+test("inspection cannot widen restricted reads or inherit extra authority", () => {
+  const parent: PermissionProfile = {
+    type: "managed",
+    fileSystem: {
+      type: "restricted",
+      entries: [
+        { path: "/project", access: "write" },
+        { path: "/project/private", access: "deny" },
+      ],
+    },
+    network: { type: "public" },
+  };
+  assert.deepEqual(reviewPermissionProfile(parent), {
+    type: "managed",
+    fileSystem: {
+      type: "restricted",
+      entries: [
+        { path: "/project", access: "read" },
+        { path: "/project/private", access: "deny" },
+      ],
+    },
+    network: { type: "managed", endpoints: [] },
+  });
+  assert.equal(parent.fileSystem.type === "restricted" && parent.fileSystem.entries[0]?.access, "write");
+  assert.deepEqual(
+    reviewPermissionProfile({ ...parent, fileSystem: { type: "unrestricted" } }),
+    compilePermissionProfile(":read-only", { workspaceRoots: [] }).profile,
+  );
+  assert.throws(() => reviewPermissionProfile({ type: "disabled" }), /managed sandbox/);
+  assert.throws(() => reviewPermissionProfile({ type: "external", network: { type: "public" } }), /managed sandbox/);
 });

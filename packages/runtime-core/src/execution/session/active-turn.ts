@@ -5,6 +5,7 @@
 import type { UIMessageChunk } from "ai";
 
 import type { ReadExecPolicyRules } from "../../agent/exec-policy-rules.js";
+import { resolveContextWindow } from "../../context/budget.js";
 import { ContextEngine } from "../../context/engine/context-engine.js";
 import type { ExecutionEnvironment } from "../../context/environment.js";
 import { sessionModelHistoryDigest } from "../../harness/messages.js";
@@ -15,6 +16,7 @@ import { canonicalDigest } from "../../protocol/canonical.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
 import { ModelCatalog } from "../../tools/core/loadout.js";
 import { OperationRegistry } from "../../tools/executed-tool-calls.js";
+import type { ReviewInspection } from "../../tools/guardian/inspection.js";
 import { createModelApprovalReviewer } from "../../tools/guardian/reviewer.js";
 import { reviewNetworkConnection } from "../../tools/network-approval.js";
 import { createExecutionPlane, type ExecutionPlaneSettings } from "../../tools/orchestrator.js";
@@ -45,6 +47,7 @@ export interface SessionRuntimeHost extends AsyncDisposable, ModelProvider {
   readonly frozenCatalog: SessionRuntimeFrozenCatalog;
   readonly expectedBoundary?: ContextProjectionBinding;
   readonly workspaceAttached: boolean;
+  runReviewCommand: ReviewInspection["run"];
   workspaceDigest(): Promise<string> | string;
   environment(revision: number | undefined): Promise<ExecutionEnvironment> | ExecutionEnvironment;
   executionOptions: ToolRegistryHostInput["executionOptions"];
@@ -104,6 +107,10 @@ export class ActiveTurn implements SessionHostPorts {
           { modelId, settingsRevision, context, claim: (id) => this.#claim(id, view.position) },
           deadline,
         );
+      },
+      {
+        inputCapacity: () => resolveContextWindow(host.currentModel.limits).inputCapacity,
+        run: (command, signal) => host.runReviewCommand(command, signal),
       },
       () => signal,
     );

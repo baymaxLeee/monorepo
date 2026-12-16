@@ -8,7 +8,7 @@ import { errorInfo, modelRunSettledFacts, usageOf } from "../facts.js";
 import { fact, transition } from "./commit.js";
 import { failChange, settleContextModelRun, startChange, startContextModelRun } from "./context-changes.js";
 
-/** Shared owner for every provider call used to build a context checkpoint. */
+/** Shared owner for provider calls during compaction and policy review. */
 export class RuntimeContextChangeExecution {
   constructor(
     private readonly session: RuntimeTurnAttemptSession,
@@ -24,9 +24,9 @@ export class RuntimeContextChangeExecution {
     readonly modelId: string;
     readonly settingsRevision: number;
     claim(modelRunId: string): Promise<void>;
-    invoke(): Promise<T>;
+    invoke(advance: (usage: LanguageModelUsage) => Promise<void>): Promise<T>;
   }): Promise<T> {
-    const modelRunId = await this.allocateModelRunId();
+    let modelRunId = await this.allocateModelRunId();
     await this.session.transition({ at: new Date().toISOString(), commitId: `${modelRunId}:started` }, (view) => {
       if (view.modelRuns[modelRunId] !== undefined) {
         throw new Error(`Context ModelRun identity ${modelRunId} already exists`);
@@ -67,7 +67,31 @@ export class RuntimeContextChangeExecution {
     });
     try {
       await input.claim(modelRunId);
-      const result = await input.invoke();
+      const result = await input.invoke(async (usage) => {
+        if (this.options.kind !== "policy-review")
+          throw new Error("Only policy reviews may request an investigation step");
+        const previous = modelRunId;
+        const next = await this.allocateModelRunId();
+        await this.session.transition({ at: new Date().toISOString(), commitId: `${next}:started` }, (view) => {
+          if (
+            view.contextChanges[this.changeId]?.status !== "running" ||
+            view.modelRuns[previous]?.status !== "running" ||
+            view.modelRuns[next]
+          )
+            throw new Error("Review no longer owns its current model step");
+          return transition([
+            ...settleContextModelRun({ modelRunId: previous, usage: usageOf(usage), finishReason: "tool-calls" }),
+            ...startContextModelRun({
+              changeId: this.changeId,
+              modelRunId: next,
+              modelId: input.modelId,
+              settingsRevision: input.settingsRevision,
+            }),
+          ]);
+        });
+        modelRunId = next;
+        await input.claim(modelRunId);
+      });
       await this.session.transition({ at: new Date().toISOString(), commitId: `${modelRunId}:completed` }, (view) =>
         view.modelRuns[modelRunId]?.status === "settled"
           ? { replayOf: modelRunId }
@@ -92,7 +116,7 @@ export class RuntimeContextChangeExecution {
             ? { replayOf: modelRunId }
             : transition(modelRunSettledFacts({ modelRunId, outcome: "failed", error: errorInfo(error) })),
         );
-      } else await this.fail(error);
+      } else await this.fail(new Error("Automatic policy review failed"));
       throw error;
     }
   }
@@ -135,7 +159,7 @@ export async function runTrackedPolicyReview<T extends { readonly usage: Languag
     readonly modelId: string;
     readonly settingsRevision: number;
     claim(modelRunId: string): Promise<void>;
-    invoke(): Promise<T>;
+    invoke(advance: (usage: LanguageModelUsage) => Promise<void>): Promise<T>;
   },
 ): Promise<T> {
   const changeId = policyReviewId(owner.turnId, input.request);

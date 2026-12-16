@@ -1947,7 +1947,21 @@ async function recordedPageReads(contents: string[], journal?: MemoryJournal) {
   return { session, run, view: (await session.load()).view };
 }
 
-async function pendingApproval(scenario: "normal" | "small" | "oversized" | "cancel" | "failure" | "stale" | "local") {
+async function pendingApproval(
+  scenario:
+    | "inspect"
+    | "truncated-result"
+    | "large-result"
+    | "abort-inspection"
+    | "invalid-command"
+    | "normal"
+    | "small"
+    | "oversized"
+    | "cancel"
+    | "failure"
+    | "stale"
+    | "local",
+) {
   const writes: string[] = [];
   let stored: Awaited<ReturnType<SessionModelContext["loadCheckpoint"]>> = null;
   class ApprovalJournal extends MemoryJournal {
@@ -1987,10 +2001,39 @@ async function pendingApproval(scenario: "normal" | "small" | "oversized" | "can
   const abort = new AbortController();
   const claims: string[] = [];
   const requests: string[] = [];
+  const inspections: string[] = [];
+  let inspected = false;
   const model = new MockLanguageModelV4({
     async doStream({ prompt, responseFormat }) {
       const tokens = estimateModelContextTokens(prompt);
       const reviewing = responseFormat?.type === "json" && responseFormat.name === "approval_review";
+      if (
+        reviewing &&
+        !inspected &&
+        ["inspect", "large-result", "truncated-result", "abort-inspection", "invalid-command"].includes(scenario)
+      ) {
+        inspected = true;
+        const extra = scenario === "invalid-command" ? { sandbox_permissions: "require_escalated" } : {};
+        return {
+          stream: convertArrayToReadableStream([
+            { type: "stream-start", warnings: [] },
+            {
+              type: "tool-call",
+              toolCallId: "inspect",
+              toolName: "bash",
+              input: JSON.stringify({ command: "ls .git", ...extra }),
+            },
+            {
+              type: "finish",
+              finishReason: { unified: "tool-calls", raw: undefined },
+              usage: {
+                inputTokens: { total: tokens, noCache: tokens, cacheRead: 0, cacheWrite: 0 },
+                outputTokens: { total: 5, text: 5, reasoning: 0 },
+              },
+            },
+          ]),
+        };
+      }
       return {
         stream: convertArrayToReadableStream([
           { type: "stream-start", warnings: [] },
@@ -2038,6 +2081,21 @@ async function pendingApproval(scenario: "normal" | "small" | "oversized" | "can
         workspaceAttached: true,
         workspaceDigest: () => "workspace",
         environment: () => assert.fail(),
+        async runReviewCommand(command, signal) {
+          inspections.push(command);
+          if (scenario === "abort-inspection") abort.abort();
+          signal.throwIfAborted();
+          return {
+            type: "exit",
+            outputMetadata: {
+              stdout: { truncated: scenario === "truncated-result", totalBytes: 20 },
+              stderr: { truncated: false, totalBytes: 0 },
+            },
+            stdout: "review-only-evidence".repeat(scenario === "large-result" ? 10000 : 1),
+            stderr: "",
+            exitCode: 0,
+          };
+        },
         executionOptions: () => assert.fail("Approval must not execute the pending file write"),
         loadCheckpoint: () => stored,
         saveBoundary({ modelRunId }) {
@@ -2108,8 +2166,56 @@ async function pendingApproval(scenario: "normal" | "small" | "oversized" | "can
       await services.close();
     }
   };
-  return { session, decide, input, before, requests, writes, claims, model, previous };
+  return { session, decide, input, before, requests, writes, claims, model, previous, inspections };
 }
+
+test("inspection and verdict claim separate model runs for one review without executing the pending call", async () => {
+  const { session, decide, model, claims, inspections } = await pendingApproval("inspect");
+  assert.equal((await decide()).type, "allow");
+  assert.deepEqual(inspections, ["ls .git"]);
+  assert.equal(model.doStreamCalls.length, 2);
+  assert.match(JSON.stringify(model.doStreamCalls[1]!.prompt), /review-only-evidence/);
+  const { view } = await session.load();
+  const reviews = Object.values(view.contextChanges).filter((change) => change.kind === "policy-review");
+  assert.equal(reviews.length, 1);
+  assert.equal(reviews[0]!.outcome, "completed");
+  const runs = Object.values(view.modelRuns).filter(
+    (run) => "changeId" in run.owner && run.owner.changeId === reviews[0]!.changeId,
+  );
+  assert.deepEqual(
+    runs.map((run) => run.modelRunId),
+    claims.slice(1),
+  );
+  assert.deepEqual(
+    runs.map((run) => [run.finishReason, run.usage?.outputTokens]),
+    [
+      ["tool-calls", 5],
+      ["stop", 1],
+    ],
+  );
+  assert.doesNotMatch(JSON.stringify(view), /review-only-evidence/);
+  assert.equal(view.calls.write?.status, "requested");
+  assert.equal(Object.keys(view.attempts).length, 0);
+  assert.equal((await decide()).type, "deny");
+  assert.equal(model.doStreamCalls.length, 2);
+  assert.equal(inspections.length, 1);
+});
+
+test("invalid inspection arguments, abort, truncated and oversized output fail without another model request", async () => {
+  for (const scenario of ["invalid-command", "abort-inspection", "large-result", "truncated-result"] as const) {
+    const { session, decide, model, inspections } = await pendingApproval(scenario);
+    assert.equal((await decide()).type, "deny", scenario);
+    assert.equal(model.doStreamCalls.length, 1);
+    assert.deepEqual(inspections, scenario === "invalid-command" ? [] : ["ls .git"]);
+    const { view } = await session.load();
+    assert.equal(
+      Object.values(view.contextChanges).find((change) => change.kind === "policy-review")?.outcome,
+      "failed",
+    );
+    assert.doesNotMatch(JSON.stringify(view), /review-only-evidence/);
+    assert.equal(Object.keys(view.attempts).length, 0);
+  }
+});
 
 test("final approval budgets the frozen action, compacts once and preserves unresolved work and user intent", async () => {
   const { session, decide, input, before, requests, writes, claims, model, previous } = await pendingApproval("normal");
@@ -2118,7 +2224,10 @@ test("final approval budgets the frozen action, compacts once and preserves unre
   assert.equal(model.doStreamCalls.length, 1);
   const { prompt, responseFormat } = model.doStreamCalls[0]!;
   assert.equal(responseFormat?.type, "json");
-  const size = estimateModelContextTokens(prompt) + estimateTextTokens(JSON.stringify(responseFormat));
+  const size =
+    estimateModelContextTokens(prompt) +
+    estimateTextTokens(JSON.stringify(responseFormat)) +
+    estimateTextTokens(JSON.stringify(model.doStreamCalls[0]!.tools));
   assert.ok(size <= 19_000, String(size));
   const evidence = prompt.at(-1);
   assert.ok(evidence?.role === "user" && evidence.content[0]?.type === "text");

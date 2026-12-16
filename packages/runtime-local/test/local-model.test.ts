@@ -135,11 +135,20 @@ describe("Local model", () => {
     const input = { command: "docker version", sandbox_permissions: "require_escalated" };
     const reviewer = createModelApprovalReviewer(
       () => model,
-      (_request, invoke) => invoke(),
+      (_request, invoke) =>
+        invoke(async () => {
+          throw new Error("Unexpected inspection");
+        }),
       async () => [
         { author: "user", content: "Check my local Docker version" },
         { author: "assistant", content: [{ type: "tool-call", toolCallId: "pending", toolName: "bash", input }] },
       ],
+      {
+        inputCapacity: () => 9000,
+        run: async () => {
+          throw new Error("Unexpected inspection");
+        },
+      },
     );
     const decision = await reviewer.review({
       toolCallId: "pending",
@@ -155,6 +164,7 @@ describe("Local model", () => {
 
     expect(decision.outcome).toBe("approve");
     expect(requests).toHaveLength(1);
+    expect(requests[0]?.options.tools).toMatchObject([{ name: "bash" }]);
     expect(requests[0]?.options.responseFormat).toMatchObject({
       type: "json",
       name: "approval_review",

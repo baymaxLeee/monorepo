@@ -136,9 +136,11 @@ canonical journal 与 bounded model projection 分离。每次 ModelRun 从权�
 
 [ContextEngine](../../packages/runtime-core/src/context/engine/context-engine.ts) 复用检查点时核对历史前缀、工作区、工具目录、投影版本和远端绑定。本地摘要只使用历史和固定压缩指令，切换模型、授权模式或日期引起的采样指令变化不会单独使它失效。远端压缩请求包含采样指令，还须核对指令摘要。复用历史不授予权限。采样和审核使用当前指令、授权与窗口预算。提交检查点和[接管运行中的 Turn](session-runtime.md#messages-查询与交互恢复)仍校验完整绑定。
 
-主采样前分别估算各类请求的输入，任一达到压缩阈值便尝试压缩允许覆盖的前缀。主模型按可见投影和已确认用量计量。自动审批预估包含审查指令、按来源封装的记录和结构化输出声明。远端压缩计入原始结果、上次替换项、指令和工具声明。触发压缩的估算写入 ContextChange，主模型的可用输出额度和上下文显示只使用主模型占用量。
+主采样前分别估算各类请求的输入，任一达到压缩阈值便尝试压缩允许覆盖的前缀。主模型按可见投影和已确认用量计量。自动审批预估包含审查指令、按来源封装的记录、只读工具声明和结构化输出声明。远端压缩计入原始结果、上次替换项、指令和工具声明。触发压缩的估算写入 ContextChange，主模型的可用输出额度和上下文显示只使用主模型占用量。
 
 自动审批在领取 policy-review ModelRun 前再按[完整请求](../../packages/runtime-core/src/tools/guardian/prompt.ts)核算一次，包括新生成的调用、附件、审批原因、冻结动作与权限范围。超过当前模型的安全输入容量时，ContextEngine 只选择最早未结算调用之前的完整历史前缀，保留跨步调用的整体边界。先验证[保留证据](sandbox-execution-modes.md)与动作能一起放入窗口，再沿用主采样的压缩与原子检查点提交路径。审核期间不替换同批工具的签发输入。无可用前缀、必要证据仍超限、压缩失败、取消或证据变化时拒绝本次操作。每次成功的压缩请求独立结算，只有准备成功的审核才会领取审核 ModelRun。审核估算和发送使用同一份[图片筛选规则](sandbox-execution-modes.md)，主模型历史和附件原件不变。
+
+[审核器](../../packages/runtime-core/src/tools/guardian/reviewer.ts)可在同一 policy-review ContextChange 内用 AI SDK 收集只读证据。每次继续采样前复算包含调查结果的输入，超限即拒绝。通过后在[同一提交](../../packages/runtime-core/src/harness/session-machine/context-execution.ts)中按 `tool-calls` 结算前一步用量并创建下一个 ModelRun，领取成功后才请求模型。最终裁决与最后一个 ModelRun 一起结算。调查命令和输出不作为主会话的 Call、消息或检查点保存，原调用仍由原执行器负责。
 
 模型输入窗口和传输字节上限独立生效。推理请求体超限或服务返回 HTTP 413 时，按 `model_request_too_large` 报告，禁止原样重试。主采样只有在尚未交付语义输出时才进入[已有的压缩恢复路径](../../packages/runtime-core/src/harness/generation.ts)，重新投影后最多再采样一次。审核调用超限直接拒绝，不重放工具或扩大授权。
 
@@ -229,7 +231,7 @@ Bash 保持一个模型工具，支持启动、轮询和 stdin；完整 stdout/s
 | [模型调用](../../packages/runtime-core/src/execution/model-port/call/run.ts)、[工具调用](../../packages/runtime-core/src/execution/tool-port/call-executor.ts) | 主循环的单次模型调用使用 `streamText`。`recordRun` 保留服务端工具结果的实际顺序。[工具注册表](../../packages/runtime-core/src/tools/registry.ts)在授权执行路径内用 `executeTool` 消费普通和流式输出。只预览 running 快照，最终结果各自提交一次。`executeCalls` 等待同批调用结束，失败时也要回收在途工作。 | `harness/messages.node.test.ts`、`tools/orchestrator.node.test.ts` |
 | [循环](../../packages/runtime-core/src/harness/agent-loop.ts)、[采样](../../packages/runtime-core/src/harness/generation.ts)、[收件](../../packages/runtime-core/src/harness/inbox.ts) | `runLoop` 每轮只驱动一个动作。`GenerationTask` 固定本次采样输入。`prepareBoundary` 读取纠偏和任务消息。消息消费、结果和压缩检查点都绑定已提交的日志前缀。 | `generation-steering.node.test.ts`、`context/history.test.ts` |
 | [工具编排](../../packages/runtime-core/src/tools/orchestrator.ts)、[执行计划](../../packages/runtime-core/src/protocol/session-events/families/attempt.ts) | `FrozenExecutionPlan` 绑定操作与权限。写入和解码共用 `EXECUTION_PLAN_VERSION`。执行前检查当前契约版本和许可。读取可并发，写入独占，沙箱拒绝后不能自动提权重试。 | `tools/{parallel,network-approval}.test.ts`、`tools/orchestrator.node.test.ts`、Desktop `sandbox.test.ts` |
-| [自动审核](../../packages/runtime-core/src/tools/guardian/reviewer.ts) | 同一 Turn 串行审核。先核算含动作的完整输入，再领取审核 ModelRun。只有完整返回且通过结构校验的判定可授权。 | `tools/guardian/reviewer.test.ts`、`execution/session/program.node.test.ts` |
+| [自动审核](../../packages/runtime-core/src/tools/guardian/reviewer.ts) | 同一 Turn 串行审核。先核算含动作的完整输入，每步单独领取审核 ModelRun。只有完整返回且通过结构校验的判定可授权。 | `tools/guardian/reviewer.test.ts`、`execution/session/program.node.test.ts` |
 | [子会话控制](../../packages/runtime-core/src/agent/control.ts)、[命令会话](../../packages/runtime-core/src/unified-exec/command-sessions.ts) | 子会话的投递与中断由会话树管理。清理命令只影响当前执行者，其他成员仍能使用共享工作区。 | `runs/delegation.test.ts`、`sandbox-assets/integration/delegation.ts`、`unified-exec/command-sessions.test.ts` |
 | [模型流](../../packages/runtime-core/src/execution/model-port/stream/emission.ts)、[消息流](../../packages/runtime-core/src/hosts/runtime/ui-message-stream.ts) | `toUIMessageStream` 发布模型增量。宿主按提交位置订阅、回放和结束。前端通过 `DefaultChatTransport` 和 `useChat` 消费同一协议。 | `hosts/runtime/ui-message-stream.integration.test.ts`、`useConversationChat.test.tsx` |
 

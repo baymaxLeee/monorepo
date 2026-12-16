@@ -12,6 +12,7 @@ import { reviewEvidence } from "./prompt.js";
 import { createModelApprovalReviewer } from "./reviewer.js";
 import { collectTranscript } from "./transcript.js";
 
+const noInspection = { inputCapacity: () => 32000, run: async () => assert.fail("unexpected inspection") };
 test("a refused review reports the model failure to its owner without logging evidence", async (t) => {
   const errorLog = t.mock.method(console, "error", () => undefined);
   const failure = Object.assign(new Error("private"), { code: "USER_TOKEN_QUOTA_EXCEEDED" });
@@ -22,8 +23,9 @@ test("a refused review reports the model failure to its owner without logging ev
           throw failure;
         },
       }),
-    async (_request, invoke) => invoke(),
+    async (_request, invoke) => invoke(async () => assert.fail("unexpected continuation")),
     async () => [],
+    noInspection,
   );
   await assert.rejects(
     reviewer.review({
@@ -37,7 +39,7 @@ test("a refused review reports the model failure to its owner without logging ev
   assert.equal(errorLog.mock.callCount(), 0);
 });
 
-test("model reviewer receives user intent and returns one structured decision without tools", async () => {
+test("model reviewer receives user intent and returns one structured decision without inspection", async () => {
   let stop: "stop" | "length" | "content-filter" = "stop";
   let assessment = {
     outcome: "deny",
@@ -68,7 +70,7 @@ test("model reviewer receives user intent and returns one structured decision wi
     () => model,
     async (request, invoke) => {
       requests.push(request.toolCallId);
-      return invoke();
+      return invoke(async () => assert.fail("unexpected continuation"));
     },
     async () => [
       { author: "user", content: "Tell Alex hello" },
@@ -91,6 +93,7 @@ test("model reviewer receives user intent and returns one structured decision wi
         ],
       },
     ],
+    noInspection,
   );
 
   const decision = await reviewer.review({
@@ -113,7 +116,10 @@ test("model reviewer receives user intent and returns one structured decision wi
   });
   assert.equal(model.doStreamCalls.length, 1);
   assert.deepEqual(requests, ["send-1"]);
-  assert.equal(model.doStreamCalls[0]?.tools, undefined);
+  assert.deepEqual(
+    model.doStreamCalls[0]?.tools?.map((tool) => tool.name),
+    ["bash"],
+  );
   assert.equal(model.doStreamCalls[0]?.responseFormat?.type, "json");
   assert.match(JSON.stringify(model.doStreamCalls[0]?.responseFormat), /risk_level/);
   assert.match(JSON.stringify(model.doStreamCalls[0]?.responseFormat), /user_authorization/);
@@ -142,7 +148,7 @@ test("model reviewer receives user intent and returns one structured decision wi
   assert.match(prompt, /Respect the latest applicable user instructions and their scope/);
   assert.match(prompt, /A one-time approval is not standing permission/);
   assert.match(prompt, /risk_level is critical/);
-  assert.match(prompt, /You have no tools/);
+  assert.match(prompt, /read-only/);
   assert.match(prompt, /APPROVAL REQUEST START/);
   assert.match(prompt, /planned-action evidence, not an end-user message/);
 
@@ -221,8 +227,9 @@ test("an incomplete reviewer decision fails closed with a diagnostic tied to the
     "risk-based-approval",
     createModelApprovalReviewer(
       () => model,
-      (_request, invoke) => invoke(),
+      (_request, invoke) => invoke(async () => assert.fail("unexpected continuation")),
       async () => [{ author: "user", content: "List containers" }],
+      noInspection,
     ),
     "pending",
     {
@@ -278,6 +285,7 @@ test("one reviewer owns one context change and abort removes a waiting review", 
       throw new Error("finished");
     },
     async () => [],
+    noInspection,
   );
   const request = (toolCallId: string, signal?: AbortSignal) =>
     reviewer.review(
@@ -371,4 +379,116 @@ test("review keeps recent images in source order across tool results and never t
     bounded.filter((p) => p.type !== "text"),
     [recent],
   );
+});
+
+test("the reviewer sees both the creation receipt and current state before judging a deletion", async () => {
+  const hash = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+  const calls: string[] = [];
+  const usage = {
+    inputTokens: { total: 32, noCache: 32, cacheRead: 0, cacheWrite: 0 },
+    outputTokens: { total: 4, text: 4, reasoning: 0 },
+  };
+  const model = new MockLanguageModelV4({
+    async doStream({ prompt, tools }) {
+      assert.deepEqual(
+        tools?.map((tool) => tool.name),
+        ["bash"],
+      );
+      const inspecting = !calls.length;
+      if (!inspecting) {
+        const original = prompt.find((message) => message.role === "user");
+        const current = prompt.find((message) => message.role === "tool");
+        assert.match(JSON.stringify(original), /write_file/);
+        assert.ok(JSON.stringify(original).includes(hash));
+        assert.ok(JSON.stringify(current).includes(hash));
+        assert.match(JSON.stringify(prompt), /rm -rf agent-temp/);
+      }
+      return {
+        stream: convertArrayToReadableStream([
+          { type: "stream-start", warnings: [] },
+          ...(inspecting
+            ? [
+                {
+                  type: "tool-call" as const,
+                  toolCallId: "inspect",
+                  toolName: "bash",
+                  input: JSON.stringify({ command: "shasum -a 256 agent-temp" }),
+                },
+              ]
+            : [
+                { type: "text-start" as const, id: "verdict" },
+                {
+                  type: "text-delta" as const,
+                  id: "verdict",
+                  delta: JSON.stringify({
+                    risk_level: "low",
+                    user_authorization: "medium",
+                    outcome: "allow",
+                    rationale: "unchanged temporary output",
+                  }),
+                },
+                { type: "text-end" as const, id: "verdict" },
+              ]),
+          { type: "finish", finishReason: { unified: inspecting ? "tool-calls" : "stop", raw: undefined }, usage },
+        ]),
+      };
+    },
+  });
+  const reviewer = createModelApprovalReviewer(
+    () => model,
+    async (_request, invoke) =>
+      invoke(async (usage) => {
+        assert.equal(usage.inputTokens, 32);
+        calls.push("next");
+      }),
+    async () => [
+      { author: "user", content: "Clean up your temporary output" },
+      {
+        author: "assistant",
+        content: [
+          {
+            type: "tool-call",
+            toolCallId: "write",
+            toolName: "write_file",
+            input: { path: "agent-temp", mode: "create", content: "test" },
+          },
+        ],
+      },
+      {
+        author: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: "write",
+            toolName: "write_file",
+            output: {
+              type: "json",
+              value: {
+                ok: true,
+                status: "completed",
+                data: { path: "agent-temp", created: true, sha256: hash, bytes: 4 },
+              },
+            },
+          },
+        ],
+      },
+    ],
+    {
+      inputCapacity: () => 32000,
+      run: async (command, signal) => {
+        signal.throwIfAborted();
+        calls.push(command);
+        return { type: "exit", stdout: hash + "  agent-temp", stderr: "", exitCode: 0 };
+      },
+    },
+  );
+  const decision = await reviewer.review({
+    toolCallId: "cleanup",
+    category: "exec-policy-rule",
+    reason: "forced deletion",
+    action: { toolName: "bash", action: { command: "rm -rf agent-temp" }, authority: {}, policyRevision: "policy" },
+  });
+  assert.equal(decision.outcome, "approve");
+  assert.deepEqual(calls, ["shasum -a 256 agent-temp", "next"]);
+  assert.equal(model.doStreamCalls.length, 2);
 });

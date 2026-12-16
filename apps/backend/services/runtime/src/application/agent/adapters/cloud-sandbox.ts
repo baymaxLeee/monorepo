@@ -13,6 +13,7 @@ import {
   type NetworkSandboxPolicy,
   workspaceMediaType,
   compilePermissionProfile,
+  reviewPermissionProfile,
   type PermissionProfile,
   permissionProfileFileAccess,
 } from "@repo/runtime-core";
@@ -616,6 +617,17 @@ export class RunSandbox implements Experimental_SandboxSession {
       }
       throw new Error("Sandbox helper returned an unknown process result.");
     });
+  }
+
+  runReviewCommand(command: string, parent: PermissionProfile, signal: AbortSignal) {
+    signal.throwIfAborted();
+    const permissionProfile = reviewPermissionProfile(parent);
+    return this.helperProcesses.run((process, abortSignal) =>
+      this.runAttempt(
+        { attempt: 1, environmentId: "cloud", permissionProfile, process, abortSignal },
+        { command, abortSignal: signal },
+      ),
+    );
   }
 
   run(options: {

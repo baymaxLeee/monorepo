@@ -123,6 +123,21 @@ export function clonePermissionProfile(profile: PermissionProfile): PermissionPr
   };
 }
 
+/** Intersect the frozen parent scope with the built-in read-only sandbox. */
+export function reviewPermissionProfile(parent: PermissionProfile): PermissionProfile {
+  if (parent.type !== "managed") throw new Error("Review requires a managed sandbox");
+  if (parent.fileSystem.type === "unrestricted")
+    return compilePermissionProfile(BUILT_IN_PERMISSION_PROFILE_READ_ONLY, { workspaceRoots: [] }).profile;
+  const entries = parent.fileSystem.entries.map(
+    ({ path, access }): FileSystemPermissionEntry => ({ path, access: access === "write" ? "read" : access }),
+  );
+  return {
+    type: "managed",
+    network: { type: "managed", endpoints: [] },
+    fileSystem: { type: "restricted", entries: cloneFileSystemEntries(entries) },
+  };
+}
+
 /** Widen writes for an approved command while retaining denials and network enforcement. */
 export function permissionProfileForApprovedCommand(
   profile: PermissionProfile,

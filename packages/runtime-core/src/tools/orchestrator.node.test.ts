@@ -434,6 +434,58 @@ test("risk-based approval maps reviewer approve and deny before execution", asyn
   }
 });
 
+test("denied destructive actions return the risk and require informed approval without executing or silently retrying", async () => {
+  const { session } = await callFixture({ command: "rm -rf ./data" });
+  const executor = createTestExecutor("risk-based-approval", {
+    approvalReviewer: reviewer({
+      outcome: "deny",
+      riskLevel: "high",
+      userAuthorization: "low",
+      reason: "data contains uncommitted user edits",
+    }),
+  });
+  try {
+    const plan = await executor.freezePlan((await session.load()).view, "call", "policy");
+    assert.equal(plan.decision.type, "deny");
+    await execution(session, 1).planCallExecution({ ...executionInput(plan), decision: plan.decision });
+    const { view } = await session.load();
+    assert.equal(view.calls.call?.outcome, "rejected");
+    assert.deepEqual(view.attempts, {});
+    assert.deepEqual(view.effects, {});
+    assert.deepEqual(view.interactions, {});
+    const output = JSON.stringify(await projectSessionModelMessages(view));
+    assert.match(output, /uncommitted user edits/);
+    assert.match(output, /Do not bypass/);
+    assert.match(output, /explicit approval/);
+  } finally {
+    await executor.close();
+  }
+});
+
+test("an in-scope refactor patch can replace a workspace file without individual approvals", async () => {
+  const { session } = await callFixture(
+    "*** Begin Patch\n*** Delete File: old.ts\n*** Add File: new.ts\n+export const value = 1;\n*** End Patch",
+    "apply_patch",
+  );
+  const executor = createTestExecutor("risk-based-approval", {
+    approvalReviewer: {
+      async review() {
+        return assert.fail("unexpected review");
+      },
+    },
+  });
+  try {
+    const plan = await executor.freezePlan((await session.load()).view, "call", "policy");
+    assert.equal(plan.decision.type, "allow");
+    assert.deepEqual((plan.authority as { accesses: unknown }).accesses, [
+      { path: "/workspace/old.ts", access: "write" },
+      { path: "/workspace/new.ts", access: "write" },
+    ]);
+  } finally {
+    await executor.close();
+  }
+});
+
 test("MCP approval binds the registration and offers session reuse only for stable identities", async () => {
   const executor = createTestExecutor("ask-for-approval");
   try {

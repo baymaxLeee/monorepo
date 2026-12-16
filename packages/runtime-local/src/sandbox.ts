@@ -15,6 +15,7 @@ import {
   SandboxManager,
   type SandboxOperation,
   compilePermissionProfile,
+  reviewPermissionProfile,
   type PermissionProfile,
 } from "@repo/runtime-core";
 
@@ -154,8 +155,34 @@ export class LocalSandbox {
     };
   }
 
+  async runReviewCommand(command: string, parent: PermissionProfile, signal: AbortSignal) {
+    signal.throwIfAborted();
+    const permissionProfile = reviewPermissionProfile(parent);
+    return this.processes.run((process, abortSignal) =>
+      this.execute(
+        {
+          process,
+          abortSignal,
+          permissionProfile,
+          attempt: 1,
+          environmentId: "local:review",
+          env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
+        },
+        "/bin/bash",
+        ["--noprofile", "--norc", "-c", command],
+        undefined,
+        signal,
+      ),
+    );
+  }
+
   async execute(
-    attempt: SandboxAttempt & { operation?: SandboxOperation; attachmentRoot?: string; maxOutputBytes?: number },
+    attempt: SandboxAttempt & {
+      operation?: SandboxOperation;
+      env?: NodeJS.ProcessEnv;
+      attachmentRoot?: string;
+      maxOutputBytes?: number;
+    },
     command: string,
     args: string[],
     input?: string,
@@ -181,7 +208,9 @@ export class LocalSandbox {
     const wrapped = this.manager.transform(attempt.permissionProfile, {
       operation: attempt.operation ?? "command",
       command: [command, ...args],
-      env: attempt.operation === "file-system-helper" ? this.environment : (this.shellEnvironment ?? this.environment),
+      env:
+        attempt.env ??
+        (attempt.operation === "file-system-helper" ? this.environment : (this.shellEnvironment ?? this.environment)),
       cwd: workingDirectory,
     });
     const launch = wrapped.sandbox;

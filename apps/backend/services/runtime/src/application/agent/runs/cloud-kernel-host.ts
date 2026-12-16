@@ -191,6 +191,10 @@ export class CloudKernelHost implements SessionRuntimeHost {
     return this.#catalog.executionEnvironment(authorizationMode);
   }
 
+  runReviewCommand(command: string, signal: AbortSignal) {
+    return this.#sandbox.runReviewCommand(command, this.frozenSettings.workspacePermissionProfile, signal);
+  }
+
   get workspaceAttached() {
     return this.#sandbox.attached;
   }

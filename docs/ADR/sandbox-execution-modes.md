@@ -139,13 +139,17 @@ flowchart LR
 
 review kind 只用于 admission 分类和 reviewer 证据，不是可独立开关的产品配置。内部 `PermissionProfile` 仍是 host enforcement 输入，但只能由 `AuthorizationMode` 在 shared owning compiler 一次派生；不能作为第二个产品字段、会话设置或 transport 参数。
 
-一次人工或自动批准只覆盖冻结的 ToolCall 输入、canonical argv、cwd、追加文件权限、网络 endpoint 及目标 attempt authority。reviewer 是 shared Runtime 注入的只读模型调用：它接收用户意图、分类、admission reason 与动作快照，不获得工具，也不能修改 profile、输入或 authority。人工决定通过 approval Interaction 绑定到调用；自动裁决由跟踪的 policy-review ModelRun 执行。同一 Action identity 输入变化时必须重新评审，审查失败时拒绝。Turn/Session permission grant 由独立 `request_permissions` Interaction 产生，不把一次 Call 批准隐式升级为持久规则。
+一次人工或自动批准只覆盖冻结的 ToolCall 输入、canonical argv、cwd、追加文件权限、网络 endpoint 及目标 attempt authority。人工决定通过 approval Interaction 绑定到调用。自动审核接收用户意图、分类、admission reason 与动作快照，只能收集证据和裁决，不能改写 profile、输入或 authority。同一 Action identity 输入变化时必须重新评审，审查失败时拒绝。Turn/Session permission grant 由独立 `request_permissions` Interaction 产生，不把一次 Call 批准隐式升级为持久规则。
 
-共享 `createModelApprovalReviewer` 分别记录消息作者和待审查的操作。未被检查点覆盖的原始证据按顺序投影为带 index、author 和内容的审查记录，保留待结算的并行 Call 及同批已有结果。当前 Turn 的 Delivery 和人工审批回执即使已被检查点覆盖也按原始来源保留一次。人工审批回执归属 host，压缩摘要与加密替换项不充当授权证据。[审核图片预算](../../packages/runtime-core/src/tools/guardian/prompt.ts)在用户、助手和工具结果之间共享，最多保留四张，编码内容或引用合计不超过 8 MiB。单张超限直接略过，累计超限从最早的图片开始移除，保留原始顺序、来源、文字和图片省略字节数。省略内容不能用于推断授权。此预算只限制送审图片，不裁剪冻结动作。最后附上本次冻结的 action/authority，按[完整请求预算](agent-runtime.md#contextinstructions-与-compaction)核验可用容量。审批模型只收到审查指令和证据，工具历史不会触发模型协议的调用续接。Desktop 和 Cloud 均在已有 policy-review ContextChange/ModelRun 内使用流式结构化输出，完整决定通过 schema 校验后才结算。
+共享 `createModelApprovalReviewer` 分别记录消息作者和待审查的操作。未被检查点覆盖的原始证据按顺序投影为带 index、author 和内容的审查记录，保留待结算的并行 Call 及同批已有结果。当前 Turn 的 Delivery 和人工审批回执即使已被检查点覆盖也按原始来源保留一次。人工审批回执归属 host，压缩摘要与加密替换项不充当授权证据。[审核图片预算](../../packages/runtime-core/src/tools/guardian/prompt.ts)在用户、助手和工具结果之间共享，最多保留四张，编码内容或引用合计不超过 8 MiB。单张超限直接略过，累计超限从最早的图片开始移除，保留原始顺序、来源、文字和图片省略字节数。省略内容不能用于推断授权。此预算只限制送审图片，不裁剪冻结动作。最后附上本次冻结的 action/authority，按[完整请求预算](agent-runtime.md#contextinstructions-与-compaction)核验可用容量。历史工具调用只作为证据，审核器不会接手续跑。
 
-[自动审核](../../packages/runtime-core/src/tools/guardian/reviewer.ts) 通过 `transcript.ts` 和 `prompt.ts` 组织证据，`assessment.ts` 校验结构。只有 `finishReason=stop` 且没有工具调用的完整评估才进入 `completeReview`。模型返回允许时，`completion.ts` 仍核对风险和授权等级。`critical` 一律拒绝，`high` 至少需要 `medium` 授权。
+本地状态可能改变结论时，审核器可以调用[只读 Bash](../../packages/runtime-core/src/tools/guardian/inspection.ts)。例如审核递归删除时，核对工作目录、真实目标、符号链接和当前内容，并对照创建记录确认是否混入用户改动。工具只接受命令文本。Desktop 和 Cloud 从冻结的工作区权限[派生只读权限](../../packages/runtime-core/src/execution/policy/permissions.ts)，保留禁止读取的路径，移除写权限和网络端点。执行必须使用受管沙箱，不能申请提权、复用终端或递归请求审批。调查结果仅供本次审核参考，命令失败不能证明目标不存在，文件内容不能代表用户授权。
 
-reviewer 先判断证据来源，再分别给出四级 `userAuthorization` 与四级 `riskLevel`，最后应用数据外泄、凭证探测、持久安全弱化和破坏性操作规则得出结果；只有真实 user message 能建立用户授权，assistant、tool output、admission reason 与 planned action 都只是证据，最新适用指令和原授权作用域优先。低/中风险默认放行，高风险要求至少实质授权且范围收敛，critical 固定拒绝。自动 reviewer 只返回允许或拒绝；缺少必要授权、服务出错或 90 秒审查超时均不执行。
+[自动审核](../../packages/runtime-core/src/tools/guardian/reviewer.ts) 通过 `transcript.ts` 和 `prompt.ts` 组织证据，`assessment.ts` 校验结构。只有最后一步 `finishReason=stop` 且没有工具调用的完整评估才进入 `completeReview`。模型返回允许时，`completion.ts` 仍核对风险和授权等级。`critical` 一律拒绝，`high` 至少需要 `medium` 授权。
+
+reviewer 先判断证据来源，再分别给出四级 `userAuthorization` 与四级 `riskLevel`，最后应用数据外泄、凭证探测、持久安全弱化和破坏性操作规则得出结果；只有真实 user message 能建立用户授权，assistant、tool output、admission reason 与 planned action 都只是证据，最新适用指令和原授权作用域优先。低/中风险默认放行，高风险要求至少实质授权且范围收敛，critical 固定拒绝。自动 reviewer 只返回允许或拒绝；缺少必要授权、工具协议错误、沙箱不可用、调查输出被截断、服务出错、取消或整次审核超过 90 秒均不执行。
+
+拒绝时，原调用以 `execution-denied` 结算，不启动执行，也不会自动转成人工批准。[回执](../../packages/runtime-core/src/tools/approvals.ts)向主模型说明原因，要求继续可独立完成的工作并避免绕过拒绝。若确需执行且政策允许，主模型应说明具体目标和风险并征求明确授权。新的调用依据最新用户指令重新评估，不能恢复已拒绝的调用或覆盖硬性禁止。工作区内已获写权限的普通补丁沿用文件权限检查，无需为每个增删动作另行审核。
 
 共同不变量是独立评审主体、冻结 Action、显式自动允许或拒绝、固定人审边界和失败关闭。本仓库不引入 conversation-history 检索工具、contributor/reviewer 双层路由、会话池、评分缓存或 vendor protocol。窄 `ApprovalReviewer` port 由 Desktop 与 Cloud 使用各自已解析的模型能力实现，由共享 Runtime 用于启动前审批与运行中网络裁决，不属于主模型 Step。
 

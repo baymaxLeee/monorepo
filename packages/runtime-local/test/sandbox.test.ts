@@ -151,6 +151,20 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
     }
   });
 
+  it("reviews the live workspace without writing to it or inheriting a terminal", async () => {
+    const target = join(sandbox.options.root, "review-target");
+    await writeFile(target, "current");
+    const signal = new AbortController().signal;
+    const inspected = await sandbox.runReviewCommand("cat review-target", profile, signal);
+    expect(inspected).toMatchObject({ stdout: "current", exitCode: 0 });
+    const write = await sandbox.runReviewCommand("printf replaced > review-target", profile, signal);
+    expect(write).not.toMatchObject({ type: "exit", exitCode: 0 });
+    expect(await readFile(target, "utf8")).toBe("current");
+    await expect(sandbox.runReviewCommand("true", profile, AbortSignal.abort())).rejects.toMatchObject({
+      name: "AbortError",
+    });
+  });
+
   it("binds TMPDIR on the executor only when the active profile grants temporary writes", async () => {
     const path = join(sandbox.options.scratch, "temp-authority");
     const readonly = compilePermissionProfile(":read-only", { workspaceRoots: [] }).profile;

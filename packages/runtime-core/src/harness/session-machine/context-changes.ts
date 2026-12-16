@@ -23,10 +23,14 @@ export function startContextModelRun(input: {
   ]);
 }
 
-export function settleContextModelRun(input: { readonly modelRunId: string; readonly usage?: Usage }): Commit {
+export function settleContextModelRun(input: {
+  readonly modelRunId: string;
+  readonly usage?: Usage;
+  readonly finishReason?: "tool-calls" | "stop";
+}): Commit {
   return commitOf(
     modelRunSettledFacts({
-      finishReason: "stop",
+      finishReason: input.finishReason ?? "stop",
       outcome: "completed",
       modelRunId: input.modelRunId,
       usage: input.usage,

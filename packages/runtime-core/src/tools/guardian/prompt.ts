@@ -1,10 +1,11 @@
-// Each review receives one complete AI SDK request.
+// Each review starts with the complete frozen action and its attributed evidence.
 import { getTopLevelMediaType } from "@ai-sdk/provider-utils";
-import { Output, type FilePart, type ImagePart, type UserContent } from "ai";
+import { Output, type ModelMessage, type FilePart, type ImagePart, type UserContent } from "ai";
 
 import { estimateModelContextTokens } from "../../context/active-context.js";
 import { estimateTextTokens } from "../../context/token-estimate.js";
 import { reviewAssessmentSchema } from "./assessment.js";
+import { inspectionTokens } from "./inspection.js";
 import { REVIEW_INSTRUCTIONS } from "./instructions.js";
 import type { ApprovalReviewRequest } from "./reviewer.js";
 import type { TranscriptEntry } from "./transcript.js";
@@ -90,12 +91,16 @@ const formatTokens = reviewOutput.responseFormat.then((format) => estimateTextTo
 
 /** The action is only known after sampling. Budget the same structured output in both phases. */
 export async function estimateReviewTokens(transcript: readonly TranscriptEntry[], request?: ApprovalReviewRequest) {
+  return estimateReviewInput([
+    { role: "user", content: request ? reviewEvidence(request, transcript) : transcriptEvidence(transcript) },
+  ]);
+}
+
+export async function estimateReviewInput(messages: readonly ModelMessage[]) {
   return (
+    inspectionTokens +
     (await formatTokens) +
-    estimateModelContextTokens([
-      { role: "system", content: REVIEW_INSTRUCTIONS },
-      { role: "user", content: request ? reviewEvidence(request, transcript) : transcriptEvidence(transcript) },
-    ])
+    estimateModelContextTokens([{ role: "system", content: REVIEW_INSTRUCTIONS }, ...messages])
   );
 }
 

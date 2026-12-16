@@ -428,6 +428,12 @@ export class LocalKernelHost implements SessionRuntimeHost {
     });
   }
 
+  runReviewCommand(command: string, signal: AbortSignal) {
+    return this.#input.workspaces.access(this.#input.sessionSnapshot.workspace, ({ sandbox }) =>
+      sandbox.runReviewCommand(command, this.#frozenSettings.workspacePermissionProfile, signal),
+    );
+  }
+
   get workspaceAttached() {
     return true;
   }

@@ -20,7 +20,7 @@ Cloud PostgreSQL 与 Desktop SQLite 以 [`persistence-core.json`](../../schemas/
 
 排查模型请求被拒时，先查看 Turn 的错误码和[消息提示](../ADR/chat-ui-protocol.md)。[额度处理](../../packages/platform-client/src/quota.ts)区分本月用尽、其他请求正在预占、剩余不足和额度不可用。剩余量为拒绝当时的快照。普通 HTTP 429 不能单独证明平台额度不足。模型服务明确拒绝访问时保留 HTTP 状态，避免把权限问题当作断流重试。
 
-排查 `model_request_too_large` 时区分上下文估计与实际请求大小。自动审核失败时检查同一 Turn 的 policy-review ModelRun，操作保持拒绝。本机的[采样请求](../ADR/sandbox-execution-modes.md#本地推理与-provider-凭据)不经过云端 Runtime。
+排查 `model_request_too_large` 时区分上下文估计与实际请求大小。自动审核失败时检查同一 Turn 的 policy-review ContextChange 和所属 ModelRun。只读调查后可以出现多个 ModelRun，前一步的 `tool-calls` 不代表已批准。调查结果超窗时不会再发起模型请求，审核失败时操作保持拒绝。本机的[采样请求](../ADR/sandbox-execution-modes.md#本地推理与-provider-凭据)不经过云端 Runtime。
 
 排查压缩时要区分主模型占用量、自动审核证据和远端压缩请求大小。主采样成功后仍可能因新工具参数和权限范围触发压缩。查看同一 Turn 的 compaction 和 policy-review 记录，必要证据与动作无法一起放入输入窗口时会在审核调用前拒绝。一次压缩可以对应多个 ModelRun。若本地压缩请求超窗，检查同一 ContextChange 下是否有后续的小批次请求。即使各批正常停止，仍须核对完整替换后的输入能否放入安全窗口，单次输出用量包含推理，不能据此判断摘要长度。以 ContextChange 的结算结果确认检查点是否提交。失败时原检查点不变，各次已结算用量独立保留。
 

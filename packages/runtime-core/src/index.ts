@@ -143,6 +143,7 @@ export {
   canonicalNetworkEndpoint,
   clonePermissionProfile,
   compilePermissionProfile,
+  reviewPermissionProfile,
   permissionProfileSummary,
   protectedMetadataNames,
   type NetworkEndpointAuthority,
