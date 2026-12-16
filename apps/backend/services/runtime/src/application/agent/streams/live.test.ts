@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 
 import { ActiveStreamProjection, chatDataPartSchemas } from "@repo/runtime-core";
 import { MODEL_STREAM_RETRIES } from "@repo/runtime-core/testing";
-import { readUIMessageStream, type UIMessage, type UIMessageChunk } from "ai";
+import { createUIMessageStream, readUIMessageStream, type UIMessage, type UIMessageChunk } from "ai";
 
 import {
   ActiveRunStream,
+  activeRunStreamResponse,
   detachedActiveRunResponse,
   duplicateActiveRunResponse,
   registerActiveRunStream,
@@ -391,4 +393,48 @@ test("an active page-tool POST cannot give a duplicate submitter a second execut
   } finally {
     releaseActiveRunStream(active);
   }
+});
+
+test("a reader attached before journal replay receives the whole prefix and the next page call", async () => {
+  const active = new ActiveRunStream("session", "turn", 9n);
+  const response = activeRunStreamResponse(active);
+  const stalled = active.subscribe().getReader();
+  const body = (async () => {
+    const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let text = "";
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) return text;
+      text += next.value;
+      // The HTTP writer must wait for drain after a large tool result.
+      if (next.value.length > 65536) await setImmediate();
+    }
+  })();
+  const source = createUIMessageStream({
+    execute: async ({ writer }) => {
+      await Promise.resolve();
+      writer.write({ type: "start", messageId: "turn" });
+      for (let index = 0; index < 7; index++) {
+        writer.write({ type: "start-step" });
+        const id = String(index);
+        writer.write({ type: "reasoning-start", id });
+        writer.write({ type: "reasoning-delta", id, delta: "progress" });
+        writer.write({ type: "reasoning-end", id });
+        writer.write({ type: "text-start", id });
+        writer.write({ type: "text-delta", id, delta: "done" });
+        writer.write({ type: "text-end", id });
+        writer.write({ type: "tool-input-available", toolCallId: id, toolName: "act", input: {} });
+        writer.write({ type: "tool-output-available", toolCallId: id, output: index === 3 ? "x".repeat(90000) : "ok" });
+      }
+      await setImmediate();
+      writer.write({ type: "tool-input-available", toolCallId: "pending", toolName: "act", input: {} });
+      writer.write({ type: "finish", finishReason: "tool-calls" });
+    },
+  });
+  const [events] = await Promise.all([body, active.consume(source)]);
+  assert.equal(events.match(/"type":"tool-output-available"/g)?.length, 7);
+  assert.equal(events.match(/"toolCallId":"pending"/g)?.length, 1);
+  assert.match(events, /\[DONE\]/);
+  assert.equal((await stalled.read()).value?.type, "start");
+  await assert.rejects(stalled.read(), /fell behind/);
 });

@@ -129,7 +129,6 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
             if (response.status === 204) {
               setStreamProbe({ runId, sequence: ++streamProbeSequenceRef.current });
             } else if (response.ok) {
-              probeDelayRef.current = 2000;
               setStreamProbe(null);
               setIssue(null);
             }
@@ -221,7 +220,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
           }
           applyRuntimeTitle(id, title);
         },
-        onFinish: ({ isDisconnect, isError, isAbort }) => {
+        onFinish: ({ isDisconnect, isError, isAbort, finishReason }) => {
           if (connectedChatRef.current !== chat) return;
           setModelRetry(null);
           setContextCompaction(null);
@@ -232,7 +231,8 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
           if (!id) {
             return;
           }
-          if (isAbort) return;
+          if (isAbort || stoppingChatRef.current === chat) return;
+          if (finishReason !== undefined) probeDelayRef.current = 2000;
           if (isError || isDisconnect) {
             const snapshot = chat.messages;
             void api
@@ -311,6 +311,10 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
                 BigInt(next.active_attempt_epoch) > BigInt(finishedEpoch)
               ) {
                 await chat.resumeStream();
+              } else if (next.active_run_id && finishReason === undefined) {
+                // A proxy can end the response cleanly before the native finish.
+                // The same attempt can still be running or already parked.
+                setStreamProbe({ runId: next.active_run_id, sequence: ++streamProbeSequenceRef.current });
               }
             })
             .catch((error: unknown) => {
@@ -323,6 +327,17 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
   );
 
   const bindings = detail?.id === id ? detail.bindings : undefined;
+
+  const resumeIfIdle = useCallback(async () => {
+    if (connectedChatRef.current !== chat || stoppingChatRef.current === chat || isRunning(chat.status)) return;
+    try {
+      setStreamProbe(null);
+      probeDelayRef.current = 2000;
+      await chat.resumeStream();
+    } catch (error) {
+      if (connectedChatRef.current === chat) setIssue({ kind: "connection", message: getErrorMessage(error) });
+    }
+  }, [chat]);
 
   const submitResponse = useCallback<SubmitInteractionResponse>(
     async (command) => {
@@ -349,7 +364,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
           setIssue({ kind: "history", message: `Runtime 未接受响应（${response.outcome}），请重新同步。` });
           return false;
         }
-        if (!isRunning(chat.status)) await chat.resumeStream();
+        await resumeIfIdle();
         return true;
       } catch (error) {
         if (connectedChatRef.current === chat) {
@@ -359,7 +374,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
         return false;
       }
     },
-    [chat, id],
+    [api, chat, id, resumeIfIdle],
   );
   const interactionController = useInteractionResponseController({
     conversationId: id,
@@ -475,7 +490,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
       return;
     }
     const timer = setTimeout(() => {
-      if (connectedChatRef.current === chat && !isRunning(chat.status)) {
+      if (connectedChatRef.current === chat && stoppingChatRef.current !== chat && !isRunning(chat.status)) {
         probeDelayRef.current = Math.min(probeDelayRef.current * 2, 30_000);
         void chat.resumeStream().catch((error: unknown) => {
           if (connectedChatRef.current === chat)
@@ -537,6 +552,8 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
   const stopRun = useCallback(async () => {
     if (connectedChatRef.current !== chat || stoppingChatRef.current === chat) return;
     stoppingChatRef.current = chat;
+    setStreamProbe(null);
+    probeDelayRef.current = 2000;
     let confirmed = false;
     try {
       page?.stop();
@@ -611,9 +628,16 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
     [canStartHistoryMutation, chat, id],
   );
 
+  const waitingForPage =
+    page &&
+    bindings?.some(
+      (binding) =>
+        binding.status === "open" && binding.request.kind === "client-result" && !page.owns(binding.assistantMessageId),
+    );
   return {
     chat,
     interactionController,
+    resumeIfIdle,
     submitInteractionResponse: submitResponse,
     resumeOnLoad,
     detail,
@@ -621,7 +645,14 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
     historyReady,
     historyMutationPending,
     activeRunId,
-    issue,
+    issue:
+      issue ??
+      (waitingForPage
+        ? {
+            kind: "page" as const,
+            message: "请回到发起任务的页面。若该页面已关闭或刷新，请停止本轮，再从现有节点继续。",
+          }
+        : null),
     modelRetry,
     contextCompaction,
     contextUsage,

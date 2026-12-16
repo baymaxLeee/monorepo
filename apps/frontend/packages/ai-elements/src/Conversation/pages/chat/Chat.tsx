@@ -129,6 +129,7 @@ export function ChatSession({
   const {
     interactionController,
     submitInteractionResponse,
+    resumeIfIdle,
     resumeOnLoad,
     chat,
     detail,
@@ -203,6 +204,7 @@ export function ChatSession({
     conversationId: id,
     activeRunId,
     recoveryRunId: activeRunId ?? detail?.latest_run_id ?? null,
+    onAdmitted: resumeIfIdle,
   });
 
   const submit = useCallback(

@@ -1,7 +1,10 @@
 import { getDefaultHighWaterMark } from "node:stream";
+import { setImmediate } from "node:timers/promises";
 
 import { ActiveStreamProjection } from "@repo/runtime-core";
 import { createUIMessageStreamResponse, type UIMessageChunk } from "ai";
+
+import { logger } from "../../../infrastructure/observability/logger.js";
 
 export class ActiveRunStream {
   readonly #projection = new ActiveStreamProjection();
@@ -21,6 +24,10 @@ export class ActiveRunStream {
       if ((subscriber.desiredSize ?? 0) > 0) subscriber.enqueue(chunk);
       else {
         this.#subscribers.delete(subscriber);
+        logger.warn(
+          { runId: this.runId, attemptEpoch: this.attemptEpoch.toString() },
+          "Disconnecting stalled UI stream subscriber",
+        );
         subscriber.error(new Error("Stream reader fell behind; reconnect to resume."));
       }
     }
@@ -69,6 +76,14 @@ export class ActiveRunStream {
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
+        // Journal replay can produce an entire Turn in microtasks. Let HTTP
+        // writers handle drain before treating a full live queue as stalled.
+        for (const subscriber of this.#subscribers) {
+          if (subscriber.desiredSize === 0) {
+            await setImmediate();
+            break;
+          }
+        }
         this.publish(value);
       }
       this.close();

@@ -46,10 +46,12 @@ export function useAgentRunInputs({
   conversationId,
   activeRunId,
   recoveryRunId,
+  onAdmitted,
 }: {
   conversationId: string;
   activeRunId: string | null;
   recoveryRunId: string | null;
+  onAdmitted: () => void;
 }) {
   const { api } = useConversationProduct();
   const [pending, setPending] = useState<PendingInput[]>([]);
@@ -96,12 +98,13 @@ export function useAgentRunInputs({
           },
           { skipErrorNotify: true },
         );
+        onAdmitted();
         setPending((current) =>
           current.some((item) => item.clientMessageId === input.clientMessageId) ? current : [...current, input],
         );
       });
     },
-    [activeRunId, conversationId, submitDraft],
+    [activeRunId, api, conversationId, onAdmitted, submitDraft],
   );
 
   const acknowledgeDelivered = useCallback((deliveredIds: ReadonlySet<string>) => {

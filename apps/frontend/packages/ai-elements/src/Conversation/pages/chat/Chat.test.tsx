@@ -357,7 +357,8 @@ test("a submitted cloud request waits for the confirmed run before enabling stee
   expect(state.submitInput).not.toHaveBeenCalled();
 });
 
-test("a running attachment-only follow-up admits the uploaded file to the active run", async () => {
+test.each(["streaming", "ready"])("a follow-up resumes only a disconnected active run (%s)", async (status) => {
+  state.status = status;
   state.submitInput.mockImplementation(async (_id, runId, input) => ({
     clientMessageId: input.client_message_id,
     runId,
@@ -384,6 +385,7 @@ test("a running attachment-only follow-up admits the uploaded file to the active
       expect.anything(),
     ),
   );
+  expect(state.resumeStream).toHaveBeenCalledTimes(status === "ready" ? 1 : 0);
   expect(state.sendMessage).not.toHaveBeenCalled();
 });
 

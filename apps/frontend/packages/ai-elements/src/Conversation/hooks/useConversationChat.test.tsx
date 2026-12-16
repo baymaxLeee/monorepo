@@ -624,6 +624,31 @@ test("a detached active stream retries GET without polling the full conversation
   expect(mocks.fetch).toHaveBeenCalledTimes(historyReads);
 });
 
+test.each(["parked", "stopped", "unmounted"])("no automatic probe after a %s stream", async (state) => {
+  const view = await mount();
+  vi.useFakeTimers();
+  let sent!: Promise<void>;
+  await act(async () => {
+    sent = view.result.current.chat.sendMessage({ text: "hello" });
+  });
+  await chunk({ type: "start", messageId: "run" });
+  if (state === "parked") await chunk({ type: "finish", finishReason: "tool-calls" });
+  mocks.fetch.mockResolvedValueOnce(runningDetail);
+  await act(async () => {
+    mocks.controller!.close();
+    await sent;
+  });
+  expect(view.result.current.activeRunId).toBe("run");
+  if (state === "unmounted") view.unmount();
+  if (state === "stopped") {
+    mocks.fetch.mockResolvedValueOnce(runningDetail);
+    await act(async () => view.result.current.stopRun());
+    expect(mocks.cancel).toHaveBeenCalledOnce();
+  }
+  await act(async () => vi.advanceTimersByTimeAsync(2000));
+  expect(mocks.reconnect).not.toHaveBeenCalled();
+});
+
 test("a duplicate POST detached from its owner resumes instead of accepting an empty success stream", async () => {
   const view = await mount();
   const historyReads = mocks.fetch.mock.calls.length;
@@ -1622,7 +1647,12 @@ test.each([1, 2])(
   },
 );
 
-test("only the submitting page runs a call that parked between detached and idle probes", async () => {
+test.each([
+  ["detached", "snapshot"],
+  ["truncated", "snapshot"],
+  ["truncated", "act"],
+])("only the submitting page runs a call parked after a %s stream (%s)", async (stream, tool) => {
+  const actionResult = { ok: true, appeared: [], steps: [], values: {} };
   const { view, execute, deferred } = await parkPageAction(1);
   const parked = {
     id: "one",
@@ -1635,11 +1665,13 @@ test("only the submitting page runs a call that parked between detached and idle
         content: {
           parts: [
             {
-              type: "tool-snapshot",
-              toolCallId: "read",
+              type: `tool-${tool}`,
+              toolCallId: "next",
               state: "input-available",
-              input: {},
-              toolMetadata: { agent: { execution: "client", uiKind: "agent-ui" } },
+              input: tool === "act" ? { steps: [] } : {},
+              toolMetadata: {
+                agent: { execution: "client", uiKind: "agent-ui", effect: tool === "act" ? "write" : "read" },
+              },
             },
           ],
         },
@@ -1649,44 +1681,64 @@ test("only the submitting page runs a call that parked between detached and idle
       {
         source_session_id: "session",
         assistant_message_id: "assistant",
-        tool_call_id: "read",
-        interaction_id: "read-interaction",
+        tool_call_id: "next",
+        interaction_id: "next-interaction",
         subject_revision: 1,
-        idempotency_key: "read-response",
+        idempotency_key: "next-response",
         status: "open",
-        request: { kind: "client-result", prompt: "Complete snapshot in the client." },
+        request: { kind: "client-result", prompt: `Complete ${tool} in the client.` },
       },
     ],
   };
   vi.useFakeTimers();
   mocks.respond.mockResolvedValue({ outcome: "applied" });
   mocks.fetch.mockResolvedValue(parked);
-  mocks.auth
-    .mockResolvedValueOnce(
+  if (stream === "truncated") {
+    mocks.fetch.mockResolvedValueOnce({
+      ...parked,
+      active_attempt_epoch: "10",
+      messages: [],
+      interaction_bindings: [],
+    });
+    mocks.auth.mockResolvedValueOnce(
+      new Response(null, {
+        headers: { "x-agent-run-id": "assistant", "x-agent-attempt-epoch": "10" },
+      }),
+    );
+  } else {
+    mocks.auth.mockResolvedValueOnce(
       new Response(null, {
         status: 204,
         headers: { "x-agent-run-state": "active-detached", "x-agent-run-id": "assistant" },
       }),
-    )
-    .mockResolvedValueOnce(new Response(null, { status: 204, headers: { "x-agent-run-state": "idle" } }));
+    );
+  }
+  mocks.auth.mockResolvedValueOnce(new Response(null, { status: 204, headers: { "x-agent-run-state": "idle" } }));
   const probe = async () => {
-    await mocks.transportFetch!("/stream", { method: "GET" });
-    return null;
+    const response = await mocks.transportFetch!("/stream", { method: "GET" });
+    if (response.status === 204) return null;
+    return new ReadableStream<UIMessageChunk>({
+      start(controller) {
+        controller.enqueue({ type: "start", messageId: "assistant" });
+        controller.enqueue({ type: "start-step" });
+        controller.close();
+      },
+    });
   };
   mocks.reconnect.mockImplementationOnce(probe).mockImplementationOnce(probe);
   await act(async () => {
-    deferred.resolve({ ok: true, appeared: [], steps: [], values: {} });
+    deferred.resolve(actionResult);
   });
   expect(mocks.reconnect).toHaveBeenCalledOnce();
   await act(async () => vi.advanceTimersByTimeAsync(2000));
   expect(view.result.current.issue).toBeNull();
-  expect(view.result.current.chat.messages.at(-1)?.parts.at(-1)?.type).toBe("tool-snapshot");
-  expect(execute.mock.calls.map(([name]) => name)).toEqual(["act", "snapshot"]);
-  expect(mocks.respond).toHaveBeenLastCalledWith("one", "read-interaction", {
+  expect(view.result.current.chat.messages.at(-1)?.parts.at(-1)?.type).toBe(`tool-${tool}`);
+  expect(execute.mock.calls.map(([name]) => name)).toEqual(["act", tool]);
+  expect(mocks.respond).toHaveBeenLastCalledWith("one", "next-interaction", {
     source_session_id: "session",
     subject_revision: 1,
-    idempotency_key: "read-response",
-    value: { data: { ok: true, status: "completed", data: [] } },
+    idempotency_key: "next-response",
+    value: { data: { ok: true, status: "completed", data: tool === "act" ? actionResult : [] } },
   });
   await act(async () => {
     await view.result.current.recover();
@@ -1698,6 +1750,8 @@ test("only the submitting page runs a call that parked between detached and idle
   const observer = renderHook(() => useConversationChat("one", execute), { wrapper: CanvasHost });
   await waitFor(() => expect(observer.result.current.loading).toBe(false));
   expect(observer.result.current.detail?.bindings).toHaveLength(1);
+  expect(observer.result.current.issue).toMatchObject({ kind: "page" });
+  expect(mocks.send).toHaveBeenCalledOnce();
   expect(execute).toHaveBeenCalledTimes(2);
   expect(mocks.respond).toHaveBeenCalledTimes(2);
 });

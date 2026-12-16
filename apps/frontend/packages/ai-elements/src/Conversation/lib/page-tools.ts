@@ -49,6 +49,10 @@ export class PageToolSession {
     };
   }
 
+  owns(assistantMessageId: string) {
+    return assistantMessageId === this.ownerMessageId;
+  }
+
   async respond(
     messages: readonly ChatUIMessage[],
     binding: InteractionPresentationBinding,
@@ -56,7 +60,7 @@ export class PageToolSession {
   ) {
     const { assistantMessageId, toolCallId } = binding;
     if (
-      assistantMessageId !== this.ownerMessageId ||
+      !this.owns(assistantMessageId) ||
       binding.request.kind !== "client-result" ||
       this.handled.has(toolCallId) ||
       !controller.canSubmit(binding)

@@ -9,6 +9,7 @@ const issueLabels: Record<SessionIssue["kind"], string> = {
   history: "消息同步失败",
   connection: "连接或生成中断",
   session: "本次生成失败",
+  page: "等待原页面执行画布操作",
   local: "",
 };
 
