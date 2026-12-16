@@ -1,10 +1,10 @@
 import { type Chat, useChat } from "@ai-sdk/react";
 import { replaceEqualDeep } from "@tanstack/react-query";
-import { getToolName, isToolUIPart } from "ai";
+import { isToolUIPart } from "ai";
 import { type ComponentProps, type Ref, memo, useDeferredValue, useEffect, useMemo, useRef } from "react";
 
 import type { ChatUIMessage } from "../lib/chat-message";
-import { toolUiKind } from "../lib/conversation-messages";
+import { isPendingPageTool } from "../lib/conversation-messages";
 import { SessionGeneratingContext } from "../lib/session-host";
 import { AgentTreeObserver } from "./AgentTreeView";
 import { createSnapshotTailProjection } from "./chat-render-cache";
@@ -19,16 +19,8 @@ type ChatStreamProps = Omit<ComponentProps<typeof ChatTranscript>, "messages" | 
   onStatusChange: (status: Chat<ChatUIMessage>["status"]) => void;
   onCanvasChange?: () => void;
   onPageToolWaiting?: (waiting: boolean) => void;
-  onPageToolCalls?: (calls: readonly PageToolCall[]) => void;
   onActivePlanChange?: (plan: ActiveTodoList | null) => void;
   onPendingInputsDelivered?: (ids: ReadonlySet<string>) => void;
-};
-
-export type PageToolCall = {
-  assistantMessageId: string;
-  toolCallId: string;
-  toolName: string;
-  input: unknown;
 };
 
 type ChatStreamContentProps = ChatStreamProps & { inputReceipts?: readonly PendingAgentInput[] };
@@ -87,23 +79,6 @@ function hasStreamingToolInput(messages: ChatUIMessage[]) {
   );
 }
 
-function appendPageToolCalls(previous: readonly PageToolCall[], message: ChatUIMessage): readonly PageToolCall[] {
-  if (message.role !== "assistant") return previous;
-  const calls = message.parts.flatMap((part) =>
-    isToolUIPart(part) && part.state === "input-available" && !part.providerExecuted && toolUiKind(part) === "agent-ui"
-      ? [
-          {
-            assistantMessageId: message.id,
-            toolCallId: part.toolCallId,
-            toolName: getToolName(part),
-            input: part.input,
-          },
-        ]
-      : [],
-  );
-  return calls.length ? [...previous, ...calls] : previous;
-}
-
 // The only live SDK subscriber in the conversation UI. Keeping it below the
 // scroller shell means text deltas cannot re-render its provider or viewport.
 export const ChatStreamContent = memo(function ChatStreamContent({
@@ -112,7 +87,6 @@ export const ChatStreamContent = memo(function ChatStreamContent({
   onStatusChange,
   onCanvasChange,
   onPageToolWaiting,
-  onPageToolCalls,
   onActivePlanChange,
   onPendingInputsDelivered,
   scrollRef,
@@ -150,31 +124,14 @@ export const ChatStreamContent = memo(function ChatStreamContent({
     [],
   );
   const deliveredSteeringIds = projectDeliveredSteeringIds(messages);
-  const projectPageToolCalls = useMemo(
-    () =>
-      createSnapshotTailProjection<ChatUIMessage, readonly PageToolCall[]>([], appendPageToolCalls, (previous, next) =>
-        Object.is(replaceEqualDeep(previous, next), previous),
-      ),
-    [],
-  );
-  const pageToolCalls = projectPageToolCalls(messages);
   const last = messages.at(-1);
   const waiting =
     !!onPageToolWaiting &&
     last?.role === "assistant" &&
-    last.parts.some(
-      (part) =>
-        isToolUIPart(part) &&
-        part.state === "input-available" &&
-        !part.providerExecuted &&
-        toolUiKind(part) === "agent-ui",
-    );
+    last.parts.some((part) => isToolUIPart(part) && isPendingPageTool(part));
   useEffect(() => {
     onPageToolWaiting?.(waiting);
   }, [onPageToolWaiting, waiting]);
-  useEffect(() => {
-    onPageToolCalls?.(pageToolCalls);
-  }, [onPageToolCalls, pageToolCalls]);
   const canvasCallback = useRef(onCanvasChange);
   const pendingInputsDeliveredCallback = useRef(onPendingInputsDelivered);
   useEffect(() => {

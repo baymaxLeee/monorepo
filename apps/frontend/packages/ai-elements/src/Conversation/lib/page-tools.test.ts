@@ -14,7 +14,7 @@ const call: Extract<UIMessageChunk, { type: "tool-input-available" }> = {
   toolCallId: "call",
   toolName: "act",
   input: { steps: [] },
-  toolMetadata: { agent: { execution: "client", uiKind: "agent-ui" } },
+  toolMetadata: { agent: { execution: "client", uiKind: "agent-ui", effect: "write" } },
 };
 const binding: InteractionPresentationBinding = {
   sourceSessionId: "session",
@@ -136,6 +136,8 @@ test("only an open client page call with available input can execute after hydra
   } as const;
   const respond = (candidate: ChatUIMessage["parts"][number]) =>
     page.respond([{ id: "assistant", role: "assistant", parts: [candidate] }], next, interactionController);
+  await respond({ ...part, state: "approval-requested", approval: { id: "confirm" } });
+  await respond({ ...part, state: "approval-responded", approval: { id: "confirm", approved: false } });
   await respond({ ...part, providerExecuted: true });
   await respond({ ...part, toolMetadata: { agent: { execution: "server", uiKind: "agent-ui" } } });
   await respond({ ...part, toolMetadata: { agent: { execution: "client", uiKind: "question" } } });
@@ -154,5 +156,35 @@ test("only an open client page call with available input can execute after hydra
   expect(submit).toHaveBeenCalledTimes(2);
   expect(submit).toHaveBeenLastCalledWith(next, {
     data: { ok: false, status: "failed", error: { message: "page failed" } },
+  });
+});
+
+test("an unclassified page write from an older host cannot execute", async () => {
+  const execute = vi.fn(async () => "done");
+  const { chat, page, submit, interactionController } = renderer(execute);
+  await chat.sendMessage({ text: "change it" });
+  const next = { ...binding, toolCallId: "other", interactionId: "other" };
+  await page.respond(
+    [
+      {
+        id: "assistant",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-act",
+            toolCallId: "other",
+            state: "input-available",
+            input: { steps: [] },
+            toolMetadata: { agent: { execution: "client", uiKind: "agent-ui", effect: "update" } },
+          },
+        ],
+      },
+    ],
+    next,
+    interactionController,
+  );
+  expect(execute).toHaveBeenCalledOnce();
+  expect(submit).toHaveBeenLastCalledWith(next, {
+    data: { ok: false, status: "failed", error: { message: expect.stringContaining("页面写入审批") } },
   });
 });

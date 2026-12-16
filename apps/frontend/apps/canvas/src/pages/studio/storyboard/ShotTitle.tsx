@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 
 import t from "@/utils/i18n";
 
+import { idleAction, studioAction } from "../agent/studioAction";
 import { validateCanvasNodeName } from "../domain/canvasNodeNames";
 import { shotLabel } from "../domain/model";
 
@@ -15,18 +16,18 @@ const titleState = ({ value, disabled }: ShotControl) => ({ value, disabled });
 const titlePrimitive = definePrimitive({
   name: "storyboard-shot",
   options: { value: "string", disabled: "boolean", renameShot: "action" },
-  state: titleState,
+  state: (options: ShotControl) => ({ ...titleState(options), ...idleAction }),
   sync: titleState,
   agent: { actions: ["rename"] },
-  api: ({ options }) => ({
-    async rename(name: unknown) {
+  api: ({ options, store }) => ({
+    rename: studioAction(store, async (name: unknown) => {
       const current = options();
       if (current.disabled) throw new Error(t("当前分镜不可编辑"));
       if (typeof name !== "string") throw new Error(t("请输入节点名称"));
       const error = validateCanvasNodeName(name);
       if (error) throw new Error(error);
-      return name === current.value ? name : current.renameShot(name);
-    },
+      if (name !== current.value) await current.renameShot(name);
+    }),
   }),
   slots: (slot) => ({ root: slot({}) }),
 });

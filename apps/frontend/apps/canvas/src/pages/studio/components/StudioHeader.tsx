@@ -25,6 +25,7 @@ import {
 import { ActionButton } from "@/components/ActionButton";
 import t from "@/utils/i18n";
 
+import { idleAction, studioAction } from "../agent/studioAction";
 import type { StudioView } from "../domain/types";
 import { useStudioStore } from "../store";
 
@@ -46,19 +47,18 @@ const viewState = ({ value, shotCount, disabled }: ViewControl) => ({
 const viewPrimitive = definePrimitive({
   name: "studio-view",
   options: { value: "string", shotCount: "number", disabled: "boolean", changeView: "action" },
-  state: viewState,
+  state: (options: ViewControl) => ({ ...viewState(options), ...idleAction }),
   sync: viewState,
   controlled: ["value", "shotCount", "signatures"],
   agent: { actions: ["setView"] },
-  api: ({ options }) => ({
-    async setView(next: unknown) {
+  api: ({ options, store }) => ({
+    setView: studioAction(store, async (next: unknown) => {
       if (next !== "canvas" && next !== "storyboard") throw new Error(t("未知视图"));
       const current = options();
       if (current.disabled || (current.value !== next && !(await current.changeView(next)))) {
         throw new Error(t("视图切换未完成"));
       }
-      return next;
-    },
+    }),
   }),
   slots: (slot) => ({ root: slot({}) }),
 });

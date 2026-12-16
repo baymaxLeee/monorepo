@@ -38,6 +38,15 @@ export function isClientTool(part: ToolPart): boolean {
   );
 }
 
+export function isPendingPageTool(part: ToolPart) {
+  return (
+    isClientTool(part) &&
+    toolUiKind(part) === "agent-ui" &&
+    !part.providerExecuted &&
+    (part.state === "input-available" || (part.state === "approval-responded" && part.approval.approved))
+  );
+}
+
 export function isMCPTool(part: ToolPart): boolean {
   const agent = part.toolMetadata?.agent;
   return !!agent && typeof agent === "object" && "source" in agent && agent.source === "mcp";

@@ -55,6 +55,7 @@ function startExecutionFacts(
   input: {
     readonly plan: FrozenExecutionPlan;
     readonly attemptId: string;
+    readonly effectId?: string;
     readonly turnAttemptEpoch: number;
     readonly clearance: Clearance;
   },
@@ -64,7 +65,8 @@ function startExecutionFacts(
     throw new Error(`call ${input.plan.callId} cannot execute`);
   }
   requireClearance(input.clearance, executionBinding(view, input.plan));
-  return [
+  const ordinal = nextAttempt(view, call.callId);
+  const started = [
     ...(call.status === "requested"
       ? [fact("call.started", { callId: call.callId, clearedBy: input.clearance.clearedBy })]
       : []),
@@ -75,7 +77,7 @@ function startExecutionFacts(
       callId: call.callId,
       clearanceInteractionId:
         "interactionId" in input.clearance.clearedBy ? input.clearance.clearedBy.interactionId : undefined,
-      ordinal: nextAttempt(view, call.callId),
+      ordinal,
       policyRevision: input.plan.policyRevision,
       sandboxProfile: input.plan.sandboxProfile,
       turnAttemptEpoch: input.turnAttemptEpoch,
@@ -83,6 +85,35 @@ function startExecutionFacts(
       plan: input.plan,
     }),
     fact("attempt.started", { attemptId: input.attemptId }),
+  ];
+  if (call.executionOwner === "runtime") return started;
+  const { effectId } = input;
+  if (call.executionOwner !== "client" || call.capability.name === "ask_user" || !effectId)
+    throw new Error(`call ${call.callId} is not a dispatchable client Call`);
+  // Policy clearance and a resumed approval both dispatch the page effect
+  // atomically with the attempt. No host executor can recover a partial dispatch.
+  return [
+    ...started,
+    fact("effect.claimed", {
+      attemptId: input.attemptId,
+      callId: call.callId,
+      effectClass: input.plan.effectClass,
+      effectId,
+      inputDigest: canonicalDigest({ toolName: call.capability.name, input: call.input ?? {} }),
+      operationId: input.plan.operationId,
+    }),
+    fact("effect.dispatched", {
+      effectId,
+      hostExecutionId: `client:${effectId}`,
+      hostIncarnation: `client:${input.plan.turnId}`,
+      hostCapabilityDigest: input.plan.hostCapabilityDigest,
+    }),
+    fact("interaction.opened", {
+      interactionId: `interaction_${canonicalDigest({ sessionId: input.plan.sessionId, turnId: input.plan.turnId, callId: call.callId, attemptId: input.attemptId })}`,
+      request: { kind: "client-result", prompt: `Complete ${call.capability.name} in the client.` },
+      subject: { callId: call.callId },
+      subjectRevision: ordinal,
+    }),
   ];
 }
 
@@ -92,6 +123,7 @@ export function planExecution(
     readonly plan: ExecutionPlan;
     readonly decision: ExecutionPolicyDecision;
     readonly attemptId: string;
+    readonly effectId?: string;
     readonly turnAttemptEpoch: number;
   },
 ): Transition {
@@ -172,6 +204,7 @@ export function planExecution(
       return transition(
         startExecutionFacts(view, {
           attemptId: input.attemptId,
+          effectId: input.effectId,
           clearance: policyClearance(expected, input.decision.policy),
           plan: frozenAttemptPlan(view, input.plan),
           turnAttemptEpoch: input.turnAttemptEpoch,
@@ -180,58 +213,12 @@ export function planExecution(
   }
 }
 
-export function admitClientExecution(
-  view: SessionView,
-  input: {
-    readonly plan: ExecutionPlan;
-    readonly attemptId: string;
-    readonly effectId: string;
-    readonly effectInput: unknown;
-    readonly interactionId: string;
-    readonly turnAttemptEpoch: number;
-  },
-): Transition {
-  const call = view.calls[input.plan.callId];
-  if (call?.executionOwner !== "client" || call.capability.name === "ask_user") {
-    throw new Error(`call ${input.plan.callId} is not a dispatchable client Call`);
-  }
-  const expected = executionBinding(view, input.plan);
-  const ordinal = nextAttempt(view, call.callId);
-  return transition([
-    ...startExecutionFacts(view, {
-      attemptId: input.attemptId,
-      clearance: policyClearance(expected, input.plan.policyRevision),
-      plan: frozenAttemptPlan(view, input.plan),
-      turnAttemptEpoch: input.turnAttemptEpoch,
-    }),
-    fact("effect.claimed", {
-      attemptId: input.attemptId,
-      callId: call.callId,
-      effectClass: input.plan.effectClass,
-      effectId: input.effectId,
-      inputDigest: canonicalDigest(input.effectInput),
-      operationId: input.plan.operationId,
-    }),
-    fact("effect.dispatched", {
-      effectId: input.effectId,
-      hostExecutionId: `client:${input.effectId}`,
-      hostIncarnation: `client:${input.plan.turnId}`,
-      hostCapabilityDigest: input.plan.hostCapabilityDigest,
-    }),
-    fact("interaction.opened", {
-      interactionId: input.interactionId,
-      request: { kind: "client-result", prompt: `Complete ${call.capability.name} in the client.` },
-      subject: { callId: call.callId },
-      subjectRevision: ordinal,
-    }),
-  ]);
-}
-
 export function resumeApprovedExecution(
   view: SessionView,
   input: {
     readonly callId: string;
     readonly attemptId: string;
+    readonly effectId?: string;
     readonly turnAttemptEpoch: number;
   },
 ): Transition {

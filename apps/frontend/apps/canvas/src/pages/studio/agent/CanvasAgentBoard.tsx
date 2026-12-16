@@ -15,6 +15,7 @@ import { canvasNodeProtocol } from "../canvas/graph/nodeProtocol";
 import { validateCanvasNodeName } from "../domain/canvasNodeNames";
 import { useStudioStore, useStudioStoreApi } from "../store";
 import { boardArgs, creatable, signatures } from "./actions";
+import { idleAction, studioAction } from "./studioAction";
 
 type BoardNode = canvasnode.CanvasNode;
 function describeNode(node: BoardNode) {
@@ -73,11 +74,11 @@ const board = definePrimitive({
     findNode: "action",
     commands: "value",
   },
-  state: boardState,
+  state: (options: BoardOptions) => ({ ...boardState(options), ...idleAction }),
   sync: boardState,
   controlled: ["nodes", "selected", "editing", "signatures"],
   agent: { actions: Object.keys(signatures) },
-  api: ({ options }) => {
+  api: ({ options, store }) => {
     function current() {
       const state = options();
       if (state.disabled) throw new Error("画布暂不可操作");
@@ -94,58 +95,51 @@ const board = definePrimitive({
       return new Set(list.map((key) => node(key).NodeID));
     }
     return {
-      selectNodes(...args: unknown[]) {
+      selectNodes: studioAction(store, (...args: unknown[]) => {
         const selected = targets(args);
         current().commands.select(selected);
         return [...selected];
-      },
-      async createNode(...args: unknown[]) {
+      }),
+      createNode: studioAction(store, async (...args: unknown[]) => {
         const [type, x, y, text] = boardArgs.createNode.parse(args);
         const created = await current().commands.create(creatable[type], { x, y }, text);
         if (!created) throw new Error("未能创建节点，请检查模型配置和画布状态");
-        return describeNode(created);
-      },
-      async renameNode(...args: unknown[]) {
+      }),
+      renameNode: studioAction(store, async (...args: unknown[]) => {
         const [key, version, name] = boardArgs.renameNode.parse(args);
         const item = node(key, version);
         const error = validateCanvasNodeName(name);
         if (error) throw new Error(error);
         if (item.Type === canvasnode.CanvasNodeType.STORYBOARD_DRAFT) throw new Error("分镜草稿不可改名");
-        return describeNode(item.Name === name ? item : await current().commands.patch(item, { Name: name }));
-      },
-      async editContent(...args: unknown[]) {
+        if (item.Name !== name) await current().commands.patch(item, { Name: name });
+      }),
+      editContent: studioAction(store, async (...args: unknown[]) => {
         const [key, version, content] = boardArgs.editContent.parse(args);
         const item = node(key, version);
         if (!isEditableNode(item.Type) || item.ActiveTaskRunID) throw new Error("当前节点不可编辑");
-        return describeNode(
-          editableContent(item) === content ? item : await current().commands.patch(item, contentPatch(item, content)),
-        );
-      },
-      async moveNode(...args: unknown[]) {
+        if (editableContent(item) !== content) await current().commands.patch(item, contentPatch(item, content));
+      }),
+      moveNode: studioAction(store, async (...args: unknown[]) => {
         const [key, version, x, y] = boardArgs.moveNode.parse(args);
         const item = node(key, version);
         if (!(await current().commands.move(item, { x, y }))) throw new Error("节点移动未完成");
-        return describeNode(node(key));
-      },
-      async deleteNode(...args: unknown[]) {
+      }),
+      deleteNode: studioAction(store, async (...args: unknown[]) => {
         const [key, version] = boardArgs.deleteNode.parse(args);
         const item = node(key, version);
         if (item.Type === canvasnode.CanvasNodeType.STORYBOARD_DRAFT || item.ActiveTaskRunID)
           throw new Error("不能删除分镜草稿或生成中的节点");
         if (!(await current().commands.remove(item))) throw new Error("节点删除未完成");
-        return { deleted: key };
-      },
-      async connectNodes(...args: unknown[]) {
+      }),
+      connectNodes: studioAction(store, async (...args: unknown[]) => {
         const [source, target] = boardArgs.connectNodes.parse(args);
         if (source === target || !(await current().commands.connect(node(source), node(target))))
           throw new Error("节点连接未完成");
-        return { source, target };
-      },
-      async arrangeNodes(...args: unknown[]) {
+      }),
+      arrangeNodes: studioAction(store, async (...args: unknown[]) => {
         const selected = targets(args);
         if (!(await current().commands.arrange(selected))) throw new Error("未能整理节点布局");
-        return [...selected];
-      },
+      }),
     };
   },
   slots: (slot) => ({ root: slot({}) }),

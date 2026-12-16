@@ -493,7 +493,7 @@ test("client result admission settles its claimed Effect, Attempt and Call in on
       effectClass: name === "act" ? ("write" as const) : ("read" as const),
     };
     const beforeAdmission = store.commits.length;
-    await execution.admitClientExecution({ ...plan, effectInput: input });
+    await execution.startCallExecution(plan);
     assert.equal(store.commits.length, beforeAdmission + 1);
     const before = (await session.load()).view;
     const interaction = Object.values(before.interactions)[0];

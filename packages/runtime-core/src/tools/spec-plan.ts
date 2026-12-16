@@ -72,7 +72,6 @@ function propose(call: ToolPlanInput, input: unknown, policy: ToolPolicy, comman
   return {
     action: input,
     authority: { toolName, input, ...(mcpApprovalKey && { registration: mcpApprovalKey.digest }) },
-    once: mcpApprovalKey?.session === false,
     ...manifest,
   };
 }

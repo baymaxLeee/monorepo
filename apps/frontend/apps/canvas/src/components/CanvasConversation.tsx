@@ -40,7 +40,6 @@ export function CanvasConversation({
         externalRequest={request}
         requestBody={pageCapabilities}
         clientToolExecutor={page.execute}
-        preparePageContext={page.prepareContext}
       />
       <ChatWorkspacePanel conversationId={conversationId} />
     </div>

@@ -8,7 +8,7 @@ import type { ToolPolicySettings } from "./policy/tool-policy.js";
  * approvals and Attempts from another revision must never execute under the
  * new implementation.
  */
-export const EXECUTION_CONTRACT_REVISION = "execution-contract-v9";
+export const EXECUTION_CONTRACT_REVISION = "execution-contract-v10";
 
 export function executionPolicyRevision(settings: ToolPolicySettings, mode: ToolPolicySettings["authorizationMode"]) {
   return canonicalDigest({

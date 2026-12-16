@@ -34,15 +34,15 @@ Canvas Studio 独占 [UI SDK Agent Bridge](../../apps/frontend/apps/canvas/src/p
 
 [画布控件](../../apps/frontend/apps/canvas/src/pages/studio/agent/CanvasAgentBoard.tsx)按调用读取 Studio 的正式节点、位置、版本、正文或提示词、文本结果、连接关系以及 XYFlow 选区和当前编辑节点标识。它不发送屏幕图像、媒体签名地址或未保存的正文。页面状态来自[画布事件投影](0077-canvas-event-projection.md)，模型需要时重新读取。后台的只读 Canvas MCP 与页面动作分工独立。
 
-画布视图支持选中并定位、创建文本或生成节点、改名、修改正文或提示词、移动、连线、整理布局及删除普通节点。创建生成节点不会提交生成任务。视图切换和当前分镜改名继续使用编辑器入口。默认逐次确认，只读模式拒绝动作，自动允许模式仍须逐次确认画布写入。改名、正文修改、移动及删除要求传入节点版本，进入命令队列后在发送前再检查本地投影。未保存的正文阻止覆盖和删除，生成中或关联生成任务的删除仍受原业务规则约束。所有写入复用现有命令及服务端授权，成功后由增量事件更新正式图。整理布局的显示坐标也由该投影更新，保存失败时不展示未提交的布局。本地检查不能保证跨客户端原子写入，多步动作失败也不撤回已提交步骤。
+画布视图支持选中并定位、创建文本或生成节点、改名、修改正文或提示词、移动、连线、整理布局及删除普通节点。创建生成节点不会提交生成任务。视图切换和当前分镜改名继续使用编辑器入口。改名、正文修改、移动及删除要求传入节点版本，进入命令队列后在发送前再检查本地投影。未保存的正文阻止覆盖和删除，生成中或关联生成任务的删除仍受原业务规则约束。所有写入复用现有命令及服务端授权，成功后由增量事件更新正式图。自定义动作通过组件的 `pending` 和 `error` 暴露命令完成或失败，SDK 等待超时后报告仍在执行，不能据此重复提交。整理布局的显示坐标也由该投影更新，保存失败时不展示未提交的布局。本地检查不能保证跨客户端原子写入，多步动作失败也不撤回已提交步骤。
 
 项目列表的搜索表单采用 WebMCP 声明式 API。浏览器可以按关键词查询当前身份可见的项目，复用项目列表 API 的权限和分页，以结构化数据返回结果。[Chrome 声明式表单](https://developer.chrome.com/docs/ai/webmcp/declarative-api)。
 
-Studio 页面检测到 `document.modelContext.registerTool` 时，为浏览器注册同一组 WebMCP 工具，离开时注销。应用内助手和 WebMCP 共用一个 Bridge。动作只接受已声明的画布操作、视图切换与分镜改名，并按参数结构校验。确认框展示操作对象和改动内容。浏览器入口在用户确认后再次检查动作范围与当前权限，无需重复弹窗。UI SDK 在文档内保留离开页面的控件记录，跨画布导航加载新文档以隔离字段。
+Studio 页面检测到 `document.modelContext.registerTool` 时，为浏览器注册同一组 WebMCP 工具，离开时注销。应用内助手和 WebMCP 共用一个 Bridge。动作只接受已声明的画布操作、视图切换与分镜改名，并按参数结构校验。WebMCP 没有会话授权，只有该入口通过注册时的 `allow` 逐步展示操作对象和改动内容，确认后再次检查页面是否仍挂载、动作是否在允许范围内。UI SDK 在文档内保留离开页面的控件记录，跨画布导航加载新文档以隔离字段。
 
 Cloud、Canvas 和 Desktop 共用会话中的 MCP App renderer。宿主从已完成的 MCP 调用取出验证过的 HTML，将结果通过官方 JSON-RPC bridge 传入两层 opaque sandbox。内嵌应用可以读取本次调用的资源，也可提出文字追问。用户在宿主确认后文字追加至原草稿，随后由现有输入框提交。应用还可请求共享选中片段作为下一条用户消息的上下文；宿主展示内容，用户同意后按调用保存最新取值，发送成功后消费。宿主不向 iframe 提供连接凭据。参见 [AI SDK MCP Apps](https://ai-sdk.dev/docs/ai-sdk-core/mcp-apps)。
 
-Studio 助手的「画布操作」面板提供逐次确认、自动选中和定位、只读三种权限。用户可选择在下一条消息中附上发送时的选中节点 ID。页面工具返回的标签、字段值和动作步骤警告按 `private-untrusted` 数据处理。自定义控件通过 `definePrimitive` 的 `agent` 声明动作，前端 `allow` 负责用户确认，业务服务负责授权与保存。参见 [UI SDK Agent 指南](https://ui-sdk.dev/docs/agents/connect-an-agent/guide)和 [WebMCP 注册与工具标注](https://ui-sdk.dev/docs/agents/connect-an-agent/webmcp)。
+Studio 助手通过 `snapshot` 和 `query` 直接读取画布和选区。`act` 整批使用[会话审批](tool-execution-and-interactions.md)。请求批准时每次调用询问一次，帮我批准时由审核器根据本次动作与授权裁决，完全访问时直接执行。页面不再另设权限或附加选区消息。页面工具返回的标签、字段值和动作步骤警告按 `private-untrusted` 数据处理。自定义控件通过 `definePrimitive` 的 `agent` 声明动作，共用的 `allow` 校验动作和参数，业务服务负责授权与保存。参见 [UI SDK Agent 指南](https://ui-sdk.dev/docs/agents/connect-an-agent/guide)和 [WebMCP 注册与工具标注](https://ui-sdk.dev/docs/agents/connect-an-agent/webmcp)。
 
 原生 part 全量处理、消息操作与恢复遵守当前 [Chat UI 协议](chat-ui-protocol.md)。
 

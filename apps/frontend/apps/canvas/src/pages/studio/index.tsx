@@ -31,8 +31,7 @@ import t from "@/utils/i18n";
 
 import { createResourceFromExistingAsset } from "../resources/domain/actions";
 import { createCanvasBridge, useWebMCPRegistration } from "./agent/bridge";
-import { CanvasAgentSettings } from "./agent/CanvasAgentSettings";
-import { CanvasPermissionDialog } from "./agent/CanvasPermissionDialog";
+import { BrowserActionDialog } from "./agent/BrowserActionDialog";
 import { MaterialMatchButton } from "./assetMatching/MaterialMatchButton";
 import { useMaterialMatching } from "./assetMatching/useMaterialMatching";
 import { CanvasBoard, type CanvasBoardHandle } from "./canvas/CanvasBoard";
@@ -2340,7 +2339,6 @@ function StudioContent() {
                   }`}
                 />
               </div>
-              <CanvasAgentSettings bridge={page} />
               <div className="min-h-0 flex-1">
                 <CanvasConversation page={page} projectId={projectId} canvasId={canvasId} />
               </div>
@@ -2368,7 +2366,7 @@ function StudioContent() {
           />
         ) : null}
       </div>
-      <CanvasPermissionDialog bridge={page} />
+      <BrowserActionDialog bridge={page} />
     </section>
   );
 }

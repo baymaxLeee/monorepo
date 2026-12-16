@@ -87,7 +87,7 @@ export function createUIAgentToolManifests() {
       }),
       {
         capability: "interaction",
-        effect: name === "snapshot" ? "read" : "update",
+        effect: name === "act" ? "write" : "read",
         trust: "private-untrusted",
         execution: "client",
         uiKind: "agent-ui",

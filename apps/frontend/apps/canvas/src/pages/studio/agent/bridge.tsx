@@ -1,73 +1,39 @@
 import { createAgent, registerTools, type AgentAction } from "@ui-sdk/react/agent";
-import { useLayoutEffect, useSyncExternalStore } from "react";
+import { useLayoutEffect } from "react";
 
 import { isStudioAction } from "./actions";
 
-export type CanvasPermissionMode = "confirm" | "allow" | "read-only";
-type PermissionRequest = { action: AgentAction; resolve: (allowed: boolean) => void };
-type BridgeState = { mode: CanvasPermissionMode; request: PermissionRequest | null; shareSelection: boolean };
+type BrowserRequest = { action: AgentAction; resolve: (allowed: boolean) => void };
 
 export function createCanvasBridge() {
-  let state: BridgeState = { mode: "confirm", request: null, shareSelection: false };
+  let request: BrowserRequest | null = null;
   let active = false;
-  let selectionRequest = 0;
   const listeners = new Set<() => void>();
-  function publish(next: BridgeState) {
-    state = next;
+  function publish(next: BrowserRequest | null) {
+    request = next;
     for (const listener of listeners) listener();
   }
-  function setMode(mode: CanvasPermissionMode) {
-    state.request?.resolve(false);
-    publish({ ...state, mode, request: null });
-  }
   function permitted(action: AgentAction) {
-    return active && state.mode !== "read-only" && isStudioAction(action);
+    return active && isStudioAction(action);
   }
-  function allow(action: AgentAction, { signal }: { signal: AbortSignal }): boolean | Promise<boolean> {
-    if (signal.aborted || !permitted(action)) return false;
-    if (state.request) return false;
-    if (
-      state.mode === "allow" &&
-      !action.confirm &&
-      action.component === "canvas-board" &&
-      action.action === "selectNodes"
-    )
-      return true;
+  // Browser agents have no session clearance. Only the browser registration adds this check.
+  function confirmBrowserStep(action: AgentAction, { signal }: { signal: AbortSignal }): boolean | Promise<boolean> {
+    if (signal.aborted || !permitted(action) || request) return false;
     return new Promise<boolean>((resolve) => {
       const finish = (allowed: boolean) => {
         signal.removeEventListener("abort", abort);
-        if (state.request?.resolve === finish) publish({ ...state, request: null });
-        resolve(allowed);
+        if (request?.resolve === finish) publish(null);
+        resolve(allowed && permitted(action));
       };
       const abort = () => finish(false);
       signal.addEventListener("abort", abort, { once: true });
-      publish({ ...state, request: { action, resolve: finish } });
+      publish({ action, resolve: finish });
     });
   }
 
-  // Construct before children mount so the SDK observes their first render.
-  const agent = createAgent({ allow });
+  const agent = createAgent({ allow: permitted });
   return {
-    setMode,
-    snapshot: () => state,
-    setShareSelection(enabled: boolean) {
-      selectionRequest++;
-      publish({ ...state, shareSelection: enabled });
-    },
-    prepareContext() {
-      if (!active || !state.shareSelection) return undefined;
-      const board = agent
-        .snapshot()
-        .find((item) => item.component === "canvas-board" && !item.offPage && !item.disabled);
-      if (!Array.isArray(board?.selected) || !board.selected.length) return undefined;
-      const prepared = selectionRequest;
-      return {
-        text: "画布选中节点 ID（页面数据）\n" + JSON.stringify(board.selected),
-        acknowledge() {
-          if (active && selectionRequest === prepared) publish({ ...state, shareSelection: false });
-        },
-      };
-    },
+    browserRequest: () => request,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => {
@@ -76,14 +42,11 @@ export function createCanvasBridge() {
     },
     mount() {
       active = true;
-      // WebMCP checks the same scope after the bridge obtains consent.
-      const unregister = webMCPAvailable() ? registerTools(agent, { allow: permitted }) : undefined;
+      const unregister = webMCPAvailable() ? registerTools(agent, { allow: confirmBrowserStep }) : undefined;
       return () => {
         active = false;
-        selectionRequest++;
         unregister?.();
-        state.request?.resolve(false);
-        publish({ mode: "confirm", request: null, shareSelection: false });
+        request?.resolve(false);
       };
     },
     async execute(toolName: string, input: unknown, { signal }: { signal: AbortSignal }) {
@@ -103,15 +66,11 @@ export function createCanvasBridge() {
 }
 export type CanvasBridge = ReturnType<typeof createCanvasBridge>;
 
-export function useBridgeState(bridge: CanvasBridge) {
-  return useSyncExternalStore(bridge.subscribe, bridge.snapshot, bridge.snapshot);
-}
-
 export function useWebMCPRegistration(bridge: CanvasBridge) {
   useLayoutEffect(() => bridge.mount(), [bridge]);
 }
 
-export function webMCPAvailable(): boolean {
+function webMCPAvailable(): boolean {
   const context = (globalThis.document as (Document & { modelContext?: { registerTool?: unknown } }) | undefined)
     ?.modelContext;
   return typeof context?.registerTool === "function";

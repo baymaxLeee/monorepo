@@ -170,7 +170,7 @@ canonical journal 与 bounded model projection 分离。每次 ModelRun 从权�
 
 - provider tools：由 provider/AI SDK 完成，例如原生 web search；
 - local tools：由 Runtime executor 执行，例如 Bash、文件、artifact、host plugin；
-- UI client tools：只进入 root Agent 的 model catalog，由受信浏览器能力完成；frozen plan、Attempt、claimed/dispatched Effect 与 client-result Interaction 必须在一个 Runtime commit 原子准入，request/result 仍由 journal 结算。ChildSession 在 catalog projection 和 ModelRun result admission 两处都拒绝 UI capability。`ask_user` 同样只由 root Agent 发起；它在 root Session 持有自己的 question Interaction，且不创建 Attempt/Effect。
+- UI client tools：只进入 root Agent 的 model catalog，由受信浏览器能力完成。审批等待期间只保存审批计划和 approval Interaction。策略直接放行或批准后校验原计划，再在一个 Runtime commit 内原子准入执行计划、Attempt、claimed/dispatched Effect 与 client-result Interaction，request/result 仍由 journal 结算。ChildSession 在 catalog projection 和 ModelRun result admission 两处都拒绝 UI capability。`ask_user` 同样只由 root Agent 发起；它在 root Session 持有自己的 question Interaction，且不创建 Attempt/Effect。
 
 `ask_user` 是 question Interaction；`request_permissions` 是主动 PermissionGrant 请求。二者都不能替代精确 ToolCall approval。
 

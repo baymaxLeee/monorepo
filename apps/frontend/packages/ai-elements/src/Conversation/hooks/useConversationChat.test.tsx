@@ -1478,7 +1478,7 @@ test("Stop aborts a live page tool after the SDK stream has already paused", asy
     toolCallId: "update",
     toolName: "act",
     input: { steps: [] },
-    toolMetadata: { agent: { execution: "client", uiKind: "agent-ui" } },
+    toolMetadata: { agent: { execution: "client", uiKind: "agent-ui", effect: "write" } },
   });
   mocks.fetch.mockResolvedValueOnce({
     id: "one",
@@ -1512,7 +1512,7 @@ test("Stop aborts a live page tool after the SDK stream has already paused", asy
   expect(mocks.send).toHaveBeenCalledOnce();
 });
 
-async function parkPageAction(revision: number) {
+async function parkPageAction(revision: number, requireApproval = false) {
   const deferred = Promise.withResolvers<unknown>();
   const execute = vi.fn(async (name: string) => (name === "snapshot" ? [] : deferred.promise));
   const view = renderHook(() => useConversationChat("one", execute));
@@ -1527,8 +1527,14 @@ async function parkPageAction(revision: number) {
     toolCallId: "update",
     toolName: "act",
     input: { steps: [] },
-    toolMetadata: { agent: { execution: "client", uiKind: "agent-ui" } },
+    toolMetadata: { agent: { execution: "client", uiKind: "agent-ui", effect: "write" } },
   });
+  if (requireApproval) {
+    await chunk({ type: "tool-approval-request", toolCallId: "update", approvalId: "confirm" });
+    expect(execute).not.toHaveBeenCalled();
+    await chunk({ type: "tool-approval-response", approvalId: "confirm", approved: true });
+    expect(execute).not.toHaveBeenCalled();
+  }
   const request = { kind: "client-result", prompt: "Complete act in the client." };
   await chunk({
     type: "data-interaction-binding",
@@ -1662,4 +1668,19 @@ test("only the submitting page runs a call that parked between detached and idle
   expect(observer.result.current.detail?.bindings).toHaveLength(1);
   expect(execute).toHaveBeenCalledTimes(2);
   expect(mocks.respond).toHaveBeenCalledTimes(2);
+});
+
+test("an approved page action still waits for client dispatch and returns its result once", async () => {
+  const { execute, deferred } = await parkPageAction(1, true);
+  mocks.respond.mockResolvedValueOnce({ outcome: "applied" });
+  await act(async () => {
+    deferred.resolve({ ok: true, steps: [], appeared: [], values: {} });
+  });
+  expect(execute).toHaveBeenCalledOnce();
+  expect(mocks.respond).toHaveBeenCalledOnce();
+  expect(mocks.respond).toHaveBeenCalledWith(
+    "one",
+    "interaction",
+    expect.objectContaining({ idempotency_key: "response" }),
+  );
 });

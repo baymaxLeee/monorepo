@@ -28,7 +28,7 @@ import type { ChatUIMessage } from "../../lib/chat-message";
 import { validateConversationMessages } from "../../lib/conversation-messages";
 import { buildUserFilePart } from "../../lib/file-parts";
 import { createMCPAppContext } from "../../lib/mcp-app-context";
-import type { ClientToolExecutor, PreparePageContext } from "../../lib/page-tools";
+import type { ClientToolExecutor } from "../../lib/page-tools";
 import { useChatStore } from "../../store/useChatStore";
 
 const EMPTY_ATTACHMENTS: ConversationFile[] = [];
@@ -48,14 +48,12 @@ export function ChatSession({
   externalRequest,
   requestBody = EMPTY_REQUEST_BODY,
   clientToolExecutor,
-  preparePageContext,
 }: {
   conversationId: string;
   onCanvasChange?: () => void;
   externalRequest?: ExternalChatRequest | null;
   requestBody?: Record<string, unknown>;
   clientToolExecutor?: ClientToolExecutor;
-  preparePageContext?: PreparePageContext;
 }) {
   const forkConversation = useForkConversation(id);
   const [activatedSkillName, setActivatedSkillName] = useState<string | null>(null);
@@ -277,7 +275,7 @@ export function ChatSession({
       }
       promptRef.current?.clear();
       try {
-        const context = appContext.prepare(preparePageContext);
+        const context = appContext.prepare();
         if (context) parts.push({ type: "text", text: context.text });
         const sent = sendMessage({ parts }, { body: requestBody });
         // Sending returns to the live edge even when the user was reading paged history.
@@ -297,7 +295,6 @@ export function ChatSession({
       canStartHistoryMutation,
       chat,
       id,
-      preparePageContext,
       requestBody,
       canAppend,
       sendMessage,

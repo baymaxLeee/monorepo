@@ -19,12 +19,7 @@ import {
   type ExecutionPolicyDecision,
 } from "../../tools/permit.js";
 import { callSettled, toJsonValue } from "../call-facts.js";
-import {
-  admitClientExecution as clientExecutionTransition,
-  planExecution,
-  resumeApprovedExecution,
-  settleExecutionAttempt,
-} from "./attempts.js";
+import { planExecution, resumeApprovedExecution, settleExecutionAttempt } from "./attempts.js";
 import { commitTransitions, transition } from "./commit.js";
 import type { Transition } from "./commit.js";
 import { claimEffect, settleEffect, dispatchEffect, type ClaimEffectResult } from "./effects.js";
@@ -272,6 +267,7 @@ export class HostTransitions {
     },
   ) {
     const attemptId = input.attemptId ?? this.attemptId(input.callId);
+    const effectId = input.effectId ?? this.effectId(input.callId);
     const approvalAcceptedAtPlanStart =
       input.decision.type === "approval" &&
       (await this.session.load()).view.interactions[input.decision.interactionId]?.outcome === "accepted";
@@ -288,9 +284,6 @@ export class HostTransitions {
       }
       if (existing !== undefined) throw new Error(`Attempt ${attemptId} is already terminal`);
       const plan = this.executionPlan(view, input);
-      if (view.calls[input.callId]?.executionOwner !== "runtime" && input.decision.type === "allow") {
-        throw new Error("Only runtime calls enter physical execution");
-      }
       if (input.decision.type === "approval") {
         const exact = view.interactions[input.decision.interactionId];
         if (exact?.status === "open") return { replayOf: exact.interactionId };
@@ -322,6 +315,7 @@ export class HostTransitions {
           if (!approvalAcceptedAtPlanStart) return { replayOf: exact.interactionId };
           return resumeApprovedExecution(view, {
             attemptId,
+            effectId,
             callId: input.callId,
             turnAttemptEpoch: this.turnAttemptEpoch,
           });
@@ -349,38 +343,9 @@ export class HostTransitions {
       }
       return planExecution(view, {
         attemptId,
+        effectId,
         decision: input.decision,
         plan,
-        turnAttemptEpoch: this.turnAttemptEpoch,
-      });
-    });
-  }
-
-  admitClientExecution(input: RuntimeCallExecutionInput & { readonly effectInput: unknown; readonly at?: string }) {
-    const attemptId = input.attemptId ?? this.attemptId(input.callId);
-    const effectId = input.effectId ?? this.effectId(input.callId);
-    const interactionId = `interaction_${canonicalDigest({
-      sessionId: this.session.sessionId,
-      turnId: this.turnId,
-      callId: input.callId,
-      attemptId,
-    })}`;
-    return this.session.transition({ at: input.at ?? isoNow(), commitId: `${attemptId}:client-dispatched` }, (view) => {
-      const existing = view.attempts[attemptId];
-      if (
-        existing?.status === "running" &&
-        view.effects[effectId]?.status === "dispatched" &&
-        view.interactions[interactionId]?.status === "open"
-      ) {
-        return { replayOf: interactionId };
-      }
-      if (existing !== undefined) throw new Error(`Client Attempt ${attemptId} is only partially admitted`);
-      return clientExecutionTransition(view, {
-        plan: this.executionPlan(view, input),
-        attemptId,
-        effectId,
-        effectInput: input.effectInput,
-        interactionId,
         turnAttemptEpoch: this.turnAttemptEpoch,
       });
     });

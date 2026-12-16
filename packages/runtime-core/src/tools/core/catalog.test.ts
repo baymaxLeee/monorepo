@@ -175,7 +175,7 @@ test("UI agent bridge tools are opt-in for a turn", async () => {
     assert.deepEqual(await asSchema(manifest.tool.inputSchema).jsonSchema, inputSchema);
     assert.equal(manifest.tool.strict, false);
     assert.equal(manifest.policy.trust, "private-untrusted");
-    assert.equal(manifest.policy.effect, name === "snapshot" ? "read" : "update");
+    assert.equal(manifest.policy.effect, name === "act" ? "write" : "read");
     assert.equal(manifest.policy.execution, "client");
     assert.equal(manifest?.policy.uiKind, "agent-ui");
   }

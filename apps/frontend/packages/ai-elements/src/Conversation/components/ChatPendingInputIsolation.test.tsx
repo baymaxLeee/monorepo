@@ -65,10 +65,10 @@ test("text deltas do not publish another pending-input delivery event", async ()
   expect(onPendingInputsDelivered.mock.calls[1]?.[0]).toEqual(new Set(["first", "second"]));
 });
 
-test("the single SDK subscriber projects page calls without republishing them on text deltas", async () => {
-  const onPageToolCalls = vi.fn();
+test("the single SDK subscriber keeps approved page calls pending without republishing on text deltas", async () => {
+  const onPageToolWaiting = vi.fn();
   const onStatusChange = vi.fn();
-  const content = (input: string, text: string) => {
+  const content = (approved: boolean, text: string) => {
     sdk.messages = [
       {
         id: "assistant",
@@ -77,8 +77,9 @@ test("the single SDK subscriber projects page calls without republishing them on
           {
             type: "tool-act",
             toolCallId: "page-call",
-            state: "input-available",
-            input: { value: input },
+            state: "approval-responded",
+            approval: { id: "approval", approved },
+            input: { steps: [] },
             toolMetadata: { agent: { execution: "client", uiKind: "agent-ui" } },
           },
           { type: "text", text, state: "streaming" },
@@ -92,29 +93,19 @@ test("the single SDK subscriber projects page calls without republishing them on
         loading={false}
         branches={[]}
         onStatusChange={onStatusChange}
-        onPageToolCalls={onPageToolCalls}
+        onPageToolWaiting={onPageToolWaiting}
       />
     );
   };
-  const view = render(content("first", "start"));
-  await waitFor(() =>
-    expect(onPageToolCalls).toHaveBeenLastCalledWith([
-      {
-        assistantMessageId: "assistant",
-        toolCallId: "page-call",
-        toolName: "act",
-        input: { value: "first" },
-      },
-    ]),
-  );
-  onPageToolCalls.mockClear();
-
-  view.rerender(content("first", "next text"));
-  expect(onPageToolCalls).not.toHaveBeenCalled();
-
-  view.rerender(content("second", "next text"));
-  await waitFor(() => expect(onPageToolCalls).toHaveBeenCalledOnce());
+  const view = render(content(true, "start"));
+  await waitFor(() => expect(onPageToolWaiting).toHaveBeenLastCalledWith(true));
+  onPageToolWaiting.mockClear();
+  view.rerender(content(true, "delta"));
+  expect(onPageToolWaiting).not.toHaveBeenCalled();
+  view.rerender(content(false, "delta"));
+  await waitFor(() => expect(onPageToolWaiting).toHaveBeenLastCalledWith(false));
 });
+
 test("twenty text updates reuse the settled plan and files until their outputs change", () => {
   const readPlan = vi.fn(() => [{ step: "整理清单", status: "in_progress", deliverable: "artifact" }]);
   const readFiles = vi.fn(() => [

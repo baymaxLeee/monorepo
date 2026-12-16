@@ -302,7 +302,7 @@ export function SessionApproval({
                     "max_output_tokens",
                   ].includes(key),
               )) && (
-              <details className="w-full text-xs">
+              <details open={toolName === "act" || undefined} className="w-full text-xs">
                 <summary className="cursor-pointer">{networkAccess ? "发起连接的操作" : "操作详情"}</summary>
                 <ToolJsonBlock value={input} />
               </details>

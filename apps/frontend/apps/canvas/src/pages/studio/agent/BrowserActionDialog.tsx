@@ -9,11 +9,12 @@ import {
   AlertDialogTitle,
 } from "@repo/design-system";
 import type { AgentAction } from "@ui-sdk/react/agent";
+import { useSyncExternalStore } from "react";
 
 import { canvasNodeProtocol } from "../canvas/graph/nodeProtocol";
 import { useStudioStore } from "../store";
 import { boardArgs, creatable } from "./actions";
-import { useBridgeState, type CanvasBridge } from "./bridge";
+import { type CanvasBridge } from "./bridge";
 
 function describeChange(step: AgentAction, name: (id: string) => string) {
   const { action, args, confirm } = step;
@@ -56,8 +57,8 @@ function describeChange(step: AgentAction, name: (id: string) => string) {
   return undefined;
 }
 
-export function CanvasPermissionDialog({ bridge }: { bridge: CanvasBridge }) {
-  const { request } = useBridgeState(bridge);
+export function BrowserActionDialog({ bridge }: { bridge: CanvasBridge }) {
+  const request = useSyncExternalStore(bridge.subscribe, bridge.browserRequest, bridge.browserRequest);
   const nodes = useStudioStore((state) => state.nodesById);
   const names = new Set<string>();
   const duplicates = new Set<string>();
@@ -78,7 +79,7 @@ export function CanvasPermissionDialog({ bridge }: { bridge: CanvasBridge }) {
     <AlertDialog open={Boolean(request)} onOpenChange={(open) => !open && request?.resolve(false)}>
       <AlertDialogContent data-agent-hidden>
         <AlertDialogHeader>
-          <AlertDialogTitle>允许助手操作画布？</AlertDialogTitle>
+          <AlertDialogTitle>允许浏览器助手操作画布？</AlertDialogTitle>
           <AlertDialogDescription className="max-h-36 overflow-auto break-words">
             {request?.action.confirm ?? change?.effect}
           </AlertDialogDescription>

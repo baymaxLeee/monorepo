@@ -303,7 +303,7 @@ AI 界面不是普通聊天气泡加一个 loading spinner。优先使用 Vercel
 
 AI Elements 采用 [shadcn/ui 官方组合模式](https://ui.shadcn.com/docs/ai-elements)。基础组件由 CLI 生成，组合组件在 `@repo/ai-elements` 维护；映射见该包 `UPSTREAM.md`。Agent 步骤统一使用 `Trace*`，代码和工具输出使用 `CodeBlock*`；终端通过 `/terminal` 子路径按需加载。
 
-Canvas 创作页使用 UI SDK 给现有组件声明可读状态与动作。节点编辑、连线、布局、切换视图和分镜改名复用人工操作的业务校验与保存路径。画布写入需要明确确认。可信 React 页面可在顶层注册 `snapshot` / `query` / `act` 和 WebMCP，权限提示必须放在 `data-agent-hidden` 区域。会话内的 MCP App 使用独立的双层 sandbox iframe 展示工具随结果提供的 HTML。模型生成的 HTML 使用 Artifact iframe。页面工具注册权属于顶层应用。
+Canvas 创作页使用 UI SDK 给现有组件声明可读状态与动作。节点编辑、连线、布局、切换视图和分镜改名复用人工操作的业务校验与保存路径。应用内画布动作沿用会话三档审批，整批步骤只在会话里裁决一次。外部浏览器助手逐步请求确认。可信 React 页面可在顶层注册 `snapshot` / `query` / `act` 和 WebMCP，权限提示必须放在 `data-agent-hidden` 区域。会话内的 MCP App 使用独立的双层 sandbox iframe 展示工具随结果提供的 HTML。模型生成的 HTML 使用 Artifact iframe。页面工具注册权属于顶层应用。
 
 ### AI 交互规则
 

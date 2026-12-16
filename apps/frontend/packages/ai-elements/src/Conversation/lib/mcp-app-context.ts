@@ -1,7 +1,5 @@
 import { createContext } from "react";
 
-import type { PreparePageContext } from "./page-tools";
-
 // An app can replace its own pending context. Acknowledging a send must not
 // discard a newer selection that arrived while the model was streaming.
 type CallTool = (
@@ -20,15 +18,13 @@ export function createMCPAppContext(callTool?: CallTool) {
       if (text) entries.set(call, { text });
       else entries.delete(call);
     },
-    prepare(page?: PreparePageContext) {
-      const prepared = page?.();
+    prepare() {
       const batch = new Map(entries);
-      if (!batch.size) return prepared;
+      if (!batch.size) return undefined;
       const selection = "用户确认的工具界面数据\n" + JSON.stringify([...batch.values()]);
       return {
-        text: [prepared?.text, selection].filter(Boolean).join("\n"),
+        text: selection,
         acknowledge() {
-          prepared?.acknowledge();
           for (const [key, value] of batch) if (entries.get(key) === value) entries.delete(key);
         },
       };
