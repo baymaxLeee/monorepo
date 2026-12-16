@@ -40,7 +40,7 @@ export function useCanvasConnections({
 
   const pendingConnectionKeysRef = useRef(new Set<string>());
   const deleteNodes = useCallback(
-    async (items: canvasnode.CanvasNode[]) => {
+    async (items: canvasnode.CanvasNode[], beforeSave?: () => void) => {
       if (!items.length) return false;
       const draftItems = items.filter((item) => item.Type === canvasnode.CanvasNodeType.STORYBOARD_DRAFT);
       for (const item of draftItems) {
@@ -72,6 +72,7 @@ export function useCanvasConnections({
       }
       try {
         await enqueueCanvasMutation(async () => {
+          beforeSave?.();
           const result = await BatchDeleteCanvasNodes(
             {
               ProjectID: projectId,
@@ -99,15 +100,15 @@ export function useCanvasConnections({
   );
 
   const persistConnection = useCallback(
-    async (source: canvasnode.CanvasNode, target: canvasnode.CanvasNode) => {
+    async (source: canvasnode.CanvasNode, target: canvasnode.CanvasNode, beforeSave?: () => void) => {
       const connectionKey = `${source.NodeID}\u0000${target.NodeID}`;
       if (
         edgesRef.current.some((edge) => edge.source === source.NodeID && edge.target === target.NodeID) ||
-        target.IncomingEdges.some((edge) => edge.SourceNodeID === source.NodeID) ||
-        pendingConnectionKeysRef.current.has(connectionKey)
+        target.IncomingEdges.some((edge) => edge.SourceNodeID === source.NodeID)
       ) {
         return true;
       }
+      if (pendingConnectionKeysRef.current.has(connectionKey)) return false;
       const resolution = resolveConnection(source, target);
       if (!resolution.accepted) {
         toast.add({
@@ -120,6 +121,7 @@ export function useCanvasConnections({
       pendingConnectionKeysRef.current.add(connectionKey);
       try {
         await enqueueCanvasMutation(async () => {
+          beforeSave?.();
           const connected = await ConnectCanvasNodes(
             {
               ProjectID: projectId,
@@ -223,5 +225,5 @@ export function useCanvasConnections({
     [byID, deleteCanvasEdge, deleteNodes],
   );
 
-  return { connect, persistConnection, deleteSelectedElements };
+  return { connect, persistConnection, deleteNodes, deleteSelectedElements };
 }

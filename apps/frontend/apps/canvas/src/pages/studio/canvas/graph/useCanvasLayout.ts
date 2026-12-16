@@ -1,6 +1,6 @@
 import { toast } from "@repo/design-system";
 import { type Edge, type ReactFlowInstance } from "@xyflow/react";
-import { useCallback, useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, type MutableRefObject } from "react";
 
 import { BatchUpdateCanvasNodePositions } from "@/pages/studio/domain/persistence";
 import t from "@/utils/i18n";
@@ -17,7 +17,6 @@ export function useCanvasLayout({
   edges,
   nodesRef,
   edgesRef,
-  setNodes,
   instance,
   graphLoaded,
   onRefreshGraph,
@@ -28,7 +27,6 @@ export function useCanvasLayout({
   edges: Edge[];
   nodesRef: MutableRefObject<CanvasFlowNode[]>;
   edgesRef: MutableRefObject<Edge[]>;
-  setNodes: Dispatch<SetStateAction<CanvasFlowNode[]>>;
   instance?: ReactFlowInstance<CanvasFlowNode, Edge>;
   graphLoaded: boolean;
   onRefreshGraph: () => Promise<void>;
@@ -43,20 +41,17 @@ export function useCanvasLayout({
   }, [canvasId]);
 
   const arrangeNodes = useCallback(
-    async (targetNodeIDs?: Set<string>) => {
+    async (targetNodeIDs?: Set<string>, beforeSave?: () => void) => {
       const currentNodes = nodesRef.current;
       const targets = targetNodeIDs ?? new Set(currentNodes.map((node) => node.id));
       const positions = layoutCanvasNodes(currentNodes, edgesRef.current, targets);
       if (!positions) return false;
 
-      setNodes((current) =>
-        current.map((node) => {
-          const position = positions.get(node.id);
-          return position ? { ...node, position } : node;
-        }),
-      );
+      // The acknowledged projection updates XYFlow positions. A rejected layout
+      // must leave both the rendered board and the agent snapshot unchanged.
       try {
         await enqueueCanvasMutation(async () => {
+          beforeSave?.();
           const updated = await BatchUpdateCanvasNodePositions(
             {
               ProjectID: projectId,
@@ -88,7 +83,7 @@ export function useCanvasLayout({
         return false;
       }
     },
-    [canvasId, enqueueCanvasMutation, instance, onRefreshGraph, projectId, setNodes],
+    [canvasId, enqueueCanvasMutation, instance, onRefreshGraph, projectId],
   );
 
   useEffect(() => {
@@ -127,10 +122,11 @@ export function useCanvasLayout({
   }, [graphLoaded, instance, nodes.length]);
 
   const persistPosition = useCallback(
-    async (_: unknown, node: CanvasFlowNode, draggedNodes: CanvasFlowNode[]) => {
+    async (node: CanvasFlowNode, draggedNodes: CanvasFlowNode[], beforeSave?: () => void) => {
       const positionUpdates = canvasNodePositionUpdates(node, draggedNodes);
       try {
         await enqueueCanvasMutation(async () => {
+          beforeSave?.();
           const updated = await BatchUpdateCanvasNodePositions(
             {
               ProjectID: projectId,
@@ -141,15 +137,17 @@ export function useCanvasLayout({
           );
           return updated;
         });
+        return true;
       } catch {
         toast.add({
           type: "error",
           title: t("节点位置保存失败"),
         });
         void onRefreshGraph();
+        return false;
       }
     },
-    [canvasId, enqueueCanvasMutation, onRefreshGraph, projectId, setNodes],
+    [canvasId, enqueueCanvasMutation, onRefreshGraph, projectId],
   );
 
   return { arrangeNodes, persistPosition };

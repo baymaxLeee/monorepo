@@ -118,7 +118,6 @@ export class LocalChatTransport implements ChatTransport<ChatUIMessage> {
   constructor(
     private readonly bridge: DesktopBridge,
     private readonly id: string,
-    private readonly uiAgent = false,
   ) {}
   private subscribe(parent?: AbortSignal) {
     this.dispose();
@@ -151,9 +150,7 @@ export class LocalChatTransport implements ChatTransport<ChatUIMessage> {
         if (last?.role === "user") {
           const parts = localUIMessageParts(last.parts);
           if (!parts.length) throw new Error("需要用户消息");
-          id = this.uiAgent
-            ? await this.bridge.send(this.id, parts, last.id, { uiAgent: "ui-sdk" })
-            : await this.bridge.send(this.id, parts, last.id);
+          id = await this.bridge.send(this.id, parts, last.id);
         } else {
           throw new Error("请发送新消息继续；不会重放已经执行的工具");
         }

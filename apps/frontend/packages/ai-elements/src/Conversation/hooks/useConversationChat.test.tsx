@@ -1494,7 +1494,7 @@ test("Stop aborts a live page tool after the SDK stream has already paused", asy
         subject_revision: 1,
         idempotency_key: "response",
         status: "open",
-        request: { kind: "question", prompt: "Continue?" },
+        request: { kind: "client-result", prompt: "Complete act in the client." },
       },
     ],
   });
@@ -1511,3 +1511,70 @@ test("Stop aborts a live page tool after the SDK stream has already paused", asy
   expect(mocks.respond).not.toHaveBeenCalled();
   expect(mocks.send).toHaveBeenCalledOnce();
 });
+
+test.each([1, 2])(
+  "a page action finishing after the stream closes submits only to its original Interaction revision (%s)",
+  async (revision) => {
+    const deferred = Promise.withResolvers<unknown>();
+    const execute = vi.fn(() => deferred.promise);
+    const view = renderHook(() => useConversationChat("one", execute));
+    await waitFor(() => expect(view.result.current.loading).toBe(false));
+    let sent!: Promise<void>;
+    await act(async () => {
+      sent = view.result.current.chat.sendMessage({ text: "change it" });
+    });
+    await chunk({ type: "start", messageId: "assistant" });
+    await chunk({
+      type: "tool-input-available",
+      toolCallId: "update",
+      toolName: "act",
+      input: { steps: [] },
+      toolMetadata: { agent: { execution: "client", uiKind: "agent-ui" } },
+    });
+    const request = { kind: "client-result", prompt: "Complete act in the client." };
+    await chunk({
+      type: "data-interaction-binding",
+      transient: true,
+      data: {
+        sourceSessionId: "session",
+        assistantMessageId: "assistant",
+        toolCallId: "update",
+        interactionId: "interaction",
+        subjectRevision: 1,
+        idempotencyKey: "response",
+        status: "open",
+        request,
+      },
+    });
+    await waitFor(() => expect(execute).toHaveBeenCalledOnce());
+    mocks.fetch.mockResolvedValueOnce({
+      id: "one",
+      revision: 2,
+      active_run_id: null,
+      messages: view.result.current.chat.messages.map(({ id, role, parts }) => ({ id, role, content: { parts } })),
+      interaction_bindings: [
+        {
+          source_session_id: "session",
+          assistant_message_id: "assistant",
+          tool_call_id: "update",
+          interaction_id: "interaction",
+          subject_revision: revision,
+          idempotency_key: "response",
+          status: "open",
+          request: { ...request },
+        },
+      ],
+    });
+    await chunk({ type: "finish", finishReason: "tool-calls" });
+    await act(async () => {
+      mocks.controller!.close();
+      await sent;
+    });
+    mocks.respond.mockResolvedValueOnce({ outcome: "applied" });
+    await act(async () => {
+      deferred.resolve({ ok: true });
+    });
+    expect(execute).toHaveBeenCalledOnce();
+    expect(mocks.respond).toHaveBeenCalledTimes(revision === 1 ? 1 : 0);
+  },
+);

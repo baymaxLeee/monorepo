@@ -140,7 +140,11 @@ function sameBinding(left: InteractionPresentationBinding, right: InteractionPre
     left.interactionId === right.interactionId &&
     left.subjectRevision === right.subjectRevision &&
     left.idempotencyKey === right.idempotencyKey &&
-    left.request === right.request &&
+    // A client action may finish after the stream closes and the same open
+    // request is decoded from conversation detail. Its object identity changes.
+    (left.request.kind === "client-result"
+      ? right.request.kind === "client-result" && left.request.prompt === right.request.prompt
+      : left.request === right.request) &&
     left.status === right.status
   );
 }

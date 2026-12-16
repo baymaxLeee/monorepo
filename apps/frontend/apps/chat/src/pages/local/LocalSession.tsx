@@ -7,13 +7,9 @@ import {
   createMCPAppContext,
   ChatPrompt,
   ConversationSessionView,
-  PageToolSession,
   nextSessionSettingsNotice,
-  type PageToolCall,
   type InteractionPresentationBinding,
   type SubmitInteractionResponse,
-  type ClientToolExecutor,
-  type PreparePageContext,
   type ChatUIDataTypes,
   type ChatUIMessage,
   useInteractionResponseController,
@@ -24,7 +20,7 @@ import { useChatStore } from "@repo/ai-elements/conversation/store/useChatStore"
 import type { PromptInputRef, PromptInputValue } from "@repo/ai-elements/prompt-input";
 import { getErrorMessage, randomId } from "@repo/shared";
 import type { DesktopBridge, LocalSessionSnapshot } from "@repo/shared/desktop";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { selectLocalArtifact, useLocalArtifact } from "../../stores/useLocalArtifact";
 import { localSessionState } from "./local-session-state";
@@ -37,18 +33,12 @@ type LocalSettings = Pick<LocalSessionSnapshot, "providerId" | "reasoningEffort"
 export function LocalSession({
   bridge,
   initial,
-  headerAction,
   transport,
-  clientToolExecutor,
-  preparePageContext,
   onOpenFork,
 }: {
   bridge: DesktopBridge;
   initial: LocalChatSnapshot;
-  headerAction?: ReactNode;
   transport: LocalChatTransport;
-  clientToolExecutor?: ClientToolExecutor;
-  preparePageContext?: PreparePageContext;
   onOpenFork?: (id: string) => void;
 }) {
   const [error, setError] = useState<string | null>(null);
@@ -75,7 +65,6 @@ export function LocalSession({
   );
   const promptRef = useRef<PromptInputRef>(null);
   const pendingPrompt = useRef<PromptInputValue | null>(null);
-  const [page] = useState(() => clientToolExecutor && new PageToolSession(clientToolExecutor));
   const [history, setHistory] = useState(() => ({ branches: initial.branches, historyCursor: initial.historyCursor }));
   const [state, setState] = useState(() => localSessionState(initial));
   const settingsAppliedRef = useRef<LocalSettings>({
@@ -102,29 +91,13 @@ export function LocalSession({
     bindings,
     submitInteractionResponse: submitNativeInteraction,
   });
-  const respondToPageTools = useCallback(
-    (calls: readonly PageToolCall[]) => {
-      if (!page) return;
-      for (const call of calls) {
-        const binding = bindings.find(
-          (candidate) =>
-            candidate.status === "open" &&
-            candidate.assistantMessageId === call.assistantMessageId &&
-            candidate.toolCallId === call.toolCallId,
-        );
-        if (!binding) continue;
-        void page.respond(call, binding, interactionController).catch((cause) => setError(getErrorMessage(cause)));
-      }
-    },
-    [bindings, interactionController, page],
-  );
   const [chat] = useState<Chat<ChatUIMessage>>(
     () =>
       new Chat<ChatUIMessage>({
         id: initial.id,
         messages: initial.messages,
         messageMetadataSchema: chatMessageMetadataSchema,
-        transport: page?.transport(transport) ?? transport,
+        transport,
         generateId: randomId,
         dataPartSchemas: chatDataPartSchemas,
         onData: (part) => {
@@ -192,12 +165,6 @@ export function LocalSession({
 
   useEffect(() => {
     const applySession = (sessionSnapshot: Parameters<typeof localSessionState>[0]) => {
-      if (
-        sessionSnapshot.status === "cancelled" ||
-        sessionSnapshot.status === "error" ||
-        sessionSnapshot.status === "interrupted"
-      )
-        page?.stop();
       setState(localSessionState(sessionSnapshot));
       if (sessionSnapshot.status !== "running") {
         setModelRetry(null);
@@ -224,12 +191,11 @@ export function LocalSession({
       }
     });
     return () => {
-      page?.stop();
       off();
       transport.dispose();
       void chat.stop();
     };
-  }, [bridge, chat, initial.id, transport, page]);
+  }, [bridge, chat, initial.id, transport]);
 
   const resolveWorkspaceImage = useCallback(
     async (path: string) => {
@@ -327,7 +293,7 @@ export function LocalSession({
       promptRef.current?.clear();
       try {
         const parts = await localPromptMessageParts(value, (file) => bridge.referenceFile(initial.id, file));
-        const context = appContext.prepare(preparePageContext);
+        const context = appContext.prepare();
         if (context) parts.push({ type: "text", text: context.text });
         scrollRef.current?.scrollToEnd();
         await chat.sendMessage({ parts });
@@ -340,13 +306,13 @@ export function LocalSession({
         setError(getErrorMessage(cause));
       }
     },
-    [appContext, bridge, busy, chat, initial.id, preparePageContext, state.status, state.turnId, submitDraft],
+    [appContext, bridge, busy, chat, initial.id, state.status, state.turnId, submitDraft],
   );
 
   async function changeHistory(action: Parameters<DesktopBridge["changeHistory"]>[2]) {
     const leaf = chat.messages.at(-1)?.id;
     if (!leaf || busy || state.status === "waiting") throw new Error("当前无法修改会话历史");
-    await bridge.changeHistory(initial.id, leaf, action, page ? { uiAgent: "ui-sdk" } : {});
+    await bridge.changeHistory(initial.id, leaf, action);
     const snapshot = await transport.load();
     chat.messages = snapshot.messages;
     setBindings(snapshot.interactionBindings);
@@ -387,10 +353,8 @@ export function LocalSession({
         feedbackStore={feedbackStore}
         promptRef={promptRef}
         appContext={appContext}
-        headerAction={headerAction}
         title={state.title}
         chat={chat}
-        onPageToolCalls={page ? respondToPageTools : undefined}
         resume
         scrollRef={scrollRef}
         onStatusChange={setStatus}
@@ -435,7 +399,6 @@ export function LocalSession({
             maxFileSize={10 * 1024 * 1024}
             onError={setError}
             onStop={() => {
-              page?.stop();
               if (state.turnId)
                 void bridge.stop(initial.id, state.turnId).catch((cause) => setError(getErrorMessage(cause)));
             }}

@@ -22,6 +22,8 @@ active 投影不是累计 wire log：文本、reasoning 和 partial tool input d
 
 GET 返回 `204` 时按物理 attempt 判断。最新 Turn 仍在执行且 attempt 可跟踪，但本进程没有匹配的 hub 时，返回 `x-agent-run-state: active-detached` 和 `x-agent-run-id`。客户端只重试轻量 GET。没有活动执行或物理 attempt 已置为 `waiting` 时，返回 `x-agent-run-state: idle`，客户端从 PostgreSQL journal 补读一次。打开的 Interaction 本身不能推断连接状态，已绑定工作区的 owner 可以保留活动流。详见[等待与恢复](session-runtime.md#sandbox-边界)。
 
+[页面工具会话](../../apps/frontend/packages/ai-elements/src/Conversation/lib/page-tools.ts)从发起请求的 POST 流记录本轮 assistant message ID。客户端工具返回后，下一次物理执行可以通过 GET 续接，原页面在同一 ID 下继续接收新的页面工具调用。重复输入不重复执行，响应仍须通过当前 Interaction 绑定。确认期间若会话详情重新读取了同一条开放的 `client-result`，以来源会话、Interaction、版本、幂等键、消息与调用标识及请求内容匹配，重新解码不会丢弃结果。版本变化或已结算时拒绝旧回执。单独的 GET、其他轮次和历史加载都不能取得页面执行资格。停止或卸载时取消待确认操作并清除资格。
+
 正常 SSE 结束后，Chat 读取一次会话详情，通过 schema 校验并核对版本与当前订阅后，只更新 revision、运行状态和 Interaction bindings，不替换已增量渲染的消息，也不以临时 transport metadata 与持久 metadata 的差异阻断后续执行。若下一轮已启动，只追加该轮已持久化的用户输入，再订阅该轮完整 replay；此前消息保留原对象。同一 Turn 已进入更高的 attempt epoch 时也重新订阅，避免漏掉交接后的输出。已切换会话或开始新操作时丢弃迟到的读取结果。首次加载、显式历史选择以及断线/失败后的终态恢复仍可从 journal hydration。
 
 精确重复 POST 按[准入结果](../../apps/backend/services/runtime/src/application/agent/runs/physical.ts)处理。已有执行仍可订阅且本进程有 hub 时接入同一 Run。可订阅但本进程无 hub 时返回 `409 active_run_detached` 和 run headers，客户端转入 GET 探测。已接受的请求没有可订阅执行时返回 `409 run_settled`，客户端读取 journal。

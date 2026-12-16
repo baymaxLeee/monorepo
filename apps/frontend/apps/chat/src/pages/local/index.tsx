@@ -1,38 +1,13 @@
 import { Skeleton } from "@repo/design-system";
 import { getErrorMessage } from "@repo/shared";
 import { getDesktopBridge } from "@repo/shared/desktop";
-import { type ReactNode, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Navigate, useNavigate, useParams } from "react-router-dom";
 
-import { AgentUILink } from "../../components/AgentUILink";
 import { LocalSession } from "./LocalSession";
 import { LocalChatTransport, type LocalChatSnapshot } from "./transport";
 
-interface LocalSessionRenderProps {
-  bridge: NonNullable<ReturnType<typeof getDesktopBridge>>;
-  sessionSnapshot: LocalChatSnapshot;
-  transport: LocalChatTransport;
-  onOpenFork: (id: string) => void;
-}
-
-const renderDefaultSession = ({ bridge, sessionSnapshot, transport, onOpenFork }: LocalSessionRenderProps) => (
-  <LocalSession
-    key={sessionSnapshot.id}
-    headerAction={<AgentUILink />}
-    bridge={bridge}
-    initial={sessionSnapshot}
-    transport={transport}
-    onOpenFork={onOpenFork}
-  />
-);
-
-export function LocalSessionRoute({
-  uiAgent = false,
-  renderSession = renderDefaultSession,
-}: {
-  uiAgent?: boolean;
-  renderSession?: (props: LocalSessionRenderProps) => ReactNode;
-}) {
+export function Component() {
   const bridge = getDesktopBridge();
   const { id } = useParams();
   const navigate = useNavigate();
@@ -45,7 +20,7 @@ export function LocalSessionRoute({
     if (!bridge || !id) return;
     let mounted = true;
     let activeLoaded = false;
-    const transport = new LocalChatTransport(bridge, id, uiAgent);
+    const transport = new LocalChatTransport(bridge, id);
     setLoaded(null);
     setError(null);
     const load = () =>
@@ -70,7 +45,7 @@ export function LocalSessionRoute({
       off();
       transport.dispose();
     };
-  }, [bridge, id, uiAgent]);
+  }, [bridge, id]);
 
   if (!id) return <Navigate to="/platform/chat/conversations?location=local" replace />;
   if (!bridge) {
@@ -87,19 +62,16 @@ export function LocalSessionRoute({
           {error}
         </p>
       ) : loaded?.sessionSnapshot.id === id ? (
-        renderSession({
-          bridge,
-          sessionSnapshot: loaded.sessionSnapshot,
-          transport: loaded.transport,
-          onOpenFork: (next) => void navigate(`/platform/chat/local/${next}${uiAgent ? "/agent-ui" : ""}`),
-        })
+        <LocalSession
+          key={id}
+          bridge={bridge}
+          initial={loaded.sessionSnapshot}
+          transport={loaded.transport}
+          onOpenFork={(next) => void navigate(`/platform/chat/local/${next}`)}
+        />
       ) : (
         <Skeleton className="m-6 h-32" />
       )}
     </div>
   );
-}
-
-export function Component() {
-  return <LocalSessionRoute />;
 }

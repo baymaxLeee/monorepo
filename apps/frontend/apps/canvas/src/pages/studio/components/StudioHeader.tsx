@@ -36,13 +36,19 @@ type ViewControl = {
   disabled: boolean;
   changeView: (view: StudioView) => Promise<boolean> | boolean | void;
 };
-const viewState = ({ value, shotCount, disabled }: ViewControl) => ({ value, shotCount, disabled });
+const signatures = { setView: "[view: canvas|storyboard]" };
+const viewState = ({ value, shotCount, disabled }: ViewControl) => ({
+  value,
+  shotCount,
+  disabled,
+  signatures,
+});
 const viewPrimitive = definePrimitive({
   name: "studio-view",
   options: { value: "string", shotCount: "number", disabled: "boolean", changeView: "action" },
   state: viewState,
   sync: viewState,
-  controlled: ["value", "shotCount"],
+  controlled: ["value", "shotCount", "signatures"],
   agent: { actions: ["setView"] },
   api: ({ options }) => ({
     async setView(next: unknown) {

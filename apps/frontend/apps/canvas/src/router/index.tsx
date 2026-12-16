@@ -1,7 +1,7 @@
-import { openAgentUI } from "@repo/ai-elements/agent-ui-route";
 import { type RouteObject, Navigate } from "react-router-dom";
 
 import { App } from "../App";
+import { openCanvasStudio } from "../pages/studio/agent/document-route";
 export const routes: RouteObject[] = [
   {
     element: <App />,
@@ -28,12 +28,12 @@ export const routes: RouteObject[] = [
       },
       {
         path: "projects/:projectId/studio/:canvasId",
-        loader: openAgentUI,
+        loader: openCanvasStudio,
         lazy: async () => ({ Component: (await import("../pages/studio")).default }),
       },
       {
         path: "projects/:projectId/canvases/:canvasId",
-        loader: openAgentUI,
+        loader: openCanvasStudio,
         lazy: async () => ({ Component: (await import("../pages/studio")).default }),
       },
       { path: "*", element: <Navigate replace to="projects" /> },

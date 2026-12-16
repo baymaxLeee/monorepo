@@ -9,7 +9,6 @@ vi.mock("@repo/ai-elements/conversation", () => ({
     <div data-testid="session-request">{externalRequest?.id}</div>
   ),
 }));
-vi.mock("../../components/AgentUILink", () => ({ AgentUILink: () => null }));
 
 function LocationState() {
   const location = useLocation();

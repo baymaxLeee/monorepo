@@ -1191,12 +1191,6 @@ importers:
       '@tiptap/suggestion':
         specifier: 'catalog:'
         version: 3.35.2(@floating-ui/dom@1.8.0)(@tiptap/core@3.35.2(@tiptap/pm@3.35.2))(@tiptap/pm@3.35.2)
-      '@ui-sdk/core':
-        specifier: 'catalog:'
-        version: 0.1.0-beta.25
-      '@ui-sdk/react':
-        specifier: 'catalog:'
-        version: 0.1.0-beta.25(@types/react@19.3.0)(@ui-sdk/core@0.1.0-beta.25)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       ai:
         specifier: ^7.1.4
         version: 7.1.4(zod@4.6.5)

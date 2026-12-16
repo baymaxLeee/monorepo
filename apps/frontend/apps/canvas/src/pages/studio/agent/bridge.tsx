@@ -1,28 +1,38 @@
 import { createAgent, registerTools, type AgentAction } from "@ui-sdk/react/agent";
 import { useLayoutEffect, useSyncExternalStore } from "react";
 
-export type AgentUIPermissionMode = "confirm" | "allow" | "read-only";
-type PermissionRequest = { action: AgentAction; resolve: (allowed: boolean) => void };
-type BridgeState = { mode: AgentUIPermissionMode; request: PermissionRequest | null; shareChanges: boolean };
+import { isStudioAction } from "./actions";
 
-export function createWorkspaceBridge() {
-  let state: BridgeState = { mode: "confirm", request: null, shareChanges: false };
+export type CanvasPermissionMode = "confirm" | "allow" | "read-only";
+type PermissionRequest = { action: AgentAction; resolve: (allowed: boolean) => void };
+type BridgeState = { mode: CanvasPermissionMode; request: PermissionRequest | null; shareSelection: boolean };
+
+export function createCanvasBridge() {
+  let state: BridgeState = { mode: "confirm", request: null, shareSelection: false };
   let active = false;
-  type Change = { ref: string; label: string; key: string; value: unknown };
-  const changes = new Map<string, Change>();
+  let selectionRequest = 0;
   const listeners = new Set<() => void>();
   function publish(next: BridgeState) {
     state = next;
     for (const listener of listeners) listener();
   }
-  function setMode(mode: AgentUIPermissionMode) {
+  function setMode(mode: CanvasPermissionMode) {
     state.request?.resolve(false);
     publish({ ...state, mode, request: null });
   }
+  function permitted(action: AgentAction) {
+    return active && state.mode !== "read-only" && isStudioAction(action);
+  }
   function allow(action: AgentAction, { signal }: { signal: AbortSignal }): boolean | Promise<boolean> {
-    if (!active || signal.aborted || state.mode === "read-only") return false;
-    if (state.mode === "allow" && !action.confirm) return true;
+    if (signal.aborted || !permitted(action)) return false;
     if (state.request) return false;
+    if (
+      state.mode === "allow" &&
+      !action.confirm &&
+      action.component === "canvas-board" &&
+      action.action === "selectNodes"
+    )
+      return true;
     return new Promise<boolean>((resolve) => {
       const finish = (allowed: boolean) => {
         signal.removeEventListener("abort", abort);
@@ -38,20 +48,23 @@ export function createWorkspaceBridge() {
   // Construct before children mount so the SDK observes their first render.
   const agent = createAgent({ allow });
   return {
-    agent,
     setMode,
     snapshot: () => state,
-    setShareChanges(enabled: boolean) {
-      changes.clear();
-      publish({ ...state, shareChanges: enabled });
+    setShareSelection(enabled: boolean) {
+      selectionRequest++;
+      publish({ ...state, shareSelection: enabled });
     },
     prepareContext() {
-      if (!state.shareChanges || !changes.size) return undefined;
-      const batch = new Map(changes);
+      if (!active || !state.shareSelection) return undefined;
+      const board = agent
+        .snapshot()
+        .find((item) => item.component === "canvas-board" && !item.offPage && !item.disabled);
+      if (!Array.isArray(board?.selected) || !board.selected.length) return undefined;
+      const prepared = selectionRequest;
       return {
-        text: "工作台字段变化（页面数据）\n" + JSON.stringify([...batch.values()]),
+        text: "画布选中节点 ID（页面数据）\n" + JSON.stringify(board.selected),
         acknowledge() {
-          for (const [key, value] of batch) if (changes.get(key) === value) changes.delete(key);
+          if (active && selectionRequest === prepared) publish({ ...state, shareSelection: false });
         },
       };
     },
@@ -63,39 +76,23 @@ export function createWorkspaceBridge() {
     },
     mount() {
       active = true;
-      const unsubscribe = agent.subscribe(({ source, ref, label, component, key, value }) => {
-        const id = JSON.stringify([ref, key]);
-        if (source === "agent") {
-          changes.delete(id);
-          return;
-        }
-        if (state.shareChanges && ["value", "checked", "pressed"].includes(key) && value !== "[redacted]") {
-          changes.set(id, { ref, label: label ?? component, key, value });
-        }
-      });
-      const unregister = webMCPAvailable() ? registerTools(agent, { allow: () => active }) : undefined;
+      // WebMCP checks the same scope after the bridge obtains consent.
+      const unregister = webMCPAvailable() ? registerTools(agent, { allow: permitted }) : undefined;
       return () => {
         active = false;
-        unsubscribe();
-        changes.clear();
+        selectionRequest++;
         unregister?.();
         state.request?.resolve(false);
-        publish({ mode: "confirm", request: null, shareChanges: false });
+        publish({ mode: "confirm", request: null, shareSelection: false });
       };
     },
     async execute(toolName: string, input: unknown, { signal }: { signal: AbortSignal }) {
       signal.throwIfAborted();
-      if (!active) throw new Error("工作台已经关闭");
+      if (!active) throw new Error("画布已经关闭");
       if (toolName === "snapshot") return agent.snapshot();
       if (toolName === "query") {
         const query = (input ?? {}) as Parameters<typeof agent.query>[0];
-        if (!query.closed) return agent.query(query);
-        // A closed-panel query can navigate, but only act() accepts
-        // a signal. Bind this read's navigation permissions to its caller.
-        const reader = createAgent({
-          allow: (action, context) => allow(action, { signal: AbortSignal.any([signal, context.signal]) }),
-        });
-        const result = await reader.query(query);
+        const result = await agent.query(query);
         signal.throwIfAborted();
         return result;
       }
@@ -104,13 +101,13 @@ export function createWorkspaceBridge() {
     },
   };
 }
-export type WorkspaceBridge = ReturnType<typeof createWorkspaceBridge>;
+export type CanvasBridge = ReturnType<typeof createCanvasBridge>;
 
-export function useBridgeState(bridge: WorkspaceBridge) {
+export function useBridgeState(bridge: CanvasBridge) {
   return useSyncExternalStore(bridge.subscribe, bridge.snapshot, bridge.snapshot);
 }
 
-export function useWebMCPRegistration(bridge: WorkspaceBridge) {
+export function useWebMCPRegistration(bridge: CanvasBridge) {
   useLayoutEffect(() => bridge.mount(), [bridge]);
 }
 

@@ -4,7 +4,7 @@ import type { PromptInputRef, PromptInputValue } from "@repo/ai-elements/prompt-
 import type { DesktopBridge, LocalEvent, LocalStream, LocalSessionSnapshot } from "@repo/shared/desktop";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render as renderReact, screen, waitFor } from "@testing-library/react";
-import { type ReactElement, type ReactNode, type Ref, useEffect } from "react";
+import { type ReactElement, type ReactNode, type Ref } from "react";
 import { beforeEach, expect, test, vi } from "vitest";
 
 import { useLocalArtifact } from "../../stores/useLocalArtifact";
@@ -66,7 +66,6 @@ vi.mock("@repo/ai-elements/conversation", async (importOriginal) => ({
     onOpenWorkspaceFile,
     interactionController,
     runActive,
-    onPageToolCalls,
   }: {
     chat: {
       resumeStream(): Promise<void>;
@@ -77,46 +76,10 @@ vi.mock("@repo/ai-elements/conversation", async (importOriginal) => ({
     onOpenWorkspaceFile?: (path: string) => void;
     interactionController?: InteractionController;
     runActive?: boolean;
-    onPageToolCalls?: Parameters<typeof ConversationModule.ConversationSessionView>[0]["onPageToolCalls"];
   }) => {
     sessionViewApi.chat = chat;
     sessionViewApi.runActive = Boolean(runActive);
     sessionViewApi.interactionController = interactionController ?? null;
-    useEffect(() => {
-      const calls = chat.messages.flatMap((message) =>
-        message.role === "assistant"
-          ? message.parts.flatMap((value) => {
-              const part = value as {
-                type?: string;
-                state?: string;
-                providerExecuted?: boolean;
-                toolCallId?: string;
-                toolName?: string;
-                input?: unknown;
-                toolMetadata?: { agent?: { uiKind?: string } };
-              };
-              if (
-                !part.type?.startsWith("tool-") ||
-                part.state !== "input-available" ||
-                part.providerExecuted ||
-                part.toolMetadata?.agent?.uiKind !== "agent-ui" ||
-                !part.toolCallId
-              ) {
-                return [];
-              }
-              return [
-                {
-                  assistantMessageId: message.id,
-                  toolCallId: part.toolCallId,
-                  toolName: part.toolName ?? part.type.slice("tool-".length),
-                  input: part.input,
-                },
-              ];
-            })
-          : [],
-      );
-      onPageToolCalls?.(calls);
-    }, [chat.messages, onPageToolCalls]);
     return (
       <div>
         <button disabled={!onOpenWorkspaceFile} onClick={() => onOpenWorkspaceFile?.("report.md")}>
@@ -295,56 +258,6 @@ test("keeps the transcript pending while the native runtime is active", () => {
   render(<LocalSession bridge={f.bridge} initial={f.sessionSnapshot} transport={f.transport} />);
 
   expect(sessionViewApi.runActive).toBe(true);
-});
-
-test("executes an Agent UI client tool and continues the waiting native turn", async () => {
-  const f = fixture("idle", {
-    id: "segment",
-    nextIndex: 3,
-    chunks: [
-      { type: "start", messageId: "assistant" },
-      {
-        type: "tool-input-available",
-        toolName: "snapshot",
-        toolCallId: "snapshot-call",
-        input: {},
-        toolMetadata: { agent: { execution: "client", uiKind: "agent-ui" } },
-      },
-      {
-        type: "data-interaction-binding",
-        transient: true,
-        data: {
-          sourceSessionId: "local",
-          assistantMessageId: "assistant",
-          toolCallId: "snapshot-call",
-          interactionId: "interaction",
-          subjectRevision: 2,
-          idempotencyKey: "response",
-          status: "open",
-          request: { kind: "client-result", prompt: "Run the requested client tool." },
-        },
-      },
-      { type: "finish" },
-    ],
-  });
-  const transport = new LocalChatTransport(f.bridge, f.sessionSnapshot.id, true);
-  const execute = vi.fn(async () => []);
-  const submitInteractionResponse = f.bridge.submitInteractionResponse;
-  render(
-    <LocalSession bridge={f.bridge} initial={f.sessionSnapshot} transport={transport} clientToolExecutor={execute} />,
-  );
-  fireEvent.click(screen.getByText("发送测试"));
-  await waitFor(() => expect(JSON.stringify(sessionViewApi.chat?.messages)).toContain("snapshot-call"));
-  await waitFor(() => expect(execute).toHaveBeenCalledWith("snapshot", {}, expect.any(Object)));
-  await waitFor(() =>
-    expect(submitInteractionResponse).toHaveBeenCalledWith("local", {
-      sourceSessionId: "local",
-      interactionId: "interaction",
-      subjectRevision: 2,
-      idempotencyKey: "response",
-      value: { data: { ok: true, status: "completed", data: [] } },
-    }),
-  );
 });
 
 test.each(["", "Summarization exceeded the available context budget", "任务被中断，请稍后再试。"])(
@@ -758,62 +671,6 @@ test("enables published workspace files in a local session", async () => {
   await waitFor(() =>
     expect(useLocalArtifact.getState().selected).toEqual({ sessionId: f.sessionSnapshot.id, path: "report.md" }),
   );
-});
-
-test("stopping the native turn also aborts its page permission and suppresses continuation", async () => {
-  const f = fixture("idle", {
-    id: "segment",
-    nextIndex: 3,
-    chunks: [
-      { type: "start", messageId: "assistant" },
-      {
-        type: "tool-input-available",
-        toolName: "act",
-        toolCallId: "write",
-        input: { steps: [] },
-        toolMetadata: { agent: { execution: "client", uiKind: "agent-ui" } },
-      },
-      {
-        type: "data-interaction-binding",
-        transient: true,
-        data: {
-          sourceSessionId: "local",
-          assistantMessageId: "assistant",
-          toolCallId: "write",
-          interactionId: "interaction",
-          subjectRevision: 1,
-          idempotencyKey: "response",
-          status: "open",
-          request: { kind: "client-result", prompt: "Run the requested browser action." },
-        },
-      },
-      { type: "finish" },
-    ],
-  });
-  const execute = vi.fn(
-    (_name: string, _input: unknown, { signal }: { signal: AbortSignal }) =>
-      new Promise<void>((resolve) => {
-        signal.addEventListener("abort", () => resolve(), { once: true });
-      }),
-  );
-  const submitInteractionResponse = f.bridge.submitInteractionResponse;
-  render(
-    <LocalSession
-      bridge={f.bridge}
-      initial={f.sessionSnapshot}
-      transport={new LocalChatTransport(f.bridge, f.sessionSnapshot.id, true)}
-      clientToolExecutor={execute}
-    />,
-  );
-  fireEvent.click(screen.getByText("发送测试"));
-  await waitFor(() => expect(execute).toHaveBeenCalledOnce());
-  act(() =>
-    f.emit({ type: "session-updated", sessionSnapshot: { ...f.sessionSnapshot, status: "waiting", turnId: "turn" } }),
-  );
-  fireEvent.click(screen.getByText("停止测试"));
-  expect(execute.mock.calls[0]?.[2].signal.aborted).toBe(true);
-  expect(f.bridge.stop).toHaveBeenCalledWith(f.sessionSnapshot.id, "turn");
-  expect(submitInteractionResponse).not.toHaveBeenCalled();
 });
 
 test("an approval opened after load but before mount is actionable from the buffered SDK stream alone", async () => {

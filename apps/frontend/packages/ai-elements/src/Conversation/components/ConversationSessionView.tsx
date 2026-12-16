@@ -39,7 +39,6 @@ export function ConversationSessionView({
   host,
   feedbackStore,
   title,
-  headerAction,
   runtimeStatus,
   composer,
   overlay,
@@ -52,7 +51,6 @@ export function ConversationSessionView({
   host: ConversationHost;
   feedbackStore: Parameters<typeof useMessageFeedback>[2];
   title: string;
-  headerAction?: ReactNode;
   runtimeStatus?: ComponentProps<typeof ChatRuntimeStatus>;
   composer: (activePlan: ActiveTodoList | null) => ReactNode;
   overlay?: ReactNode;
@@ -86,16 +84,7 @@ export function ConversationSessionView({
   const displayedPlan = activePlan?.conversationId === conversationId ? activePlan.plan : null;
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden" onClick={openDesktopLink}>
-      {headerAction ? (
-        <header className="flex h-11 shrink-0 items-center gap-3 bg-background px-3 pl-12">
-          <h1 title={title} className="min-w-0 flex-1 truncate type-label text-foreground">
-            {title}
-          </h1>
-          {headerAction}
-        </header>
-      ) : (
-        <h1 className="sr-only">{title}</h1>
-      )}
+      <h1 className="sr-only">{title}</h1>
       <ConversationHostContext.Provider value={host}>
         <AgentTreeProvider
           key={conversationId}

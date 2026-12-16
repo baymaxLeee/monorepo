@@ -30,15 +30,19 @@ Platform 在当前来源的 localStorage 中用 `comer.theme` 记录主题偏好
 
 Overlay 层级按 React 所有权和 portal-layer 管理，不维护业务 z-index 表。AI UI 消费原生消息/工具/审批/来源/文件部分，依据 metadata 选择展示，不靠工具名称硬编码另一套协议。AI Elements 保持源码组合和重型子路径边界。
 
-Chat 的 Agent-native UI 实验使用同一 MFE 内的懒加载会话子路由，而不是新 MFE、第二套会话或 Artifact iframe。`@repo/ai-elements/agent-ui` 在可信顶层页面创建UI SDK Agent Bridge，复用会话组件，并把官方 `snapshot`、`query`、`act` 作为客户端工具结果结算到对应 Runtime Interaction；AI SDK `addToolOutput` 只负责当前 Chat 的官方 part 投影。Cloud 路由通过请求中的 `client_capabilities.ui_agent = "ui-sdk"` opt-in；Desktop Local 路由通过受限 IPC 结算同一 `turnId` 的精确 Interaction。Canvas 创作页同时为内嵌会话和浏览器注册这套工具，开放创作视图、分镜数量与当前分镜名称。已确认的视图切换和改名沿用编辑器现有的保存、并发和失败处理。
+Canvas Studio 独占 [UI SDK Agent Bridge](../../apps/frontend/apps/canvas/src/pages/studio/agent/bridge.tsx)。Chat 的云端和本地页面均不注册页面工具或声明页面能力。Studio 的内嵌云端会话通过 `client_capabilities.ui_agent = "ui-sdk"` 选择现有的 `snapshot`、`query`、`act`。共享会话组件只在发起请求的页面执行实时工具调用，结果通过对应的 Runtime Interaction 结算。只有原页面的 POST 流能建立当前 Turn 的页面执行资格。同一页面续接同一 Turn 时，可在有效 Interaction 绑定下执行尚未处理的新调用。已执行的调用、历史消息、刷新后的页面和其他标签页仅展示状态。停止或卸载会撤销执行资格并取消待确认操作。
+
+[画布控件](../../apps/frontend/apps/canvas/src/pages/studio/agent/CanvasAgentBoard.tsx)按调用读取 Studio 的正式节点、位置、版本、正文或提示词、文本结果、连接关系以及 XYFlow 选区和当前编辑节点标识。它不发送屏幕图像、媒体签名地址或未保存的正文。页面状态来自[画布事件投影](0077-canvas-event-projection.md)，模型需要时重新读取。后台的只读 Canvas MCP 与页面动作分工独立。
+
+画布视图支持选中并定位、创建文本或生成节点、改名、修改正文或提示词、移动、连线、整理布局及删除普通节点。创建生成节点不会提交生成任务。视图切换和当前分镜改名继续使用编辑器入口。默认逐次确认，只读模式拒绝动作，自动允许模式仍须逐次确认画布写入。改名、正文修改、移动及删除要求传入节点版本，进入命令队列后在发送前再检查本地投影。未保存的正文阻止覆盖和删除，生成中或关联生成任务的删除仍受原业务规则约束。所有写入复用现有命令及服务端授权，成功后由增量事件更新正式图。整理布局的显示坐标也由该投影更新，保存失败时不展示未提交的布局。本地检查不能保证跨客户端原子写入，多步动作失败也不撤回已提交步骤。
 
 项目列表的搜索表单采用 WebMCP 声明式 API。浏览器可以按关键词查询当前身份可见的项目，复用项目列表 API 的权限和分页，以结构化数据返回结果。[Chrome 声明式表单](https://developer.chrome.com/docs/ai/webmcp/declarative-api)。
 
-创作页和工作台的浏览器 Agent 通过同一个 bridge 调用 WebMCP。页面挂载时检测 `document.modelContext.registerTool`，注册三个官方工具，离开时注销。两端的应用内会话只在发起请求的页面消费实时 `onToolCall`；重连与历史回放展示执行状态。Stop 和路由卸载会取消本页待确认的操作。执行状态不明时由用户核对并停止等待。UI SDK 在文档内保留已离开控件的最后状态，工作台会话或画布标识变化时，跨 MFE 路由加载新文档，隔离已离开页面的字段。
+Studio 页面检测到 `document.modelContext.registerTool` 时，为浏览器注册同一组 WebMCP 工具，离开时注销。应用内助手和 WebMCP 共用一个 Bridge。动作只接受已声明的画布操作、视图切换与分镜改名，并按参数结构校验。确认框展示操作对象和改动内容。浏览器入口在用户确认后再次检查动作范围与当前权限，无需重复弹窗。UI SDK 在文档内保留离开页面的控件记录，跨画布导航加载新文档以隔离字段。
 
 Cloud、Canvas 和 Desktop 共用会话中的 MCP App renderer。宿主从已完成的 MCP 调用取出验证过的 HTML，将结果通过官方 JSON-RPC bridge 传入两层 opaque sandbox。内嵌应用可以读取本次调用的资源，也可提出文字追问。用户在宿主确认后文字追加至原草稿，随后由现有输入框提交。应用还可请求共享选中片段作为下一条用户消息的上下文；宿主展示内容，用户同意后按调用保存最新取值，发送成功后消费。宿主不向 iframe 提供连接凭据。参见 [AI SDK MCP Apps](https://ai-sdk.dev/docs/ai-sdk-core/mcp-apps)。
 
-字段历史仅覆盖工作台，可按来源撤销、重做和预览可还原的值。工作台用户可以选择将此后修改的字段附入下一条新消息。私密字段由 SDK 遮盖。页面工具返回的标签、字段值和动作步骤警告按 `private-untrusted` 数据处理。自定义控件通过 `definePrimitive` 的 `agent` 声明动作，保存回执只读，暴露版本与保存时间。前端 `allow` 负责用户确认，业务服务负责授权与保存。模型生成的 HTML 在 sandboxed Artifact iframe 中运行。参见 [UI SDK Agent 指南](https://ui-sdk.dev/docs/agents/connect-an-agent/guide)、 [WebMCP 注册与工具标注](https://ui-sdk.dev/docs/agents/connect-an-agent/webmcp) 及[历史与撤销](https://ui-sdk.dev/docs/agents/connect-an-agent/history-and-undo)。
+Studio 助手的「画布操作」面板提供逐次确认、自动选中和定位、只读三种权限。用户可选择在下一条消息中附上发送时的选中节点 ID。页面工具返回的标签、字段值和动作步骤警告按 `private-untrusted` 数据处理。自定义控件通过 `definePrimitive` 的 `agent` 声明动作，前端 `allow` 负责用户确认，业务服务负责授权与保存。参见 [UI SDK Agent 指南](https://ui-sdk.dev/docs/agents/connect-an-agent/guide)和 [WebMCP 注册与工具标注](https://ui-sdk.dev/docs/agents/connect-an-agent/webmcp)。
 
 原生 part 全量处理、消息操作与恢复遵守当前 [Chat UI 协议](chat-ui-protocol.md)。
 
@@ -56,7 +60,7 @@ Desktop 复用 Platform 与 Chat 的界面资源。新会话直接加载[输入�
 
 创建云端会话分支时，Chat 校验产品权限并映射新会话，Runtime 执行 Session fork。见 [Chat 分支用例](../../apps/backend/services/chat/internal/application/service.go)。UI 组合不创建运行时：Subagent 依赖实际工具 outcome，FileTree 打开受权资源，TestResults 只识别完整 TAP 13 标准输出。
 
-高频内容继续遵守单一订阅、单一滚动 owner 与有界 DOM。每个会话 UI 只有 `ChatStream` 中一个带 SDK throttle 的 `useChat` 订阅者；Local 页面工具调用由它投影给页面执行器，不另挂无节流订阅。展开的 delegated transcript 复用最近的会话滚动 viewport 做窗口化，不创建嵌套滚动区；working 正文 frame 以 50 ms 短批次发布，审批、错误和状态变化即时发布。展开的 Bash 日志在自己的既有滚动区窗口化行 DOM，完整原文仍供复制。右侧 Artifact 检查器不代理内部滚动，预览或编辑器是唯一纵向滚动 owner，只显示其细滚动条。
+高频内容继续遵守单一订阅、单一滚动 owner 与有界 DOM。每个会话 UI 只有 `ChatStream` 中一个带 SDK throttle 的 `useChat` 订阅者；Canvas 页面工具通过发起请求的 transport 与对应的 Interaction 绑定交付，不另挂无节流订阅。展开的 delegated transcript 复用最近的会话滚动 viewport 做窗口化，不创建嵌套滚动区；working 正文 frame 以 50 ms 短批次发布，审批、错误和状态变化即时发布。展开的 Bash 日志在自己的既有滚动区窗口化行 DOM，完整原文仍供复制。右侧 Artifact 检查器不代理内部滚动，预览或编辑器是唯一纵向滚动 owner，只显示其细滚动条。
 
 内容处理避免重复全量扫描。原生 citation marker 复用 Streamdown 同一次 block 切分；Markdown AI 润色按追加 token 维护增量 JSON 游标，预览按 animation frame 合帧，结束时仍以完整协议解析校验。PDF 主页面和缩略图分别使用各自既有滚动 viewport 的虚拟窗口，页面总数只决定虚拟尺寸，不决定 `Page`、高亮层或 `Thumbnail` 的挂载数。Canvas Studio 派生投影对未变化节点复用 presentation、asset detail 和 snapshot 引用，单节点正文追加不得使无关卡片失效。
 

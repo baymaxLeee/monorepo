@@ -9,7 +9,7 @@ import type {
 import type { ChatUIMessage } from "./chat-message";
 import { PageToolSession, type ClientToolExecutor } from "./page-tools";
 
-const call: UIMessageChunk = {
+const call: Extract<UIMessageChunk, { type: "tool-input-available" }> = {
   type: "tool-input-available",
   toolCallId: "call",
   toolName: "act",
@@ -24,9 +24,9 @@ const binding: InteractionPresentationBinding = {
   subjectRevision: 1,
   idempotencyKey: "response",
   status: "open",
-  request: { kind: "question", prompt: "Continue?" },
+  request: { kind: "client-result", prompt: "Complete act in the client." },
 };
-function renderer(execute: ClientToolExecutor) {
+function renderer(execute: ClientToolExecutor, resumeId = "assistant") {
   const page = new PageToolSession(execute);
   const stream = async () =>
     new ReadableStream<UIMessageChunk>({
@@ -36,7 +36,19 @@ function renderer(execute: ClientToolExecutor) {
         controller.close();
       },
     });
-  const base: ChatTransport<ChatUIMessage> = { sendMessages: stream, reconnectToStream: stream };
+  const base: ChatTransport<ChatUIMessage> = {
+    sendMessages: stream,
+    reconnectToStream: async () =>
+      new ReadableStream<UIMessageChunk>({
+        start(controller) {
+          controller.enqueue({ type: "start", messageId: resumeId });
+          controller.enqueue(call);
+          controller.enqueue({ ...call, toolCallId: "next", toolName: "query", input: {} });
+          controller.enqueue({ type: "finish" });
+          controller.close();
+        },
+      }),
+  };
   const submit = vi.fn(async () => true);
   const interactionController: InteractionResponseController = {
     bindings: [],
@@ -48,7 +60,18 @@ function renderer(execute: ClientToolExecutor) {
   const chat = new Chat<ChatUIMessage>({
     transport: page.transport(base),
     onToolCall: ({ toolCall }) => {
-      void page.respond(toolCall, binding, interactionController);
+      void page.respond(
+        toolCall,
+        toolCall.toolCallId === "call"
+          ? binding
+          : {
+              ...binding,
+              assistantMessageId: resumeId,
+              toolCallId: toolCall.toolCallId,
+              interactionId: "next-interaction",
+            },
+        interactionController,
+      );
     },
   });
   return { chat, page, submit };
@@ -79,3 +102,22 @@ test("a stopped page drops a late result", async () => {
   await pending;
   expect(owner.submit).not.toHaveBeenCalled();
 });
+
+test.each([
+  ["same turn", "assistant", false, 2],
+  ["different turn", "successor", false, 1],
+  ["stopped page", "assistant", true, 1],
+] as const)(
+  "only the submitting page runs a new call after the first tool parks (%s)",
+  async (_, resumeId, stopped, count) => {
+    const execute = vi.fn(async () => "done");
+    const owner = renderer(execute, resumeId);
+    await owner.chat.sendMessage({ text: "change it" });
+    if (stopped) owner.page.stop();
+    await owner.chat.resumeStream();
+    await owner.chat.resumeStream();
+    expect(execute).toHaveBeenCalledTimes(count);
+    expect(owner.submit).toHaveBeenCalledTimes(count);
+    if (count === 2) expect(execute).toHaveBeenLastCalledWith("query", {}, expect.anything());
+  },
+);

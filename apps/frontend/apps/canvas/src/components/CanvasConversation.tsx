@@ -1,10 +1,10 @@
-import type { WorkspaceBridge } from "@repo/ai-elements/agent-ui";
 import { ChatSession, ChatWorkspacePanel } from "@repo/ai-elements/conversation";
 import { Button } from "@repo/design-system";
 import { randomId } from "@repo/shared";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 
+import type { CanvasBridge } from "../pages/studio/agent/bridge";
 import { canvasQueries } from "../queries/canvas";
 const pageCapabilities = { client_capabilities: { ui_agent: "ui-sdk" } };
 
@@ -16,7 +16,7 @@ export function CanvasConversation({
 }: {
   projectId: string;
   canvasId: string;
-  page: WorkspaceBridge;
+  page: CanvasBridge;
   request?: { id: string; text: string } | null;
 }) {
   const createRequestId = useMemo(() => randomId(), [projectId, canvasId]);

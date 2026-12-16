@@ -1,4 +1,3 @@
-import { AgentUIPermissionDialog, createWorkspaceBridge, useWebMCPRegistration } from "@repo/ai-elements/agent-ui";
 import { canvasCreateArchive, canvasUpdateCanvasView } from "@repo/api/canvas";
 import { Button, Tooltip, TooltipContent, TooltipTrigger, toast } from "@repo/design-system";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
@@ -31,6 +30,9 @@ import { latestAssetReview } from "@/utils/assetReview";
 import t from "@/utils/i18n";
 
 import { createResourceFromExistingAsset } from "../resources/domain/actions";
+import { createCanvasBridge, useWebMCPRegistration } from "./agent/bridge";
+import { CanvasAgentSettings } from "./agent/CanvasAgentSettings";
+import { CanvasPermissionDialog } from "./agent/CanvasPermissionDialog";
 import { MaterialMatchButton } from "./assetMatching/MaterialMatchButton";
 import { useMaterialMatching } from "./assetMatching/useMaterialMatching";
 import { CanvasBoard, type CanvasBoardHandle } from "./canvas/CanvasBoard";
@@ -124,7 +126,7 @@ export default function StudioPage() {
 }
 
 function StudioContent() {
-  const [page] = useState(createWorkspaceBridge);
+  const [page] = useState(createCanvasBridge);
   useWebMCPRegistration(page);
   const navigate = useNavigate();
   const { projectId = "", canvasId = "" } = useParams();
@@ -2303,10 +2305,10 @@ function StudioContent() {
           {chatOpen ? (
             <aside
               aria-label={t("画布 AI 助手")}
-              className={`z-20 min-h-0 shrink-0 overflow-hidden bg-background ${
+              className={`z-20 flex min-h-0 shrink-0 flex-col overflow-hidden bg-background ${
                 view === "canvas" ? "absolute inset-y-0 right-0" : "relative"
               }`}
-              style={{ width: chatWidth }}
+              style={{ width: chatWidth, maxWidth: "100%" }}
             >
               <div
                 aria-label={t("调整 AI 助手面板宽度")}
@@ -2338,7 +2340,10 @@ function StudioContent() {
                   }`}
                 />
               </div>
-              <CanvasConversation page={page} projectId={projectId} canvasId={canvasId} />
+              <CanvasAgentSettings bridge={page} />
+              <div className="min-h-0 flex-1">
+                <CanvasConversation page={page} projectId={projectId} canvasId={canvasId} />
+              </div>
             </aside>
           ) : null}
         </div>
@@ -2363,7 +2368,7 @@ function StudioContent() {
           />
         ) : null}
       </div>
-      <AgentUIPermissionDialog bridge={page} />
+      <CanvasPermissionDialog bridge={page} />
     </section>
   );
 }

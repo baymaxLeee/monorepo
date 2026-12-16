@@ -15,6 +15,7 @@ export type PreparePageContext = () => { text: string; acknowledge(): void } | u
  * Resume streams and hydrated journal messages are also shown in other tabs. */
 export class PageToolSession {
   private admitted = new Set<string>();
+  private ownerMessageId?: string;
   private turnInput?: string;
   private handled = new Set<string>();
   private lifetime = new AbortController();
@@ -24,7 +25,11 @@ export class PageToolSession {
   transport(base: ChatTransport<ChatUIMessage>): ChatTransport<ChatUIMessage> {
     return {
       resumeStreamIsReplay: base.resumeStreamIsReplay,
-      reconnectToStream: (options) => base.reconnectToStream(options),
+      reconnectToStream: async (options) => {
+        const { signal } = this.lifetime;
+        const stream = await base.reconnectToStream(options);
+        return stream && this.observe(stream, signal, false);
+      },
       sendMessages: async (options) => {
         this.stop();
         const latest = options.messages.at(-1);
@@ -34,29 +39,46 @@ export class PageToolSession {
         }
         this.lifetime = new AbortController();
         const { signal } = this.lifetime;
-        const stream = await base.sendMessages(options);
-        return stream.pipeThrough(
-          new TransformStream<UIMessageChunk, UIMessageChunk>({
-            transform: (chunk, controller) => {
-              if (!signal.aborted && chunk.type === "tool-input-available" && !chunk.providerExecuted) {
-                const policy = chunk.toolMetadata?.agent;
-                if (
-                  policy &&
-                  typeof policy === "object" &&
-                  "execution" in policy &&
-                  "uiKind" in policy &&
-                  policy.execution === "client" &&
-                  policy.uiKind === "agent-ui"
-                ) {
-                  this.admitted.add(chunk.toolCallId);
-                }
-              }
-              controller.enqueue(chunk);
-            },
-          }),
-        );
+        return this.observe(await base.sendMessages(options), signal, true);
       },
     };
+  }
+
+  // A client result can end the POST stream. Only its original page can
+  // receive further calls on the same Turn's next physical attempt.
+  private observe(stream: ReadableStream<UIMessageChunk>, signal: AbortSignal, submitted: boolean) {
+    let messageId: string | undefined;
+    return stream.pipeThrough(
+      new TransformStream<UIMessageChunk, UIMessageChunk>({
+        transform: (chunk, controller) => {
+          if (!signal.aborted && chunk.type === "start") {
+            messageId = chunk.messageId;
+            if (submitted) this.ownerMessageId ??= messageId;
+          }
+          if (
+            !signal.aborted &&
+            messageId &&
+            messageId === this.ownerMessageId &&
+            chunk.type === "tool-input-available" &&
+            !chunk.providerExecuted &&
+            !this.handled.has(chunk.toolCallId)
+          ) {
+            const policy = chunk.toolMetadata?.agent;
+            if (
+              policy &&
+              typeof policy === "object" &&
+              "execution" in policy &&
+              "uiKind" in policy &&
+              policy.execution === "client" &&
+              policy.uiKind === "agent-ui"
+            ) {
+              this.admitted.add(chunk.toolCallId);
+            }
+          }
+          controller.enqueue(chunk);
+        },
+      }),
+    );
   }
 
   async respond(
@@ -65,6 +87,8 @@ export class PageToolSession {
     controller: InteractionResponseController,
   ) {
     if (
+      binding.request.kind !== "client-result" ||
+      binding.assistantMessageId !== this.ownerMessageId ||
       binding.toolCallId !== call.toolCallId ||
       !controller.canSubmit(binding) ||
       !this.admitted.delete(call.toolCallId) ||
@@ -90,6 +114,7 @@ export class PageToolSession {
   }
 
   stop() {
+    this.ownerMessageId = undefined;
     this.lifetime.abort();
     this.admitted.clear();
   }

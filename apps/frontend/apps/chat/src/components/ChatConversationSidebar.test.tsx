@@ -258,7 +258,6 @@ test.each([
   ["/platform/chat/CONVERSATIONS?location=local", true],
   ["/platform/chat/conversations?location=local", true],
   ["/platform/chat/LOCAL/42/", true],
-  ["/platform/chat/local/42/agent-ui", true],
   ["/platform/chat/conversations/42?location=local", false],
   ["/platform/chat/conversations/", false],
 ] as const)("new conversation preserves its host from %s", async (path, local) => {

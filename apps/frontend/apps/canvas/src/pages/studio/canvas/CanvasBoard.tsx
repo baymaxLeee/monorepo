@@ -30,6 +30,7 @@ import { canvasnode } from "@/domain";
 import { CopyCanvasNode, CreateCanvasNode, UpdateCanvasNode } from "@/pages/studio/domain/persistence";
 import t from "@/utils/i18n";
 
+import { CanvasAgentBoard } from "../agent/CanvasAgentBoard";
 import { CANVAS_ASSET_DRAG_TYPE, type CanvasAssetDragData } from "../components/StudioAssetPanel";
 import { canvasRequestErrorMessage } from "../domain/actions";
 import { assetFromCanvasNode, projectCanvasNodeAssets } from "../domain/model";
@@ -64,6 +65,7 @@ import {
   contentAssetID,
   dtoToEdges,
   dtoToNode,
+  editableContent,
   isDeletedReferenceNode,
   isEditableNode,
   isEditableShortcutTarget,
@@ -206,9 +208,10 @@ function CanvasBoardInner({
   });
 
   const patchNode = useCallback(
-    (item: canvasnode.CanvasNode, patch: ContentPatch) => {
+    (item: canvasnode.CanvasNode, patch: ContentPatch, beforeSave?: () => void) => {
       if (isDeletedReferenceNode(item)) return Promise.resolve(item);
       const execute = async () => {
+        beforeSave?.();
         await UpdateCanvasNode(
           {
             ProjectID: projectId,
@@ -343,6 +346,12 @@ function CanvasBoardInner({
       if (current) {
         return {
           ...current,
+          position:
+            !current.dragging &&
+            (current.data.item.Position.PositionX !== item.Position.PositionX ||
+              current.data.item.Position.PositionY !== item.Position.PositionY)
+              ? { x: item.Position.PositionX, y: item.Position.PositionY }
+              : current.position,
           className: canvasNodeClassName(item),
           data: {
             ...current.data,
@@ -406,7 +415,6 @@ function CanvasBoardInner({
     edges,
     nodesRef,
     edgesRef,
-    setNodes,
     instance,
     graphLoaded,
     onRefreshGraph,
@@ -414,7 +422,7 @@ function CanvasBoardInner({
 
   const byID = useMemo(() => new Map(graphNodes.map((node) => [node.NodeID, node])), [graphNodes]);
 
-  const { connect, persistConnection, deleteSelectedElements } = useCanvasConnections({
+  const { connect, persistConnection, deleteNodes, deleteSelectedElements } = useCanvasConnections({
     canvasId,
     projectId,
     byID,
@@ -430,6 +438,9 @@ function CanvasBoardInner({
     async (
       type: canvasnode.CanvasNodeType,
       options?: {
+        initialText?: string;
+        fromAgent?: boolean;
+        beforeSave?: () => void;
         assetId?: string;
         resourceId?: string;
         resourceAssetId?: string;
@@ -437,7 +448,7 @@ function CanvasBoardInner({
         uploadedAsset?: canvasnode.CanvasUploadedAsset;
       },
     ) => {
-      const quickConnection = addMenu?.quickConnection;
+      const quickConnection = options?.fromAgent ? undefined : addMenu?.quickConnection;
       const quickAnchor = quickConnection
         ? nodesRef.current.find((node) => node.id === quickConnection.anchorNodeID)
         : undefined;
@@ -474,6 +485,7 @@ function CanvasBoardInner({
       }
       try {
         const response = await enqueueCanvasMutation(async () => {
+          options?.beforeSave?.();
           const created = await CreateCanvasNode(
             {
               ProjectID: projectId,
@@ -491,7 +503,7 @@ function CanvasBoardInner({
                     : type === canvasnode.CanvasNodeType.TEXT_GENERATION
                       ? defaultTextModelId
                       : undefined,
-              Text: type === canvasnode.CanvasNodeType.TEXT ? "" : undefined,
+              Text: type === canvasnode.CanvasNodeType.TEXT ? (options?.initialText ?? "") : undefined,
               Position: {
                 PositionX: point.flowX,
                 PositionY: point.flowY,
@@ -508,7 +520,7 @@ function CanvasBoardInner({
             quickConnection.side === "output" ? response.CanvasNode : quickAnchor.data.item,
           );
         }
-        if (isEditableNode(response.CanvasNode.Type)) {
+        if (!options?.fromAgent && isEditableNode(response.CanvasNode.Type)) {
           setNodes((current) =>
             current.map((node) => ({
               ...node,
@@ -526,7 +538,7 @@ function CanvasBoardInner({
         });
         return undefined;
       } finally {
-        setAddMenu(undefined);
+        if (!options?.fromAgent) setAddMenu(undefined);
       }
     },
     [
@@ -806,8 +818,73 @@ function CanvasBoardInner({
     return () => window.removeEventListener("keydown", handleCanvasShortcut);
   }, [activateInteractionMode, arrangeNodes, instance, modeMenuOpen, shortcutsOpen]);
 
+  // Re-read the projection at the head of the mutation queue. A user may have
+  // edited the same node or left this board after granting permission.
+  function verifyBoard(...items: canvasnode.CanvasNode[]) {
+    const state = studioStore.getState();
+    if (!workspaceRef.current || state.studioView !== "canvas" || state.studioViewChanging)
+      throw new Error("画布已切换");
+    for (const item of items) {
+      const current = state.nodesById.get(item.NodeID);
+      if (
+        !current ||
+        current.Revision !== item.Revision ||
+        isDeletedReferenceNode(current) ||
+        current.ActiveTaskRunID ||
+        nodesRef.current.some((node) => node.id === item.NodeID && node.dragging)
+      ) {
+        throw new Error("节点状态已变化，请重新读取画布");
+      }
+    }
+  }
+
+  async function prepareNodeWrite(item: canvasnode.CanvasNode) {
+    verifyBoard(item);
+    if (editingItemRef.current?.NodeID === item.NodeID) {
+      if (editingContextValue.saving || editingContextValue.getDraft() !== editableContent(item)) {
+        throw new Error("节点有未保存的编辑，请先完成编辑");
+      }
+      if (!(await closeEditor())) throw new Error("节点编辑未完成");
+    }
+    return () => {
+      verifyBoard(item);
+      if (editingItemRef.current?.NodeID === item.NodeID) throw new Error("节点正在编辑");
+    };
+  }
+
   return (
-    <div className={styles.workspace} ref={workspaceRef}>
+    <CanvasAgentBoard
+      className={styles.workspace}
+      ref={workspaceRef}
+      flowNodes={nodes}
+      editing={editingContextValue.editingNodeId}
+      commands={{
+        select: (ids) => {
+          const targets = nodesRef.current.filter((node) => ids.has(node.id));
+          if (!instance || targets.length !== ids.size) throw new Error("画布尚未完成布局");
+          window.clearTimeout(nodeClickTimerRef.current);
+          setNodes((current) => current.map((node) => ({ ...node, selected: ids.has(node.id) })));
+          setEdges((current) => current.map((edge) => (edge.selected ? { ...edge, selected: false } : edge)));
+          void instance.fitView({ nodes: targets, maxZoom: 1.2, padding: 0.5, duration: 320 });
+        },
+        create: (type, position, text) =>
+          createNode(type, { position, initialText: text, fromAgent: true, beforeSave: verifyBoard }),
+        patch: async (item, patch) => patchNode(item, patch, await prepareNodeWrite(item)),
+        remove: async (item) => deleteNodes([item], await prepareNodeWrite(item)),
+        move: async (item, position) => {
+          const flow = nodesRef.current.find((node) => node.id === item.NodeID);
+          if (!flow || flow.dragging) return false;
+          return persistPosition({ ...flow, position }, [], () => verifyBoard(item));
+        },
+        connect: (source, target) => persistConnection(source, target, () => verifyBoard(source, target)),
+        arrange: (ids) => {
+          const items = graphNodes.filter((item) => ids.has(item.NodeID));
+          if (items.length !== ids.size) return Promise.resolve(false);
+          verifyBoard(...items);
+          return arrangeNodes(ids, () => verifyBoard(...items));
+        },
+      }}
+    >
       <section
         className={`${styles.board} ${interactionMode === "hand" ? styles.boardHandMode : ""}`}
         onClick={() => {
@@ -942,9 +1019,9 @@ function CanvasBoardInner({
                     }
                     setNodes((current) => selectNodesForDrag(current, node.id));
                   }}
-                  onNodeDragStop={(event, node, draggedNodes) => {
+                  onNodeDragStop={(_event, node, draggedNodes) => {
                     void openEditor(node.data.item);
-                    void persistPosition(event, node, draggedNodes);
+                    void persistPosition(node, draggedNodes);
                   }}
                   onNodeDoubleClick={(event, node) => {
                     window.clearTimeout(nodeClickTimerRef.current);
@@ -1146,7 +1223,7 @@ function CanvasBoardInner({
           projectId={projectId}
         />
       </section>
-    </div>
+    </CanvasAgentBoard>
   );
 }
 

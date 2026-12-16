@@ -18,9 +18,7 @@
     "./conversation/components/*": "./src/Conversation/components/*.tsx",
     "./conversation/hooks/*": "./src/Conversation/hooks/*.ts",
     "./conversation/lib/*": "./src/Conversation/lib/*.ts",
-    "./conversation/store/*": "./src/Conversation/store/*.ts",
-    "./agent-ui-route": "./src/AgentUI/document-route.ts",
-    "./agent-ui": "./src/AgentUI/index.ts"
+    "./conversation/store/*": "./src/Conversation/store/*.ts"
   },
   "scripts": {
     "lint": "pnpm --dir ../../../.. lint:ts apps/frontend/packages/ai-elements/src && pnpm --dir ../../../.. exec oxfmt --check 'apps/frontend/packages/ai-elements/src/**/*.{js,mjs,cjs,jsx,ts,tsx,mts,cts,json,jsonc}'",
@@ -49,8 +47,6 @@
     "@tiptap/react": "catalog:",
     "@tiptap/starter-kit": "catalog:",
     "@tiptap/suggestion": "catalog:",
-    "@ui-sdk/core": "catalog:",
-    "@ui-sdk/react": "catalog:",
     "ai": "catalog:",
     "lucide-react": "catalog:",
     "react-hook-form": "catalog:",

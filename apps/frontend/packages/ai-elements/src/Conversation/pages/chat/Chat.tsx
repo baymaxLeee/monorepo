@@ -13,7 +13,7 @@ import {
 import { toast } from "@repo/design-system";
 import { randomId } from "@repo/shared";
 import type { Experimental_SteeringMessageUIPart } from "ai";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { ChatComposer } from "../../components/ChatComposer";
@@ -44,7 +44,6 @@ const EMPTY_REQUEST_BODY: Record<string, unknown> = {};
 
 export function ChatSession({
   conversationId: id,
-  headerAction,
   onCanvasChange,
   externalRequest,
   requestBody = EMPTY_REQUEST_BODY,
@@ -52,7 +51,6 @@ export function ChatSession({
   preparePageContext,
 }: {
   conversationId: string;
-  headerAction?: ReactNode;
   onCanvasChange?: () => void;
   externalRequest?: ExternalChatRequest | null;
   requestBody?: Record<string, unknown>;
@@ -374,7 +372,6 @@ export function ChatSession({
       host={{ kind: "cloud", submitInteractionResponse }}
       promptRef={promptRef}
       appContext={appContext}
-      headerAction={headerAction}
       title={detail?.title ?? "新对话"}
       onFork={forkConversation}
       chat={chat}

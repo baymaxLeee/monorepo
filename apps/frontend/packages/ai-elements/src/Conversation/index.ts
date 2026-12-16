@@ -1,4 +1,3 @@
-export { PageToolSession, type ClientToolExecutor, type PreparePageContext } from "./lib/page-tools";
 export { ChatSession, type ExternalChatRequest } from "./pages/chat/Chat";
 export { ChatArtifactPanel } from "./components/ChatArtifactPanel";
 export {
@@ -19,7 +18,7 @@ export {
 } from "./hooks/useInteractionResponseController";
 export { ChatWorkspacePanel } from "./components/ChatWorkspacePanel";
 
-export { ChatStream, type PageToolCall } from "./components/ChatStream";
+export { ChatStream } from "./components/ChatStream";
 export { ChatPrompt } from "./components/ChatPrompt";
 export { ChatComposerControls } from "./components/ChatComposerControls";
 export { ChatRuntimeStatus } from "./components/ChatRuntimeStatus";

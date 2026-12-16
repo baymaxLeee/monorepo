@@ -140,25 +140,6 @@ describe("native UIMessage IPC transport", () => {
     expect(await stream.getReader().read()).toEqual({ done: true, value: undefined });
   });
 
-  test("opts Agent UI turns into the native client capability", async () => {
-    const value = snapshot();
-    value.segment = null;
-    const f = fixture(value);
-    const transport = new LocalChatTransport(f.bridge, sessionSnapshot.id, true);
-
-    await transport.sendMessages({
-      trigger: "submit-message",
-      chatId: sessionSnapshot.id,
-      messageId: "message",
-      messages: [{ id: "message", role: "user", parts: [{ type: "text", text: "配置页面" }] }],
-      abortSignal: undefined,
-    });
-
-    expect(f.bridge.send).toHaveBeenCalledWith(sessionSnapshot.id, [{ type: "text", text: "配置页面" }], "message", {
-      uiAgent: "ui-sdk",
-    });
-  });
-
   test("refuses to replay an assistant message that is not a completed client tool", async () => {
     const value = snapshot();
     value.segment = null;
