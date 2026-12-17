@@ -1,8 +1,15 @@
 import { type MemoryDatum, type ResolvedTurnPluginSnapshot, type SkillFileResource } from "@repo/runtime-core";
 
-import type { LanguageProviderSnapshot } from "#runtime/provider-model";
+export interface LanguageProviderSnapshot {
+  id: string;
+  model: string;
+  baseUrl: string;
+  accessToken: string;
+  contextWindow: number;
+  maxOutputTokens: number;
+}
 
-import type { ToolGrant } from "../../../infrastructure/provider/capability.js";
+import type { ToolGrant } from "../../capability.js";
 
 export interface RuntimeProviderCapability extends LanguageProviderSnapshot {
   supportsImageInput: boolean;
@@ -26,4 +33,10 @@ export interface TurnCapabilities {
   client?: {
     uiAgent?: "ui-sdk";
   };
+}
+
+export type ModelSelection = { providerId: string; model: string };
+
+export function matchesModel(provider: Pick<RuntimeProviderCapability, "id" | "model">, selected: ModelSelection) {
+  return provider.id === selected.providerId && provider.model === selected.model;
 }

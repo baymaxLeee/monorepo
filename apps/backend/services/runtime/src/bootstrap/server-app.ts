@@ -9,16 +9,29 @@ import type { Logger } from "pino";
 import { problemJson } from "../api/http/problem.js";
 import { createAgentsRoutes } from "../api/http/routes/agents.js";
 import { createSessionsRoutes } from "../api/http/routes/sessions.js";
-import { ToolCatalog } from "../application/agent/tools/catalog.js";
+import type { TurnHost } from "../application/agent/runs/turn-host.js";
 import { sessionProduct } from "../application/product.js";
+import { createSessionAttachments } from "../application/session-attachments.js";
 import { getServerSettings } from "../config/server.js";
-import { attachmentStore } from "../infrastructure/clients/attachment-store.js";
+import { attachmentStorage } from "../infrastructure/clients/attachments.js";
 import { checkReadiness, currentBootState, isBootReady } from "../infrastructure/health/readiness.js";
 import { logger } from "../infrastructure/observability/logger.js";
+import { publishSessionFile } from "../infrastructure/persistence/session-files.js";
+import { runs } from "./runs.js";
+import { sessions } from "./sessions.js";
+import { createTurnHost } from "./turn-host.js";
 
-export function createApp(dependencies: { toolCatalog?: ToolCatalog; logger?: Logger } = {}) {
+export function sessionAttachments() {
+  return createSessionAttachments({
+    storage: attachmentStorage,
+    getSessionRecord: sessions.getSessionRecord,
+    publish: publishSessionFile,
+  });
+}
+
+export function createApp(dependencies: { turnHost?: TurnHost; logger?: Logger; drain?: AbortSignal } = {}) {
   const settings = getServerSettings();
-  const toolCatalog = dependencies.toolCatalog ?? new ToolCatalog();
+  const turnHost = dependencies.turnHost ?? createTurnHost();
   const appLogger = dependencies.logger ?? logger;
   const app = new Hono();
 
@@ -91,8 +104,8 @@ export function createApp(dependencies: { toolCatalog?: ToolCatalog; logger?: Lo
       return c.json({ code: "forbidden", message: "unsupported operation" }, 403);
     await next();
   });
-  api.route("/v1/sessions", createSessionsRoutes({ attachments: attachmentStore, toolCatalog }));
-  api.route("/v1/sessions", createAgentsRoutes({ toolCatalog }));
+  api.route("/v1/sessions", createSessionsRoutes({ runs, sessions, turnHost, attachments: sessionAttachments() }));
+  api.route("/v1/sessions", createAgentsRoutes({ runs, sessions, turnHost, drain: dependencies.drain }));
   app.route("/", api);
 
   return app;

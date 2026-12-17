@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import test from "node:test";
 
-import { createTaskService, type TaskWorkflow } from "../../application/tasks/service.js";
+import type { TaskWorkflows } from "../../application/tasks/ports.js";
+import { createTaskService } from "../../application/tasks/service.js";
 import { getTaskType } from "../../bootstrap/registry.js";
 import { closeSql, getSql } from "./index.js";
-import { taskStore } from "./task-store.js";
+import { taskStore } from "./tasks.js";
 
 test(
   "cleanup keeps late work due, releases a failed lock and can saturate the pool",
@@ -24,7 +25,7 @@ test(
       }
     });
     for (const id of ids) {
-      await taskStore.insert({
+      await taskStore.admit({
         id,
         type: "video-generation",
         status: "queued",
@@ -32,16 +33,16 @@ test(
         ownerRef: id,
         payload: { id },
       });
-      await taskStore.finish(id, { status: "cancelled" });
+      await taskStore.cancel(id);
     }
     const id = ids[0];
     await assert.rejects(
-      taskStore.cleanup(id, async () => {
+      taskStore.withCleanupLock(id, async () => {
         throw new Error("unavailable");
       }),
       /unavailable/,
     );
-    await taskStore.cleanup(id, async (row) => {
+    await taskStore.withCleanupLock(id, async (row) => {
       assert.deepEqual(row.payload, { id });
       await sql`UPDATE tasks SET progress='{"done":1,"total":1,"externalTaskIds":["late"]}'::jsonb WHERE id=${id}`;
     });
@@ -49,7 +50,7 @@ test(
     const cleaned: string[] = [];
     await Promise.all(
       ids.map((id) =>
-        taskStore.cleanup(id, async (row) => {
+        taskStore.withCleanupLock(id, async (row) => {
           cleaned.push(row.id);
         }),
       ),
@@ -72,11 +73,10 @@ test(
     const runId = randomBytes(16).toString("hex");
     const start = t.mock.fn(async () => ({ runId, cancel: async () => {} }));
     const cancelActive = t.mock.fn(async () => {});
-    const workflow: TaskWorkflow = {
+    const workflow: TaskWorkflows = {
       start,
-      cancelActive,
-      result: async () => result.promise,
-      isCancelled: () => false,
+      cancel: cancelActive,
+      outcome: async () => ({ status: "completed", result: await result.promise }),
     };
     const tasks = createTaskService(taskStore, workflow, getTaskType);
     t.after(async () => {

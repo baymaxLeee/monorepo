@@ -3,8 +3,10 @@ package http
 import (
 	"context"
 	"fmt"
-	stream "github.com/example/monorepo/canvas/internal/application/canvasstream"
 	"strings"
+
+	"github.com/example/monorepo/canvas/internal/application/canvasgeneration/history"
+	stream "github.com/example/monorepo/canvas/internal/application/canvasstream"
 
 	arkmodel "github.com/volcengine/volcengine-go-sdk/service/arkruntime/model"
 
@@ -147,8 +149,8 @@ func (h *CanvasNodeHandler) CreateCanvasAsset(
 type generationService interface {
 	Start(context.Context, applicationcanvasnode.Scope, string, string, string) (string, error)
 	StartCanvas(context.Context, applicationcanvasnode.Scope, string, string) ([]applicationvideogeneration.CanvasStart, int, error)
-	List(context.Context, applicationcanvasnode.Scope, string, string, string) ([]applicationvideogeneration.TaskRun, error)
-	Select(context.Context, applicationcanvasnode.Scope, string, string, string, string) (applicationvideogeneration.TaskRun, error)
+	List(context.Context, applicationcanvasnode.Scope, string, string, string) ([]history.Entry, error)
+	Select(context.Context, applicationcanvasnode.Scope, string, string, string, string) (history.Entry, error)
 	Cancel(context.Context, applicationcanvasnode.Scope, string, string, string, string) error
 }
 
@@ -931,7 +933,7 @@ func optionalCanvasNodeString(value string) *string {
 	return &value
 }
 
-func historyDTO(run applicationvideogeneration.TaskRun) *thriftcanvasnode.CanvasNodeHistory {
+func historyDTO(run history.Entry) *thriftcanvasnode.CanvasNodeHistory {
 	var completedAt *string
 	if run.FinishedAt != nil {
 		value := timestamp(*run.FinishedAt)
@@ -949,7 +951,7 @@ func historyDTO(run applicationvideogeneration.TaskRun) *thriftcanvasnode.Canvas
 		AspectRatio:     &aspectRatio,
 		DurationSeconds: &durationSeconds,
 		GenerateAudio:   &generateAudio, Watermark: &watermark,
-		Prompt: run.Prompt, VideoURL: optionalCanvasNodeString(run.VideoURL),
+		Prompt: run.Prompt, VideoURL: optionalCanvasNodeString(run.OutputURL),
 		ErrorCode:    optionalCanvasNodeString(run.ErrorCode),
 		ErrorMessage: optionalCanvasNodeString(run.ErrorMessage),
 		CompletedAt:  completedAt, CreatedAt: timestamp(run.CreatedAt),
@@ -960,7 +962,7 @@ func historyDTO(run applicationvideogeneration.TaskRun) *thriftcanvasnode.Canvas
 		ResourceAssetSnapshots: resourceAssetSnapshotDTOs(run.Inputs),
 		Type:                   thriftcanvasnode.CanvasNodeType(run.NodeType),
 		OutputAssetID:          optionalCanvasNodeString(run.OutputAssetID),
-		OutputURL:              optionalCanvasNodeString(run.VideoURL),
+		OutputURL:              optionalCanvasNodeString(run.OutputURL),
 		OutputText:             optionalCanvasNodeString(run.OutputText),
 	}
 	if run.NodeType == domaincanvasnode.NodeTypeVideoGeneration && run.ProviderStatus == domainvideo.ProviderStatusFailed {

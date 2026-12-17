@@ -8,6 +8,7 @@
     "./storage": "./src/storage.ts",
     "./provider-url": "./src/provider-url.ts",
     "./env": "./src/env.ts",
+    "./lifecycle": "./src/lifecycle.ts",
     "./database": "./src/database.ts"
   },
   "scripts": {

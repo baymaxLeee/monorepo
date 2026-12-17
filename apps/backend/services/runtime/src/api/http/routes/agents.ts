@@ -3,24 +3,32 @@ import { Hono } from "hono";
 import { defineHandler } from "hono/handler";
 import { z } from "zod";
 
-import {
-  createAgentRunResponse,
-  resumeAgentRunResponse,
-  getAgentRunTrace,
-  cancelRun,
-  acceptAgentRunInput,
-  getAgentRunInput,
-  listAgentRunInputs,
-  wakeCloudSession,
-} from "../../../application/agent/index.js";
 import type { TurnCapabilities } from "../../../application/agent/runs/capabilities.js";
-import { delegatedTreeStream } from "../../../application/agent/runs/delegation.js";
-import type { ToolCatalog } from "../../../application/agent/tools/catalog.js";
+import type { Runs } from "../../../application/agent/runs/run.js";
+import type { TurnHost } from "../../../application/agent/runs/turn-host.js";
+import { toolGrantSchema, providerCapabilitySchema } from "../../../application/capability.js";
 import { NotFoundError, RequestError } from "../../../application/errors.js";
 import { callSessionAppTool } from "../../../application/mcp-app-call.js";
-import { toolGrantSchema, providerCapabilitySchema } from "../../../infrastructure/provider/capability.js";
+import type { Sessions } from "../../../application/session-runtime.js";
 
-export function createAgentsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
+export function createAgentsRoutes(dependencies: {
+  sessions: Sessions;
+  runs: Runs;
+  turnHost: TurnHost;
+  drain?: AbortSignal;
+}) {
+  const {
+    createAgentRunResponse,
+    resumeAgentRunResponse,
+    getAgentRunTrace,
+    cancelRun,
+    acceptAgentRunInput,
+    getAgentRunInput,
+    listAgentRunInputs,
+    wakeCloudSession,
+    delegatedTreeStream,
+  } = dependencies.runs;
+
   const agentsRoutes = new Hono();
   const sessionParamSchema = z.object({ sessionId: z.string().min(1) });
   const runParamSchema = sessionParamSchema.extend({ runId: z.string().min(1) });
@@ -75,6 +83,8 @@ export function createAgentsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
       c.header("Cache-Control", "no-store");
       return c.json(
         await callSessionAppTool(
+          dependencies.sessions.listMessages,
+          dependencies.turnHost,
           param.sessionId,
           json.tool_call_id,
           json.name,
@@ -178,7 +188,7 @@ export function createAgentsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
           expectedRevision: payload.expected_revision,
           requestId: payload.request_id,
         },
-        dependencies.toolCatalog,
+        dependencies.turnHost,
       );
     }),
   );
@@ -191,7 +201,10 @@ export function createAgentsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
   agentsRoutes.get(
     "/:sessionId/agents/stream",
     defineHandler({ param: sessionParamSchema })(async (c, { param }) =>
-      delegatedTreeStream(param.sessionId, c.req.raw.signal),
+      delegatedTreeStream(
+        param.sessionId,
+        dependencies.drain ? AbortSignal.any([c.req.raw.signal, dependencies.drain]) : c.req.raw.signal,
+      ),
     ),
   );
 
@@ -224,7 +237,7 @@ export function createAgentsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
         },
         c.req.raw.signal,
       );
-      if (payload.mode === "follow-up") await wakeCloudSession(sessionId, dependencies.toolCatalog);
+      if (payload.mode === "follow-up") await wakeCloudSession(sessionId, dependencies.turnHost);
       return c.json(input, 202);
     }),
   );

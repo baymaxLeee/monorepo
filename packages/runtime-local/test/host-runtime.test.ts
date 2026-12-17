@@ -27,11 +27,20 @@ class FakeWorker extends EventEmitter {
 
   reply(index: number, result: unknown = null) {
     const request = this.messages[index];
-    this.emit("message", { type: "result", id: request.id, result });
+    this.emit("message", { type: "result", id: request.id, method: request.method, result });
   }
 }
 
 beforeEach(() => workers.fork.mockReset());
+
+const settings = {
+  directory: "/sessions",
+  principalId: "user",
+  controlDirectories: ["/app"],
+  executable: "node",
+  fileWorker: "file-worker.cjs",
+  supervisor: "supervisor",
+};
 
 const imageMediaRequest = (ownerRef: string, referencePaths: string[] = []) => ({
   tool: "generate_images" as const,
@@ -87,9 +96,8 @@ it("restarts an exited worker and reopens the persisted local runtime", async ()
   workers.fork.mockReturnValueOnce(first).mockReturnValueOnce(second);
   const events: { type: string; message?: string }[] = [];
   const host = new RuntimeHost("/app", vi.fn(), (event) => events.push(event));
-  const settings = { directory: "/sessions" };
 
-  const opened = host.call("open", settings);
+  const opened = host.open(settings);
   await vi.waitFor(() => expect(first.messages).toHaveLength(1));
   first.reply(0);
   await opened;
@@ -100,7 +108,7 @@ it("restarts an exited worker and reopens the persisted local runtime", async ()
   second.reply(0);
   await vi.waitFor(() => expect(events.at(-1)).toEqual({ type: "runtime-ready" }));
 
-  const listed = host.call("list");
+  const listed = host.call({ method: "list", payload: {} });
   await vi.waitFor(() => expect(second.messages).toHaveLength(2));
   second.reply(1, ["restored"]);
   await expect(listed).resolves.toEqual(["restored"]);
@@ -120,7 +128,7 @@ it("fails closed instead of looping when the replacement worker also exits", asy
   const events: { type: string; message?: string }[] = [];
   const host = new RuntimeHost("/app", vi.fn(), (event) => events.push(event));
 
-  const opened = host.call("open", { directory: "/sessions" });
+  const opened = host.open(settings);
   await vi.waitFor(() => expect(first.messages).toHaveLength(1));
   first.reply(0);
   await opened;
@@ -129,7 +137,7 @@ it("fails closed instead of looping when the replacement worker also exits", asy
   second.emit("close", 1);
 
   await vi.waitFor(() => expect(events.at(-1)?.message).toContain("恢复失败"));
-  await expect(host.call("list")).rejects.toThrow(/恢复失败|运行时退出/);
+  await expect(host.call({ method: "list", payload: {} })).rejects.toThrow(/恢复失败|运行时退出/);
   expect(workers.fork).toHaveBeenCalledTimes(2);
   await host.close();
 });
@@ -176,7 +184,7 @@ it("checks request bytes before opening a connection", async () => {
 
 it.each([
   ["config", { providerId: "provider", reasoningEffort: "medium" }],
-  ["plugins", {}],
+  ["plugins", { activations: [] }],
 ])("rejects a non-success %s response instead of passing its problem body to the worker", async (method, payload) => {
   const child = new FakeWorker();
   workers.fork.mockReturnValue(child);
@@ -358,7 +366,7 @@ it("uses the public Tools entry for local search", async () => {
   await vi.waitFor(() => expect(child.messages).toHaveLength(1));
   expect(fetchApi).toHaveBeenCalledExactlyOnceWith(
     "/api/tools-server/search",
-    expect.objectContaining({ method: "POST", body: JSON.stringify({ query: "fixture" }) }),
+    expect.objectContaining({ method: "POST", body: JSON.stringify({ query: "fixture", max_results: 5 }) }),
   );
 });
 
@@ -422,7 +430,12 @@ it("reports an unknown outcome without replaying a timed-out operation", async (
     const child = new FakeWorker();
     workers.fork.mockReturnValue(child);
     const host = new RuntimeHost("/app", vi.fn(), vi.fn());
-    const result = expect(host.call("send", {})).rejects.toThrow("未确认");
+    const result = expect(
+      host.call({
+        method: "send",
+        payload: { id: randomUUID(), messageId: randomUUID(), parts: [{ type: "text", text: "hello" }] },
+      }),
+    ).rejects.toThrow("未确认");
     await vi.advanceTimersByTimeAsync(180000);
     await result;
     child.reply(0);
@@ -453,4 +466,44 @@ it("reports a rejected cancellation even when the worker closed successfully", a
     message: expect.stringContaining("取消未确认"),
   });
   expect(send).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  ["config", { providerId: "provider" }],
+  ["plugins", { activations: [] }],
+] as const)(
+  "isolates a synchronous credential failure on %s to the requesting worker call",
+  async (method, payload) => {
+    const child = new FakeWorker();
+    workers.fork.mockReturnValue(child);
+    const fetchApi = vi
+      .fn()
+      .mockImplementationOnce(() => {
+        throw new Error("请先登录并选择工作区");
+      })
+      .mockResolvedValueOnce(Response.json({ ok: true }));
+    new RuntimeHost("/app", fetchApi, vi.fn());
+    const request = { type: "request", method, payload };
+    child.emit("message", { ...request, id: "expired" });
+    child.emit("message", { ...request, id: "other-session" });
+    await vi.waitFor(() => expect(child.messages).toHaveLength(2));
+    expect(child.messages).toContainEqual({ type: "response", id: "expired", error: "请先登录并选择工作区" });
+    expect(child.messages).toContainEqual({ type: "response", id: "other-session", result: { ok: true } });
+    expect(child.kill).not.toHaveBeenCalled();
+  },
+);
+
+it("rejects a result tagged with a different method and ignores the late duplicate", async () => {
+  const child = new FakeWorker();
+  workers.fork.mockReturnValueOnce(child);
+  const host = new RuntimeHost("/app", vi.fn(), vi.fn());
+  const wrong = expect(host.call({ method: "projects", payload: undefined })).rejects.toThrow("响应不匹配");
+  await vi.waitFor(() => expect(child.messages).toHaveLength(1));
+  child.emit("message", { type: "result", id: child.messages[0].id, method: "close", result: null });
+  await wrong;
+  child.reply(0, []);
+  const next = host.call({ method: "projects", payload: undefined });
+  await vi.waitFor(() => expect(child.messages).toHaveLength(2));
+  child.reply(1, ["current"]);
+  await expect(next).resolves.toEqual(["current"]);
 });

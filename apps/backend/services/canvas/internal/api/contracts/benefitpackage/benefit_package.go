@@ -1,8 +1,6 @@
 package benefitpackage
 
 import (
-	"database/sql"
-	"database/sql/driver"
 	"fmt"
 
 	"github.com/example/monorepo/canvas/internal/api/contracts/common"
@@ -36,19 +34,6 @@ func BenefitPackageScopeTypeFromString(s string) (BenefitPackageScopeType, error
 }
 
 func BenefitPackageScopeTypePtr(v BenefitPackageScopeType) *BenefitPackageScopeType { return &v }
-func (p *BenefitPackageScopeType) Scan(value interface{}) (err error) {
-	var result sql.NullInt64
-	err = result.Scan(value)
-	*p = BenefitPackageScopeType(result.Int64)
-	return
-}
-
-func (p *BenefitPackageScopeType) Value() (driver.Value, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return int64(*p), nil
-}
 
 // BenefitPackage 是高级创作使用的权益包。预置与自定义权益包共享同一数据模型。
 type BenefitPackage struct {

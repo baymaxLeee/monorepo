@@ -12,7 +12,7 @@ running `just <recipe>` from the repository root.
 | Trace a wire contract | `just context schemas/proto/storage/v1/storage.proto --json` | Editable source, generated outputs, declared transport consumers and suggested checks |
 | Generate Go, TypeScript and Python RPC bindings | `just gen-proto` | Regenerates all three SDKs from the Buf module |
 | Review REST changes against a commit | `just openapi-changes [base]` | Reports additions, removals and semantic changes. Defaults to HEAD and includes working-tree edits |
-| After changing dependencies, instructions, skills or docs | `just check-repo` | Checks the project graph, project skill entries, ADR index and local Markdown links and sections |
+| After changing dependencies, instructions, skills or docs | `just check-repo` | Checks the project graph, backend dependency direction, project skill entries, ADR index and local Markdown links and sections |
 | Find runnable suites and coverage gaps | `just test-list` | Test target IDs and missing suites |
 | Preview tests affected by the working changes | `just test-affected HEAD all --list` | Selected targets only; does not execute tests |
 | Run the selected affected tests | `just test-affected HEAD all` | Native test runners and their results |

@@ -102,7 +102,7 @@ Cloud 的 `reconcileSandboxExecutions` 在回收旧工作区后才允许接管�
 
 Desktop 的 SQLite 和 Cloud 的 PostgreSQL 共享同一套执行权校验。浏览器断线只释放订阅。显式 Stop 锁定目标 Turn 的最新 attempt，包括已挂起的执行。取消请求持久化后阻止接管和新执行，再传播 AbortSignal 并清理资源。等待期间发生交接时，取消方重新检查当前执行者。
 
-Stop 可以只改变 attempt 状态，journal 位置保持不变。因此[提交投影](../../packages/runtime-core/src/hosts/fenced/session-record.ts)标出交互响应和用户补充、排队输入所属的 Turn。两个宿主在提交事务中读取最新 attempt，由共享 Runtime 校验。只有 `running` 和 `waiting` 接受新输入，联网审批还要求原执行者仍然在线。停止前已受理的输入按原身份返回回执，未投递的补充随 Turn 结算。云端[取消确认](../../apps/backend/services/runtime/src/application/agent/runs/lease.ts)以逻辑 Turn 的结束时间为准。旧 attempt 已中断、恢复方尚未提交终态时，停止仍未确认。
+Stop 可以只改变 attempt 状态，journal 位置保持不变。因此[提交投影](../../packages/runtime-core/src/hosts/fenced/session-record.ts)标出交互响应和用户补充、排队输入所属的 Turn。两个宿主在提交事务中读取最新 attempt，由共享 Runtime 校验。只有 `running` 和 `waiting` 接受新输入，联网审批还要求原执行者仍然在线。停止前已受理的输入按原身份返回回执，未投递的补充随 Turn 结算。云端[取消确认](../../apps/backend/services/runtime/src/infrastructure/host/runs/lease.ts)以逻辑 Turn 的结束时间为准。旧 attempt 已中断、恢复方尚未提交终态时，停止仍未确认。
 
 ## Sandbox 边界
 
@@ -114,7 +114,7 @@ workspace 是 Session 的持久文件状态，guest 是临时计算资源。物�
 
 根 Session 持有实际 guest，子任务与孙任务通过自己的 Turn attempt 加入并共享工作目录。命令、取消和释放按各自 attempt 校验，工作区恢复与最终发布由根 Session 协调。
 
-[TurnStep.run](../../packages/runtime-core/src/execution/session/turn-step.ts)区分两种等待。等待子任务或已绑定工作区时，当前 owner 保留执行权并等待 journal 推进。[本地宿主](../../packages/runtime-local/src/runtime/local-kernel-host.ts)始终按已绑定处理。云端尚未绑定工作区且等待交互时，[parkTurnAttempt](../../apps/backend/services/runtime/src/application/agent/runs/physical.ts)核对日志位置和执行权，保存恢复边界并将物理 attempt 置为 waiting。位置已变化则重新决策。
+[TurnStep.run](../../packages/runtime-core/src/execution/session/turn-step.ts)区分两种等待。等待子任务或已绑定工作区时，当前 owner 保留执行权并等待 journal 推进。[本地宿主](../../packages/runtime-local/src/runtime/local-kernel-host.ts)始终按已绑定处理。云端尚未绑定工作区且等待交互时，[parkTurnAttempt](../../apps/backend/services/runtime/src/infrastructure/persistence/physical.ts)核对日志位置和执行权，保存恢复边界并将物理 attempt 置为 waiting。位置已变化则重新决策。
 
 响应提交给 source Session。仍在线的 owner 从原 attempt 继续。已挂起的 Turn 由新 attempt 从持久边界恢复。子任务结果按 mailbox 关系投递给 parent。接管时旧进程的执行权必须失效，不能沿用旧进程句柄。
 
@@ -126,7 +126,7 @@ Cloud 的 `session_turn_sandbox_executions` 区分进程执行权和环境存续
 
 `wait_agent` 只订阅本会话的 journal。父 Turn 取消后仍在运行的直接子任务也在观察范围内。等待从发出调用的 ModelRun 起点补读采样期间的完成事件，静默完成也能唤醒等待。已入队的协作消息、发给当前 Turn 的追加输入和等待期间新到的此类消息都能唤醒等待。排到下一轮的用户消息保留在队列中，其他分支释放名额不会唤醒本会话。唤醒、超时或取消均释放订阅与定时器。
 
-清理责任必须持久化，server/controller 重启后仍能完成 finalization、retain 或 fenced destroy。成功路径冻结 workspace、提交 Storage/effect、`retain_scope` 后，attempt 才能以 `retained` 终态释放；保存或 retain 失败保持 `finalizing` 供 reconciler 重试。物理硬期限与容量回收仍有界，达到期限不得伪造保存成功。关闭 Session 拒绝新输入与 Job，取消未完成执行，保留历史和资产；删除是独立操作。[云端分叉](../../apps/backend/services/runtime/src/application/session-fork.ts)锁定源 Session，拒绝进行中的 Turn 和未释放的沙箱执行。历史截至选定回复，分叉导入本身不产生新回复。工作区取创建分支时的[当前文件快照](editable-conversation-files.md#分支引用与回收)。创建 Session、导入历史和登记文件归属在同一事务中完成。[分支历史](../../packages/runtime-core/src/hosts/runtime/history.ts)按日志顺序保留模型步、用户纠偏、工具回执和已合并的 `data-file`。附件引用、工具展示结果、冻结的模型结果和文件标签中的发布身份同步绑定到目标 Session。模型只读取对应的模型回执，文件标签不会再次入模。导入不复制 guest、live Job、审批授权或副作用执行权。
+清理责任必须持久化，server/controller 重启后仍能完成 finalization、retain 或 fenced destroy。成功路径冻结 workspace、提交 Storage/effect、`retain_scope` 后，attempt 才能以 `retained` 终态释放；保存或 retain 失败保持 `finalizing` 供 reconciler 重试。物理硬期限与容量回收仍有界，达到期限不得伪造保存成功。关闭 Session 拒绝新输入与 Job，取消未完成执行，保留历史和资产；删除是独立操作。[云端分叉](../../apps/backend/services/runtime/src/infrastructure/persistence/session-fork.ts)锁定源 Session，拒绝进行中的 Turn 和未释放的沙箱执行。历史截至选定回复，分叉导入本身不产生新回复。工作区取创建分支时的[当前文件快照](editable-conversation-files.md#分支引用与回收)。创建 Session、导入历史和登记文件归属在同一事务中完成。[分支历史](../../packages/runtime-core/src/hosts/runtime/history.ts)按日志顺序保留模型步、用户纠偏、工具回执和已合并的 `data-file`。附件引用、工具展示结果、冻结的模型结果和文件标签中的发布身份同步绑定到目标 Session。模型只读取对应的模型回执，文件标签不会再次入模。导入不复制 guest、live Job、审批授权或副作用执行权。
 
 删除时，[finalizeSessionTree](../../packages/runtime-core/src/execution/session/finalization.ts) 先结束当前 Session，再递归处理已物化的子会话，按子节点在前的顺序返回清理清单。Cloud 建子和删除按 Session ID 顺序加锁，建子必须仍有开放的父会话和运行中的 Task。删除事务复核整棵树已结束、没有有效租约、环境已释放，写入所有文件引用的释放意图并删除对应会话。Desktop 通过 SQLite 事务移除整棵子树。已排队的调度在确认父会话不存在后终止。
 

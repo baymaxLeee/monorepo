@@ -13,4 +13,9 @@
 
 清理按任务持有 PostgreSQL advisory lock，在同一条连接上读取进度与确认清理。外部取消期间不打开数据库事务。失败或进度变化会保留待清理标识，恢复循环在现有进程中继续处理。
 
+[生成用例](../../apps/backend/services/tools/src/application/generations.ts)校验归属与输入引用，再调用任务用例。
+[任务端口](../../apps/backend/services/tools/src/application/tasks/ports.ts)隔离业务表与调度引擎。
+服务停止受理后等待在途请求和恢复轮询，终止结果观察，再依序关闭 World、监听器、数据库和遥测。
+单步清理失败仍会执行后续步骤。
+
 开发由 `pnpm --dir apps/backend/services/tools dev` 启动。生产通过 `just build tools` 生成独立的 Nitro 产物。生产镜像仅包含产物和 Node 启动入口，同一份 World 依赖用于数据库初始化和运行。服务监听 8011。`/readyz` 报告启动状态、PostgreSQL 与 Workflow World。音视频参考要求 `PUBLIC_GATEWAY_URL` 对供应商可达，无公网入口时图片可用授权的内联缩略图。在独立的已迁移 PostgreSQL 上以 `TOOLS_POSTGRES_INTEGRATION=1 just test backend/tools` 验证并发取消和主体隔离。搜索配置由 Tools 持有，外部生成模型密钥由 AI Gateway 持有。不得把素材、签名地址或凭据写进日志。

@@ -18,8 +18,16 @@ SELECT id, 'cv' || left(replace(gen_random_uuid()::text, '-', ''), 30), sqlc.arg
 FROM canvases WHERE id = sqlc.arg(canvas_id) AND deleted_at = 0
 ON CONFLICT (canvas_id) DO NOTHING;
 
--- name: LockAssistantCreation :one
-SELECT creation FROM canvas_assistant_sessions WHERE session_id = $1 FOR UPDATE;
+-- name: ClaimAssistantCreation :one
+UPDATE canvas_assistant_sessions
+SET creation = jsonb_set(creation, '{initialization}', jsonb_build_object(
+    'token', gen_random_uuid(), 'expires', clock_timestamp() + make_interval(secs => sqlc.arg(seconds)::double precision)
+))
+WHERE session_id = sqlc.arg(session_id) AND creation IS NOT NULL
+  AND (NOT creation ? 'initialization' OR (creation #>> '{initialization,expires}')::timestamptz <= clock_timestamp())
+RETURNING (creation #>> '{initialization,token}')::text AS token;
 
--- name: ConfirmAssistant :exec
-UPDATE canvas_assistant_sessions SET creation = NULL WHERE session_id = $1;
+-- name: SettleAssistantCreation :execrows
+UPDATE canvas_assistant_sessions
+SET creation = CASE WHEN sqlc.arg(confirmed)::boolean THEN NULL ELSE creation - 'initialization' END
+WHERE session_id = sqlc.arg(session_id) AND creation #>> '{initialization,token}' = sqlc.arg(token)::text;

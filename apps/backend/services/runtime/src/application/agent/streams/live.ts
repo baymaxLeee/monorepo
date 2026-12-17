@@ -4,7 +4,7 @@ import { setImmediate } from "node:timers/promises";
 import { ActiveStreamProjection } from "@repo/runtime-core";
 import { createUIMessageStreamResponse, type UIMessageChunk } from "ai";
 
-import { logger } from "../../../infrastructure/observability/logger.js";
+import type { TurnHost } from "../runs/turn-host.js";
 
 export class ActiveRunStream {
   readonly #projection = new ActiveStreamProjection();
@@ -15,6 +15,7 @@ export class ActiveRunStream {
     readonly sessionId: string,
     readonly runId: string,
     readonly attemptEpoch: bigint,
+    private readonly logger?: TurnHost["logger"],
   ) {}
 
   publish(chunk: UIMessageChunk): void {
@@ -24,7 +25,7 @@ export class ActiveRunStream {
       if ((subscriber.desiredSize ?? 0) > 0) subscriber.enqueue(chunk);
       else {
         this.#subscribers.delete(subscriber);
-        logger.warn(
+        this.logger?.warn(
           { runId: this.runId, attemptEpoch: this.attemptEpoch.toString() },
           "Disconnecting stalled UI stream subscriber",
         );
@@ -121,11 +122,16 @@ export class ActiveRunStream {
 
 const activeBySession = new Map<string, ActiveRunStream>();
 
-export function registerActiveRunStream(sessionId: string, runId: string, attemptEpoch: bigint): ActiveRunStream {
+export function registerActiveRunStream(
+  sessionId: string,
+  runId: string,
+  attemptEpoch: bigint,
+  logger?: TurnHost["logger"],
+): ActiveRunStream {
   const previous = activeBySession.get(sessionId);
   if (previous && (previous.runId !== runId || previous.attemptEpoch !== attemptEpoch)) previous.close();
   if (previous?.runId === runId && previous.attemptEpoch === attemptEpoch) return previous;
-  const stream = new ActiveRunStream(sessionId, runId, attemptEpoch);
+  const stream = new ActiveRunStream(sessionId, runId, attemptEpoch, logger);
   activeBySession.set(sessionId, stream);
   return stream;
 }

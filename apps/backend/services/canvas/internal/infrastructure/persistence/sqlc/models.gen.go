@@ -293,27 +293,6 @@ type ImageGenerationRun struct {
 	CompletedAt         *time.Time
 }
 
-type OfficialAsset struct {
-	ID               int64
-	Slug             string
-	TenantID         string
-	WorkspaceID      *string
-	WorkspaceKey     string
-	SourceAssetID    *string
-	SourceRevisionID *string
-	InternalAssetID  *string
-	ResourceID       *string
-	ResourceAssetID  *string
-	LongLiveStatus   int16
-	FileSha256       *string
-	FileName         string
-	MediaType        int16
-	SizeBytes        int64
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
-	DeletedAt        *int64
-}
-
 type Project struct {
 	ID                          string
 	TenantID                    string

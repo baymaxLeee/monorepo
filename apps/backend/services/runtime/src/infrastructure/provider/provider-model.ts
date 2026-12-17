@@ -10,15 +10,7 @@ import { streamText, wrapLanguageModel } from "ai";
 export const JSON_OBJECT_MODE_INSTRUCTION =
   "Return your entire response as a single JSON object that matches the required schema.";
 
-export interface LanguageProviderSnapshot {
-  id: string;
-  model: string;
-  baseUrl: string;
-  accessToken: string;
-  contextWindow: number;
-  maxOutputTokens: number;
-}
-
+import type { LanguageProviderSnapshot } from "../../application/agent/runs/capabilities.js";
 export type { ReasoningEffort } from "@repo/platform-client";
 async function secureProviderRequest(input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> {
   return await gatewayFetch(input, init);

@@ -8,9 +8,9 @@
 
 首次需要隔离环境时按根 Session 创建或重绑 guest。子会话加入同一工作区，独立校验各自的执行权。Runtime 从精确 Storage revision 恢复可编辑的会话产物与 Plan，并将用户附件写入只读 `/workspace/sources/attachments/<upload-id>/<filename>`。显式刷新来源时，Knowledge 原件导入 `sources/documents/`。`sources/workspace-manifest.json` 记录 file id、路径、revision、可编辑状态和 ETag。除 `.home` 和 `sources` 外的业务树可写。进程的 cwd 和环境变量不跨命令继承，文件在同一 run 内保留。
 
-- `bash`：唯一模型可见的 shell 工具。`{command,workdir?}` 通过[云端执行端口](../../apps/backend/services/runtime/src/application/agent/adapters/cloud-tools.ts)的 `RunSandbox.runAttempt` 启动；未终止时返回 `session_id`，后续仍用 `bash({session_id,stdin?})` 写入或轮询。Stop 传播 AbortSignal，输出按模型提供的 token budget 保留首尾和遗漏元数据；截断且宿主已保留完整输出时，结果携带日志路径，可用 Bash 按字节分段读取。见[命令会话测试](../../packages/runtime-core/src/unified-exec/command-sessions.test.ts)。
+- `bash`：唯一模型可见的 shell 工具。`{command,workdir?}` 通过[云端执行端口](../../apps/backend/services/runtime/src/infrastructure/host/adapters/cloud-tools.ts)的 `RunSandbox.runAttempt` 启动；未终止时返回 `session_id`，后续仍用 `bash({session_id,stdin?})` 写入或轮询。Stop 传播 AbortSignal，输出按模型提供的 token budget 保留首尾和遗漏元数据；截断且宿主已保留完整输出时，结果携带日志路径，可用 Bash 按字节分段读取。见[命令会话测试](../../packages/runtime-core/src/unified-exec/command-sessions.test.ts)。
 - `read_file`、`apply_patch`、`write_file`：模型可见的原生 UTF-8 文件工具。shared execution host 在执行前解析并冻结精确路径集合，拒绝 workspace escape、受保护路径和 profile 未授权访问；Cloud adapter 通过条件 upload/delete contract 执行，SHA-256 不匹配时拒绝过期覆盖。它们与 Bash 共用 Turn 级 `execution plane + ProcessManager`、不可伪造的 `ExecutionPermit`、process identity 和 AbortSignal，不从 Runtime Node `fs` 旁路。
-- [云端适配器](../../apps/backend/services/runtime/src/application/agent/adapters/cloud-sandbox.ts)提供二进制与文本读写及 `spawn`。`stdin: true` 返回可写的 `WritableStream<Uint8Array>`，只在所属进程存活时接受输入。
+- [云端适配器](../../apps/backend/services/runtime/src/infrastructure/host/adapters/cloud-sandbox.ts)提供二进制与文本读写及 `spawn`。`stdin: true` 返回可写的 `WritableStream<Uint8Array>`，只在所属进程存活时接受输入。
 - 首次需要工作区的 Bash 或文件工具自动导入当前会话 source；`refresh_session_sources` 只导入并返回本轮其他工具随后新增或更新的路径，并通过 `tool_search` 按需加载。
 - 根执行在其他成员退出后才冻结工作区。先停止写进程并取得按 path/size/SHA-256 排序的完整业务文件清单，再自动提交新增、修改和删除。修改追加同一 Asset 的不可变 revision；删除写 tombstone 并推进路径 generation；同路径重建产生新文件身份。watcher 不是完整性依据。
 - `upload_artifacts` 批量发布当轮交付物。生成媒体已在当轮发布，可直接用返回的路径写[正文文件链接](../ADR/chat-ui-protocol.md#91-文件身份与正文引用)。用户在后续轮次再次索取文件时重新发布引用，内容未变时复用版本。草稿随工作区持久化。

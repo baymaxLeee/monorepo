@@ -32,7 +32,7 @@ func (s *WorkspaceService) CreateTenant(ctx context.Context, req contracts.Creat
 	}
 	now := time.Now().UTC()
 	row := Tenant{ID: NewID(), Name: name, Slug: slug, CreatedAt: now, UpdatedAt: now}
-	err := mutateWithAudit(ctx, s.store, auditEntry{Action: "tenant.create", Actor: meta.ActorUserID, After: map[string]any{"tenantId": row.ID, "name": name}, Trace: meta.TraceID}, func(store Store) error { return store.CreateTenant(ctx, row) })
+	err := mutateWithAudit(ctx, s.store, s.store.WithinWorkspace, auditEntry{Action: "tenant.create", Actor: meta.ActorUserID, After: map[string]any{"tenantId": row.ID, "name": name}, Trace: meta.TraceID}, func(store WorkspaceTx) error { return store.CreateTenant(ctx, row) })
 	if err != nil {
 		return contracts.Tenant{}, ErrConflict
 	}

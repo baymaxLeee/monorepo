@@ -2,12 +2,10 @@ import { randomUUID } from "node:crypto";
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { cp, realpath, rm, stat } from "node:fs/promises";
 import { join, relative } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 import type { RemoteMediaRequest, RemoteMediaResult } from "@repo/platform-client/tools";
 import {
-  ActiveStreamProjection,
-  SessionUIStream,
   runSessionLoop,
   TurnPreparationRejectedError,
   admitTurnOwner,
@@ -22,16 +20,12 @@ import {
   turnAbortKind,
   finalizeSessionTree,
   settleOwnedTurn,
-  findAppCallback,
-  callMcpAppTool,
   PluginManager,
   type AgentPluginContext,
   type PluginActivation,
   type ResolvedPluginSet,
   type ResolvedTurnPluginSnapshot,
   AgentTreeController,
-  delegatedTaskChildSessionId,
-  projectDelegatedTaskStreamFrame,
   type AgentToolPort,
   finalizeInterruptedMessages,
   type WebSearchInput,
@@ -44,7 +38,6 @@ import {
   type InteractionResponseCommand,
   type Principal,
 } from "@repo/runtime-core";
-import type { UIMessageChunk } from "ai";
 import { z } from "zod";
 
 import type {
@@ -61,13 +54,16 @@ import type {
 } from "../../contracts/bridge.generated";
 import type { InferenceConfig, ReasoningEffort } from "../../contracts/inference.generated";
 import { within } from "../sandboxing/path";
+import { AppCalls } from "./app-calls";
 import { attachmentDirectory, resolveAttachmentReference, selectedWorkspacePath, storeAttachment } from "./attachments";
+import { DelegatedStreams } from "./delegated-streams";
 import { LocalJournal } from "./journal";
 import { assertLocalProviderConfig, LocalKernelHost, type LocalPreparedCapabilities } from "./local-kernel-host";
 import type { ModelCall } from "./local-model";
 import { resolveLocalPlugins } from "./local-plugins";
 import { localRecoverySnapshot } from "./recovery-snapshot";
 import { projectPendingInputs, LocalSessionStore } from "./session-store";
+import { StreamSegmentRegistry, type SegmentHandle } from "./stream-segments";
 import { LocalWorkspaces } from "./workspace";
 
 export interface LocalSessionOptions {
@@ -94,15 +90,6 @@ export interface LocalSessionOptions {
 }
 interface ActiveRun {
   sessionSnapshot: LocalSessionSnapshot;
-  segment: {
-    id: string;
-    initialPage: LocalSessionSnapshot;
-    stream: SessionUIStream;
-    settings: ReturnType<LocalJournal["settings"]>;
-    projection: ActiveStreamProjection;
-    statusFrames: Map<string, UIMessageChunk>;
-    nextIndex: number;
-  };
   controller: AbortController;
   done: Promise<void>;
   session: StoredRuntimeSession;
@@ -127,16 +114,17 @@ export class LocalSessionManager {
   readonly store: LocalSessionStore;
   private readonly plugins: NonNullable<LocalSessionOptions["pluginLoader"]>;
   private readonly workspaces: LocalWorkspaces;
-  private active = new Map<string, ActiveRun>();
+  private readonly active = new Map<string, ActiveRun>();
   private readonly admissions = new Map<string, Promise<unknown>>();
-  private readonly waitingSegments = new Map<string, ActiveRun["segment"]>();
-  private readonly delegatedStreams = new Map<string, AbortController>();
+  private readonly segments: StreamSegmentRegistry;
+  private readonly delegated: DelegatedStreams;
+  private readonly appCalls: AppCalls;
   private closed = false;
   private readonly agentTree = this.createAgentTree();
   private readonly startupCleanup: Promise<void>;
 
   private async runtimeUserParts(id: string, parts: LocalUserMessagePart[]) {
-    const { workspace } = this.metadata(id);
+    const { workspace } = this.get(id);
     return Promise.all(
       parts.map(async (part) =>
         part.type === "text"
@@ -170,7 +158,6 @@ export class LocalSessionManager {
       this.admissions.delete(id);
     }
   }
-  private readonly appCalls = new Map<string, { id: string; controller: AbortController }>();
   constructor(private readonly options: LocalSessionOptions) {
     this.journal = new LocalJournal(options.directory);
     this.store = new LocalSessionStore(this.journal);
@@ -188,6 +175,9 @@ export class LocalSessionManager {
       directory: realpathSync(options.directory),
       controlDirectories: options.controlDirectories.map((path) => realpathSync(path)),
     };
+    this.segments = new StreamSegmentRegistry(this.journal, (event) => this.options.emit(event));
+    this.delegated = new DelegatedStreams(this.journal, this.store, this.options);
+    this.appCalls = new AppCalls(this.store, this.options);
     this.workspaces = new LocalWorkspaces(
       {
         supervisor: options.supervisor,
@@ -304,67 +294,12 @@ export class LocalSessionManager {
     });
   }
 
-  openDelegatedTaskStream(
-    id: string,
-    taskId: string,
-    parentSessionId = id,
-  ): Awaited<ReturnType<LocalSessionCommands["openDelegatedTaskStream"]>> {
-    let ancestor = parentSessionId;
-    const visited = new Set<string>();
-    while (ancestor !== id && !visited.has(ancestor)) {
-      visited.add(ancestor);
-      const parent = this.journal.delegatedParent(ancestor);
-      if (!parent) throw new Error("子任务来源不属于当前 Session tree");
-      ancestor = parent.sessionId;
-    }
-    if (ancestor !== id) throw new Error("子任务来源包含循环 Session ownership");
-    const childSessionId = delegatedTaskChildSessionId(this.journal.loadProjection(parentSessionId).view, taskId);
-    if (!childSessionId) throw new Error("此会话中没有该子任务");
-    const subscriptionId = randomUUID();
-    const controller = new AbortController();
-    const stored = this.store.has(childSessionId);
-    const projectionOptions = {
-      localWorkspaceRoot: this.store.snapshot(stored ? childSessionId : parentSessionId).workspace,
-    };
-    const initialFrame = projectDelegatedTaskStreamFrame(
-      childSessionId,
-      stored ? this.journal.loadProjection(childSessionId) : null,
-      projectionOptions,
-    );
-    if (initialFrame.status === "ended") return { subscriptionId, frame: initialFrame };
-    this.delegatedStreams.set(subscriptionId, controller);
-    void (async () => {
-      try {
-        for await (const _line of this.journal.subscribe(childSessionId, initialFrame.cursor, controller.signal)) {
-          if (controller.signal.aborted) break;
-          const frame = projectDelegatedTaskStreamFrame(
-            childSessionId,
-            this.journal.loadProjection(childSessionId),
-            projectionOptions,
-          );
-          this.options.emit({
-            type: "delegated-task-stream",
-            subscriptionId,
-            frame,
-          });
-          if (frame.status === "ended") break;
-        }
-      } catch (error) {
-        if (!controller.signal.aborted)
-          this.options.reportTaskError(error, { parentSessionId, taskId, operation: "subscribe" });
-      } finally {
-        if (this.delegatedStreams.get(subscriptionId) === controller) this.delegatedStreams.delete(subscriptionId);
-        this.options.emit({ type: "delegated-task-stream", subscriptionId, frame: null });
-      }
-    })();
-    return { subscriptionId, frame: initialFrame };
+  openDelegatedTaskStream(id: string, taskId: string, parentSessionId = id) {
+    if (this.closed) throw new Error("本地运行时正在关闭");
+    return this.delegated.open(id, taskId, parentSessionId);
   }
   closeDelegatedTaskStream(subscriptionId: string) {
-    const controller = this.delegatedStreams.get(subscriptionId);
-    if (controller) {
-      this.delegatedStreams.delete(subscriptionId);
-      controller.abort();
-    }
+    this.delegated.cancel(subscriptionId);
   }
   listFeedback(id: string) {
     this.get(id);
@@ -377,9 +312,6 @@ export class LocalSessionManager {
     this.store.setFeedback(id, turn.turnId, rating);
   }
   get(id: string) {
-    return this.active.get(id)?.sessionSnapshot ?? this.store.snapshot(id);
-  }
-  private metadata(id: string) {
     return this.active.get(id)?.sessionSnapshot ?? this.store.snapshot(id);
   }
   private save(sessionSnapshot: LocalSessionSnapshot) {
@@ -402,51 +334,6 @@ export class LocalSessionManager {
       ...shell
     } = sessionSnapshot;
     this.options.emit({ type: "session-updated", sessionSnapshot: shell });
-  }
-  private newSegment(initialPage: LocalSessionSnapshot): ActiveRun["segment"] {
-    const { id: sessionId, turnId, workspace } = initialPage;
-    if (!turnId) throw new Error("Local segment has no Turn");
-    const last = initialPage.messages.at(-1);
-    if (last?.role === "assistant" && last.id === turnId)
-      initialPage = { ...initialPage, messages: initialPage.messages.slice(0, -1) };
-    const settings = this.journal.settings(sessionId);
-    return {
-      id: randomUUID(),
-      initialPage,
-      settings,
-      projection: new ActiveStreamProjection(),
-      nextIndex: 0,
-      statusFrames: new Map(),
-      stream: new SessionUIStream({
-        sessionId,
-        turnId,
-        initialModel: { providerId: settings.providerId, model: settings.model },
-        keepOpenWhileWaiting: true,
-        localWorkspaceRoot: workspace,
-        providerForRevision: (revision) => this.journal.settings(sessionId, revision).providerId,
-        resolveUserFileUrl: (part) => (part.ref ? pathToFileURL(part.ref).href : undefined),
-        write: (chunk) => this.emitStreamChunk(sessionId, chunk),
-      }),
-    };
-  }
-
-  private emitStreamChunk(sessionId: string, chunk: UIMessageChunk, statusKey?: string) {
-    const segment = this.active.get(sessionId)?.segment ?? this.waitingSegments.get(sessionId);
-    if (!segment) return;
-    segment.projection.apply(chunk);
-    if (statusKey) {
-      // Reconnect also restores the current transient indicators, in emission order.
-      segment.statusFrames.delete(statusKey);
-      segment.statusFrames.set(statusKey, chunk);
-    }
-    const index = segment.nextIndex++;
-    this.options.emit({
-      type: "stream",
-      sessionId,
-      segmentId: segment.id,
-      index,
-      chunk,
-    });
   }
   async create(
     workspace: string,
@@ -492,7 +379,7 @@ export class LocalSessionManager {
     return sessionSnapshot;
   }
   async file(id: string, operation: Record<string, unknown>) {
-    const sessionSnapshot = this.metadata(id);
+    const sessionSnapshot = this.get(id);
     const profile = compilePermissionProfile(
       permissionProfileIdForAuthorizationMode(sessionSnapshot.authorizationMode),
       {
@@ -509,16 +396,16 @@ export class LocalSessionManager {
     );
   }
   workspaceFilePath(id: string, path: string) {
-    return selectedWorkspacePath(this.metadata(id).workspace, path, this.options.controlDirectories);
+    return selectedWorkspacePath(this.get(id).workspace, path, this.options.controlDirectories);
   }
   async importAttachment(id: string, filename: string, bytes: Uint8Array) {
-    const { workspace } = this.metadata(id);
+    const { workspace } = this.get(id);
     return this.workspaces.access(workspace, async () => {
-      this.metadata(id);
+      this.get(id);
       const root = attachmentDirectory(this.options.directory, id);
       const stored = await storeAttachment(root, filename, bytes);
       try {
-        this.metadata(id);
+        this.get(id);
         return stored;
       } catch (error) {
         await rm(root, { recursive: true, force: true });
@@ -527,31 +414,7 @@ export class LocalSessionManager {
     });
   }
   openStream(id: string): LocalStream {
-    const active = this.active.get(id);
-    const sessionSnapshot = active?.sessionSnapshot ?? this.store.snapshot(id);
-    let segment = active?.segment ?? this.waitingSegments.get(id);
-    if (!segment && sessionSnapshot.status === "waiting") {
-      segment = this.newSegment(sessionSnapshot);
-      this.waitingSegments.set(id, segment);
-      segment.stream.attach(this.journal.loadProjection(id), sessionSnapshot.turnId!);
-    }
-    return {
-      sessionSnapshot: segment
-        ? {
-            ...sessionSnapshot,
-            messages: segment.initialPage.messages,
-            branches: segment.initialPage.branches,
-            historyCursor: segment.initialPage.historyCursor,
-          }
-        : sessionSnapshot,
-      segment: segment
-        ? {
-            id: segment.id,
-            chunks: [...segment.projection.snapshot(), ...segment.statusFrames.values()],
-            nextIndex: segment.nextIndex,
-          }
-        : null,
-    };
+    return this.segments.open(this.get(id));
   }
   async forkSession(id: string, target: string) {
     const { view } = this.journal.loadProjection(id);
@@ -777,7 +640,7 @@ export class LocalSessionManager {
     const updated = { ...sessionSnapshot, authorizationMode };
     Object.assign(sessionSnapshot, updated);
     this.publishSession(sessionSnapshot);
-    this.publishSettings(id, { ...current, authorizationMode, revision });
+    this.segments.publishSettings(id, { ...current, authorizationMode, revision });
   }
   async setModelBinding(id: string, providerId: string, reasoningEffort: ReasoningEffort) {
     const sessionSnapshot = this.get(id);
@@ -799,16 +662,7 @@ export class LocalSessionManager {
     if (draft) draft.modelConfig = config;
     this.save(updated);
     Object.assign(sessionSnapshot, updated);
-    this.publishSettings(id, { ...settings, revision });
-  }
-  private publishSettings(id: string, settings: ReturnType<LocalJournal["settings"]>) {
-    const segment = this.active.get(id)?.segment ?? this.waitingSegments.get(id);
-    if (!segment) return;
-    segment.settings = settings;
-    this.emitStreamChunk(
-      id,
-      SessionUIStream.settingsChunk({ ...settings, reasoningEffort: settings.reasoningEffort ?? "none" }, "next-step"),
-    );
+    this.segments.publishSettings(id, { ...settings, revision });
   }
   private start(
     sessionSnapshot: LocalSessionSnapshot,
@@ -817,10 +671,8 @@ export class LocalSessionManager {
   ) {
     if (!prepared.recoveryBoundary) sessionSnapshot.status = "running";
     sessionSnapshot.error = null;
-    const suspended = this.waitingSegments.get(sessionSnapshot.id);
-    this.waitingSegments.delete(sessionSnapshot.id);
-    const segment = suspended ?? this.newSegment({ ...sessionSnapshot });
     if (!sessionSnapshot.turnId) throw new Error("本地轮次缺少标识");
+    const segment = this.segments.acquire(sessionSnapshot);
     const { session, attemptEpoch } = prepared;
     const controller = new AbortController();
     const done = Promise.resolve()
@@ -841,7 +693,7 @@ export class LocalSessionManager {
         sessionSnapshot.error = failureMessage(error, "本地 Runtime Session 执行失败");
         this.save(sessionSnapshot);
       });
-    this.active.set(sessionSnapshot.id, { controller, done, sessionSnapshot, segment, session, attemptEpoch });
+    this.active.set(sessionSnapshot.id, { controller, done, sessionSnapshot, session, attemptEpoch });
     void done
       .finally(async () => {
         this.active.delete(sessionSnapshot.id);
@@ -850,16 +702,7 @@ export class LocalSessionManager {
         for (const task of Object.values(this.journal.loadProjection(sessionSnapshot.id).view.tasks)) {
           if (task.status === "ended" && task.kind === "agent") this.scheduleTask(sessionSnapshot.id, task.taskId);
         }
-        if (sessionSnapshot.status === "waiting") {
-          this.waitingSegments.set(sessionSnapshot.id, segment);
-        } else
-          this.options.emit({
-            type: "stream",
-            sessionId: sessionSnapshot.id,
-            segmentId: segment.id,
-            index: segment.nextIndex,
-            chunk: null,
-          });
+        if (sessionSnapshot.status !== "waiting") this.segments.finish(sessionSnapshot.id);
         if (!this.closed && turnAbortKind(controller.signal) !== "host-shutdown")
           await this.wakeSession(sessionSnapshot.id);
       })
@@ -964,7 +807,7 @@ export class LocalSessionManager {
     };
   }
   private async runKernel(
-    segment: ActiveRun["segment"],
+    segment: SegmentHandle,
     sessionSnapshot: LocalSessionSnapshot,
     controller: AbortController,
     storedSession: StoredRuntimeSession,
@@ -1006,12 +849,12 @@ export class LocalSessionManager {
           media: (input, signal) => this.options.media(input, signal),
           call: this.options.call,
           signal,
-          emit: (chunk, statusKey) => this.emitStreamChunk(sessionSnapshot.id, chunk, statusKey),
+          emit: (chunk, statusKey) => this.segments.write(sessionSnapshot.id, chunk, statusKey),
           onContextUsage: (contextUsage) => {
             // A concurrent get or a journal projection reads host metadata from the store.
             this.store.update(sessionSnapshot.id, { contextUsage });
             sessionSnapshot.contextUsage = contextUsage;
-            this.emitStreamChunk(
+            this.segments.write(
               sessionSnapshot.id,
               { type: "data-context-usage", data: contextUsage, transient: true },
               "context-usage",
@@ -1048,7 +891,7 @@ export class LocalSessionManager {
         this.save(sessionSnapshot);
       } catch {
         this.closed = true;
-        for (const call of this.appCalls.values()) call.controller.abort();
+        this.appCalls.abortAll();
         this.options.emit({ type: "runtime-error", message: "本地会话记录保存失败；执行已停止，请检查磁盘后重启应用" });
       }
     }
@@ -1073,8 +916,8 @@ export class LocalSessionManager {
       const turnId = projection.view.session.latestTurnId;
       if (expectedTurnId && turnId !== expectedTurnId) throw new Error("当前轮次已经变化，请刷新后重试");
       if (!turnId || projection.view.turns[turnId]?.status !== "running") return;
-      const segment = this.waitingSegments.get(id);
-      await using publisher = segment?.stream.follow(stored, projection, turnId);
+      const stream = this.segments.stream(id);
+      await using publisher = stream?.follow(stored, projection, turnId);
       const attemptEpoch = this.journal.requestTurnCancellation(id, turnId);
       const result = await settleOwnedTurn(
         stored,
@@ -1084,57 +927,23 @@ export class LocalSessionManager {
       if (result.type === "replayed") return;
       if (publisher) {
         await publisher.publishedThrough(result.projection.position);
-        segment!.stream.finish("cancelled");
+        stream!.finish("cancelled");
       }
       for (const task of Object.values(result.projection.view.tasks)) {
         if (task.status === "ended" && task.kind === "agent") this.scheduleTask(id, task.taskId);
       }
       Object.assign(sessionSnapshot, this.store.snapshot(id));
-      this.waitingSegments.delete(id);
-      if (segment)
-        this.options.emit({
-          type: "stream",
-          sessionId: id,
-          segmentId: segment.id,
-          index: segment.nextIndex,
-          chunk: null,
-        });
+      this.segments.finish(id);
       this.save(sessionSnapshot);
     });
     await this.wakeSession(id);
   }
   cancelAppCall(id: string, requestId: string) {
-    const active = this.appCalls.get(requestId);
-    if (active?.id === id) active.controller.abort();
+    this.appCalls.cancel(id, requestId);
   }
   async callAppTool(id: string, requestId: string, toolCallId: string, name: string, args: Record<string, unknown>) {
-    if (this.closed || this.appCalls.has(requestId)) throw new Error("工具请求不可用");
-    const sessionSnapshot = this.store.snapshot(id);
-    const receipt = findAppCallback(
-      sessionSnapshot.messages.filter((message) => message.role === "assistant").flatMap((message) => message.parts),
-      toolCallId,
-      name,
-    );
-    const selection = sessionSnapshot.pluginActivations.filter((p) => p.pluginId === receipt.pluginId);
-    if (!selection.length) throw new Error("此会话未启用该插件");
-    const controller = new AbortController();
-    this.appCalls.set(requestId, { id, controller });
-    try {
-      const { snapshot } = await resolveLocalPlugins(
-        this.options.directory,
-        null,
-        selection,
-        (selected, signal) => this.options.resolvePlugins(selected, signal),
-        controller.signal,
-      );
-      if (snapshot.plugins.some((p) => p.manifest.source === "system" || p.manifest.trust === "system"))
-        throw new Error("系统插件需要云端执行");
-      return await callMcpAppTool(snapshot, receipt, args, controller.signal);
-    } catch {
-      throw new Error("工具调用未完成，请重新执行原工具");
-    } finally {
-      this.appCalls.delete(requestId);
-    }
+    if (this.closed) throw new Error("工具请求不可用");
+    return this.appCalls.call(id, requestId, toolCallId, name, args);
   }
   async discardEmpty(id: string) {
     await this.admissions.get(id)?.catch(() => {});
@@ -1145,12 +954,14 @@ export class LocalSessionManager {
 
   async remove(id: string) {
     if (await this.discardEmpty(id)) return;
-    for (const call of this.appCalls.values()) if (call.id === id) call.controller.abort();
-    const { workspace } = this.metadata(id);
+    this.appCalls.abortAll(id);
+    await this.delegated.close(id);
+    const { workspace } = this.get(id);
     await finalizeSessionTree(new StoredRuntimeSession(id, this.journal), this.cleanupHost(), "session-deleted");
     await this.stop(id);
     await this.workspaces.drain(workspace);
     const removed = this.journal.deleteSessionTree(id);
+    for (const sessionId of removed) this.segments.finish(sessionId);
     await this.cleanDeletedSessions(removed);
   }
 
@@ -1166,12 +977,12 @@ export class LocalSessionManager {
   }
   async close() {
     this.closed = true;
-    for (const controller of this.delegatedStreams.values()) controller.abort();
-    this.delegatedStreams.clear();
+    await this.delegated.close();
     await Promise.allSettled(this.admissions.values());
     await Promise.allSettled(this.journal.draftIds().map((id) => this.discardEmpty(id)));
-    for (const call of this.appCalls.values()) call.controller.abort();
+    this.appCalls.abortAll();
     await Promise.all([...this.active.keys()].map((id) => this.stop(id, "host-shutdown")));
+    this.segments.close();
     await this.agentTree.close();
     await this.startupCleanup;
     await this.workspaces.close();

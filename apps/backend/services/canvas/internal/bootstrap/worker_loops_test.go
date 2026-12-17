@@ -3,13 +3,13 @@ package bootstrap
 import (
 	"context"
 	"errors"
-	"net"
 	"net/http"
 	"testing"
 	"time"
 
 	app "github.com/example/monorepo/canvas/internal/application/task"
 	task "github.com/example/monorepo/canvas/internal/domain/task"
+	"github.com/example/monorepo/httpserver-go/lifecycle"
 )
 
 type stalledClaim struct {
@@ -60,16 +60,11 @@ func TestWorkerJoinsClaimBeforeReturning(t *testing.T) {
 
 func TestDrainStopsAdmissionBeforeCancellingActiveWork(t *testing.T) {
 	for _, stalled := range []bool{false, true} {
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
 		ctx, stop := context.WithCancel(context.Background())
 		entered := make(chan struct{})
 		exited := make(chan struct{})
 		release := make(chan struct{})
-		var owner lifecycle
-		owner.workers = append(owner.workers, func(admission, work context.Context) {
+		worker := func(admission, work context.Context) {
 			close(entered)
 			<-admission.Done()
 			if work.Err() != nil {
@@ -81,9 +76,9 @@ func TestDrainStopsAdmissionBeforeCancellingActiveWork(t *testing.T) {
 				<-work.Done()
 			}
 			close(exited)
-		})
+		}
 		go func() { <-entered; stop() }()
-		err = owner.serve(ctx, listener, http.NotFoundHandler(), 50*time.Millisecond, 100*time.Millisecond)
+		err := (lifecycle.Host{HTTP: &http.Server{Addr: "127.0.0.1:0", Handler: http.NotFoundHandler()}, ShutdownTimeout: 150 * time.Millisecond, WorkGrace: 50 * time.Millisecond, ClaimWorkers: []lifecycle.ClaimWorker{worker}}).Run(ctx)
 		if stalled {
 			close(release)
 			if !errors.Is(err, context.DeadlineExceeded) {

@@ -5,18 +5,19 @@ import { defineMiddleware } from "hono/handler";
 
 import { actorSchema, type Actor } from "../../../application/capability.js";
 import { UnauthorizedError } from "../../../application/errors.js";
-import { getWorkerSettings } from "../../../config/worker.js";
 
 const ALLOWED_CALLERS = new Set(["gateway", "runtime"]);
 
 export type WorkerAuthEnv = { Variables: { callerService: string; actor: Actor } };
 
-export const internalAuthMiddleware = (resolveToolActor: (grant: string) => Promise<Actor>) =>
-  defineMiddleware<WorkerAuthEnv>(async (c: Context<WorkerAuthEnv>, next) => {
+export function internalAuthMiddleware(
+  tokens: Record<string, string>,
+  resolveToolActor: (grant: string) => Promise<Actor>,
+) {
+  return defineMiddleware<WorkerAuthEnv>(async (c: Context<WorkerAuthEnv>, next) => {
     const caller = c.req.header("X-Caller-Service");
     const token = c.req.header("X-Internal-Token");
-    const expected =
-      caller && ALLOWED_CALLERS.has(caller) ? getWorkerSettings().internalServiceTokens[caller] : undefined;
+    const expected = caller && ALLOWED_CALLERS.has(caller) ? tokens[caller] : undefined;
     if (!caller || !token || !expected) {
       throw new UnauthorizedError("invalid internal service credentials");
     }
@@ -38,3 +39,4 @@ export const internalAuthMiddleware = (resolveToolActor: (grant: string) => Prom
     c.set("callerService", caller);
     await next();
   });
+}

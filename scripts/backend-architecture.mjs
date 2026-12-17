@@ -74,7 +74,9 @@ for name in json.load(sys.stdin):
             targets.update(item.name for item in node.names)
         elif isinstance(node, ast.ImportFrom):
             prefix = "." * node.level
-            if node.module:
+            if node.module == "src" and not node.level:
+                targets.update("src." + item.name for item in node.names)
+            elif node.module:
                 targets.add(prefix + node.module)
             else:
                 targets.update(prefix + item.name for item in node.names)
@@ -89,7 +91,9 @@ function sourceLayer(path) {
   return layers.has(layer) ? layer : undefined;
 }
 
-function dependencyLayer(file, target, layer) {
+function dependencyLayer(file, target, layer, aliases = {}) {
+  const aliased = aliases[target];
+  if (typeof aliased === "string") return sourceLayer(resolve(file.split("/src/")[0], aliased).split(sep).join("/"));
   const inner = (layer === "application" || layer === "domain") && !file.endsWith("_test.go");
   if (file.endsWith(".go")) {
     if (
@@ -102,7 +106,7 @@ function dependencyLayer(file, target, layer) {
     return targetLayer(target);
   }
   if (file.endsWith(".py")) {
-    if (inner && /^(?:sqlalchemy|asyncpg|httpx|requests|grpc|redis|fastapi)(?:\.|$)/.test(target))
+    if (inner && /^(?:sqlalchemy|asyncpg|psycopg2?|httpx|requests|grpc|redis|fastapi)(?:\.|$)/.test(target))
       return "infrastructure";
     const [dots] = target.match(/^\.*/) ?? [""];
     const name = target.slice(dots.length).replaceAll(".", "/");
@@ -118,7 +122,7 @@ function dependencyLayer(file, target, layer) {
   }
   if (
     inner &&
-    /^(?:drizzle-orm|postgres|ioredis|redis|workflow|@backend\/inner-api|@backend\/platform-node\/(?:storage|database|provider-url)|node:https?|undici)(?:\/|$)/.test(
+    /^(?:drizzle-orm|pg|postgres|ioredis|redis|workflow|@backend\/inner-api|@backend\/platform-node\/(?:storage|database|provider-url)|node:https?|(?:node:)?process|undici)(?:\/|$)/.test(
       target,
     )
   )
@@ -159,9 +163,16 @@ export function backendArchitectureErrors(root) {
     /^[^/]+\/(?:internal|cmd|src)\//.test(relative(backend, file).split(sep).join("/")),
   );
   const python = pythonImports(files.filter((file) => file.endsWith(".py")));
+  const manifests = new Map();
   for (const file of files) {
     const source = relative(root, file).split(sep).join("/");
     const layer = sourceLayer(source);
+    const service = resolve(backend, source.split("/")[3]);
+    if (!manifests.has(service)) {
+      const manifest = resolve(service, "package.json");
+      manifests.set(service, existsSync(manifest) ? (JSON.parse(readFileSync(manifest, "utf8")).imports ?? {}) : {});
+    }
+    const aliases = manifests.get(service);
     const imports = file.endsWith(".go")
       ? goImports(readFileSync(file, "utf8"))
       : file.endsWith(".py")
@@ -169,7 +180,20 @@ export function backendArchitectureErrors(root) {
         : tsImports(file);
 
     for (const target of imports) {
-      const targetName = dependencyLayer(file, target, layer);
+      if (/\.[cm]?ts$/.test(source) && (target.startsWith(".") || typeof aliases[target] === "string")) {
+        const path =
+          typeof aliases[target] === "string" ? resolve(service, aliases[target]) : resolve(dirname(file), target);
+        if (relative(service, path).startsWith(".." + sep))
+          errors.push(source + ": cannot import source outside the service: " + target);
+      }
+      if (
+        layer === "api" &&
+        /^(?:database\/sql|github\.com\/(?:redis\/go-redis|jackc\/pgx\/v5\/pgxpool)|asyncpg|sqlalchemy|psycopg2?|redis|ioredis|pg|postgres|drizzle-orm)(?:[/.]|$)/.test(
+          target,
+        )
+      )
+        errors.push(source + ": api must not depend on a concrete database client " + target);
+      const targetName = dependencyLayer(file, target, layer, aliases);
       if (layer && targetName && forbiddenTargets[layer].has(targetName)) {
         const key = `${source}\0${target}`;
         if (exceptions.has(key)) usedExceptions.add(key);
@@ -183,7 +207,7 @@ export function backendArchitectureErrors(root) {
       (source.endsWith("/src/main.py") ? "server" : undefined);
     if (role) {
       for (const target of imports) {
-        const targetName = dependencyLayer(file, target, layer);
+        const targetName = dependencyLayer(file, target, layer, aliases);
         if (targetName && targetName !== "bootstrap") {
           errors.push(`${source}: ${role} entrypoint may only import the service bootstrap layer, got ${target}`);
         }

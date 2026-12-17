@@ -11,8 +11,8 @@ import {
 } from "@repo/platform-client/tools";
 import { type WebSearchInput, webSearchOutputSchema } from "@repo/runtime-core";
 
+import type { ToolGrant } from "../../application/capability.js";
 import { getServerSettings } from "../../config/server.js";
-import type { ToolGrant } from "../provider/capability.js";
 import { storageClient } from "./storage.js";
 
 export type GeneratedTaskFile = RemoteMediaResult["files"][number];

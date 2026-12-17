@@ -140,7 +140,7 @@ CodeEditor 保存原始文本，不做 JSON parse/stringify 或默认格式化�
 
 ## 分支、引用与回收
 
-[云端会话分叉](../../apps/backend/services/runtime/src/application/session-fork.ts)为每个文件创建独立的 file_id、ETag 和强 Claim 意图，引用分支时的精确 Asset/revision，共享不可变字节。原生附件、消息里的 `data-file` 和历史工具结果中的发布引用都改指分支自己的文件。再次分叉也只从当前分支绑定文件。任一所需文件缺失时整笔事务回滚。分支随后可向共享 Asset 追加 revision，但仅更新本分支的 Runtime 引用；另一分支不得跟随 Storage head。用户另存为与会话 fork 是不同操作，前者创建新 Asset，后者保留既有快照共享。
+[云端会话分叉](../../apps/backend/services/runtime/src/infrastructure/persistence/session-fork.ts)为每个文件创建独立的 file_id、ETag 和强 Claim 意图，引用分支时的精确 Asset/revision，共享不可变字节。原生附件、消息里的 `data-file` 和历史工具结果中的发布引用都改指分支自己的文件。再次分叉也只从当前分支绑定文件。任一所需文件缺失时整笔事务回滚。分支随后可向共享 Asset 追加 revision，但仅更新本分支的 Runtime 引用；另一分支不得跟随 Storage head。用户另存为与会话 fork 是不同操作，前者创建新 Asset，后者保留既有快照共享。
 
 首期明确沿用现有 **Asset 级回收**：只要 Asset 仍有阻塞 Claim，其 revisions 均保留；旧 revision 以及上传完成但未赢得 Runtime CAS 的 revision 不立即删除。整个 Asset 无保留引用、upload lease 到期并满足保留窗口后，再按现有 fencing 与共享 Blob 检查回收。首期不顺带引入 revision 级 GC。
 
@@ -154,9 +154,9 @@ CodeEditor 保存原始文本，不做 JSON parse/stringify 或默认格式化�
 
 | 责任 | 阅读/修改入口 |
 | --- | --- |
-| Runtime 文件发布、读取、fork、Claim | [session-files.ts](../../apps/backend/services/runtime/src/application/session-files.ts)、[asset-claim-relay.ts](../../apps/backend/services/runtime/src/application/asset-claim-relay.ts)、[持久模型](../../apps/backend/services/runtime/src/infrastructure/persistence/schema.ts) |
+| Runtime 文件发布、读取、fork、Claim | [session-files.ts](../../apps/backend/services/runtime/src/infrastructure/persistence/session-files.ts)、[asset-claim-relay.ts](../../apps/backend/services/runtime/src/application/asset-claim-relay.ts)、[持久模型](../../apps/backend/services/runtime/src/infrastructure/persistence/schema.ts) |
 | Runtime HTTP 文件鉴权及保存 | [sessions.ts](../../apps/backend/services/runtime/src/api/http/routes/sessions.ts) 与现有 delivery 应用层 |
-| Sandbox 导入、基准与发布 | [cloud-sandbox.ts](../../apps/backend/services/runtime/src/application/agent/adapters/cloud-sandbox.ts)、[cloud-tools.ts](../../apps/backend/services/runtime/src/application/agent/adapters/cloud-tools.ts)、对应测试与指令 |
+| Sandbox 导入、基准与发布 | [cloud-sandbox.ts](../../apps/backend/services/runtime/src/infrastructure/host/adapters/cloud-sandbox.ts)、[cloud-tools.ts](../../apps/backend/services/runtime/src/infrastructure/host/adapters/cloud-tools.ts)、对应测试与指令 |
 | Storage 追加与事务 | [service.go](../../apps/backend/services/storage/internal/application/service.go)、[ports.go](../../apps/backend/services/storage/internal/application/ports.go)、[repository.go](../../apps/backend/services/storage/internal/infrastructure/persistence/repository.go)、HTTP/OpenAPI 与迁移 |
 | 服务间传输 | [storage.ts](../../apps/backend/services/runtime/src/infrastructure/clients/storage.ts) 与生成的 `inner-api-ts` 契约；禁止跨服务导入源码/查库 |
 | Runtime 编辑面板 | [ChatFileArtifactPanel.tsx](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatFileArtifactPanel.tsx)、[ChatArtifactPreview.tsx](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatArtifactPreview.tsx)、文件列表/卡片与查询缓存 |

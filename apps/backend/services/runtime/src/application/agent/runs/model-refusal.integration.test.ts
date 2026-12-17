@@ -5,10 +5,13 @@ import test from "node:test";
 import { chatDataPartSchemas, chatMessageMetadataSchema } from "@repo/runtime-core";
 import { DefaultChatTransport, type UIMessageChunk } from "ai";
 
+import { runs as runsService } from "../../../bootstrap/runs.js";
+import { sessions as sessionsService } from "../../../bootstrap/sessions.js";
+import { createTurnHost } from "../../../bootstrap/turn-host.js";
 import { closeSql, getSql } from "../../../infrastructure/persistence/index.js";
-import { createSession, listMessages } from "../../session-runtime.js";
-import { ToolCatalog } from "../tools/catalog.js";
-import { createAgentRunResponse } from "./run.js";
+
+const { createAgentRunResponse } = runsService;
+const { createSession, listMessages } = sessionsService;
 
 for (const failure of ["quota", "forbidden", "rate-limit", "interrupted", "eof"] as const) {
   test(
@@ -90,7 +93,7 @@ for (const failure of ["quota", "forbidden", "rate-limit", "interrupted", "eof"]
           principal: { type: "user", id: "user" },
           source: { channel: "chat" },
         },
-        new ToolCatalog(),
+        createTurnHost(),
       );
       const stream = await response.clone().text();
       assert.equal(call.mock.callCount(), exhausted ? 6 : 1, stream);

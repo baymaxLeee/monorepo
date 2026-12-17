@@ -113,3 +113,83 @@ test("checks type-only, relative and driver imports without double-counting Go i
   const errors = backendArchitectureErrors(root);
   assert.equal(errors.length, 4, errors.join("\n"));
 });
+
+test("checks TS type imports, re-exports, aliases, dynamic imports and each executable role", (t) => {
+  const { root, write } = fixture(t);
+  const service = "apps/backend/services/demo";
+  write(service + "/package.json", JSON.stringify({ imports: { "#demo/db": "./src/infrastructure/db.ts" } }));
+  write(
+    service + "/src/application/service.ts",
+    'import type { Row } from "#demo/db";\nexport { router } from "../api/http.js";',
+  );
+  write(service + "/src/api/http.ts", 'const db=await import("../infrastructure/db.js");');
+  write(service + "/src/cmd/sandbox/main.ts", 'require("../../application/service.js");');
+  write(service + "/src/cmd/worker/main.ts", 'await import("../../bootstrap/worker.js");');
+  write(service + "/src/application/service.test.ts", 'import "../bootstrap/worker.js";');
+  const problems = backendArchitectureErrors(root);
+  assert.equal(problems.length, 4, problems.join("\n"));
+  assert.match(problems.join("\n"), /application must not import outer infrastructure/);
+  assert.match(problems.join("\n"), /application must not import outer api/);
+  assert.match(problems.join("\n"), /api must not import outer infrastructure/);
+  assert.match(problems.join("\n"), /sandbox entrypoint/);
+});
+
+test("checks Python absolute and relative imports, including the ASGI entrypoint", (t) => {
+  const { root, write } = fixture(t);
+  const src = "apps/backend/services/demo/src/";
+  write(src + "application/service.py", "from infrastructure.db import query\nfrom .. import bootstrap\n");
+  write(src + "api/routes.py", "from ..infrastructure import storage\n");
+  write(src + "main.py", "import api.routes\n");
+  write(src + "infrastructure/db.py", "from application.service import Store\n");
+  write(src + "bootstrap/server.py", "from infrastructure.db import query\n");
+  const problems = backendArchitectureErrors(root);
+  assert.equal(problems.length, 4, problems.join("\n"));
+  assert.match(problems.join("\n"), /server entrypoint/);
+  assert.match(problems.join("\n"), /application must not import outer bootstrap/);
+  assert.match(problems.join("\n"), /application must not import outer infrastructure/);
+  assert.match(problems.join("\n"), /api must not import outer infrastructure/);
+});
+
+test("rejects direct database clients in inner layers", (t) => {
+  const { root, write } = fixture(t);
+  const base = "apps/backend/services/demo/";
+  write(base + "internal/application/service.go", 'package application\nimport "github.com/redis/go-redis/v9"');
+  write(base + "src/application/tasks.ts", 'import {sql} from "drizzle-orm";');
+  write(base + "src/api/routes.py", "import asyncpg\n");
+  const problems = backendArchitectureErrors(root);
+  assert.equal(problems.length, 3, problems.join("\n"));
+  for (const problem of problems) assert.match(problem, /concrete database client|outer infrastructure/);
+});
+
+for (const [file, source, failure] of [
+  [
+    "internal/api/db.go",
+    'package api\nimport db "database/sql"\nfunc open() { db.Open("db", "") }',
+    /database client database\/sql/,
+  ],
+  [
+    "src/application/work.py",
+    "from src import infrastructure as adapters",
+    /outer infrastructure package src\.infrastructure/,
+  ],
+  [
+    "src/domain/account.ts",
+    'import { env } from "node:process"; export const account = env.ACCOUNT;',
+    /outer infrastructure package node:process/,
+  ],
+]) {
+  test("rejects direct outer dependencies in " + file, (t) => {
+    const { root, write } = fixture(t);
+    write("apps/backend/services/demo/" + file, source);
+    assert.match(backendArchitectureErrors(root).join("\n"), failure);
+  });
+}
+
+test("allows Python peer imports and keeps process and database access in adapters", (t) => {
+  const { root, write } = fixture(t);
+  const service = "apps/backend/services/demo/";
+  write(service + "src/application/use.py", "from src import domain as model, application\n");
+  write(service + "src/bootstrap/config.ts", 'import { env } from "node:process";');
+  write(service + "internal/infrastructure/db.go", 'package infrastructure\nimport "database/sql"\n');
+  assert.deepEqual(backendArchitectureErrors(root), []);
+});

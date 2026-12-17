@@ -1,8 +1,6 @@
 package common
 
 import (
-	"database/sql"
-	"database/sql/driver"
 	"fmt"
 )
 
@@ -37,19 +35,6 @@ func SortDirectionFromString(s string) (SortDirection, error) {
 }
 
 func SortDirectionPtr(v SortDirection) *SortDirection { return &v }
-func (p *SortDirection) Scan(value interface{}) (err error) {
-	var result sql.NullInt64
-	err = result.Scan(value)
-	*p = SortDirection(result.Int64)
-	return
-}
-
-func (p *SortDirection) Value() (driver.Value, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return int64(*p), nil
-}
 
 // Timestamp 是 UTC RFC3339Nano 格式的时间字符串。
 type Timestamp = string

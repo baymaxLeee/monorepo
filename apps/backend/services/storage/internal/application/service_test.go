@@ -16,7 +16,7 @@ type fixedClock struct{ now time.Time }
 func (clock fixedClock) Now() time.Time { return clock.now }
 
 type repositoryStub struct {
-	Repository
+	AssetRepository
 	created         CreateUploadInput
 	appended        AppendRevisionInput
 	beginResult     BeginUploadResult
@@ -30,7 +30,7 @@ type repositoryStub struct {
 	mutated         ClaimMutationInput
 }
 
-type revisionRepositoryStub struct{ Repository }
+type revisionRepositoryStub struct{ AssetRepository }
 
 func (revisionRepositoryStub) GetRevision(context.Context, string, string) (domain.Asset, domain.Revision, string, error) {
 	return domain.Asset{ID: "asset"}, domain.Revision{ID: "revision"}, "storage-key", nil
@@ -163,7 +163,7 @@ func TestServiceUpload(t *testing.T) {
 
 	t.Run("returns a completed idempotent upload without reading the retry body", func(t *testing.T) {
 		repository := &repositoryStub{beginResult: BeginUploadResult{UploadID: "upload", AssetID: "asset", RevisionID: "revision", Completed: true}}
-		repository.Repository = revisionRepositoryStub{}
+		repository.AssetRepository = revisionRepositoryStub{}
 		storage := &blobStoreStub{}
 		service := NewService(repository, storage, fixedClock{now}, 1024)
 		asset, revision, err := service.Upload(context.Background(), CreateUploadInput{
@@ -230,7 +230,7 @@ func TestServiceAppendRevision(t *testing.T) {
 
 	t.Run("recovers a completed idempotent append without staging bytes", func(t *testing.T) {
 		repository := &repositoryStub{beginResult: BeginUploadResult{UploadID: "upload", AssetID: "asset", RevisionID: "revision-2", Completed: true}}
-		repository.Repository = revisionRepositoryStub{}
+		repository.AssetRepository = revisionRepositoryStub{}
 		storage := &blobStoreStub{}
 		service := NewService(repository, storage, fixedClock{now}, 1024)
 		asset, revision, err := service.AppendRevision(context.Background(), valid, strings.NewReader("retry"))

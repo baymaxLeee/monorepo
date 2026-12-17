@@ -1,7 +1,7 @@
 package middleware
 
 import (
-	"encoding/json"
+	"context"
 	"net"
 	"net/http"
 	"net/netip"
@@ -10,22 +10,17 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/redis/go-redis/v9"
 )
 
 var rateLimitSkipPaths = map[string]bool{"/livez": true, "/readyz": true, "/healthz": true}
 
 const clientIPKey = "client_ip"
 
-var incrementRateLimit = redis.NewScript(`
-local current = redis.call("INCR", KEYS[1])
-if current == 1 then
-  redis.call("PEXPIRE", KEYS[1], ARGV[1])
-end
-return current
-`)
+type WindowCounter interface {
+	IncrementWindow(context.Context, string, time.Time, time.Duration) (int64, error)
+}
 
-func RateLimit(client redis.UniversalClient, requestLimit int, window time.Duration) gin.HandlerFunc {
+func RateLimit(client WindowCounter, requestLimit int, window time.Duration) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		w, r := c.Writer, c.Request
 		if rateLimitSkipPaths[r.URL.Path] {
@@ -34,12 +29,9 @@ func RateLimit(client redis.UniversalClient, requestLimit int, window time.Durat
 		}
 		key := rateLimitKey(c)
 		windowStart := time.Now().UTC().Truncate(window)
-		redisKey := "gateway:rate-limit:" + strconv.FormatInt(windowStart.UnixNano(), 10) + ":" + key
-		count, err := incrementRateLimit.Run(
-			r.Context(), client, []string{redisKey}, window.Milliseconds(),
-		).Int64()
+		count, err := client.IncrementWindow(r.Context(), key, windowStart, window)
 		if err != nil {
-			rateLimitUnavailable(w)
+			abortProblem(c, http.StatusServiceUnavailable, "Service Unavailable", "请求限流服务暂时不可用")
 			return
 		}
 		w.Header().Set("X-RateLimit-Limit", strconv.Itoa(requestLimit))
@@ -47,7 +39,7 @@ func RateLimit(client redis.UniversalClient, requestLimit int, window time.Durat
 		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(windowStart.Add(window).Unix(), 10))
 		if count > int64(requestLimit) {
 			w.Header().Set("Retry-After", strconv.Itoa(max(1, int(time.Until(windowStart.Add(window)).Seconds()))))
-			rateLimitExceeded(w, r)
+			abortProblem(c, http.StatusTooManyRequests, "Too Many Requests", "请求过于频繁，请稍后再试")
 			return
 		}
 		c.Next()
@@ -65,22 +57,6 @@ func rateLimitKey(c *gin.Context) string {
 		return "ip:" + address.Unmap().String()
 	}
 	return "unresolved"
-}
-
-func rateLimitExceeded(w http.ResponseWriter, _ *http.Request) {
-	writeRateLimitProblem(w, http.StatusTooManyRequests, "Too Many Requests", "请求过于频繁，请稍后再试")
-}
-
-func rateLimitUnavailable(w http.ResponseWriter) {
-	writeRateLimitProblem(w, http.StatusServiceUnavailable, "Service Unavailable", "请求限流服务暂时不可用")
-}
-
-func writeRateLimitProblem(w http.ResponseWriter, status int, title, detail string) {
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"type": "about:blank", "title": title, "status": status, "detail": detail,
-	})
 }
 
 func TrustedClientIP(deployed bool) gin.HandlerFunc {

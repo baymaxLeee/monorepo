@@ -3,8 +3,10 @@ import test from "node:test";
 
 import { RuntimeTurnAttemptOwnershipConflictError } from "@repo/runtime-core";
 
-import type { ToolCatalog } from "../tools/catalog.js";
-import { wakeSessionTurn } from "./run.js";
+import { runs as runsService } from "../../../bootstrap/runs.js";
+import type { TurnHost } from "./turn-host.js";
+
+const { wakeSessionTurn } = runsService;
 
 const interrupted = {
   state: "interrupted" as const,
@@ -18,7 +20,7 @@ const interrupted = {
 for (const fenced of [false, true])
   test("recovery refusal closes the owner without starting another actor, fenced=" + fenced, async () => {
     const order: string[] = [];
-    await wakeSessionTurn("turn", {} as ToolCatalog, {
+    await wakeSessionTurn("turn", {} as TurnHost, {
       async claim() {
         return interrupted;
       },

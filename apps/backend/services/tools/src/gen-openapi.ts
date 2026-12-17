@@ -2,7 +2,7 @@ import { webSearchInputSchema, webSearchOutputSchema } from "@repo/platform-clie
 import { remoteMediaResultSchema } from "@repo/platform-client/tools";
 import { z } from "zod";
 
-import { generationSchema, referenceSchema, cancelSchema } from "./api/http/routes/generations.js";
+import { generationSchema, referenceSchema, cancelSchema } from "./application/generations.js";
 function content(schema: z.ZodType) {
   const { $schema: _schema, ...json } = z.toJSONSchema(schema, { unrepresentable: "any" });
   return { content: { "application/json": { schema: json } } };

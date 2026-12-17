@@ -23,13 +23,13 @@ var (
 type Clock interface{ Now() time.Time }
 
 type Service struct {
-	repository Repository
+	repository AssetRepository
 	storage    BlobStore
 	clock      Clock
 	maxBytes   int64
 }
 
-func NewService(repository Repository, storage BlobStore, clock Clock, maxBytes int64) *Service {
+func NewService(repository AssetRepository, storage BlobStore, clock Clock, maxBytes int64) *Service {
 	return &Service{repository: repository, storage: storage, clock: clock, maxBytes: maxBytes}
 }
 

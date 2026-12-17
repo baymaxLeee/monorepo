@@ -11,10 +11,10 @@ import (
 )
 
 type RoleService struct {
-	store Store
+	store RoleStore
 }
 
-func NewRoleService(store Store) *RoleService {
+func NewRoleService(store RoleStore) *RoleService {
 	return &RoleService{store: store}
 }
 
@@ -58,13 +58,13 @@ func (s *RoleService) Assign(ctx context.Context, userID, roleID string, meta Au
 	if role, e := s.store.RoleByID(ctx, roleID); e == nil {
 		roleName = role.Name
 	}
-	err := mutateWithAudit(ctx, s.store, auditEntry{
+	err := mutateWithAudit(ctx, s.store, s.store.WithinRole, auditEntry{
 		Action: "platform.role.assign",
 		Actor:  meta.ActorUserID,
 		Target: userID,
 		After:  map[string]any{"roleId": roleID, "role": roleName},
 		Trace:  meta.TraceID,
-	}, func(txStore Store) error {
+	}, func(txStore RoleTx) error {
 		if err := txStore.AssignRole(ctx, userID, roleID); err != nil {
 			return err
 		}
@@ -83,13 +83,13 @@ func (s *RoleService) Remove(ctx context.Context, userID, roleID string, meta Au
 	if err != nil {
 		return ErrRoleAssignmentAbsent
 	}
-	removeErr := mutateWithAudit(ctx, s.store, auditEntry{
+	removeErr := mutateWithAudit(ctx, s.store, s.store.WithinRole, auditEntry{
 		Action: "platform.role.remove",
 		Actor:  meta.ActorUserID,
 		Target: userID,
 		Before: map[string]any{"roleId": roleID, "role": role.Name},
 		Trace:  meta.TraceID,
-	}, func(txStore Store) error {
+	}, func(txStore RoleTx) error {
 		return txStore.RemoveRolePreservingSuperAdmin(ctx, userID, roleID)
 	})
 	if errors.Is(removeErr, ErrStoreInvariant) {

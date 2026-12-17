@@ -1,18 +1,10 @@
 """FastAPI dependencies."""
 
-from collections.abc import AsyncGenerator
 from typing import Annotated
 
 from application.auth import AuthContext
 from fastapi import Depends, Header
-from infrastructure.persistence.database import get_db_session
 from knowledge_kernel.errors import UnauthorizedError
-from sqlalchemy.ext.asyncio import AsyncSession
-
-
-async def db_session() -> AsyncGenerator[AsyncSession]:
-    async for session in get_db_session():
-        yield session
 
 
 def auth_user_id(
@@ -66,5 +58,4 @@ def auth_context(
     )
 
 
-DbSession = Annotated[AsyncSession, Depends(db_session)]
 CurrentUser = Annotated[AuthContext, Depends(auth_context)]

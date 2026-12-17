@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -31,22 +32,23 @@ func (r *Repository) ReserveAssistant(ctx context.Context, canvas, user string, 
 	return r.db.Queries(ctx).ReserveAssistant(ctx, sqlc.ReserveAssistantParams{CanvasID: canvas, CreatedBy: user, Creation: creation})
 }
 
-// Serialize initialization on the reservation only. Canvas graph writes never acquire this lock.
-func (r *Repository) InitializeAssistant(ctx context.Context, id string, create func(context.Context, json.RawMessage) error) error {
-	return r.db.WithinTransaction(ctx, func(ctx context.Context) error {
-		q := r.db.Queries(ctx)
-		frozen, err := q.LockAssistantCreation(ctx, id)
-		if err != nil {
-			return err
-		}
-		if len(frozen) == 0 {
-			return nil
-		}
-		if err = create(ctx, frozen); err != nil {
-			return err
-		}
-		return q.ConfirmAssistant(ctx, id)
-	})
+func (r *Repository) ClaimAssistant(ctx context.Context, id string, lease time.Duration) (string, error) {
+	token, err := r.db.Queries(ctx).ClaimAssistantCreation(ctx, sqlc.ClaimAssistantCreationParams{SessionID: id, Seconds: lease.Seconds()})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return token, err
+}
+
+func (r *Repository) SettleAssistant(ctx context.Context, id, token string, confirmed bool) error {
+	count, err := r.db.Queries(ctx).SettleAssistantCreation(ctx, sqlc.SettleAssistantCreationParams{SessionID: id, Token: token, Confirmed: confirmed})
+	if err != nil {
+		return err
+	}
+	if count != 1 {
+		return errors.New("assistant initialization claim lost")
+	}
+	return nil
 }
 
 func (r *Repository) AssistantOwner(ctx context.Context, id string) (assistant.Binding, error) {

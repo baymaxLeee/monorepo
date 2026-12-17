@@ -2,11 +2,11 @@ package bootstrap
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/example/monorepo/httpserver-go/lifecycle"
 
 	"github.com/example/monorepo/observability-go"
 	httpapi "github.com/example/monorepo/telemetry/internal/api/http"
@@ -39,20 +39,5 @@ func Run(ctx context.Context) error {
 	service := application.NewService(repository, traceStore, config.Environment, config.OTELExporterEndpoint, config.SampleRatePerform, config.SampleRateEvent)
 	server := &http.Server{Addr: ":" + config.Port, Handler: httpapi.New(service), ReadHeaderTimeout: 10 * time.Second}
 
-	errorChannel := make(chan error, 1)
-	go func() {
-		slog.Info("telemetry server listening", "port", config.Port)
-		errorChannel <- server.ListenAndServe()
-	}()
-	select {
-	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		return server.Shutdown(shutdownCtx)
-	case err := <-errorChannel:
-		if errors.Is(err, http.ErrServerClosed) {
-			return nil
-		}
-		return err
-	}
+	return (lifecycle.Host{HTTP: server, ShutdownTimeout: 10 * time.Second}).Run(ctx)
 }

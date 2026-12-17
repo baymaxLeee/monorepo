@@ -1,9 +1,9 @@
-import type { TaskLookup, TaskStore, TaskWorkflow } from "./service.js";
+import type { TaskStore, TaskWorkflows, TaskDefinitions } from "./ports.js";
 
-export function createCleanup(store: TaskStore, workflow: TaskWorkflow, getTaskType: TaskLookup) {
+export function createCleanup(store: TaskStore, workflows: TaskWorkflows, getTaskType: TaskDefinitions) {
   async function cleanupCancelledTask(id: string) {
-    await store.cleanup(id, async (row) => {
-      if (row.workflowRunId) await workflow.cancelActive(row.workflowRunId);
+    await store.withCleanupLock(id, async (row) => {
+      if (row.workflowRunId) await workflows.cancel(row.workflowRunId);
       const definition = getTaskType(row.type);
       if (definition?.cancel && (row.workflowRunId || row.progress?.externalTaskIds?.length)) {
         const parsed = definition.inputSchema.parse(row.payload);
@@ -13,7 +13,6 @@ export function createCleanup(store: TaskStore, workflow: TaskWorkflow, getTaskT
   }
   async function reconcileTaskCleanup() {
     const rows = await store.pendingCleanup();
-    // Each cleanup reserves a connection for its advisory lock.
     for (const row of rows) {
       try {
         await cleanupCancelledTask(row.id);
@@ -22,5 +21,5 @@ export function createCleanup(store: TaskStore, workflow: TaskWorkflow, getTaskT
       }
     }
   }
-  return { cleanupCancelledTask, reconcileTaskCleanup };
+  return { reconcileTaskCleanup, cleanupCancelledTask };
 }

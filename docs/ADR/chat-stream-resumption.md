@@ -28,7 +28,7 @@ Chat 和 Canvas 在 SSE 正常结束后读取一次会话详情，通过 schema 
 
 断线后若已无活动执行，且详情通过版本、订阅和消息校验，最后一条失败消息与断线前的 assistant 消息 ID 一致并带有 `metadata.notice`，页面恢复已提交消息并按级别展示原因。无法确认该轮提示时保留流式内容，提示用户重新同步。
 
-精确重复 POST 按[准入结果](../../apps/backend/services/runtime/src/application/agent/runs/physical.ts)处理。已有执行仍可订阅且本进程有 hub 时接入同一 Run。可订阅但本进程无 hub 时返回 `409 active_run_detached` 和 run headers，客户端转入 GET 探测。已接受的请求没有可订阅执行时返回 `409 run_settled`，客户端读取 journal。
+精确重复 POST 按[准入结果](../../apps/backend/services/runtime/src/infrastructure/persistence/physical.ts)处理。已有执行仍可订阅且本进程有 hub 时接入同一 Run。可订阅但本进程无 hub 时返回 `409 active_run_detached` 和 run headers，客户端转入 GET 探测。已接受的请求没有可订阅执行时返回 `409 run_settled`，客户端读取 journal。
 
 ## 生命周期与故障语义
 
@@ -74,7 +74,7 @@ duplicate POST
 
 - [run owner](../../apps/backend/services/runtime/src/application/agent/runs/run.ts)：云端 attempt 生命周期、active hub 注册与 journal 发布；[共享决策循环](../../packages/runtime-core/src/execution/session/turn.ts) 在提交发布后推进 Turn；
 - [active stream](../../apps/backend/services/runtime/src/application/agent/streams/live.ts)：原子 snapshot/subscription 与 subscriber fan-out。Cloud 与 Desktop 共用 [UIMessage 回放投影](../../packages/runtime-core/src/hosts/runtime/active-stream.ts)；
-- [Session journal](../../apps/backend/services/runtime/src/infrastructure/persistence/session-journal.ts) 与 [physical attempt owner](../../apps/backend/services/runtime/src/application/agent/runs/physical.ts)：semantic commit、attempt、lease 和 recovery boundary 权威状态；
+- [Session journal](../../apps/backend/services/runtime/src/infrastructure/persistence/session-journal.ts) 与 [physical attempt owner](../../apps/backend/services/runtime/src/infrastructure/persistence/physical.ts)：semantic commit、attempt、lease 和 recovery boundary 权威状态；
 - [frontend conversation hook](../../apps/frontend/packages/ai-elements/src/Conversation/hooks/useConversationChat.ts)：active-run resume、active-detached 轻量探针、idle journal hydration 与终态同步；
 - [message view](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatMessageView.tsx)：durable failed/cancelled 呈现；
 - [transport](../../apps/frontend/packages/ai-elements/src/Conversation/lib/transport.ts)：官方 `DefaultChatTransport` 默认完整 replay；

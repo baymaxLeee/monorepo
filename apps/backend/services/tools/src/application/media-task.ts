@@ -4,11 +4,11 @@ import type { GenerateImagesInput, GenerateVideoInput } from "@repo/platform-cli
 import { z } from "zod";
 
 import type { MediaCapabilities } from "./capability.js";
-import type { TaskService } from "./tasks/service.js";
+import type { MediaTasks } from "./tasks/service.js";
 
 // The application watcher owns reconciliation. A disconnected HTTP request
 // must release its wait without cancelling that watcher or the paid operation.
-async function waitForCompletion(tasks: TaskService, taskId: string, runId: string, signal?: AbortSignal) {
+async function waitForCompletion(tasks: MediaTasks, taskId: string, runId: string, signal?: AbortSignal) {
   const completion = tasks.waitForTaskCompletion(taskId, runId);
   if (!signal) return completion;
   signal.throwIfAborted();
@@ -23,7 +23,7 @@ async function waitForCompletion(tasks: TaskService, taskId: string, runId: stri
 }
 
 async function runDurableTask(
-  tasks: TaskService,
+  tasks: MediaTasks,
   input: { type: string; ownerRef: string; payload: unknown },
   signal?: AbortSignal,
 ) {
@@ -109,7 +109,7 @@ export function selectMediaProvider(media: MediaCapabilities, kind: "image" | "v
 }
 
 export async function runImageMediaTask(
-  tasks: TaskService,
+  tasks: MediaTasks,
   input: {
     ownerRef: string;
     media: MediaCapabilities;
@@ -137,7 +137,7 @@ export async function runImageMediaTask(
 }
 
 export async function runVideoMediaTask(
-  tasks: TaskService,
+  tasks: MediaTasks,
   input: {
     ownerRef: string;
     media: MediaCapabilities;

@@ -1,1 +1,3 @@
-export { default } from "../../bootstrap/nitro-app.js";
+import { startNitroWorker } from "../../bootstrap/worker.js";
+
+export default startNitroWorker();

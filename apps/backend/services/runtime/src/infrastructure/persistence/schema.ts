@@ -19,14 +19,7 @@ import {
 
 import type { SandboxScope } from "#runtime/transport";
 
-export interface PersistedWorkspaceFinalizationSummary {
-  manifestSha256: string;
-  files: number;
-  bytes: number;
-  created: number;
-  updated: number;
-  deleted: number;
-}
+import type { WorkspaceFinalizationSummary } from "../../application/agent/runs/sandbox-reconciliation.js";
 
 /** SessionView projection metadata. The commit stream is the only authority. */
 export const sessions = pgTable(
@@ -508,7 +501,7 @@ export const sessionTurnSandboxExecutions = pgTable(
     expiresAt: timestamp("expires_at", { mode: "date", withTimezone: true, precision: 6 }),
     lastError: text("last_error"),
     terminalOutcome: varchar("terminal_outcome", { length: 32 }),
-    finalizationSummary: jsonb("finalization_summary").$type<PersistedWorkspaceFinalizationSummary | null>(),
+    finalizationSummary: jsonb("finalization_summary").$type<WorkspaceFinalizationSummary | null>(),
     finalizedAt: timestamp("finalized_at", { mode: "date", withTimezone: true, precision: 6 }),
     releasedAt: timestamp("released_at", { mode: "date", withTimezone: true, precision: 6 }),
     createdAt: timestamp("created_at", { mode: "date", withTimezone: true, precision: 6 }).notNull(),

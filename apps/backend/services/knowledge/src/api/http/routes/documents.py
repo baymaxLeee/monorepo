@@ -1,21 +1,12 @@
-"""User-facing document management (future knowledge app)."""
+"""Workspace document endpoints."""
 
-from application.auth import AuthContext
 from application.contracts.document import Document
-from application.document_edits import apply_document_edit
-from application.documents import document_to_schema, needs_processing
-from application.processor import process_document
-from application.storage_client import StorageDelivery, get_storage_client, mark_document_claim_released
+from application.contracts.storage import StorageDelivery
+from application.documents import WorkspaceDocuments
 from fastapi import APIRouter, Query
-from infrastructure.persistence.database import write_tx
-from infrastructure.persistence.models.document import DocumentRow
-from infrastructure.persistence.repositories import documents as document_crud
-from knowledge_kernel.errors import ForbiddenError, NotFoundError
 from pydantic import BaseModel, Field
 
-from api.http.dependencies import CurrentUser, DbSession
-
-router = APIRouter(prefix="/documents", tags=["documents"])
+from api.http.dependencies import CurrentUser
 
 
 class UpdateDocumentInput(BaseModel):
@@ -32,157 +23,46 @@ class BatchDeleteResult(BaseModel):
     deleted: int
 
 
-@router.get("", response_model=list[Document])
-async def list_my_documents(
-    current_user: CurrentUser, session: DbSession, kind: str | None = Query(default=None)
-) -> list[Document]:
-    rows = await document_crud.list_workspace_documents(
-        session, workspace_id=current_user.workspace_id, tenant_id=current_user.tenant_id, kind=kind
-    )
-    return [document_to_schema(row) for row in rows]
+def routes(documents: WorkspaceDocuments) -> APIRouter:
+    router = APIRouter(prefix="/documents", tags=["documents"])
 
+    @router.get("", response_model=list[Document])
+    async def list_my_documents(current_user: CurrentUser, kind: str | None = Query(default=None)) -> list[Document]:
+        return await documents.list_documents(current_user, kind)
 
-@router.post("/batch-delete", response_model=BatchDeleteResult)
-async def batch_delete_my_documents(
-    payload: BatchDeleteInput, current_user: CurrentUser, session: DbSession
-) -> BatchDeleteResult:
-    """Delete several documents in one transaction.
+    @router.post("/batch-delete", response_model=BatchDeleteResult)
+    async def batch_delete_my_documents(payload: BatchDeleteInput, current_user: CurrentUser) -> BatchDeleteResult:
+        """Delete several documents in one transaction.
 
-    Same policy as single delete: an workspace_admin may delete any of the workspace's
-    documents; a member may delete only their own uploads. If ANY requested id
-    is outside the workspace or not deletable by the caller, the whole batch is
-    rejected with 403 — no silent partial success that would mislead the caller.
-    Storage references are released transactionally and RAG `document_chunks` drop via
-    the FK `ON DELETE CASCADE`.
-    """
-    unique_ids = list(dict.fromkeys(payload.ids))
-    async with write_tx(session):
-        rows = await document_crud.list_workspace_documents_by_ids(
-            session, workspace_id=current_user.workspace_id, tenant_id=current_user.tenant_id, document_ids=unique_ids
-        )
-        by_id = {row.id: row for row in rows}
-        for doc_id in unique_ids:
-            row = by_id.get(doc_id)
-            if row is None or not _may_manage(current_user, row):
-                raise ForbiddenError("you may only delete your own documents")
-        for row in rows:
-            if row.asset_id:
-                await mark_document_claim_released(
-                    session,
-                    tenant_id=current_user.tenant_id,
-                    workspace_id=current_user.workspace_id,
-                    document_id=row.id,
-                )
-            await document_crud.delete_document(session, row)
-        deleted = len(rows)
-    return BatchDeleteResult(requested=len(payload.ids), deleted=deleted)
+        Same policy as single delete: an workspace_admin may delete any of the workspace's
+        documents; a member may delete only their own uploads. If ANY requested id
+        is outside the workspace or not deletable by the caller, the whole batch is
+        rejected with 403 — no silent partial success that would mislead the caller.
+        Storage references are released transactionally and RAG `document_chunks` drop via
+        the FK `ON DELETE CASCADE`.
+        """
+        deleted = await documents.delete_many(current_user, payload.ids)
+        return BatchDeleteResult(requested=len(payload.ids), deleted=deleted)
 
+    @router.get("/{document_id}", response_model=Document)
+    async def get_my_document(document_id: str, current_user: CurrentUser) -> Document:
+        return await documents.get(current_user, document_id)
 
-@router.get("/{document_id}", response_model=Document)
-async def get_my_document(document_id: str, current_user: CurrentUser, session: DbSession) -> Document:
-    row = await document_crud.get_workspace_document(
-        session, document_id, current_user.workspace_id, current_user.tenant_id
-    )
-    if row is None:
-        raise NotFoundError(f"document {document_id} not found")
-    if needs_processing(row):
-        await session.rollback()
-        await process_document(row.id, provider_id=row.conversion_provider_id)
-        await session.rollback()
-        row = await document_crud.get_workspace_document(
-            session, document_id, current_user.workspace_id, current_user.tenant_id
-        )
-        if row is None:
-            raise NotFoundError(f"document {document_id} not found")
-    return document_to_schema(row, include_content=True)
+    @router.patch("/{document_id}", response_model=Document)
+    async def update_my_document(document_id: str, payload: UpdateDocumentInput, current_user: CurrentUser) -> Document:
+        return await documents.edit(current_user, document_id, title=payload.title, content=payload.content_md)
 
+    @router.post("/{document_id}/reindex", response_model=Document)
+    async def reindex_my_document(document_id: str, current_user: CurrentUser) -> Document:
+        """Synchronously rebuild a document's RAG index."""
+        return await documents.reindex(current_user, document_id)
 
-@router.patch("/{document_id}", response_model=Document)
-async def update_my_document(
-    document_id: str, payload: UpdateDocumentInput, current_user: CurrentUser, session: DbSession
-) -> Document:
-    async with write_tx(session):
-        row = await document_crud.get_workspace_document(
-            session, document_id, current_user.workspace_id, current_user.tenant_id
-        )
-        if row is None:
-            raise NotFoundError(f"document {document_id} not found")
-        if not _may_manage(current_user, row):
-            raise ForbiddenError("you may only update your own documents")
-        values = payload.model_dump(exclude_unset=True, exclude_none=True)
-        content_changed = "content_md" in values
-        if content_changed:
-            values["index_status"] = "pending"
-            values["ingest_status"] = "ready"
-            values["ingest_error"] = None
-    if values:
-        row = await apply_document_edit(session, row, values)
-    if values and content_changed:
-        await process_document(row.id, provider_id=row.conversion_provider_id)
-        refreshed = await document_crud.get_workspace_document(
-            session, document_id, current_user.workspace_id, current_user.tenant_id
-        )
-        assert refreshed is not None
-        row = refreshed
-    return document_to_schema(row, include_content=True)
+    @router.delete("/{document_id}", status_code=204)
+    async def delete_my_document(document_id: str, current_user: CurrentUser) -> None:
+        await documents.delete(current_user, document_id)
 
+    @router.post("/{document_id}/delivery", response_model=StorageDelivery)
+    async def authorize_document_delivery(document_id: str, current_user: CurrentUser) -> StorageDelivery:
+        return await documents.delivery(current_user, document_id)
 
-@router.post("/{document_id}/reindex", response_model=Document)
-async def reindex_my_document(document_id: str, current_user: CurrentUser, session: DbSession) -> Document:
-    """Synchronously rebuild a document's RAG index."""
-    async with write_tx(session):
-        row = await document_crud.get_workspace_document(
-            session, document_id, current_user.workspace_id, current_user.tenant_id
-        )
-        if row is None:
-            raise NotFoundError(f"document {document_id} not found")
-        if not _may_manage(current_user, row):
-            raise ForbiddenError("you may only reindex your own documents")
-        row = await document_crud.update_document(
-            session,
-            row,
-            {"index_status": "pending", "index_error": None},
-        )
-    await process_document(row.id, provider_id=row.conversion_provider_id)
-    row = await document_crud.get_workspace_document(
-        session, document_id, current_user.workspace_id, current_user.tenant_id
-    )
-    assert row is not None
-    return document_to_schema(row, include_content=True)
-
-
-@router.delete("/{document_id}", status_code=204)
-async def delete_my_document(document_id: str, current_user: CurrentUser, session: DbSession) -> None:
-    async with write_tx(session):
-        row = await document_crud.get_workspace_document(
-            session, document_id, current_user.workspace_id, current_user.tenant_id
-        )
-        if row is None:
-            raise NotFoundError(f"document {document_id} not found")
-        if not _may_manage(current_user, row):
-            raise ForbiddenError("you may only delete your own documents")
-        if row.asset_id:
-            await mark_document_claim_released(
-                session, tenant_id=current_user.tenant_id, workspace_id=current_user.workspace_id, document_id=row.id
-            )
-        await document_crud.delete_document(session, row)
-
-
-def _may_manage(current_user: AuthContext, row: DocumentRow) -> bool:
-    """An workspace_admin manages any workspace doc; a member manages only their uploads."""
-    return current_user.is_workspace_admin or row.user_id == current_user.user_id
-
-
-@router.post("/{document_id}/delivery", response_model=StorageDelivery)
-async def authorize_document_delivery(
-    document_id: str, current_user: CurrentUser, session: DbSession
-) -> StorageDelivery:
-    row = await document_crud.get_workspace_document(
-        session, document_id, current_user.workspace_id, current_user.tenant_id
-    )
-    if row is None or not row.asset_id or not row.source_revision_id:
-        raise NotFoundError("document has no accessible Storage revision")
-    return await get_storage_client().mint_delivery(
-        asset_id=row.asset_id,
-        revision_id=row.source_revision_id,
-    )
+    return router

@@ -100,17 +100,17 @@ func WithTerminalCoordinator(coordinator TerminalCoordinator) Option {
 }
 
 type Service struct {
-	generations         GenerationStore
-	tasks               TaskStore
-	transactions        TransactionManager
+	generations GenerationStore
+	tasks       TaskStore
+
 	clock               Clock
 	assets              AssetManager
 	assetReferences     AssetReferenceTracker
 	terminalCoordinator TerminalCoordinator
 }
 
-func NewService(generations GenerationStore, tasks TaskStore, transactions TransactionManager, clock Clock, options ...Option) *Service {
-	service := &Service{generations: generations, tasks: tasks, transactions: transactions, clock: clock}
+func NewService(generations GenerationStore, tasks TaskStore, clock Clock, options ...Option) *Service {
+	service := &Service{generations: generations, tasks: tasks, clock: clock}
 	for _, option := range options {
 		option(service)
 	}
@@ -157,12 +157,13 @@ func (s *Service) LoadExecution(ctx context.Context, taskRunID string) (Executio
 	}, nil
 }
 
-func (s *Service) RecordCheckpoint(ctx context.Context, taskRunID string, checkpoint Result) error {
+func (s *Service) RecordCheckpoint(ctx context.Context, attempt applicationtask.Attempt, checkpoint Result) error {
+	taskRunID := attempt.TaskRunID()
 	if !validCheckpoint(checkpoint) {
 		return errors.New("at least one frame artifact ID is required")
 	}
 	now := s.clock.Now()
-	return s.transactions.WithinTransaction(ctx, func(txCtx context.Context) error {
+	return attempt.Checkpoint(ctx, func(txCtx context.Context) error {
 		run, err := s.tasks.GetTaskRun(txCtx, taskRunID)
 		if err != nil {
 			return err
@@ -193,7 +194,8 @@ func (s *Service) RecordCheckpoint(ctx context.Context, taskRunID string, checkp
 	})
 }
 
-func (s *Service) CommitSuccess(ctx context.Context, taskRunID string, result Result) error {
+func (s *Service) CommitSuccess(ctx context.Context, attempt applicationtask.Attempt, result Result) error {
+	taskRunID := attempt.TaskRunID()
 	if strings.TrimSpace(result.FirstFrameSourceAssetID) == "" || strings.TrimSpace(result.FirstFrameSourceRevisionID) == "" || result.FirstFrameSizeBytes <= 0 ||
 		strings.TrimSpace(result.LastFrameSourceAssetID) == "" || strings.TrimSpace(result.LastFrameSourceRevisionID) == "" || result.LastFrameSizeBytes <= 0 {
 		return errors.New("first and last frame artifact IDs are required")
@@ -214,7 +216,7 @@ func (s *Service) CommitSuccess(ctx context.Context, taskRunID string, result Re
 	}
 	now := s.clock.Now()
 	terminalOutcome := applicationtask.TerminalOutcome{}
-	err = s.transactions.WithinTransaction(ctx, func(txCtx context.Context) error {
+	err = attempt.Finish(ctx, func(txCtx context.Context) error {
 		scope := applicationasset.Scope{
 			TenantID: preflightGeneration.TenantID, WorkspaceID: preflightGeneration.WorkspaceID,
 			CallerID: preflightGeneration.CreatedBy,
@@ -334,10 +336,11 @@ func validCheckpoint(checkpoint Result) bool {
 	return (firstPresent || lastPresent) && firstValid && lastValid
 }
 
-func (s *Service) CommitFailure(ctx context.Context, taskRunID string) error {
+func (s *Service) CommitFailure(ctx context.Context, attempt applicationtask.Attempt) error {
+	taskRunID := attempt.TaskRunID()
 	now := s.clock.Now()
 	terminalOutcome := applicationtask.TerminalOutcome{}
-	err := s.transactions.WithinTransaction(ctx, func(txCtx context.Context) error {
+	err := attempt.Finish(ctx, func(txCtx context.Context) error {
 		run, err := s.tasks.GetTaskRun(txCtx, taskRunID)
 		if err != nil {
 			return err

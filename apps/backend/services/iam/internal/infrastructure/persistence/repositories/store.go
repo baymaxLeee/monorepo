@@ -60,9 +60,22 @@ func (s *Store) inTx(ctx context.Context, fn func(*Store) error) error {
 	}
 	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error { return fn(&Store{pool: s.pool, tx: tx, q: s.q.WithTx(tx)}) })
 }
-func (s *Store) Transaction(ctx context.Context, fn func(application.Store) error) error {
+func (s *Store) WithinAuth(ctx context.Context, fn func(application.AuthTx) error) error {
 	return s.inTx(ctx, func(tx *Store) error { return fn(tx) })
 }
+
+func (s *Store) WithinRole(ctx context.Context, fn func(application.RoleTx) error) error {
+	return s.inTx(ctx, func(tx *Store) error { return fn(tx) })
+}
+
+func (s *Store) WithinWorkspace(ctx context.Context, fn func(application.WorkspaceTx) error) error {
+	return s.inTx(ctx, func(tx *Store) error { return fn(tx) })
+}
+
+func (s *Store) WithinSeed(ctx context.Context, fn func(application.SeedTx) error) error {
+	return s.inTx(ctx, func(tx *Store) error { return fn(tx) })
+}
+
 func missing(err error) error {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound

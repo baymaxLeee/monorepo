@@ -1,21 +1,24 @@
 # Runtime Agent Host
 
-本目录是 Backend 对共享 `@repo/runtime-core` Session Kernel 的宿主实现。Session journal、physical attempt、lease、stream sink、云端 sandbox 和能力准入属于 Runtime host；Turn/ModelRun/Call/Interaction 语义、next action、context projection/compaction 和 tool execution scheduling 属于 shared package。
+本目录定义云端执行用例、端口和活动流。共享内核负责 Turn、ModelRun、Call、Interaction、上下文投影、压缩和工具调度。执行者与持久化实现在外层注入。
 
 ```text
-agent/
-├── context/        # PostgreSQL checkpoint、文件授权投影、instructions 输入
-├── adapters/       # Runtime Sandbox、Web Search、插件 Skill asset 与云端 execution host
-├── tools/          # host catalog 与 Runtime 媒体工具
-├── runs/           # 云端执行接入、physical attempt、capability snapshot 与 lease
-├── streams/        # SSE 响应、活动流快照与订阅
-├── tasks/          # 明确声明的 durable business tasks
-└── observability/  # product run/step/tool lifecycle
+src/
+├── application/agent/
+│   ├── context/          # 文件授权和上下文输入
+│   ├── runs/             # 执行接入、恢复、能力与租约端口
+│   ├── streams/          # 活动流快照与订阅
+│   ├── tools/            # 委派工具上下文
+│   └── observability/    # 执行生命周期
+├── infrastructure/
+│   ├── host/             # 云端宿主、工作区、模型输入与工具
+│   └── persistence/      # journal、执行领取、租约和文件记录
+└── bootstrap/            # 按进程装配端口、路由与后台任务
 ```
 
 ## Runtime policy
 
-- `runs/run.ts` 只调度 physical attempt、live stream 与 capability lifetime；`runs/cloud-kernel-host.ts` 只提供 model transport、effect executor、sandbox 和 observation ports。两者都不得决定下一个语义步骤。
+- `runs/run.ts` 只调度 physical attempt、live stream 与 capability lifetime；`../../infrastructure/host/runs/cloud-kernel-host.ts` 只提供 model transport、effect executor、sandbox 和 observation ports。两者都不得决定下一个语义步骤。
 - `runSessionLoop` 处理跨 Turn 唤醒，`createSessionRuntime` 的 `run()` 驱动唯一的 `SessionExecution`，`driveKernel` 从已发布的前缀决定下一动作。AI SDK adapter 每次只执行一个已由 Kernel 开始并 claim 的 ModelRun；不得在 Backend 恢复私有 loop、context compactor、input queue 或 semantic fact authoring。
 - [Tools](../../../../../../../docs/ADR/durable-execution.md) 负责图片、视频任务的跨进程执行。普通 Bash、文件修改、artifact 发布和工具结算留在交互 Turn。
 - Runtime 与 Desktop 使用 shared portable registry，再追加各自真实 host/领域 manifests。重名能力拒绝启动，不通过 profile 裁剪或替换公共工具。
@@ -24,7 +27,7 @@ agent/
 ## Context and tools
 
 - PostgreSQL `session_commits` 是会话事实源，模型请求和 UIMessage 从同一前缀投影。
-- [model-context.ts](context/model-context.ts)计算工作区摘要并读取检查点。[CloudKernelHost](runs/cloud-kernel-host.ts) 通过 `fileOptions` 注入受权文件读取。[PostgreSQL journal](../../infrastructure/persistence/session-journal.ts) 用 `appendWithContextCheckpoint` 提交检查点及对应事实。预算、裁剪和压缩由共享 ContextEngine 决定。
+- [model-context.ts](../../infrastructure/host/context/model-context.ts)计算工作区摘要并读取检查点。[CloudKernelHost](../../infrastructure/host/runs/cloud-kernel-host.ts) 通过 `fileOptions` 注入受权文件读取。[PostgreSQL journal](../../infrastructure/persistence/session-journal.ts) 用 `appendWithContextCheckpoint` 提交检查点及对应事实。预算、裁剪和压缩由共享 ContextEngine 决定。
 - 每次 ModelRun 从 shared journal projection 构造一次 provider request；provider stored continuation 只是可丢弃优化，不得恢复跨 ModelRun 的 SDK loop。
 - 需要执行上下文的工具通过自己的 `contextSchema` 获取最小权限数据。参数、描述和规划策略归工具契约。MCP 连接由共享 `PluginManager` 管理。
 - `runs/run.ts` 在任何模型调用或 MCP 连接前，读取上层宿主已解析的本轮插件 capability，写入去除 connection grants 的 immutable `session_turn_plugin_snapshots`，再把 shared plugin manifests 合入 `ToolCatalog`。grant 只在进程内存；加载失败、取消或 Turn 结束必须释放已取得资源。

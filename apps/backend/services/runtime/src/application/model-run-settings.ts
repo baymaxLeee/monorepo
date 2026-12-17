@@ -1,6 +1,5 @@
+import type { ReasoningEffort } from "@repo/platform-client";
 import type { AuthorizationMode } from "@repo/runtime-core";
-
-import type { ReasoningEffort } from "#runtime/provider-model";
 
 export const MODEL_RUN_SETTINGS_CHANNEL = "runtime_model_run_settings";
 

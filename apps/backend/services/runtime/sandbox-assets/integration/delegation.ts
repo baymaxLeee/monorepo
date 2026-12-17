@@ -13,21 +13,21 @@ import {
 import { sessionModelHistoryDigest, transition } from "@repo/runtime-core/testing";
 import { inArray } from "drizzle-orm";
 
-import { RunSandbox } from "../../src/application/agent/adapters/cloud-sandbox.js";
-import { workspaceContentDigest } from "../../src/application/agent/context/model-context.js";
-import { releaseRunLease } from "../../src/application/agent/runs/ownership.js";
+import { createApp } from "../../src/bootstrap/sandbox-app.js";
+import { getSandboxSettings } from "../../src/config/sandbox.js";
+import { RunSandbox } from "../../src/infrastructure/host/adapters/cloud-sandbox.js";
+import { workspaceContentDigest } from "../../src/infrastructure/host/context/model-context.js";
+import { reconcileSandboxExecutions } from "../../src/infrastructure/host/runs/sandbox-executions.js";
+import { closeSql, getDb, getSql } from "../../src/infrastructure/persistence/index.js";
+import { releaseRunLease } from "../../src/infrastructure/persistence/ownership.js";
 import {
   settleSessionTurnAttempt,
   parkTurnAttempt,
   persistTurnRecoveryBoundary,
   latestTurnRecoveryBoundary,
-} from "../../src/application/agent/runs/physical.js";
-import { reconcileSandboxExecutions } from "../../src/application/agent/runs/sandbox-executions.js";
-import { listSessionFiles, releaseSessionFileClaims } from "../../src/application/session-files.js";
-import { createApp } from "../../src/bootstrap/sandbox-app.js";
-import { getSandboxSettings } from "../../src/config/sandbox.js";
-import { closeSql, getDb, getSql } from "../../src/infrastructure/persistence/index.js";
+} from "../../src/infrastructure/persistence/physical.js";
 import { sessions } from "../../src/infrastructure/persistence/schema.js";
+import { listSessionFiles, releaseSessionFileClaims } from "../../src/infrastructure/persistence/session-files.js";
 import { PostgresRuntimeSessionJournal } from "../../src/infrastructure/persistence/session-journal.js";
 import { Engine, resourceName } from "../../src/sandbox/engine.js";
 

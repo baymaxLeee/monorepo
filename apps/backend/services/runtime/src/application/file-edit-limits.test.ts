@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { sessions as sessionsService } from "../bootstrap/sessions.js";
 import { AppError } from "./errors.js";
 import { assertEditableFileSize, editableFileByteLimit } from "./file-edit-limits.js";
-import { updateSessionFileContent } from "./session-runtime.js";
+
+const { updateSessionFileContent } = sessionsService;
 
 test("text editing enforces UTF-8 bytes before persistence or upload", async (t) => {
   const previous = process.env.RUNTIME_EDITABLE_FILE_MAX_BYTES;

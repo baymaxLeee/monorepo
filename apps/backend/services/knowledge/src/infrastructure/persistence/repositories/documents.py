@@ -123,26 +123,33 @@ async def list_workspace_documents(
     return list(result.all())
 
 
-async def list_workspace_documents_by_ids(
+async def lock_workspace_documents(
     session: AsyncSession, *, workspace_id: str, tenant_id: str, document_ids: list[str]
 ) -> list[DocumentRow]:
-    """Fetch the workspace's documents for the given ids (used by team batch delete)."""
+    """Lock overlapping batches in the same order."""
     if not document_ids:
         return []
-    stmt = select(DocumentRow).where(
-        (DocumentRow.workspace_id == workspace_id) & (DocumentRow.tenant_id == tenant_id),
-        DocumentRow.id.in_(document_ids),
+    stmt = (
+        select(DocumentRow)
+        .where(
+            (DocumentRow.workspace_id == workspace_id) & (DocumentRow.tenant_id == tenant_id),
+            DocumentRow.id.in_(document_ids),
+        )
+        .order_by(DocumentRow.id)
+        .with_for_update()
     )
     result = await session.scalars(stmt)
     return list(result.all())
 
 
-async def get_documents_meta(session: AsyncSession, document_ids: list[str]) -> dict[str, tuple[str, str, str]]:
+async def get_documents_meta(
+    session: AsyncSession, document_ids: list[str], *, workspace_id: str, tenant_id: str
+) -> dict[str, tuple[str, str, str]]:
     """Map document_id -> (title, filename, MIME type) for citation rendering."""
     if not document_ids:
         return {}
     stmt = select(DocumentRow.id, DocumentRow.title, DocumentRow.filename, DocumentRow.mime_type).where(
-        DocumentRow.id.in_(document_ids)
+        DocumentRow.workspace_id == workspace_id, DocumentRow.tenant_id == tenant_id, DocumentRow.id.in_(document_ids)
     )
     result = await session.execute(stmt)
     return {row.id: (row.title, row.filename, row.mime_type) for row in result.all()}
@@ -252,8 +259,3 @@ async def set_ingest_status(
         .where(DocumentRow.id == document_id)
         .values(ingest_status=status, ingest_progress=progress, ingest_error=error)
     )
-
-
-async def delete_document(session: AsyncSession, row: DocumentRow) -> None:
-    await session.delete(row)
-    await session.flush()

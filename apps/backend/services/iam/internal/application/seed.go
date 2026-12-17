@@ -7,7 +7,7 @@ import (
 	"github.com/example/monorepo/iam/internal/domain"
 )
 
-func EnsureSystemBootstrap(ctx context.Context, store Store, security Security, cfg SeedConfig) error {
+func EnsureSystemBootstrap(ctx context.Context, store SeedStore, security Security, cfg SeedConfig) error {
 	passwordHash, err := security.HashPassword(cfg.SuperAdminPassword)
 	if err != nil {
 		return err
@@ -48,10 +48,10 @@ func EnsureSystemBootstrap(ctx context.Context, store Store, security Security, 
 		CreatedAt:     now,
 		UpdatedAt:     now,
 	}
-	return mutateWithAudit(ctx, store, auditEntry{
+	return mutateWithAudit(ctx, store, store.WithinSeed, auditEntry{
 		Action: "system.bootstrap", Target: user.ID, Workspace: workspace.ID,
 		After: map[string]any{"superAdminId": user.ID, "guestWorkspaceId": workspace.ID},
-	}, func(txStore Store) error {
+	}, func(txStore SeedTx) error {
 		if err := txStore.EnsureTenant(ctx, tenant); err != nil {
 			return err
 		}

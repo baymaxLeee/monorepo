@@ -1,19 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setImmediate as nextTick } from "node:timers/promises";
 
 import { TurnAbortError, RUNTIME_CONTEXT_PROJECTION_VERSION } from "@repo/runtime-core";
 
-import type { ToolCatalog } from "../tools/catalog.js";
+import { runs as runsService } from "../../../bootstrap/runs.js";
+import { createTurnHost } from "../../../bootstrap/turn-host.js";
 import type { TurnCapabilities } from "./capabilities.js";
-import type { CloudRecoveryClaim, TurnRecoveryBoundary } from "./physical.js";
-import {
-  cloudContextSourceDigest,
-  createInteractionResponse,
-  resumeClaimedAgentRun,
-  wakeSessionTurn,
-  type ClaimedRecoveryDependencies,
-  type InteractionResponseRunDependencies,
-} from "./run.js";
+import type { CloudRecoveryClaim, TurnRecoveryBoundary } from "./ports.js";
+import { cloudContextSourceDigest, type ClaimedRecoveryDependencies } from "./recovery.js";
+import type { InteractionResponseRunDependencies } from "./run.js";
+
+const { createInteractionResponse, resumeClaimedAgentRun, wakeSessionTurn } = runsService;
 
 const providerBinding = {
   id: "provider",
@@ -116,7 +114,7 @@ function dependencies(overrides: Partial<ClaimedRecoveryDependencies> = {}) {
 
 test("claimed recovery reacquires authority and transfers the selected boundary to one producer", async () => {
   const { deps, state } = dependencies();
-  await resumeClaimedAgentRun(recovery(), {} as ToolCatalog, deps);
+  await resumeClaimedAgentRun(recovery(), createTurnHost(), deps);
 
   assert.deepEqual(state(), {
     failed: 0,
@@ -137,7 +135,7 @@ test("claimed recovery ignores a renewed plugin resolver identity when the froze
   };
   const { deps, state } = dependencies({ renewCapabilities: async () => renewed });
 
-  await resumeClaimedAgentRun(recovery(), {} as ToolCatalog, deps);
+  await resumeClaimedAgentRun(recovery(), createTurnHost(), deps);
 
   assert.equal(state().failed, 0);
   assert.equal(state().released, 0);
@@ -197,7 +195,7 @@ test("a recovery snapshot cannot rebind a different model to the selected settin
   await assert.rejects(
     resumeClaimedAgentRun(
       { ...claim, modelRunSettings: { ...claim.modelRunSettings, model: "different" } },
-      {} as ToolCatalog,
+      createTurnHost(),
       deps,
     ),
     /provider binding differs/,
@@ -222,7 +220,7 @@ test("provider generation drift fails before SDK re-entry and releases the claim
     }),
   });
 
-  await assert.rejects(resumeClaimedAgentRun(recovery(), {} as ToolCatalog, deps), /provider binding changed/);
+  await assert.rejects(resumeClaimedAgentRun(recovery(), createTurnHost(), deps), /provider binding changed/);
   assert.deepEqual(state(), {
     failed: 1,
     released: 1,
@@ -239,7 +237,7 @@ test("recovery fails closed when non-secret context capabilities drift", async (
     }),
   });
 
-  await assert.rejects(resumeClaimedAgentRun(recovery(), {} as ToolCatalog, deps), /context capabilities changed/);
+  await assert.rejects(resumeClaimedAgentRun(recovery(), createTurnHost(), deps), /context capabilities changed/);
   assert.equal(state().failed, 1);
   assert.equal(state().released, 1);
   assert.equal(state().executed, 0);
@@ -248,7 +246,7 @@ test("recovery fails closed when non-secret context capabilities drift", async (
 test("direct Turn wake resumes only the admitted replacement owner", async () => {
   const order: string[] = [];
   const claimed = recovery();
-  await wakeSessionTurn("run", {} as ToolCatalog, {
+  await wakeSessionTurn("run", createTurnHost(), {
     claim: async () => {
       order.push("claim");
       return claimed;
@@ -267,7 +265,7 @@ test("production recovery fails closed without a renewed upper-host capability",
       throw new Error("turn recovery requires a renewed upper-host capability");
     },
   });
-  await assert.rejects(resumeClaimedAgentRun(recovery(), {} as ToolCatalog, deps), /renewed upper-host capability/);
+  await assert.rejects(resumeClaimedAgentRun(recovery(), createTurnHost(), deps), /renewed upper-host capability/);
   assert.equal(state().failed, 1);
   assert.equal(state().released, 1);
   assert.equal(state().executed, 0);
@@ -280,7 +278,7 @@ test("producer startup failure terminalizes and releases the recovered attempt",
     },
   });
 
-  await assert.rejects(resumeClaimedAgentRun(recovery(), {} as ToolCatalog, deps), /stream failed/);
+  await assert.rejects(resumeClaimedAgentRun(recovery(), createTurnHost(), deps), /stream failed/);
   assert.equal(state().failed, 1);
   assert.equal(state().released, 1);
 });
@@ -299,7 +297,7 @@ test("only a newly resolved Interaction wakes the Session, even when scheduling 
       "session",
       { interactionId: "interaction", subjectRevision: 1, idempotencyKey: "response" },
       { principal: { type: "user", id: "user" }, channel: "chat" },
-      {} as ToolCatalog,
+      createTurnHost(),
       deps,
     );
     assert.deepEqual(response, { outcome: "applied", response_id: "response", revision: 8 });
@@ -321,10 +319,34 @@ for (const kind of ["user-cancelled", "ownership-lost", "failed", "cancel-at-set
         actions.push(result.status);
       },
     });
-    const resume = resumeClaimedAgentRun(recovery(), {} as ToolCatalog, deps);
+    const resume = resumeClaimedAgentRun(recovery(), createTurnHost(), deps);
     if (kind === "failed") await assert.rejects(resume, /preparation failed/);
     else await resume;
     assert.deepEqual(actions, kind === "ownership-lost" ? [] : [kind === "failed" ? "failed" : "cancelled"]);
     assert.equal(state().released, 1);
     assert.equal(state().executed, 0);
   });
+
+test("shutdown joins a claimed recovery before releasing its dependencies", async () => {
+  const host = createTurnHost();
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  await wakeSessionTurn("run", host, {
+    claim: async () => recovery(),
+    resume: async () => {
+      started.resolve();
+      await finish.promise;
+    },
+    settleInterrupted: async () => assert.fail("expected a claimed recovery"),
+  });
+  await started.promise;
+  let closed = false;
+  const draining = runsService.closeSessionRunners(host).then(() => {
+    closed = true;
+  });
+  await nextTick();
+  assert.equal(closed, false);
+  finish.resolve();
+  await draining;
+  assert.equal(closed, true);
+});

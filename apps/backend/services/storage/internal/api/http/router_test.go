@@ -19,7 +19,7 @@ import (
 	"github.com/example/monorepo/storage/internal/domain"
 )
 
-type deliveryRepository struct{ application.Repository }
+type deliveryRepository struct{ application.AssetRepository }
 
 func (deliveryRepository) GetRevision(_ context.Context, assetID, revisionID string) (domain.Asset, domain.Revision, string, error) {
 	if assetID != "asset" || revisionID != "revision" {
@@ -47,7 +47,7 @@ type deliveryClock struct{}
 func (deliveryClock) Now() time.Time { return time.Now().UTC() }
 
 type uploadRepository struct {
-	application.Repository
+	application.AssetRepository
 	session application.UploadSession
 }
 

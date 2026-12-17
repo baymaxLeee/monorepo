@@ -1386,6 +1386,40 @@ func (q *Queries) LockActiveTaskResource(ctx context.Context, arg LockActiveTask
 	return id, err
 }
 
+const lockExecutionDispatch = `-- name: LockExecutionDispatch :one
+SELECT task_run_id, run_type, delivery_state, execution_state, next_dispatch_at, publish_lease_until, execution_lease_until, execution_token, delivery_version, execution_version, publish_attempts, execution_attempts, execution_failures, lease_recoveries, first_started_at, last_error_code, last_error_message, created_at, updated_at
+FROM async_dispatches
+WHERE task_run_id = $1
+FOR UPDATE
+`
+
+func (q *Queries) LockExecutionDispatch(ctx context.Context, taskRunID string) (AsyncDispatch, error) {
+	row := q.db.QueryRow(ctx, lockExecutionDispatch, taskRunID)
+	var i AsyncDispatch
+	err := row.Scan(
+		&i.TaskRunID,
+		&i.RunType,
+		&i.DeliveryState,
+		&i.ExecutionState,
+		&i.NextDispatchAt,
+		&i.PublishLeaseUntil,
+		&i.ExecutionLeaseUntil,
+		&i.ExecutionToken,
+		&i.DeliveryVersion,
+		&i.ExecutionVersion,
+		&i.PublishAttempts,
+		&i.ExecutionAttempts,
+		&i.ExecutionFailures,
+		&i.LeaseRecoveries,
+		&i.FirstStartedAt,
+		&i.LastErrorCode,
+		&i.LastErrorMessage,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const lockExpiredDispatch = `-- name: LockExpiredDispatch :one
 SELECT
     task_run_id, run_type, delivery_state, execution_state, next_dispatch_at, publish_lease_until, execution_lease_until, execution_token, delivery_version, execution_version, publish_attempts, execution_attempts, execution_failures, lease_recoveries, first_started_at, last_error_code, last_error_message, created_at, updated_at
@@ -2029,6 +2063,27 @@ func (q *Queries) ReleaseTaskExecution(ctx context.Context, arg ReleaseTaskExecu
 	return i, err
 }
 
+const removeTerminalDispatch = `-- name: RemoveTerminalDispatch :execrows
+DELETE FROM async_dispatches d
+USING task_runs t
+WHERE d.task_run_id = $1 AND d.execution_version = $2
+  AND t.id = d.task_run_id
+  AND t.status IN ('succeeded', 'partial_success', 'failed', 'cancelled')
+`
+
+type RemoveTerminalDispatchParams struct {
+	ID      string
+	Version int64
+}
+
+func (q *Queries) RemoveTerminalDispatch(ctx context.Context, arg RemoveTerminalDispatchParams) (int64, error) {
+	result, err := q.db.Exec(ctx, removeTerminalDispatch, arg.ID, arg.Version)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const renewPollLease = `-- name: RenewPollLease :execrows
 UPDATE poll_schedules
 SET
@@ -2071,6 +2126,7 @@ WHERE
     AND execution_version = $4
     AND execution_state = 'EXECUTING'
     AND execution_token = $5
+    AND execution_lease_until > $2
 RETURNING
     task_run_id, run_type, delivery_state, execution_state, next_dispatch_at, publish_lease_until, execution_lease_until, execution_token, delivery_version, execution_version, publish_attempts, execution_attempts, execution_failures, lease_recoveries, first_started_at, last_error_code, last_error_message, created_at, updated_at
 `

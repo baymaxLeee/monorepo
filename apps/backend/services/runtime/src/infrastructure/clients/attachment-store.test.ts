@@ -4,7 +4,7 @@ import test from "node:test";
 import { InnerApiError } from "@backend/inner-api/client";
 import { StorageClient } from "@backend/platform-node/storage";
 
-import { attachmentStore } from "./attachment-store.js";
+import { attachmentStorage } from "./attachments.js";
 
 test("attachment failures do not disclose another owner's uploads", async (t) => {
   for (const [code, statusCode] of [
@@ -17,7 +17,7 @@ test("attachment failures do not disclose another owner's uploads", async (t) =>
     const inspect = t.mock.method(StorageClient.prototype, "describeUploadSession", async () => {
       throw new InnerApiError(code, "sensitive metadata");
     });
-    await assert.rejects(attachmentStore.inspect("upload"), {
+    await assert.rejects(attachmentStorage.describeUploadSession({ uploadSessionId: "upload" }), {
       statusCode,
       ...(statusCode === 404 ? { message: "attachment upload not found" } : {}),
     });

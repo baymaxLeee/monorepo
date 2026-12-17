@@ -5,9 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"time"
+
+	"github.com/example/monorepo/httpserver-go/lifecycle"
 
 	innerruntime "github.com/example/monorepo/inner-api-go/runtime"
 	"github.com/example/monorepo/observability-go"
@@ -70,48 +71,12 @@ func Run(ctx context.Context) error {
 		WriteTimeout:      0,
 		IdleTimeout:       120 * time.Second,
 	}
-	rpcListener, err := net.Listen("tcp", ":"+cfg.RPCPort)
-	if err != nil {
-		return fmt.Errorf("listen on storage RPC port: %w", err)
-	}
 	rpcServer := innerruntime.NewServer(innerruntime.ServerOptions{Authenticator: innerruntime.TokenAuthenticator(cfg.InternalServiceTokens), Authorizer: rpcapi.Authorizer()})
 	rpcapi.Register(rpcServer, service, delivery, func(session application.UploadSession) string {
 		return httpapi.UploadSessionURL(cfg.SigningKey, session)
 	})
 
-	workerCtx, stopWorker := context.WithCancel(ctx)
-	defer stopWorker()
-	go runCollector(workerCtx, collector, cfg.GCInterval)
-	serverErrors := make(chan error, 2)
-	go func() {
-		slog.Info("storage service starting", "port", cfg.Port, "environment", cfg.Environment, "data_dir", cfg.DataDir)
-		serverErrors <- server.ListenAndServe()
-	}()
-	go func() {
-		slog.Info("storage RPC service starting", "port", cfg.RPCPort)
-		serverErrors <- rpcServer.Serve(rpcListener)
-	}()
-	defer rpcServer.Stop()
-	select {
-	case err = <-serverErrors:
-		if errors.Is(err, http.ErrServerClosed) || errors.Is(err, net.ErrClosed) {
-			return nil
-		}
-		return err
-	case <-ctx.Done():
-		stopWorker()
-		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer shutdownCancel()
-		httpErr := server.Shutdown(shutdownCtx)
-		stopped := make(chan struct{})
-		go func() { rpcServer.GracefulStop(); close(stopped) }()
-		select {
-		case <-stopped:
-		case <-shutdownCtx.Done():
-			rpcServer.Stop()
-		}
-		return httpErr
-	}
+	return (lifecycle.Host{HTTP: server, ShutdownTimeout: 30 * time.Second, RPC: rpcServer, RPCAddr: ":" + cfg.RPCPort, Workers: []lifecycle.Worker{func(ctx context.Context) { runCollector(ctx, collector, cfg.GCInterval) }}}).Run(ctx)
 }
 
 func runCollector(ctx context.Context, collector *application.Collector, interval time.Duration) {

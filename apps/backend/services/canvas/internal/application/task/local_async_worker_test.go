@@ -14,8 +14,7 @@ type localAsyncTestClock struct{ now time.Time }
 func (clock localAsyncTestClock) Now() time.Time { return clock.now }
 
 type localAsyncTestStore struct {
-	claims    []domain.AsyncDispatch
-	completed []domain.AsyncDispatch
+	claims []domain.AsyncDispatch
 }
 
 func (store *localAsyncTestStore) ClaimDueAsyncDispatches(
@@ -27,17 +26,20 @@ func (store *localAsyncTestStore) ClaimDueAsyncDispatches(
 	return store.claims, nil
 }
 
-func (store *localAsyncTestStore) CompleteAsyncExecution(
-	_ context.Context,
-	dispatch domain.AsyncDispatch,
-) (bool, error) {
-	store.completed = append(store.completed, dispatch)
-	return true, nil
+type localAsyncTestCoordinator struct {
+	completed []domain.AsyncDispatch
+	dispatch  domain.AsyncDispatch
+	released  []domain.AsyncDispatch
 }
 
-type localAsyncTestCoordinator struct {
-	dispatch domain.AsyncDispatch
-	released []domain.AsyncDispatch
+func (coordinator *localAsyncTestCoordinator) WriteExecution(ctx context.Context, dispatch domain.AsyncDispatch, terminal bool, write func(context.Context) error) error {
+	if err := write(ctx); err != nil {
+		return err
+	}
+	if terminal {
+		coordinator.completed = append(coordinator.completed, dispatch)
+	}
+	return nil
 }
 
 func (coordinator *localAsyncTestCoordinator) Claim(
@@ -70,12 +72,17 @@ type localAsyncTestExecutor struct {
 }
 
 func (executor *localAsyncTestExecutor) RunType() domain.RunType { return executor.runType }
-func (executor *localAsyncTestExecutor) Execute(context.Context, string) error {
-	return executor.err
+func (executor *localAsyncTestExecutor) Execute(ctx context.Context, attempt Attempt) error {
+	if executor.err != nil {
+		return executor.err
+	}
+	return attempt.Finish(ctx, func(context.Context) error { return nil })
 }
-func (executor *localAsyncTestExecutor) CommitFailure(_ context.Context, taskRunID string) error {
-	executor.failed = append(executor.failed, taskRunID)
-	return nil
+func (executor *localAsyncTestExecutor) CommitFailure(ctx context.Context, attempt Attempt) error {
+	return attempt.Finish(ctx, func(context.Context) error {
+		executor.failed = append(executor.failed, attempt.TaskRunID())
+		return nil
+	})
 }
 
 func localAsyncTestDispatch(now time.Time) domain.AsyncDispatch {
@@ -103,8 +110,8 @@ func TestLocalAsyncWorkerCompletesSuccessfulExecution(t *testing.T) {
 	if err := worker.ProcessClaim(context.Background(), dispatch); err != nil {
 		t.Fatalf("ProcessClaim() error = %v", err)
 	}
-	if len(store.completed) != 1 || len(coordinator.released) != 0 {
-		t.Fatalf("completed = %d, released = %d", len(store.completed), len(coordinator.released))
+	if len(coordinator.completed) != 1 || len(coordinator.released) != 0 {
+		t.Fatalf("completed = %d, released = %d", len(coordinator.completed), len(coordinator.released))
 	}
 }
 
@@ -119,8 +126,8 @@ func TestLocalAsyncWorkerReleasesRetryableExecution(t *testing.T) {
 	if err := worker.ProcessClaim(context.Background(), dispatch); err == nil {
 		t.Fatal("ProcessClaim() error = nil, want execution failure")
 	}
-	if len(coordinator.released) != 1 || len(store.completed) != 0 || len(executor.failed) != 0 {
-		t.Fatalf("released = %d, completed = %d, failed = %d", len(coordinator.released), len(store.completed), len(executor.failed))
+	if len(coordinator.released) != 1 || len(coordinator.completed) != 0 || len(executor.failed) != 0 {
+		t.Fatalf("released = %d, completed = %d, failed = %d", len(coordinator.released), len(coordinator.completed), len(executor.failed))
 	}
 }
 
@@ -135,7 +142,7 @@ func TestLocalAsyncWorkerConvergesExpiredExecution(t *testing.T) {
 	if err := worker.ProcessClaim(context.Background(), dispatch); err != nil {
 		t.Fatalf("ProcessClaim() error = %v", err)
 	}
-	if len(executor.failed) != 1 || len(store.completed) != 1 {
-		t.Fatalf("failed = %d, completed = %d", len(executor.failed), len(store.completed))
+	if len(executor.failed) != 1 || len(coordinator.completed) != 1 {
+		t.Fatalf("failed = %d, completed = %d", len(executor.failed), len(coordinator.completed))
 	}
 }

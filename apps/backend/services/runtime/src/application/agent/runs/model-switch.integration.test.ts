@@ -3,11 +3,14 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { runs as runsService } from "../../../bootstrap/runs.js";
+import { sessions as sessionsService } from "../../../bootstrap/sessions.js";
+import { createTurnHost } from "../../../bootstrap/turn-host.js";
 import { closeSql, getSql } from "../../../infrastructure/persistence/index.js";
 import { listenModelRunSettings } from "../../../infrastructure/persistence/settings-listener.js";
-import { createSession, updateSessionModel } from "../../session-runtime.js";
-import { ToolCatalog } from "../tools/catalog.js";
-import { createAgentRunResponse } from "./run.js";
+
+const { createAgentRunResponse } = runsService;
+const { createSession, updateSessionModel } = sessionsService;
 
 for (const timing of ["before admission", "during sampling", "late listener", "repeated update"] as const)
   test(
@@ -124,7 +127,7 @@ for (const timing of ["before admission", "during sampling", "late listener", "r
           principal: { type: "user", id: "user" },
           source: { channel: "chat" },
         },
-        new ToolCatalog(),
+        createTurnHost(),
       );
       let stream = "";
       for await (const chunk of response.body!) {

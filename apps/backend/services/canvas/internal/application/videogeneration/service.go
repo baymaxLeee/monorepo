@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/example/monorepo/canvas/internal/application/canvasgeneration/history"
+
 	"golang.org/x/sync/errgroup"
 
 	applicationasset "github.com/example/monorepo/canvas/internal/application/asset"
@@ -683,7 +685,7 @@ func generationAssetReference(ctx context.Context, resolver ReferenceResolver, s
 	return resolver.ProviderReference(ctx, scope.TenantID, scope.CallerID, asset)
 }
 
-func (s *Service) List(ctx context.Context, scope Scope, projectID, canvasID, canvasnodeID string) ([]TaskRun, error) {
+func (s *Service) List(ctx context.Context, scope Scope, projectID, canvasID, canvasnodeID string) ([]history.Entry, error) {
 	if !validScope(scope) || strings.TrimSpace(projectID) == "" || strings.TrimSpace(canvasID) == "" || strings.TrimSpace(canvasnodeID) == "" || s.videoGenerations == nil || s.canvasnodeVideoResults == nil {
 		return nil, errno.New(errno.ErrInvalidArgument)
 	}
@@ -703,15 +705,15 @@ func (s *Service) List(ctx context.Context, scope Scope, projectID, canvasID, ca
 	if err != nil {
 		return nil, err
 	}
-	items := make([]TaskRun, 0, len(generations))
+	items := make([]history.Entry, 0, len(generations))
 	for index := range generations {
 		item := runFromGeneration(generations[index])
 		if generations[index].Status == string(domaintask.StatusSucceeded) && generations[index].AssetID != "" {
-			item.VideoURL = previewURLs[generations[index].AssetID]
+			item.OutputURL = previewURLs[generations[index].AssetID]
 		}
 		items = append(items, item)
 	}
-	runPointers := make([]*TaskRun, 0, len(items))
+	runPointers := make([]*history.Entry, 0, len(items))
 	for index := range items {
 		runPointers = append(runPointers, &items[index])
 	}
@@ -719,25 +721,25 @@ func (s *Service) List(ctx context.Context, scope Scope, projectID, canvasID, ca
 	return items, nil
 }
 
-func (s *Service) Select(ctx context.Context, scope Scope, projectID, canvasID, canvasnodeID, historyID string) (TaskRun, error) {
+func (s *Service) Select(ctx context.Context, scope Scope, projectID, canvasID, canvasnodeID, historyID string) (history.Entry, error) {
 	if !validScope(scope) || strings.TrimSpace(projectID) == "" || strings.TrimSpace(canvasID) == "" || strings.TrimSpace(canvasnodeID) == "" || strings.TrimSpace(historyID) == "" || s.videoGenerations == nil || s.canvasnodeVideoResults == nil {
-		return TaskRun{}, errno.New(errno.ErrInvalidArgument)
+		return history.Entry{}, errno.New(errno.ErrInvalidArgument)
 	}
 	candidate, err := s.getVisibleGeneration(ctx, scope, projectID, canvasID, canvasnodeID, historyID)
 	if errors.Is(err, ErrNotFound) {
-		return TaskRun{}, errno.Wrap(errno.ErrNotFound, err)
+		return history.Entry{}, errno.Wrap(errno.ErrNotFound, err)
 	}
 	if err != nil {
-		return TaskRun{}, classifyRunError(err)
+		return history.Entry{}, classifyRunError(err)
 	}
 	if candidate.Status != string(domaintask.StatusSucceeded) {
-		return TaskRun{}, errno.NewWithMessage(errno.ErrFailedPrecondition, "只能选用已成功生成的视频")
+		return history.Entry{}, errno.NewWithMessage(errno.ErrFailedPrecondition, "只能选用已成功生成的视频")
 	}
 	if candidate.AssetID == "" {
-		return TaskRun{}, errno.New(errno.ErrPersistenceError)
+		return history.Entry{}, errno.New(errno.ErrPersistenceError)
 	}
 	if err = s.validateGenerationVideoAsset(ctx, scope, projectID, candidate.TaskRunID, candidate.AssetID); err != nil {
-		return TaskRun{}, err
+		return history.Entry{}, err
 	}
 	var selected domainvideo.Generation
 	err = s.transactions.WithinTransaction(ctx, func(txCtx context.Context) error {
@@ -746,10 +748,10 @@ func (s *Service) Select(ctx context.Context, scope Scope, projectID, canvasID, 
 		return selectErr
 	})
 	if errors.Is(err, ErrHistoryNotSelectable) {
-		return TaskRun{}, errno.WrapWithMessage(errno.ErrFailedPrecondition, "只能选用已成功生成的视频", err)
+		return history.Entry{}, errno.WrapWithMessage(errno.ErrFailedPrecondition, "只能选用已成功生成的视频", err)
 	}
 	if err != nil {
-		return TaskRun{}, classifyRunError(err)
+		return history.Entry{}, classifyRunError(err)
 	}
 	s.statistics.Refresh(ctx, scope, projectID, canvasID)
 	if s.projectStatistics != nil {
@@ -763,10 +765,10 @@ func (s *Service) Select(ctx context.Context, scope Scope, projectID, canvasID, 
 	out := runFromGeneration(selected)
 	previewURLs, err := s.videoAssetPreviewURLs(ctx, scope, projectID, []domainvideo.Generation{selected})
 	if err != nil {
-		return TaskRun{}, err
+		return history.Entry{}, err
 	}
-	out.VideoURL = previewURLs[selected.AssetID]
-	s.addFramePreviewURLs(ctx, scope, []*TaskRun{&out})
+	out.OutputURL = previewURLs[selected.AssetID]
+	s.addFramePreviewURLs(ctx, scope, []*history.Entry{&out})
 	return out, nil
 }
 
@@ -840,7 +842,7 @@ func validGenerationVideoAsset(asset domainasset.Asset, projectID string) bool {
 	return asset.ID != "" && asset.OwnerType == domainasset.OwnerProject && asset.OwnerID == projectID && asset.MediaType == domainasset.MediaVideo
 }
 
-func (s *Service) addFramePreviewURLs(ctx context.Context, scope Scope, runs []*TaskRun) {
+func (s *Service) addFramePreviewURLs(ctx context.Context, scope Scope, runs []*history.Entry) {
 	if s.frameAssets == nil {
 		return
 	}
@@ -880,7 +882,7 @@ func (s *Service) addFramePreviewURLs(ctx context.Context, scope Scope, runs []*
 	}
 }
 
-func (s *Service) assignFramePreview(ctx context.Context, run *TaskRun, assetID string, first bool, items map[string]applicationasset.PresignedReferencedAsset, batchErr error) {
+func (s *Service) assignFramePreview(ctx context.Context, run *history.Entry, assetID string, first bool, items map[string]applicationasset.PresignedReferencedAsset, batchErr error) {
 	if assetID == "" {
 		return
 	}
@@ -1530,8 +1532,8 @@ func providerWorkspaceID(scope Scope) string {
 	return "personal-" + scope.CallerID
 }
 
-func runFromGeneration(generation domainvideo.Generation) TaskRun {
-	return TaskRun{
+func runFromGeneration(generation domainvideo.Generation) history.Entry {
+	return history.Entry{
 		TaskRunID: generation.TaskRunID, TenantID: generation.TenantID, WorkspaceID: generation.WorkspaceID,
 		ProjectID: generation.ProjectID, CanvasID: generation.CanvasID, NodeID: generation.NodeID,
 		CallerID: generation.CreatedBy, Status: generation.Status, ProviderStatus: generation.ProviderStatus,

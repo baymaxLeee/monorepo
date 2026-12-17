@@ -28,16 +28,6 @@ const (
 	AccessMember
 )
 
-// OfficialMaterializer 在某个 scope 首次读项目列表时按官方清单幂等补齐官方记录。
-//
-// 项目列表是进入工作台的必经入口，因此在此处补齐可以让新租户无需等待重启即可看到官方
-// 预置。实现必须自行短路，使稳定态不产生额外查询——它挂在高频读路径上。
-//
-// 物化是 best-effort：失败不应让项目列表读取失败。
-type OfficialMaterializer interface {
-	MaterializeForScope(context.Context, Scope)
-}
-
 type SortDirection int
 
 const (

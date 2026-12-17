@@ -1,9 +1,9 @@
 """Async SQLAlchemy engine."""
 
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from bootstrap.config import get_settings
+from config import get_settings
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 _engine: AsyncEngine | None = None
@@ -22,12 +22,6 @@ def get_session_factory() -> async_sessionmaker[AsyncSession]:
     if _session_factory is None:
         _session_factory = async_sessionmaker(get_engine(), class_=AsyncSession, expire_on_commit=False)
     return _session_factory
-
-
-async def get_db_session() -> AsyncGenerator[AsyncSession]:
-    factory = get_session_factory()
-    async with factory() as session:
-        yield session
 
 
 @asynccontextmanager

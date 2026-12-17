@@ -48,3 +48,17 @@ func TestIdentityPropagationAllowsAssetDeliveryCapabilitiesOnly(t *testing.T) {
 		})
 	}
 }
+
+func TestRejectedIdentityNeverReachesHandler(t *testing.T) {
+	for _, token := range []string{"", "Bearer invalid"} {
+		called := false
+		handler := testHandler(IdentityPropagation(func(string, time.Time) (Claims, error) { return Claims{}, errors.New("invalid") }, nil, nil, nil), func(*gin.Context) { called = true })
+		request := httptest.NewRequest(http.MethodGet, "/private", nil)
+		request.Header.Set("Authorization", token)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if called || response.Code != http.StatusUnauthorized {
+			t.Fatalf("handler called=%v status=%d", called, response.Code)
+		}
+	}
+}

@@ -20,9 +20,18 @@ import {
 } from "@repo/runtime-core/testing";
 
 import { createAgentsRoutes } from "../../api/http/routes/agents.js";
-import { canvasTurnActor } from "../../application/agent/runs/delegation.js";
-import { cancelRun, registerRunController, releaseRun } from "../../application/agent/runs/lease.js";
-import { releaseRunLease } from "../../application/agent/runs/ownership.js";
+import type { SandboxExecutionReconcilerDependencies } from "../../application/agent/runs/sandbox-reconciliation.js";
+import { trackModelRunSettings } from "../../application/model-run-settings.js";
+import { runs as runsService } from "../../bootstrap/runs.js";
+import { sessions as sessionsService } from "../../bootstrap/sessions.js";
+import { createTurnHost } from "../../bootstrap/turn-host.js";
+import { RuntimeSandboxAdapter } from "../clients/sandbox.js";
+import { cancelRun, registerRunController, releaseRun } from "../host/runs/lease.js";
+import { sandboxExecutionLifecycle, reconcileSandboxExecutions } from "../host/runs/sandbox-executions.js";
+import { coordinateCloudWorkspaceUserEdit } from "../host/workspace/cloud-workspace-edit.js";
+import { canvasTurnActor } from "./delegation.js";
+import { closeSql, getDb, getSql } from "./index.js";
+import { releaseRunLease } from "./ownership.js";
 import {
   bootCloudTurn,
   claimSessionTurn,
@@ -37,18 +46,12 @@ import {
   requestAgentRunCancellation,
   settleInterruptedTurnRecovery,
   settleSessionTurnAttempt,
-} from "../../application/agent/runs/physical.js";
-import { resumeClaimedAgentRun } from "../../application/agent/runs/run.js";
-import {
-  sandboxExecutionLifecycle,
-  reconcileSandboxExecutions,
-  type SandboxExecutionReconcilerDependencies,
-} from "../../application/agent/runs/sandbox-executions.js";
-import { acceptAgentRunInput } from "../../application/agent/runs/steering.js";
-import { ToolCatalog } from "../../application/agent/tools/catalog.js";
-import { coordinateCloudWorkspaceUserEdit } from "../../application/cloud-workspace-edit.js";
-import { trackModelRunSettings } from "../../application/model-run-settings.js";
-import {
+} from "./physical.js";
+import { PostgresRuntimeSessionJournal } from "./session-journal.js";
+import { listenModelRunSettings } from "./settings-listener.js";
+
+const { resumeClaimedAgentRun, acceptAgentRunInput } = runsService;
+const {
   deleteSession,
   openDelegatedSession,
   createSession,
@@ -58,11 +61,7 @@ import {
   submitSessionInteractionResponse,
   updateSessionAuthorizationMode,
   updateSessionModel,
-} from "../../application/session-runtime.js";
-import { RuntimeSandboxAdapter } from "../clients/sandbox.js";
-import { closeSql, getDb, getSql } from "./index.js";
-import { PostgresRuntimeSessionJournal } from "./session-journal.js";
-import { listenModelRunSettings } from "./settings-listener.js";
+} = sessionsService;
 
 const enabled = process.env.RUNTIME_POSTGRES_INTEGRATION === "1";
 
@@ -1031,7 +1030,7 @@ for (const timing of ["after claim", "during renewal"] as const)
         assert.ok(claimed?.state === "claimed");
         if (timing === "after claim") {
           await requestAgentRunCancellation(sessionId, token.runId);
-          await resumeClaimedAgentRun(claimed, new ToolCatalog());
+          await resumeClaimedAgentRun(claimed, createTurnHost());
         } else {
           let cancellation: ReturnType<typeof cancelRun> | undefined;
           t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
@@ -1043,7 +1042,7 @@ for (const timing of ["after claim", "during renewal"] as const)
               signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true });
             });
           });
-          await resumeClaimedAgentRun(claimed, new ToolCatalog());
+          await resumeClaimedAgentRun(claimed, createTurnHost());
           assert.equal((await cancellation)?.status, "cancelled");
         }
         const saved = await latestTurnRecoveryBoundary(sessionId, token.runId);
@@ -1077,7 +1076,7 @@ test(
     assert.ok("token" in claim);
     const { token } = claim;
     try {
-      const routes = createAgentsRoutes({ toolCatalog: new ToolCatalog() });
+      const routes = createAgentsRoutes({ sessions: sessionsService, runs: runsService, turnHost: createTurnHost() });
       const signal = registerRunController(token);
       const requested = once(signal, "abort");
       const response = routes.request(`/${sessionId}/agents/runs/${token.runId}/cancel`, { method: "POST" });
@@ -1112,7 +1111,7 @@ test(
       assert.ok("token" in claim);
       const { token } = claim;
       assert.equal(await cancelRun(randomUUID(), token.runId), null);
-      const routes = createAgentsRoutes({ toolCatalog: new ToolCatalog() });
+      const routes = createAgentsRoutes({ sessions: sessionsService, runs: runsService, turnHost: createTurnHost() });
       const stop = () => routes.request(`/${sessionId}/agents/runs/${token.runId}/cancel`, { method: "POST" });
       const signal = registerRunController(token);
       try {

@@ -38,24 +38,26 @@ func (q *Queries) AssistantOwner(ctx context.Context, sessionID string) (Assista
 	return i, err
 }
 
-const confirmAssistant = `-- name: ConfirmAssistant :exec
-UPDATE canvas_assistant_sessions SET creation = NULL WHERE session_id = $1
+const claimAssistantCreation = `-- name: ClaimAssistantCreation :one
+UPDATE canvas_assistant_sessions
+SET creation = jsonb_set(creation, '{initialization}', jsonb_build_object(
+    'token', gen_random_uuid(), 'expires', clock_timestamp() + make_interval(secs => $1::double precision)
+))
+WHERE session_id = $2 AND creation IS NOT NULL
+  AND (NOT creation ? 'initialization' OR (creation #>> '{initialization,expires}')::timestamptz <= clock_timestamp())
+RETURNING (creation #>> '{initialization,token}')::text AS token
 `
 
-func (q *Queries) ConfirmAssistant(ctx context.Context, sessionID string) error {
-	_, err := q.db.Exec(ctx, confirmAssistant, sessionID)
-	return err
+type ClaimAssistantCreationParams struct {
+	Seconds   float64
+	SessionID string
 }
 
-const lockAssistantCreation = `-- name: LockAssistantCreation :one
-SELECT creation FROM canvas_assistant_sessions WHERE session_id = $1 FOR UPDATE
-`
-
-func (q *Queries) LockAssistantCreation(ctx context.Context, sessionID string) ([]byte, error) {
-	row := q.db.QueryRow(ctx, lockAssistantCreation, sessionID)
-	var creation []byte
-	err := row.Scan(&creation)
-	return creation, err
+func (q *Queries) ClaimAssistantCreation(ctx context.Context, arg ClaimAssistantCreationParams) (string, error) {
+	row := q.db.QueryRow(ctx, claimAssistantCreation, arg.Seconds, arg.SessionID)
+	var token string
+	err := row.Scan(&token)
+	return token, err
 }
 
 const lookupAssistant = `-- name: LookupAssistant :one
@@ -117,4 +119,24 @@ type ReserveAssistantParams struct {
 func (q *Queries) ReserveAssistant(ctx context.Context, arg ReserveAssistantParams) error {
 	_, err := q.db.Exec(ctx, reserveAssistant, arg.CreatedBy, arg.Creation, arg.CanvasID)
 	return err
+}
+
+const settleAssistantCreation = `-- name: SettleAssistantCreation :execrows
+UPDATE canvas_assistant_sessions
+SET creation = CASE WHEN $1::boolean THEN NULL ELSE creation - 'initialization' END
+WHERE session_id = $2 AND creation #>> '{initialization,token}' = $3::text
+`
+
+type SettleAssistantCreationParams struct {
+	Confirmed bool
+	SessionID string
+	Token     string
+}
+
+func (q *Queries) SettleAssistantCreation(ctx context.Context, arg SettleAssistantCreationParams) (int64, error) {
+	result, err := q.db.Exec(ctx, settleAssistantCreation, arg.Confirmed, arg.SessionID, arg.Token)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

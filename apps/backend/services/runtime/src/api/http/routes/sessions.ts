@@ -3,32 +3,12 @@ import { bodyLimit } from "hono/body-limit";
 import { defineHandler, defineMiddleware } from "hono/handler";
 import { z } from "zod";
 
-import { createInteractionResponse, getSessionContext } from "../../../application/agent/index.js";
-import { delegationRootSessionId } from "../../../application/agent/runs/delegation.js";
-import { cancelRun } from "../../../application/agent/runs/lease.js";
-import type { ToolCatalog } from "../../../application/agent/tools/catalog.js";
+import type { Runs } from "../../../application/agent/runs/run.js";
+import type { TurnHost } from "../../../application/agent/runs/turn-host.js";
 import { editableFileByteLimit } from "../../../application/file-edit-limits.js";
 import { isCanvasSession } from "../../../application/product.js";
-import {
-  type AttachmentStore,
-  completeSessionAttachment,
-  prepareSessionAttachment,
-} from "../../../application/session-attachments.js";
-import { forkSession } from "../../../application/session-fork.js";
-import {
-  authorizeFileDelivery,
-  createSession,
-  deleteSession,
-  getSession,
-  getSessionHistory,
-  getSessionTitles,
-  getFeedbackTarget,
-  getSessionFileForPreview,
-  selectSessionHistory,
-  updateSessionAuthorizationMode,
-  updateSessionFileContent,
-  updateSessionModel,
-} from "../../../application/session-runtime.js";
+import type { SessionAttachments } from "../../../application/session-attachments.js";
+import type { Sessions } from "../../../application/session-runtime.js";
 import { completeAttachmentSchema, prepareAttachmentSchema } from "../attachment-schemas.js";
 
 const reasoningEffortSchema = z.enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
@@ -89,7 +69,32 @@ const interactionResponseSchema = z
   })
   .strict();
 
-export function createSessionsRoutes(dependencies: { toolCatalog: ToolCatalog; attachments: AttachmentStore }) {
+export function createSessionsRoutes(dependencies: {
+  sessions: Sessions;
+  runs: Runs;
+  turnHost: TurnHost;
+  attachments: SessionAttachments;
+}) {
+  const { createInteractionResponse, getSessionContext } = dependencies.runs;
+  const { delegationRootSessionId } = dependencies.runs;
+  const { cancelRun } = dependencies.runs;
+  const { forkSession } = dependencies.sessions;
+  const {
+    authorizeFileDelivery,
+    createSession,
+    deleteSession,
+    getSession,
+    getSessionHistory,
+    getSessionTitles,
+    getFeedbackTarget,
+    getSessionFileForPreview,
+    selectSessionHistory,
+    updateSessionAuthorizationMode,
+    updateSessionFileContent,
+    updateSessionModel,
+  } = dependencies.sessions;
+
+  const { completeSessionAttachment, prepareSessionAttachment } = dependencies.attachments;
   const sessionsRoutes = new Hono();
 
   sessionsRoutes.post(
@@ -131,7 +136,7 @@ export function createSessionsRoutes(dependencies: { toolCatalog: ToolCatalog; a
               ...(body.value === undefined ? {} : { value: body.value }),
             },
             { principal: { type: "user", id: principalId }, channel: "chat" },
-            dependencies.toolCatalog,
+            dependencies.turnHost,
           ),
           202,
         );
@@ -191,14 +196,14 @@ export function createSessionsRoutes(dependencies: { toolCatalog: ToolCatalog; a
   sessionsRoutes.post(
     "/:sessionId/attachments/prepare",
     defineHandler({ param: sessionParamSchema, json: prepareAttachmentSchema })(async (c, { param, json }) =>
-      c.json(await prepareSessionAttachment(dependencies.attachments, param.sessionId, json)),
+      c.json(await prepareSessionAttachment(param.sessionId, json)),
     ),
   );
 
   sessionsRoutes.post(
     "/:sessionId/attachments/complete",
     defineHandler({ param: sessionParamSchema, json: completeAttachmentSchema })(async (c, { param, json }) =>
-      c.json(await completeSessionAttachment(dependencies.attachments, param.sessionId, json)),
+      c.json(await completeSessionAttachment(param.sessionId, json)),
     ),
   );
 

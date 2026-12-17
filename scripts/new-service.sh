@@ -62,7 +62,7 @@ business behavior. Follow the parent backend rules and ADR-0060/0061.
 After code changes run root \`just test backend/$NAME\`; add tests for changed behavior.
 EOF
 
-cat > "$SVC_DIR/src/main.py" <<EOF
+cat > "$SVC_DIR/src/bootstrap/server.py" <<EOF
 from api.http.routes import health
 from fastapi import FastAPI
 
@@ -71,7 +71,10 @@ def create_app() -> FastAPI:
     app = FastAPI(title="$NAME service", version="0.1.0")
     app.include_router(health.router)
     return app
+EOF
 
+cat > "$SVC_DIR/src/main.py" <<'EOF'
+from bootstrap.server import create_app
 
 app = create_app()
 EOF

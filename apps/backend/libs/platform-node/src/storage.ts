@@ -2,6 +2,7 @@ import { InnerApiCaller, InnerApiError, insecureChannelCredentials } from "@back
 import {
   AssetServiceClient,
   UploadSessionServiceClient,
+  UploadSessionState,
   type CreateUploadSessionRequest,
   type CreateUploadSessionResponse,
   type DescribeUploadSessionRequest,
@@ -56,7 +57,8 @@ export class StorageClient {
       { headers: propagationHeaders() },
     );
     if (!session) throw new Error("Storage returned no upload session");
-    return session;
+    const { state, ...upload } = session;
+    return { ...upload, completed: state === UploadSessionState.UPLOAD_SESSION_STATE_COMPLETED };
   }
 
   async describeUploadSession(request: DescribeUploadSessionRequest) {
@@ -65,7 +67,8 @@ export class StorageClient {
       { headers: propagationHeaders() },
     );
     if (!session) throw new Error("Storage returned no upload session");
-    return session;
+    const { state, ...upload } = session;
+    return { ...upload, completed: state === UploadSessionState.UPLOAD_SESSION_STATE_COMPLETED };
   }
 
   async describeRevision(request: DescribeRevisionRequest) {

@@ -78,6 +78,10 @@ sequenceDiagram
 
 [SessionUIStream](../../packages/runtime-core/src/hosts/runtime/ui-message-stream.ts) 生成公开消息，[ActiveStreamProjection](../../packages/runtime-core/src/hosts/runtime/active-stream.ts) 生成活跃回复的合并快照。沿用 AI SDK 原生 `UIMessage` 和 `UIMessageChunk`，以及[已注册的扩展](../../schemas/streaming/chat-ui.ts)。CLI 只做终端呈现。供应商事件只进入模型适配器，不能当作客户端回复流。
 
+[输出段注册表](../../packages/runtime-local/src/runtime/stream-segments.ts)按 Session 管理当前 Turn 的起始页、增量合并、临时状态和下一帧序号。等待输入可以释放物理执行权并保留输出段。同一 Turn 恢复时沿用段标识和序号，终止时发一次结束帧并移除段。进程重启后从 journal 重新构建等待状态，不复用旧进程的句柄。
+
+[委派订阅](../../packages/runtime-local/src/runtime/delegated-streams.ts)先检查子任务属于请求的会话树。取消只结束该订阅，删除根会话或关闭宿主时等待相关订阅退出。[卡片调用](../../packages/runtime-local/src/runtime/app-calls.ts)核验已提交的工具回执与插件选择，拒绝重复的在途请求标识，单次取消必须同时匹配会话和请求。
+
 模型菜单查询平台目录，已选模型与推理强度从宿主快照读取。[评分组件](../../apps/frontend/packages/ai-elements/src/Conversation/hooks/useMessageFeedback.ts)只调用当前宿主注入的读写端口。本地由[会话管理器](../../packages/runtime-local/src/runtime/session-manager.ts)核验已结束的回复，在身份分区内按会话和 Turn 保存、改写或撤销评分。重连读取本机结果，删除会话级联清理。评分不会触发采样或云端上报。
 
 1. **先注册，再取快照**。宿主先登记当前连接对 Session 的订阅，捕获切换点附近的通知。返回同一状态切面上的历史、设置、待答项和当前输出段。历史页与段快照不能同时包含同一份活跃回复。

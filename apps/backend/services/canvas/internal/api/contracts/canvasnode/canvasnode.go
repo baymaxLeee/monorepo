@@ -1,8 +1,6 @@
 package canvasnode
 
 import (
-	"database/sql"
-	"database/sql/driver"
 	"fmt"
 
 	"github.com/example/monorepo/canvas/internal/api/contracts/asset"
@@ -69,19 +67,6 @@ func CanvasNodeTypeFromString(s string) (CanvasNodeType, error) {
 }
 
 func CanvasNodeTypePtr(v CanvasNodeType) *CanvasNodeType { return &v }
-func (p *CanvasNodeType) Scan(value interface{}) (err error) {
-	var result sql.NullInt64
-	err = result.Scan(value)
-	*p = CanvasNodeType(result.Int64)
-	return
-}
-
-func (p *CanvasNodeType) Value() (driver.Value, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return int64(*p), nil
-}
 
 type CanvasVideoInputMode int64
 
@@ -111,19 +96,6 @@ func CanvasVideoInputModeFromString(s string) (CanvasVideoInputMode, error) {
 }
 
 func CanvasVideoInputModePtr(v CanvasVideoInputMode) *CanvasVideoInputMode { return &v }
-func (p *CanvasVideoInputMode) Scan(value interface{}) (err error) {
-	var result sql.NullInt64
-	err = result.Scan(value)
-	*p = CanvasVideoInputMode(result.Int64)
-	return
-}
-
-func (p *CanvasVideoInputMode) Value() (driver.Value, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return int64(*p), nil
-}
 
 type CanvasPort int64
 
@@ -178,19 +150,6 @@ func CanvasPortFromString(s string) (CanvasPort, error) {
 }
 
 func CanvasPortPtr(v CanvasPort) *CanvasPort { return &v }
-func (p *CanvasPort) Scan(value interface{}) (err error) {
-	var result sql.NullInt64
-	err = result.Scan(value)
-	*p = CanvasPort(result.Int64)
-	return
-}
-
-func (p *CanvasPort) Value() (driver.Value, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return int64(*p), nil
-}
 
 // CanvasNodeMediaType 是画布输入、输出和素材查询共享的通用媒体维度。
 type CanvasNodeMediaType int64
@@ -231,19 +190,6 @@ func CanvasNodeMediaTypeFromString(s string) (CanvasNodeMediaType, error) {
 }
 
 func CanvasNodeMediaTypePtr(v CanvasNodeMediaType) *CanvasNodeMediaType { return &v }
-func (p *CanvasNodeMediaType) Scan(value interface{}) (err error) {
-	var result sql.NullInt64
-	err = result.Scan(value)
-	*p = CanvasNodeMediaType(result.Int64)
-	return
-}
-
-func (p *CanvasNodeMediaType) Value() (driver.Value, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return int64(*p), nil
-}
 
 // CanvasNodeMentionReferenceType 是 @ 候选项及其物化素材节点的唯一活动引用身份类型。
 type CanvasNodeMentionReferenceType int64
@@ -291,19 +237,6 @@ func CanvasNodeMentionReferenceTypeFromString(s string) (CanvasNodeMentionRefere
 func CanvasNodeMentionReferenceTypePtr(v CanvasNodeMentionReferenceType) *CanvasNodeMentionReferenceType {
 	return &v
 }
-func (p *CanvasNodeMentionReferenceType) Scan(value interface{}) (err error) {
-	var result sql.NullInt64
-	err = result.Scan(value)
-	*p = CanvasNodeMentionReferenceType(result.Int64)
-	return
-}
-
-func (p *CanvasNodeMentionReferenceType) Value() (driver.Value, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return int64(*p), nil
-}
 
 // CanvasNodeReferenceStatus 是 Resource/ResourceAsset 引用的读取期可用状态。
 type CanvasNodeReferenceStatus int64
@@ -334,19 +267,6 @@ func CanvasNodeReferenceStatusFromString(s string) (CanvasNodeReferenceStatus, e
 }
 
 func CanvasNodeReferenceStatusPtr(v CanvasNodeReferenceStatus) *CanvasNodeReferenceStatus { return &v }
-func (p *CanvasNodeReferenceStatus) Scan(value interface{}) (err error) {
-	var result sql.NullInt64
-	err = result.Scan(value)
-	*p = CanvasNodeReferenceStatus(result.Int64)
-	return
-}
-
-func (p *CanvasNodeReferenceStatus) Value() (driver.Value, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return int64(*p), nil
-}
 
 // CanvasNodeResolution 是分镜图片和视频生成输出的统一分辨率。
 type CanvasNodeResolution int64
@@ -392,19 +312,6 @@ func CanvasNodeResolutionFromString(s string) (CanvasNodeResolution, error) {
 }
 
 func CanvasNodeResolutionPtr(v CanvasNodeResolution) *CanvasNodeResolution { return &v }
-func (p *CanvasNodeResolution) Scan(value interface{}) (err error) {
-	var result sql.NullInt64
-	err = result.Scan(value)
-	*p = CanvasNodeResolution(result.Int64)
-	return
-}
-
-func (p *CanvasNodeResolution) Value() (driver.Value, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return int64(*p), nil
-}
 
 // CanvasNodeAspectRatio 是分镜生成输出的画幅比例；RATIO_ADAPTIVE 表示由模型自动选择。
 type CanvasNodeAspectRatio int64
@@ -470,19 +377,6 @@ func CanvasNodeAspectRatioFromString(s string) (CanvasNodeAspectRatio, error) {
 }
 
 func CanvasNodeAspectRatioPtr(v CanvasNodeAspectRatio) *CanvasNodeAspectRatio { return &v }
-func (p *CanvasNodeAspectRatio) Scan(value interface{}) (err error) {
-	var result sql.NullInt64
-	err = result.Scan(value)
-	*p = CanvasNodeAspectRatio(result.Int64)
-	return
-}
-
-func (p *CanvasNodeAspectRatio) Value() (driver.Value, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return int64(*p), nil
-}
 
 // CanvasNodeStatus 是分镜当前结果的展示状态。
 type CanvasNodeStatus int64
@@ -518,19 +412,6 @@ func CanvasNodeStatusFromString(s string) (CanvasNodeStatus, error) {
 }
 
 func CanvasNodeStatusPtr(v CanvasNodeStatus) *CanvasNodeStatus { return &v }
-func (p *CanvasNodeStatus) Scan(value interface{}) (err error) {
-	var result sql.NullInt64
-	err = result.Scan(value)
-	*p = CanvasNodeStatus(result.Int64)
-	return
-}
-
-func (p *CanvasNodeStatus) Value() (driver.Value, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return int64(*p), nil
-}
 
 // CanvasGenerationStatus 是画布生成操作的即时状态。
 type CanvasGenerationStatus int64
@@ -576,19 +457,6 @@ func CanvasGenerationStatusFromString(s string) (CanvasGenerationStatus, error) 
 }
 
 func CanvasGenerationStatusPtr(v CanvasGenerationStatus) *CanvasGenerationStatus { return &v }
-func (p *CanvasGenerationStatus) Scan(value interface{}) (err error) {
-	var result sql.NullInt64
-	err = result.Scan(value)
-	*p = CanvasGenerationStatus(result.Int64)
-	return
-}
-
-func (p *CanvasGenerationStatus) Value() (driver.Value, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return int64(*p), nil
-}
 
 type CanvasNodeTaskType int64
 
@@ -618,19 +486,6 @@ func CanvasNodeTaskTypeFromString(s string) (CanvasNodeTaskType, error) {
 }
 
 func CanvasNodeTaskTypePtr(v CanvasNodeTaskType) *CanvasNodeTaskType { return &v }
-func (p *CanvasNodeTaskType) Scan(value interface{}) (err error) {
-	var result sql.NullInt64
-	err = result.Scan(value)
-	*p = CanvasNodeTaskType(result.Int64)
-	return
-}
-
-func (p *CanvasNodeTaskType) Value() (driver.Value, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return int64(*p), nil
-}
 
 // CanvasNodeVideoProviderStatus 是视频 provider 的独立执行状态。
 type CanvasNodeVideoProviderStatus int64
@@ -688,19 +543,6 @@ func CanvasNodeVideoProviderStatusFromString(s string) (CanvasNodeVideoProviderS
 func CanvasNodeVideoProviderStatusPtr(v CanvasNodeVideoProviderStatus) *CanvasNodeVideoProviderStatus {
 	return &v
 }
-func (p *CanvasNodeVideoProviderStatus) Scan(value interface{}) (err error) {
-	var result sql.NullInt64
-	err = result.Scan(value)
-	*p = CanvasNodeVideoProviderStatus(result.Int64)
-	return
-}
-
-func (p *CanvasNodeVideoProviderStatus) Value() (driver.Value, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return int64(*p), nil
-}
 
 type CanvasNodeDraftStatus int64
 
@@ -735,19 +577,6 @@ func CanvasNodeDraftStatusFromString(s string) (CanvasNodeDraftStatus, error) {
 }
 
 func CanvasNodeDraftStatusPtr(v CanvasNodeDraftStatus) *CanvasNodeDraftStatus { return &v }
-func (p *CanvasNodeDraftStatus) Scan(value interface{}) (err error) {
-	var result sql.NullInt64
-	err = result.Scan(value)
-	*p = CanvasNodeDraftStatus(result.Int64)
-	return
-}
-
-func (p *CanvasNodeDraftStatus) Value() (driver.Value, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return int64(*p), nil
-}
 
 // CanvasNodePosition 是客户端计算并持久化的画布位置。
 type CanvasNodePosition struct {

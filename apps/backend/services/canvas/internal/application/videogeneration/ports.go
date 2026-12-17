@@ -151,30 +151,6 @@ type GenerationStore interface {
 	HideGenerations(context.Context, Scope, []string, time.Time) ([]string, error)
 }
 
-type TaskRun struct {
-	TaskRunID, TenantID, ProjectID, CanvasID, NodeID string
-	CallerID                                         string
-	WorkspaceID                                      *string
-	Status, VideoURL, ErrorCode, ErrorMessage        string
-	FirstFrameAssetID, LastFrameAssetID              string
-	FirstFrameURL, LastFrameURL                      string
-	Inputs                                           []domaingenerationinput.Input
-	ProviderStatus                                   domainvideo.ProviderStatus
-	ProviderTaskID                                   string
-	SeedanceTaskID                                   string
-	NodeType                                         domaincanvasnode.NodeType
-	OutputAssetID                                    string
-	OutputText                                       string
-	ModelServiceID, Prompt                           string
-	Resolution                                       domainvideo.Resolution
-	AspectRatio                                      domainvideo.AspectRatio
-	DurationSeconds                                  int32
-	GenerateAudio, Watermark                         bool
-	StateVersion                                     int64
-	CreatedAt, UpdatedAt                             time.Time
-	FinishedAt                                       *time.Time
-}
-
 type TaskRunStore = applicationtask.TaskRunStore
 type TaskRunUpdate = applicationtask.TaskRunUpdate
 type PollScheduleStore = applicationtask.PollScheduleStore

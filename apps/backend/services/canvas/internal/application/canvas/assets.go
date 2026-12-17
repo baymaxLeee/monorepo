@@ -105,17 +105,12 @@ type CanvasAssetReferenceTracker interface {
 	ReleaseAllAssets(context.Context, applicationasset.ReleaseAllAssetsInput) error
 }
 
-type CanvasNodeAssetOfficialMaterializer interface {
-	MaterializeForCanvasScope(context.Context, Scope)
-}
-
 type CanvasNodeAssetService struct {
-	repository           CanvasNodeAssetRepository
-	canvases             CanvasScopeResolver
-	assetCreator         CanvasAssetCreator
-	previewer            AssetPreviewer
-	officialMaterializer CanvasNodeAssetOfficialMaterializer
-	resourceAssets       CanvasResourceAssetBatchResolver
+	repository     CanvasNodeAssetRepository
+	canvases       CanvasScopeResolver
+	assetCreator   CanvasAssetCreator
+	previewer      AssetPreviewer
+	resourceAssets CanvasResourceAssetBatchResolver
 }
 
 type CanvasNodeAssetOption func(*CanvasNodeAssetService)
@@ -127,8 +122,8 @@ func WithCanvasAssetCreation(canvases CanvasScopeResolver, assets CanvasAssetCre
 	}
 }
 
-func NewCanvasNodeAssetService(repository CanvasNodeAssetRepository, _ AssetService, previewer AssetPreviewer, officialMaterializer CanvasNodeAssetOfficialMaterializer, resourceAssets CanvasResourceAssetBatchResolver, options ...CanvasNodeAssetOption) *CanvasNodeAssetService {
-	service := &CanvasNodeAssetService{repository: repository, previewer: previewer, officialMaterializer: officialMaterializer, resourceAssets: resourceAssets}
+func NewCanvasNodeAssetService(repository CanvasNodeAssetRepository, previewer AssetPreviewer, resourceAssets CanvasResourceAssetBatchResolver, options ...CanvasNodeAssetOption) *CanvasNodeAssetService {
+	service := &CanvasNodeAssetService{repository: repository, previewer: previewer, resourceAssets: resourceAssets}
 	for _, option := range options {
 		option(service)
 	}
@@ -191,9 +186,6 @@ func (s *CanvasNodeAssetService) Search(ctx context.Context, scope Scope, projec
 	canvasNodes, err := s.repository.List(ctx, scope, projectID, canvasID)
 	if err != nil {
 		return CanvasNodeAvailableAssetSearch{}, classifyCanvasNodeAssetError(err)
-	}
-	if s.officialMaterializer != nil {
-		s.officialMaterializer.MaterializeForCanvasScope(ctx, scope)
 	}
 	keyword = strings.TrimSpace(keyword)
 	queryHash := canvasnodeAssetQueryHash(scope, projectID, keyword, mediaTypes)

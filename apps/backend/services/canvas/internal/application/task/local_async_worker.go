@@ -3,7 +3,7 @@ package task
 import (
 	"context"
 	"errors"
-	"sync"
+
 	"time"
 
 	domain "github.com/example/monorepo/canvas/internal/domain/task"
@@ -20,16 +20,16 @@ const (
 // lease can be reclaimed after a worker process exits.
 type LocalAsyncExecutor interface {
 	RunType() domain.RunType
-	Execute(context.Context, string) error
-	CommitFailure(context.Context, string) error
+	Execute(context.Context, Attempt) error
+	CommitFailure(context.Context, Attempt) error
 }
 
 type LocalAsyncStore interface {
 	ClaimDueAsyncDispatches(context.Context, time.Time, time.Time, int) ([]domain.AsyncDispatch, error)
-	CompleteAsyncExecution(context.Context, domain.AsyncDispatch) (bool, error)
 }
 
 type LocalAsyncCoordinator interface {
+	WriteExecution(context.Context, domain.AsyncDispatch, bool, func(context.Context) error) error
 	Claim(context.Context, string, domain.RunType) (domain.AsyncDispatch, bool, error)
 	Heartbeat(context.Context, domain.AsyncDispatch) (domain.AsyncDispatch, bool, error)
 	Release(context.Context, domain.AsyncDispatch) (bool, error)
@@ -74,7 +74,7 @@ func (worker *LocalAsyncWorker) ProcessClaim(ctx context.Context, claim domain.A
 		return errors.New("local async executor is not configured")
 	}
 	if claim.ExecutionState == domain.AsyncExecutionFailurePending {
-		return worker.commitFailure(ctx, executor, claim)
+		return executor.CommitFailure(ctx, Attempt{claim, worker.coordinator})
 	}
 
 	dispatch, claimed, err := worker.coordinator.Claim(ctx, claim.TaskRunID, claim.RunType)
@@ -82,80 +82,48 @@ func (worker *LocalAsyncWorker) ProcessClaim(ctx context.Context, claim domain.A
 		return err
 	}
 	if dispatch.RecoveryExpired(worker.clock.Now()) {
-		return worker.commitFailure(ctx, executor, dispatch)
+		return executor.CommitFailure(ctx, Attempt{dispatch, worker.coordinator})
 	}
 
 	workCtx, cancel := context.WithTimeout(ctx, localAsyncExecutionTimeout)
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- executor.Execute(workCtx, claim.TaskRunID) }()
+	attempt := Attempt{dispatch, worker.coordinator}
+	go func() { done <- executor.Execute(workCtx, attempt) }()
 
-	var dispatchMu sync.Mutex
-	current := dispatch
 	ticker := time.NewTicker(localAsyncHeartbeatInterval)
 	defer ticker.Stop()
 	for {
 		select {
-		case executeErr := <-done:
-			dispatchMu.Lock()
-			latest := current
-			dispatchMu.Unlock()
-			if executeErr == nil {
-				completed, completeErr := worker.store.CompleteAsyncExecution(ctx, latest)
-				if completeErr != nil {
-					return completeErr
-				}
-				if !completed {
-					return errors.New("local async completion fence lost")
+		case err := <-done:
+			if err == nil || errors.Is(err, ErrExecutionLeaseLost) {
+				return err
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if dispatch.RecoveryExpired(worker.clock.Now()) {
+				return executor.CommitFailure(ctx, attempt)
+			}
+			_, releaseErr := worker.coordinator.Release(ctx, dispatch)
+			return errors.Join(err, releaseErr)
+		case <-ticker.C:
+			updated, ok, err := worker.coordinator.Heartbeat(workCtx, dispatch)
+			if err != nil || !ok {
+				cancel()
+				// A concurrent successful finish removes the row before renewal.
+				if executionErr := <-done; executionErr != nil {
+					return errors.Join(err, executionErr, ErrExecutionLeaseLost)
 				}
 				return nil
 			}
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if latest.RecoveryExpired(worker.clock.Now()) {
-				return worker.commitFailure(ctx, executor, latest)
-			}
-			_, releaseErr := worker.coordinator.Release(ctx, latest)
-			return errors.Join(executeErr, releaseErr)
-		case <-ticker.C:
-			dispatchMu.Lock()
-			latest := current
-			dispatchMu.Unlock()
-			updated, continued, heartbeatErr := worker.coordinator.Heartbeat(workCtx, latest)
-			if heartbeatErr != nil || !continued {
-				cancel()
-				<-done
-				return errors.Join(heartbeatErr, errors.New("local async execution lease lost"))
-			}
-			dispatchMu.Lock()
-			current = updated
-			dispatchMu.Unlock()
+			dispatch = updated
 		case <-workCtx.Done():
 			cancel()
-			<-done
-			if ctx.Err() != nil {
-				return ctx.Err()
+			if err := <-done; err == nil {
+				return nil
 			}
 			return workCtx.Err()
 		}
 	}
-}
-
-func (worker *LocalAsyncWorker) commitFailure(
-	ctx context.Context,
-	executor LocalAsyncExecutor,
-	dispatch domain.AsyncDispatch,
-) error {
-	if err := executor.CommitFailure(ctx, dispatch.TaskRunID); err != nil {
-		return err
-	}
-	completed, err := worker.store.CompleteAsyncExecution(ctx, dispatch)
-	if err != nil {
-		return err
-	}
-	if !completed {
-		return errors.New("local async failure completion fence lost")
-	}
-	return nil
 }

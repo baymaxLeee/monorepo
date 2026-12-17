@@ -44,14 +44,12 @@ Runtime server 与 sandbox 只提供内部接口。云端会话从 Chat 进入 R
 
 依赖方向固定为 `api -> application -> domain`；`infrastructure` 向内实现 consumer-owned port；
 `bootstrap` 是唯一可以同时看到 transport、application 与具体 adapters 的 composition root。
-`just check-repo` 通过[依赖检查](../../scripts/backend-architecture.mjs)核对 Go、TypeScript 和 Python 的静态导入、入口与层间方向。应用和领域层还检查直接引用的数据库、工作流与传输实现。动态拼接的模块名、函数内部的网络行为和事务归属仍需走读与集成测试。
+`just check-repo` 通过[依赖检查](../../scripts/backend-architecture.mjs)核对 Go、TypeScript 和 Python 的静态导入、入口与层间方向。API 层禁止直接依赖数据库客户端，包括 Go 的 `database/sql`。应用和领域层还检查数据库、工作流、传输实现以及 Node 进程模块的直接导入。Python 的 `from src import infrastructure` 与直接导入子包受同一层级约束。动态拼接的模块名、函数内部的网络行为和事务归属仍需走读与集成测试。
 
 [存量清单](../../apps/backend/architecture-import-exceptions.json)按源文件和导入目标逐条匹配。每次替换以下归属路径时，同步删除消失的条目。新依赖、重复或已失效条目会导致检查失败。
 
 | 负责服务 | 保留范围与删除条件 |
 | --- | --- |
-| Runtime | 会话 journal、工作区、模型、插件及沙箱仍有直接引用。替换相应读写或执行路径时由用例声明所需操作，保持当前事务及 attempt 栅栏 |
-| Knowledge | 文档编辑、索引提交、检索、MCP 和旧客户端仍直接引用配置或数据库。按现有事务逐个迁移，文档与 Claim 必须原子提交 |
 | AI Gateway | 原生模型代理在应用层仍使用 `net/http`。代理拆出传输实现时，连同响应头、取消、流式计量与结算测试一起迁移 |
 
 服务内不再建立含义重叠的通用 `app` 层。复杂服务按业务 capability 在每层内继续分包，模块可以导出
@@ -62,6 +60,10 @@ Runtime server 与 sandbox 只提供内部接口。云端会话从 Chat 进入 R
 TypeScript 使用 `src/cmd/<role>` 与 `src/{bootstrap,api,application,domain,infrastructure}`；Python 使用
 `src/main.py`（或多角色 `src/cmd/<role>.py`）与相同的 `src/{bootstrap,api,application,domain,infrastructure}`。
 一次性 seed/backfill/migrate 是独立 role entrypoint，不伪装成 server 的位置参数。
+同一服务的不同进程只启动各自负责的监听器和后台任务。入口可装载框架要求的环境或构建产物。
+Go 服务共用[监听与退出管理](../../apps/backend/libs/httpserver-go/lifecycle/host.go)，先绑定全部端口，再启动服务和工作协程。
+Node 服务共用[周期任务与关闭管理](../../apps/backend/libs/platform-node/src/lifecycle.ts)，同一轮询不能重叠，退出须等待已开始的工作。
+Python 用 ASGI lifespan 管理任务组和资源栈。应用依赖通过构造函数、闭包或参数传入，测试可单独替换端口。
 
 所有常驻角色遵循同一进程协议：启动时一次性校验不可变配置；在有界 timeout 内建立必需依赖；
 `livez` 只表达进程存活，`readyz` 在依赖未就绪或 drain 后停止接流量；HTTP server 和 worker 都监听
@@ -72,7 +74,9 @@ TypeScript 使用 `src/cmd/<role>` 与 `src/{bootstrap,api,application,domain,in
 [Kubernetes probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/) 和
 [OpenTelemetry semantic conventions](https://opentelemetry.io/docs/specs/semconv/) 的公开实践。
 
-事务由用例拥有；同一工作单元的读写使用同一事务，外部 HTTP/Workflow 启动不放进数据库事务。跨服务所有权变化通过持久 intent/outbox 与幂等接收方收敛，不模拟跨库事务。语言特定约束在[后端规则](../../apps/backend/AGENTS.md)及服务 AGENTS。
+用例决定哪些写入必须原子完成，持久化适配器负责锁、提交和回滚。外部调用前先提交必要的意图或领取记录，
+返回后按业务版本和执行身份条件提交。租约续期不能恢复已经失效的写权限，任务终态与本地调度记录的完成应原子提交。
+跨服务所有权变化通过持久 intent/outbox 与幂等接收方收敛，不模拟跨库事务。语言特定约束在[后端规则](../../apps/backend/AGENTS.md)及服务 AGENTS。
 
 ## 取舍与验证
 

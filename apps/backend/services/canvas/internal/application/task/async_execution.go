@@ -132,14 +132,64 @@ func (c *AsyncExecutionCoordinator) Release(
 	return released, err
 }
 
-func (c *AsyncExecutionCoordinator) Complete(
-	ctx context.Context,
-	dispatch domain.AsyncDispatch,
-) (bool, error) {
-	if c.dispatches == nil {
-		return false, errors.New("async execution coordinator is not configured")
-	}
-	return c.dispatches.CompleteAsyncExecution(ctx, dispatch)
+var ErrExecutionLeaseLost = errors.New("task execution lease lost")
+
+// An Attempt carries the identity of a single claim. Heartbeats change the row
+// version but not the execution token. Only the current holder may publish.
+type Attempt struct {
+	claim       domain.AsyncDispatch
+	coordinator LocalAsyncCoordinator
+}
+
+func (a Attempt) TaskRunID() string { return a.claim.TaskRunID }
+
+func (a Attempt) Checkpoint(ctx context.Context, write func(context.Context) error) error {
+	return a.coordinator.WriteExecution(ctx, a.claim, false, write)
+}
+
+func (a Attempt) Finish(ctx context.Context, write func(context.Context) error) error {
+	return a.coordinator.WriteExecution(ctx, a.claim, true, write)
+}
+
+func (c *AsyncExecutionCoordinator) WriteExecution(ctx context.Context, claim domain.AsyncDispatch, terminal bool, write func(context.Context) error) error {
+	return c.transactions.WithinTransaction(ctx, func(tx context.Context) error {
+		current, err := c.dispatches.LockAsyncDispatch(tx, claim.TaskRunID)
+		if errors.Is(err, ErrNotFound) {
+			return ErrExecutionLeaseLost
+		}
+		if err != nil {
+			return err
+		}
+		if current.RunType != claim.RunType || current.ExecutionState != claim.ExecutionState || current.ExecutionLeaseUntil == nil || !current.ExecutionLeaseUntil.After(c.clock.Now()) {
+			return ErrExecutionLeaseLost
+		}
+		switch current.ExecutionState {
+		case domain.AsyncExecutionExecuting:
+			if claim.ExecutionToken == "" || current.ExecutionToken != claim.ExecutionToken {
+				return ErrExecutionLeaseLost
+			}
+		case domain.AsyncExecutionFailurePending:
+			if !terminal || current.ExecutionVersion != claim.ExecutionVersion {
+				return ErrExecutionLeaseLost
+			}
+		default:
+			return ErrExecutionLeaseLost
+		}
+		if err := write(tx); err != nil {
+			return err
+		}
+		if !terminal {
+			return nil
+		}
+		completed, err := c.dispatches.CompleteAsyncExecution(tx, current)
+		if err != nil {
+			return err
+		}
+		if !completed {
+			return ErrExecutionLeaseLost
+		}
+		return nil
+	})
 }
 
 func executionLease(runType domain.RunType) (time.Duration, bool) {

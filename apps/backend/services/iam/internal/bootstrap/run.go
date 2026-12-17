@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/example/monorepo/httpserver-go/lifecycle"
+
 	"github.com/example/monorepo/iam/internal/api/http/middleware"
 	"github.com/example/monorepo/iam/internal/api/http/router"
 	"github.com/example/monorepo/iam/internal/application"
@@ -91,20 +93,5 @@ func RunServer(ctx context.Context) error {
 		IsNotFound: func(err error) bool { return errors.Is(err, repositories.ErrNotFound) },
 	})
 	server := &http.Server{Addr: ":" + cfg.Port, Handler: handler, ReadHeaderTimeout: 5 * time.Second}
-	serverErrors := make(chan error, 1)
-	go func() {
-		slog.Info("iam starting", "port", cfg.Port)
-		serverErrors <- server.ListenAndServe()
-	}()
-	select {
-	case <-ctx.Done():
-		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer shutdownCancel()
-		return server.Shutdown(shutdownCtx)
-	case err := <-serverErrors:
-		if errors.Is(err, http.ErrServerClosed) {
-			return nil
-		}
-		return err
-	}
+	return (lifecycle.Host{HTTP: server, ShutdownTimeout: 5 * time.Second}).Run(ctx)
 }

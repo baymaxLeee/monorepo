@@ -8,7 +8,6 @@ import (
 )
 
 type collectorRepositoryStub struct {
-	Repository
 	candidates       []DeletionCandidate
 	expiredUploads   []ExpiredUpload
 	completed        []string
@@ -49,7 +48,6 @@ func (stub *collectorRepositoryStub) RetryDeletion(_ context.Context, candidate 
 }
 
 type collectorStorageStub struct {
-	BlobStore
 	failKey        string
 	failUploadID   string
 	deleted        []string

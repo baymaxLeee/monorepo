@@ -1,7 +1,7 @@
-import { spawn } from "node:child_process";
+import { fork, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { cp, mkdtemp, rename, rm, stat, symlink } from "node:fs/promises";
 import { createServer } from "node:http";
 import { Socket, type AddressInfo } from "node:net";
@@ -343,7 +343,7 @@ it.skipIf(process.platform !== "darwin")(
         join(directory, "runtime-worker.cjs"),
         [
           'process.on("message",m=>{ if(m.type!=="call")return;',
-          'process.send({type:"result",id:m.id,result:null});',
+          'process.send({type:"result",id:m.id,method:m.method,result:null});',
           'if(m.method==="open")process.send({type:"request",id:"job",method:"media",payload:' +
             JSON.stringify(payload) +
             "});",
@@ -364,6 +364,50 @@ it.skipIf(process.platform !== "darwin")(
       iam.closeAllConnections();
       iam.close();
       await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform !== "darwin")(
+  "rejects invalid private commands inside the packaged worker before invoking session operations",
+  async () => {
+    const directory = realpathSync(await mkdtemp(join(tmpdir(), "worker-contract-")));
+    const worker = fork(join(bundle, "runtime-worker.cjs"), [], {
+      execPath: join(bundle, "node"),
+      serialization: "advanced",
+      stdio: "ignore",
+      execArgv: [],
+    });
+    async function call(method: string, payload?: unknown) {
+      const id = randomUUID();
+      const response = once(worker, "message");
+      worker.send({ type: "call", id, method, payload });
+      const [message] = await response;
+      expect(message).toMatchObject({ type: "result", id });
+      return message;
+    }
+    try {
+      expect(await call("open", { directory })).toHaveProperty("error");
+      const settings = {
+        directory,
+        principalId: "user",
+        controlDirectories: [directory],
+        executable: join(bundle, "node"),
+        supervisor: join(bundle, "supervisor"),
+        fileWorker: join(bundle, "file-worker.cjs"),
+      };
+      expect(await call("open", settings)).toMatchObject({ method: "open", result: null });
+      expect(await call("open", settings)).toHaveProperty("error");
+      for (const method of ["initialize", "__proto__", "constructor", "unknown"])
+        expect(await call(method)).toHaveProperty("error", "未知本地能力");
+      expect(await call("remove", "not-a-uuid")).toHaveProperty("error");
+      expect(await call("projects", { unexpected: true })).toHaveProperty("error");
+      expect(await call("projects")).toMatchObject({ method: "projects", result: [] });
+      expect(await call("close")).toMatchObject({ method: "close", result: null });
+      expect(await call("open", settings)).toHaveProperty("error");
+    } finally {
+      worker.kill();
+      await rm(directory, { recursive: true, force: true });
     }
   },
 );

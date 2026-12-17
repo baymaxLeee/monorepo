@@ -3,7 +3,7 @@ import { createRedisClient } from "../redis/index.js";
 
 export type ReadinessReport = {
   ok: boolean;
-  boot: "pending" | "ready" | "failed";
+  boot: "pending" | "ready" | "stopping" | "failed";
   postgres: "up" | "down";
   redis: "up" | "down";
   error?: string;
@@ -18,6 +18,11 @@ export function currentBootState(): ReadinessReport["boot"] {
 
 export function isBootReady(): boolean {
   return bootState === "ready";
+}
+
+export function markBootStopping(): void {
+  bootState = "stopping";
+  bootError = undefined;
 }
 
 export function markBootReady(): void {
@@ -47,8 +52,8 @@ async function pingRedis(): Promise<boolean> {
 }
 
 export async function checkReadiness(): Promise<ReadinessReport> {
-  if (bootState === "pending") {
-    return { ok: false, boot: "pending", postgres: "down", redis: "down" };
+  if (bootState === "pending" || bootState === "stopping") {
+    return { ok: false, boot: bootState, postgres: "down", redis: "down" };
   }
   if (bootState === "failed") {
     return {

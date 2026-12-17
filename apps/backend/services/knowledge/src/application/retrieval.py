@@ -9,16 +9,14 @@ a rerank error -> RRF order. All results are scoped to the caller's team workspa
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from typing import Protocol
 
-from bootstrap.config import get_settings
-from infrastructure.persistence.repositories import chunks as chunk_crud
-from infrastructure.persistence.repositories import documents as document_crud
-from sqlalchemy.ext.asyncio import AsyncSession
+from config import get_settings
 
-from application.ai_gateway_client import ProviderNotConfiguredError, get_ai_gateway_client
 from application.contracts.retrieval import RetrievedChunk, RetrieveResult
-from application.embed_client import embed_texts, rerank
+from application.model_ports import ProviderDirectory, ProviderNotConfiguredError, SearchModels
 
 logger = logging.getLogger("knowledge.retrieval")
 
@@ -56,8 +54,44 @@ def _rrf_fuse(dense: list[_Candidate], sparse: list[_Candidate], *, k: int) -> l
     return fused
 
 
+class Hit(Protocol):
+    id: str
+    document_id: str
+    chunk_index: int
+    content: str
+    contextualized_content: str | None
+
+
+class DenseHit(Hit, Protocol):
+    distance: float
+
+
+class SparseHit(Hit, Protocol):
+    score: float
+
+
+class SearchStore(Protocol):
+    async def dense_search(
+        self, *, workspace_id: str, tenant_id: str, embed_model: str, query_vector: list[float], limit: int
+    ) -> Sequence[DenseHit]: ...
+    async def sparse_search(
+        self, *, workspace_id: str, tenant_id: str, query: str, limit: int
+    ) -> Sequence[SparseHit]: ...
+    async def get_documents_meta(
+        self, ids: list[str], *, workspace_id: str, tenant_id: str
+    ) -> dict[str, tuple[str, str, str]]: ...
+
+
 async def retrieve(
-    session: AsyncSession, *, user_id: str, workspace_id: str, tenant_id: str, query: str, top_k: int | None = None
+    store: SearchStore,
+    providers: Callable[[], ProviderDirectory],
+    models: SearchModels,
+    *,
+    user_id: str,
+    workspace_id: str,
+    tenant_id: str,
+    query: str,
+    top_k: int | None = None,
 ) -> RetrieveResult:
     """Hybrid retrieval over the team workspace's knowledge base.
 
@@ -72,12 +106,11 @@ async def retrieve(
     note: str | None = None
     dense: list[_Candidate] = []
     try:
-        embed_provider = await get_ai_gateway_client().get_provider_by_kind(
+        embed_provider = await providers().get_provider_by_kind(
             user_id=user_id, workspace_id=workspace_id, tenant_id=tenant_id, kind="embedding"
         )
-        query_vector = (await embed_texts([query], provider=embed_provider))[0]
-        dense_rows = await chunk_crud.dense_search(
-            session,
+        query_vector = (await models.embed_texts([query], provider=embed_provider))[0]
+        dense_rows = await store.dense_search(
             workspace_id=workspace_id,
             tenant_id=tenant_id,
             embed_model=embed_provider.model,
@@ -100,8 +133,8 @@ async def retrieve(
     except Exception as exc:
         logger.warning("dense retrieval failed: %s", exc)
         note = "dense retrieval unavailable; sparse-only retrieval"
-    sparse_rows = await chunk_crud.sparse_search(
-        session, workspace_id=workspace_id, tenant_id=tenant_id, query=query, limit=candidate_k
+    sparse_rows = await store.sparse_search(
+        workspace_id=workspace_id, tenant_id=tenant_id, query=query, limit=candidate_k
     )
     sparse = [
         _Candidate(
@@ -120,10 +153,12 @@ async def retrieve(
     ordered = fused
     if settings.rerank_enabled and len(fused) > 1:
         try:
-            rerank_provider = await get_ai_gateway_client().get_provider_by_kind(
+            rerank_provider = await providers().get_provider_by_kind(
                 user_id=user_id, workspace_id=workspace_id, tenant_id=tenant_id, kind="rerank"
             )
-            ranking = await rerank(query, [c.retrieval_content for c in fused], provider=rerank_provider, top_n=top_k)
+            ranking = await models.rerank(
+                query, [c.retrieval_content for c in fused], provider=rerank_provider, top_n=top_k
+            )
             if ranking:
                 seen: set[int] = set()
                 reranked: list[_Candidate] = []
@@ -138,7 +173,7 @@ async def retrieve(
         except Exception as exc:
             logger.warning("rerank failed; using RRF order: %s", exc)
     top = ordered[:top_k]
-    meta = await document_crud.get_documents_meta(session, [c.document_id for c in top])
+    meta = await store.get_documents_meta([c.document_id for c in top], workspace_id=workspace_id, tenant_id=tenant_id)
     chunks = [
         RetrievedChunk(
             document_id=c.document_id,

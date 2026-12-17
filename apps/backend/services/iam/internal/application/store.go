@@ -14,55 +14,94 @@ var (
 	ErrStoreInvariant       = errors.New("operation violates an invariant")
 )
 
-// Store is the persistence port consumed by IAM use cases. Its types and
-// transaction callback are owned here so application code never depends on the
-// PostgreSQL repository implementation.
-type Store interface {
-	Transaction(context.Context, func(Store) error) error
-	Ping(context.Context) error
-	CreateUserWithMembership(context.Context, User, string, string, string, string, string) error
+type AuditWriter interface {
+	RecordAudit(context.Context, IamAuditEvent) error
+}
+
+type SessionReader interface {
+	ListUserMemberships(context.Context, string) ([]MembershipRow, error)
+	UserRoles(context.Context, string) ([]Role, error)
+}
+
+type AuthStore interface {
+	AuditWriter
+	SessionReader
+	WithinAuth(context.Context, func(AuthTx) error) error
 	CreateRegisteredUser(context.Context, User, string, string, string) error
-	EnsureUserWithPassword(context.Context, User, string, string) error
 	UserByAccount(context.Context, string) (User, string, error)
 	UserExistsByAccount(context.Context, string) (bool, error)
 	UserByID(context.Context, string) (User, error)
-	CreateLogin(context.Context, LoginSession, RefreshToken) error
 	CreateNativeGrant(context.Context, string, NativeGrant) error
-	ExchangeNativeGrant(context.Context, string, RefreshToken) (LoginSession, error)
-	RotateRefreshToken(context.Context, string, RefreshToken, *WorkspaceSwitch) (LoginSession, error)
 	RevokeLogin(context.Context, string) error
 	MarkLogin(context.Context, string) error
-	EnsureRole(context.Context, Role) error
-	RoleByName(context.Context, string) (Role, error)
-	ListRoles(context.Context) ([]Role, error)
-	AssignRole(context.Context, string, string) error
-	UserRoles(context.Context, string) ([]Role, error)
-	EnsureWorkspace(context.Context, Workspace) error
-	EnsureTenant(context.Context, Tenant) error
-	EnsureAllUsersInGuestWorkspace(context.Context, string) error
-	EnsureWorkspaceMember(context.Context, string, string, string, string) error
-	RoleByID(context.Context, string) (Role, error)
-	CountUsersWithRole(context.Context, string) (int64, error)
 	WorkspaceByID(context.Context, string) (Workspace, error)
+}
+
+type AuthTx interface {
+	AuditWriter
+	SessionReader
+	CreateLogin(context.Context, LoginSession, RefreshToken) error
+	ExchangeNativeGrant(context.Context, string, RefreshToken) (LoginSession, error)
+	RotateRefreshToken(context.Context, string, RefreshToken, *WorkspaceSwitch) (LoginSession, error)
+}
+
+type RoleStore interface {
+	AuditWriter
+	WithinRole(context.Context, func(RoleTx) error) error
+	RoleByID(context.Context, string) (Role, error)
+	UserRoles(context.Context, string) ([]Role, error)
+	ListRoles(context.Context) ([]Role, error)
+}
+
+type RoleTx interface {
+	AuditWriter
+	AssignRole(context.Context, string, string) error
+	RemoveRolePreservingSuperAdmin(context.Context, string, string) error
+	RevokeUserLogins(context.Context, string) error
+}
+
+type WorkspaceStore interface {
+	AuditWriter
+	WithinWorkspace(context.Context, func(WorkspaceTx) error) error
 	ListWorkspaces(context.Context) ([]Workspace, error)
 	ListWorkspacesForAdmin(context.Context) ([]WorkspaceAdminRow, error)
-	CreateWorkspaceWithOwner(context.Context, Workspace, string) error
-	CreateWorkspaceWithNewOwner(context.Context, Workspace, User, string, string) error
-	TransferOwner(context.Context, string, string) error
-	ListUserMemberships(context.Context, string) ([]MembershipRow, error)
-	ActiveMembership(context.Context, string, string) (MembershipRow, error)
+	TenantByID(context.Context, string) (Tenant, error)
+	UserByID(context.Context, string) (User, error)
+	WorkspaceByID(context.Context, string) (Workspace, error)
 	ListWorkspaceMembers(context.Context, string, string) ([]WorkspaceMemberRow, error)
 	MemberRoleStatus(context.Context, string, string) (string, string, error)
-	ApplyMembership(context.Context, string, string) error
+	ListTenants(context.Context) ([]Tenant, error)
+}
+
+type WorkspaceTx interface {
+	AuditWriter
+	CreateTenant(context.Context, Tenant) error
+	CreateWorkspaceWithOwner(context.Context, Workspace, string) error
+	CreateWorkspaceWithNewOwner(context.Context, Workspace, User, string, string) error
+	CreateUserWithMembership(context.Context, User, string, string, string, string, string) error
+	TransferOwner(context.Context, string, string) error
+	RevokeUserLogins(context.Context, string) error
 	ApproveMembership(context.Context, string, string, string) error
 	RejectMembership(context.Context, string, string, string, string) error
 	SetMemberRole(context.Context, string, string, string) error
-	RemoveRolePreservingSuperAdmin(context.Context, string, string) error
-	RevokeUserLogins(context.Context, string) error
-	RecordAudit(context.Context, IamAuditEvent) error
-	TenantByID(context.Context, string) (Tenant, error)
-	ListTenants(context.Context) ([]Tenant, error)
-	CreateTenant(context.Context, Tenant) error
+	ApplyMembership(context.Context, string, string) error
+}
+
+type SeedStore interface {
+	AuditWriter
+	WithinSeed(context.Context, func(SeedTx) error) error
+}
+
+type SeedTx interface {
+	AuditWriter
+	EnsureTenant(context.Context, Tenant) error
+	EnsureUserWithPassword(context.Context, User, string, string) error
+	EnsureRole(context.Context, Role) error
+	RoleByName(context.Context, string) (Role, error)
+	AssignRole(context.Context, string, string) error
+	EnsureWorkspace(context.Context, Workspace) error
+	EnsureWorkspaceMember(context.Context, string, string, string, string) error
+	EnsureAllUsersInGuestWorkspace(context.Context, string) error
 }
 
 type User struct {

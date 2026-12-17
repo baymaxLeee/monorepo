@@ -14,7 +14,8 @@
 
 - 服务目录和服务名统一为 `gateway`。
 - gateway 负责路由、认证边界、CORS、结构化请求日志、反向代理、边缘限流
-  和 trace 传播。
+  和 trace 传播。鉴权拒绝、鉴权依赖不可用、限流或计数失败时，中间件终止 Gin 处理链。
+  这些请求不会进入下游代理。限流窗口由中间件定义，Redis 适配器执行计数。
 - 日志关联与跨服务 trace 统一使用 W3C `traceparent`；gateway 生成或透传后
   写回响应并继续传给下游服务，不维护私有 trace header。
 ## Telemetry

@@ -39,6 +39,7 @@ func (assistantAccess) Check(_ context.Context, _ string, _ *string, user, _ str
 type assistantRuntime struct {
 	sessionhost.TurnCapabilityResolver
 	attempts atomic.Int32
+	probe    func()
 	id       string
 }
 
@@ -48,6 +49,7 @@ func (*assistantRuntime) ResolveProvider(context.Context, sessionhost.AuthContex
 
 func (a *assistantRuntime) Do(_ context.Context, r sessionhost.RuntimeRequest) (*http.Response, error) {
 	if r.Method == "POST" {
+		a.probe()
 		var input map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 			return nil, err
@@ -82,7 +84,13 @@ func TestSharedAssistant(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Exec(ctx, "DELETE FROM canvases WHERE id=$1", id)
-	runtime := &assistantRuntime{}
+	runtime := &assistantRuntime{probe: func() {
+		var session string
+		// The external request must not hold the reservation lock.
+		if e := db.QueryRow(ctx, "SELECT session_id FROM canvas_assistant_sessions WHERE canvas_id=$1 FOR UPDATE NOWAIT", id).Scan(&session); e != nil {
+			t.Errorf("reservation locked during Runtime call: %v", e)
+		}
+	}}
 	mux := http.NewServeMux()
 	host := sessionhost.Host{Runtime: runtime, Capabilities: runtime}
 	openapi.RegisterAssistant(mux, assistant.Service{Store: canvas.NewRepository(transaction.New(db)), Access: assistantAccess{}, Sessions: host, Capabilities: host.Capabilities}, host, "runtime-token")

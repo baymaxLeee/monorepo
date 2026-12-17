@@ -8,7 +8,15 @@
 - `runtime-sandbox`（8014）独立运行 Docker 或 Kubernetes Sandbox controller。
 
 
-[启动代码](../../apps/backend/services/runtime/src/bootstrap)组装 HTTP 和沙箱角色。会话附件用例校验上传意图及归属，由[存储适配器](../../apps/backend/services/runtime/src/infrastructure/clients/attachment-store.ts)解释上传状态和 RPC 错误。沙箱进程命令默认在 60 秒内完成请求、响应正文读取及允许的一次重试，大文件传输沿用独立的期限。
+[启动代码](../../apps/backend/services/runtime/src/bootstrap)组装 HTTP 和沙箱角色。会话附件用例校验上传意图及归属，由[存储适配器](../../apps/backend/services/runtime/src/infrastructure/clients/attachments.ts)解释上传状态和 RPC 错误。沙箱进程命令默认在 60 秒内完成请求、响应正文读取及允许的一次重试，大文件传输沿用独立的期限。
+
+[会话组装](../../apps/backend/services/runtime/src/bootstrap/sessions.ts)注入 journal、文件与存储适配器。
+[运行组装](../../apps/backend/services/runtime/src/bootstrap/runs.ts)将执行领取、租约控制和委派查询交给云端适配器。
+HTTP 路由接收已装配的用例。宿主提供模型、工具、沙箱和能力续期，Turn 决策由共享内核负责。
+删除会话树先通过内核结算，再锁定并复核成员、租约与沙箱状态，文件 Claim 释放意图与删除一同提交。
+[后台恢复](../../apps/backend/services/runtime/src/bootstrap/server-runtime.ts)负责沙箱对账、Claim 投递与会话唤醒。
+关闭时停止接流量和轮询，通知委派流停止订阅，等待执行树、已领取的恢复工作和独立于浏览器的流生产者结束，
+注销设置订阅后释放连接。关闭订阅不会写入用户取消。
 
 Chat 管理个人会话映射，Canvas 管理画布共享会话映射。两个产品使用独立的 workload 身份和根会话命名空间。`INTERNAL_SERVICE_TOKENS` 可单独配置 `chat` 或 `canvas`，全栈部署同时配置两者且凭据必须不同。缺少配置的产品不能发起请求或续签。[分叉](../ADR/session-runtime.md)按源 Session 和请求键重放。排查分支中文件无法打开时，核对导入的 `data-file`、工具展示结果和模型回执是否使用分支文件 ID，并检查强 Claim 对应的精确 revision。子任务文件从根会话只读打开时，还要核对任务归属和发布版本。Runtime 业务数据使用 PostgreSQL `runtime`；Workflow World 使用独立的 `workflow` database 和官方迁移，不作为业务查询接口。
 

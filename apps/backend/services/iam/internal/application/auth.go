@@ -15,12 +15,12 @@ import (
 )
 
 type AuthService struct {
-	store    Store
+	store    AuthStore
 	cfg      AuthConfig
 	security Security
 }
 
-func NewAuthService(store Store, cfg AuthConfig, security Security) *AuthService {
+func NewAuthService(store AuthStore, cfg AuthConfig, security Security) *AuthService {
 	return &AuthService{store: store, cfg: cfg, security: security}
 }
 
@@ -130,7 +130,7 @@ func (s *AuthService) ExchangeNative(ctx context.Context, code, verifier, redire
 		return contracts.AuthResponse{}, "", time.Time{}, ErrInvalidCredentials
 	}
 	hash := s.grantHash(code, s.security.CodeChallenge(verifier), redirectURI)
-	return s.issue(ctx, meta, nil, func(tx Store, next RefreshToken) (LoginSession, error) {
+	return s.issue(ctx, meta, nil, func(tx AuthTx, next RefreshToken) (LoginSession, error) {
 		return tx.ExchangeNativeGrant(ctx, hash, next)
 	})
 }
@@ -156,7 +156,7 @@ func (s *AuthService) rotate(ctx context.Context, refreshToken string, meta Requ
 			Workspace: target.WorkspaceID, After: map[string]any{"activeWorkspaceId": target.WorkspaceID}, Trace: audit.TraceID,
 		}
 	}
-	response, next, expires, err := s.issue(ctx, meta, entry, func(tx Store, token RefreshToken) (LoginSession, error) {
+	response, next, expires, err := s.issue(ctx, meta, entry, func(tx AuthTx, token RefreshToken) (LoginSession, error) {
 		return tx.RotateRefreshToken(ctx, hash, token, target)
 	})
 	switch {
@@ -189,7 +189,7 @@ func (s *AuthService) Me(ctx context.Context, userID, activeWorkspaceID string) 
 	if activeWorkspaceID != "" {
 		active = &activeWorkspaceID
 	}
-	return s.buildUserResponse(ctx, user, active)
+	return buildUserResponse(ctx, s.store, user, active)
 }
 
 func (s *AuthService) Memberships(ctx context.Context, userID string) ([]contracts.Membership, error) {
@@ -206,13 +206,13 @@ func (s *AuthService) IssueSession(ctx context.Context, user User, meta RequestM
 		return contracts.AuthResponse{}, "", time.Time{}, err
 	}
 	session := LoginSession{ID: NewID(), User: user, ActiveWorkspaceID: workspace}
-	return s.issue(ctx, meta, nil, func(tx Store, next RefreshToken) (LoginSession, error) {
+	return s.issue(ctx, meta, nil, func(tx AuthTx, next RefreshToken) (LoginSession, error) {
 		return session, tx.CreateLogin(ctx, session, next)
 	})
 }
 
 // Commit the credential and any audit record only after the scoped bearer is signed.
-func (s *AuthService) issue(ctx context.Context, meta RequestMeta, audit *auditEntry, save func(Store, RefreshToken) (LoginSession, error)) (contracts.AuthResponse, string, time.Time, error) {
+func (s *AuthService) issue(ctx context.Context, meta RequestMeta, audit *auditEntry, save func(AuthTx, RefreshToken) (LoginSession, error)) (contracts.AuthResponse, string, time.Time, error) {
 	plain, digest, err := s.security.NewOpaqueToken()
 	if err != nil {
 		return contracts.AuthResponse{}, "", time.Time{}, err
@@ -223,7 +223,7 @@ func (s *AuthService) issue(ctx context.Context, meta RequestMeta, audit *auditE
 		CreatedAt: now, ExpiresAt: now.Add(s.cfg.RefreshTokenTTL),
 	}
 	var response contracts.AuthResponse
-	issue := func(tx Store) error {
+	issue := func(tx AuthTx) error {
 		session, err := save(tx, token)
 		if errors.Is(err, ErrStoreNotFound) {
 			return ErrInvalidRefreshToken
@@ -231,13 +231,13 @@ func (s *AuthService) issue(ctx context.Context, meta RequestMeta, audit *auditE
 		if err != nil {
 			return err
 		}
-		response, err = NewAuthService(tx, s.cfg, s.security).authResponse(ctx, session, token.ID)
+		response, err = s.authResponse(ctx, tx, session, token.ID)
 		return err
 	}
 	if audit != nil {
-		err = mutateWithAudit(ctx, s.store, *audit, issue)
+		err = mutateWithAudit(ctx, s.store, s.store.WithinAuth, *audit, issue)
 	} else {
-		err = s.store.Transaction(ctx, issue)
+		err = s.store.WithinAuth(ctx, issue)
 	}
 	if err != nil {
 		return contracts.AuthResponse{}, "", time.Time{}, err
@@ -266,10 +266,10 @@ func (s *AuthService) resolveInitialActiveWorkspace(ctx context.Context, userID 
 	return nil, nil
 }
 
-func (s *AuthService) authResponse(ctx context.Context, session LoginSession, tokenID string) (contracts.AuthResponse, error) {
+func (s *AuthService) authResponse(ctx context.Context, reader SessionReader, session LoginSession, tokenID string) (contracts.AuthResponse, error) {
 	user, activeWorkspaceID := session.User, session.ActiveWorkspaceID
 	expiresAt := time.Now().UTC().Add(s.cfg.AccessTokenTTL)
-	resp, err := s.buildUserResponse(ctx, user, activeWorkspaceID)
+	resp, err := buildUserResponse(ctx, reader, user, activeWorkspaceID)
 	if err != nil {
 		return contracts.AuthResponse{}, err
 	}
@@ -297,8 +297,8 @@ func (s *AuthService) authResponse(ctx context.Context, session LoginSession, to
 // buildUserResponse assembles the two-dimensional identity: platform roles,
 // every membership, and the single activeWorkspace the session is bound to (only when
 // that membership is still active).
-func (s *AuthService) buildUserResponse(ctx context.Context, user User, activeWorkspaceID *string) (contracts.UserResponse, error) {
-	roles, err := s.userRoleNames(ctx, user.ID)
+func buildUserResponse(ctx context.Context, reader SessionReader, user User, activeWorkspaceID *string) (contracts.UserResponse, error) {
+	roles, err := userRoleNames(ctx, reader, user.ID)
 	if err != nil {
 		return contracts.UserResponse{}, err
 	}
@@ -315,7 +315,7 @@ func (s *AuthService) buildUserResponse(ctx context.Context, user User, activeWo
 		EmailVerified:  user.EmailVerifiedAt != nil,
 		Roles:          roles,
 	}
-	rows, err := s.store.ListUserMemberships(ctx, user.ID)
+	rows, err := reader.ListUserMemberships(ctx, user.ID)
 	if err != nil {
 		return contracts.UserResponse{}, err
 	}
@@ -335,8 +335,8 @@ func (s *AuthService) buildUserResponse(ctx context.Context, user User, activeWo
 // userRoleNames returns the user's platform role names for the access-token
 // `roles` claim; downstream services derive authorization from it (no service
 // re-queries iam).
-func (s *AuthService) userRoleNames(ctx context.Context, userID string) ([]string, error) {
-	roles, err := s.store.UserRoles(ctx, userID)
+func userRoleNames(ctx context.Context, reader SessionReader, userID string) ([]string, error) {
+	roles, err := reader.UserRoles(ctx, userID)
 	if err != nil {
 		return nil, err
 	}

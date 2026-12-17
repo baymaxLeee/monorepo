@@ -25,8 +25,11 @@ flowchart TB
     CLI -->|用户选择后台运行| Background[后台 CLI 客户端]
     Background --> Client
     Client -->|Unix 域套接字| Server[本机 App Server]
-    Server -->|身份分区 A| A[本机 worker A]
-    Server -->|身份分区 B| B[本机 worker B]
+    Server --> Registry[分区注册表]
+    Registry -->|身份分区 A| HostA[分区宿主 A]
+    Registry -->|身份分区 B| HostB[分区宿主 B]
+    HostA -->|私有 IPC| A[本机 worker A]
+    HostB -->|私有 IPC| B[本机 worker B]
     Server -->|IAM 与已授权平台请求| P[Gateway]
     A --> DB[(A 的 local.sqlite)]
     B --> DB2[(B 的 local.sqlite)]
@@ -43,10 +46,14 @@ flowchart TB
 | [桌面主进程](../../apps/desktop/electron/main.ts)、[preload](../../apps/desktop/electron/preload.ts) | 校验页面来源，管理窗口、原生登录、目录选择和确认、预览句柄 | 页面拿不到通用 RPC、文件句柄、执行器或平台密钥 |
 | [终端](../../apps/cli/src/main.ts) | 参数、登录、目录确认、会话选择、输出、交互和退出码 | 无需 Electron、读取浏览器 Cookie、用户自行安装的 Node 或另一个产品的源码 |
 | [客户端库](../../packages/runtime-local/src/client.ts) | 发现、冷启动、握手、请求关联、事件与断开 | 不直接打开 SQLite，不在连接失败时内嵌内核执行 |
-| [App Server](../../packages/runtime-local/src/server.ts) | 连接和身份分区，管理目录授权、插件、订阅、请求分发与会话失效通知 | 客户端不能指定数据库路径、切换到未授权分区或直接控制 worker 生命周期 |
-| [分区宿主](../../packages/runtime-local/src/host-runtime.ts) | worker 拉起和替换、模型流转发、媒体任务和远程取消 | 平台端点由服务固定。App Server 只编排已获权的本机请求，身份归 IAM、插件配置归 Admin、模型授权与计量归 AI Gateway |
-| [worker](../../packages/runtime-local/src/runtime-worker.ts)、[会话管理器](../../packages/runtime-local/src/runtime/session-manager.ts) | 校验参数、投影、恢复、工作区、子任务、插件与执行句柄 | 仅通过[内核公共入口](../../packages/runtime-core/src/index.ts)取得 Turn 执行权 |
+| [连接](../../packages/runtime-local/src/server.ts) | 握手、更新凭据、目录授权、登记本端订阅、请求分发和断开 | 客户端不能指定数据库路径、切换到未授权分区或直接控制 worker |
+| [分区注册表](../../packages/runtime-local/src/partition-registry.ts) | 按已验证身份共享宿主和打开结果，选择可用凭据，按订阅分发事件，统一处理成员退出和最后一次关闭 | 同一分区的重连必须等前一代关闭，等待期间断开的连接不能启动新 worker |
+| [分区宿主](../../packages/runtime-local/src/host-runtime.ts) | 拥有进程、在途命令、意外退出和替换，按请求 ID 和命令名关联成功结果 | 旧进程响应不能完成新进程的命令，恢复仅重新打开分区 |
+| [平台请求](../../packages/runtime-local/src/host/platform-bridge.ts) | 固定配置、插件和搜索出口，统一登记请求和取消。[模型流](../../packages/runtime-local/src/host/model-transport.ts)按需读取，[媒体传输](../../packages/runtime-local/src/host/media-transport.ts)校验并上传文件，确认远端取消 | 凭据获取和异步传输都在单个请求内处理失败，不能让异常逃出进程消息回调 |
+| [worker](../../packages/runtime-local/src/runtime-worker.ts)、[会话管理器](../../packages/runtime-local/src/runtime/session-manager.ts) | worker 打开和释放目录锁，会话管理器串行接纳同一会话的请求，管理物理执行、恢复、停止与会话树清理 | 仅通过[内核公共入口](../../packages/runtime-core/src/index.ts)取得 Turn 执行权 |
 | [执行适配](../../packages/runtime-local/src/runtime/local-kernel-host.ts) | 为每次执行提供模型、上下文、工具和文件环境 | 不维护另一套 Turn、审批或调度规则 |
+
+[私有 IPC](../../packages/runtime-local/src/worker-protocol.ts)只在同包的宿主与 worker 间使用。`open` 和 `close` 只控制进程内资源。[会话命令表](../../packages/runtime-local/src/session-commands.ts)从同一处推导参数和返回类型，套接字入口和 worker 分别校验参数。未知命令、参数不合法、方法与响应不一致都只拒绝对应命令。平台返回的 JSON 在 worker 按能力校验。
 
 两端使用[同一构建入口](../../packages/runtime-local/scripts/build.mjs)产出私有 Node、服务、worker、文件 helper、原生监督程序及授权声明。可以分别发行，两份安装包共用同一套发现规则。客户端版本与[协议版本](../../schemas/desktop/app-server.ts)独立。变更方法或数据结构导致旧端无法正常调用时，必须提升协议版本。
 
@@ -94,7 +101,7 @@ flowchart TB
 | --- | --- |
 | 重载窗口、退出 CLI、断开一个连接 | 移除本端观察与目录授权，释放委派订阅。还有同分区连接时原任务继续 |
 | 后台客户端观察到目标轮次结束、等待人工处理、换轮、会话删除或运行时错误 | 关闭连接并停止续期。待处理交互留给用户重新加入处理，不自动应答或重试 |
-| 分区最后一个客户端退出 | 停止接纳并关闭 worker。并行对在途媒体按原归属发出一次取消，已发出的取消复用同一次确认。最后一份凭据只用于该取消端点，结束即释放。等待关闭和取消确认共计最多 8 秒，未确认时向仍连接的客户端报错。持久交互按内核恢复规则处理 |
+| 分区最后一个客户端退出 | 注册表停止接纳并关闭 worker。并行对在途媒体按原归属发出一次取消，已发出的取消复用同一次确认。最后一份凭据只用于该取消端点，结束即释放。等待关闭和取消确认共计最多 8 秒，主动断开未获确认时向该客户端报错。套接字异常关闭走相同清理流程，无法回传确认。持久交互按内核恢复规则处理 |
 | 所有客户端都退出 | App Server 在最后一个连接完成清理后关闭监听、删除本次运行文件并释放目录锁。首次握手失败、续期要求切换身份或主动断开时，先完成本端清理，再发终结响应，收到响应即可重新连接。冷启动后从未接入客户端的候选也会退出 |
 | worker 崩溃 | 拒绝在途请求，停止 HTTP 等待并对仍在途的生成发起显式取消。服务尝试替换并重开分区，恢复事件通知客户端重读。替换失败停止，不循环启动 |
 | App Server 崩溃 | 客户端报告断开。worker 观察父进程 IPC 断开并清理。下次持锁启动时清理遗留运行文件。重新连接时重新核验身份、锁与 journal，没有业务请求自动重发 |

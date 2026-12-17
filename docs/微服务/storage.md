@@ -12,6 +12,9 @@ Storage 是 Go 实现的平台文件控制面，监听 `8013`。它是唯一能�
 - abandoned staging cleanup、claim-count reconciliation、retention 与 fenced physical GC。
 - capability URL；物理路径、bucket/key 和存储凭据永不离开 Storage。
 
+[应用端口](../../apps/backend/services/storage/internal/application/ports.go)区分用户资产操作和后台回收。
+回收用例通过 `CollectionRepository` 协调元数据，通过 `CleanupStorage` 清理物理内容，保留独立的删除条件检查。
+
 ## 调用约定
 
 [Tools](tools.md) 以独立 workload 准备上传、核验具体 revision 并申请签名素材交付。两端只提交各自获准读取的字节。生成后由对应宿主持有发布结果，详见[素材边界](../ADR/files-and-assets.md#上传引用与回收)。

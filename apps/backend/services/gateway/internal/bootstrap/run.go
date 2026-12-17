@@ -2,11 +2,12 @@ package bootstrap
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/example/monorepo/httpserver-go/lifecycle"
 
 	"github.com/example/monorepo/gateway/internal/api/http/handlers"
 	"github.com/example/monorepo/gateway/internal/api/http/middleware"
@@ -48,23 +49,7 @@ func Run(ctx context.Context) error {
 		Addr: ":" + cfg.Port, Handler: router, ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: cfg.DefaultTimeout, WriteTimeout: cfg.DefaultTimeout, IdleTimeout: cfg.IdleTimeout,
 	}
-	serverErrors := make(chan error, 1)
-	go func() {
-		slog.Info("gateway starting", "port", cfg.Port, "environment", cfg.Environment)
-		serverErrors <- server.ListenAndServe()
-	}()
-
-	select {
-	case <-ctx.Done():
-		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer shutdownCancel()
-		return server.Shutdown(shutdownCtx)
-	case err := <-serverErrors:
-		if errors.Is(err, http.ErrServerClosed) {
-			return nil
-		}
-		return err
-	}
+	return (lifecycle.Host{HTTP: server, ShutdownTimeout: 5 * time.Second}).Run(ctx)
 }
 
 func buildRouter(cfg config.Config, st *store.Store) http.Handler {
@@ -82,10 +67,10 @@ func buildRouter(cfg config.Config, st *store.Store) http.Handler {
 	router.Use(middleware.IdentityPropagation(verifyToken, cfg.PublicPathPrefixes, cfg.PublicExactPaths, cfg.OptionalAuthPathPrefixes))
 	if cfg.RateLimitEnabled {
 		router.Use(middleware.TrustedClientIP(!cfg.IsDevelopment()))
-		router.Use(middleware.RateLimit(st.Redis, cfg.RateLimitRequests, cfg.RateLimitWindow))
+		router.Use(middleware.RateLimit(st, cfg.RateLimitRequests, cfg.RateLimitWindow))
 	}
 	router.GET("/livez", handlers.Livez)
-	readiness := func(ctx context.Context) error { return st.Redis.Ping(ctx).Err() }
+	readiness := func(ctx context.Context) error { return st.Ping(ctx) }
 	router.GET("/readyz", handlers.Healthz(readiness))
 	router.GET("/healthz", handlers.Healthz(readiness))
 	router.GET("/", handlers.Index)

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { internalAuthMiddleware } from "./worker-auth.js";
+import { internalAuthMiddleware as createAuth } from "./worker-auth.js";
 
 function context(caller: string, token: string) {
   return {
@@ -20,13 +20,13 @@ function context(caller: string, token: string) {
 }
 
 test("tools authenticate the caller and require a workspace", async () => {
-  const authenticate = internalAuthMiddleware(async () =>
-    assert.fail("a gateway request does not use a runtime grant"),
+  const internalAuthMiddleware = createAuth({ gateway: "dev-gateway-internal-token" }, async () =>
+    assert.fail("unexpected grant"),
   );
   let called = false;
-  await authenticate(context("gateway", "dev-gateway-internal-token"), async () => {
+  await internalAuthMiddleware(context("gateway", "dev-gateway-internal-token"), async () => {
     called = true;
   });
   assert.equal(called, true);
-  await assert.rejects(authenticate(context("chat", "dev-gateway-internal-token"), async () => {}));
+  await assert.rejects(internalAuthMiddleware(context("chat", "dev-gateway-internal-token"), async () => {}));
 });

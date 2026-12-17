@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { toolGrantSchema } from "../../../infrastructure/provider/capability.js";
+import { toolGrantSchema } from "../../capability.js";
 
 export const delegationToolContextSchema = z.object({
   runId: z.string(),

@@ -31,7 +31,6 @@ type Service struct {
 	cleanupFailure        CleanupFailureReporter
 	assetReferences       AssetReferenceTracker
 	imageGenerationDrafts ImageGenerationDraftStore
-	officialMaterializer  OfficialMaterializer
 	projectStatistics     applicationprojectstatistics.Projector
 	canvasNodeAssets      CanvasNodeAssetBinder
 }
@@ -66,16 +65,6 @@ func WithAssetReferenceTracker(tracker AssetReferenceTracker) Option {
 
 func WithCanvasNodeAssetBinding(binder CanvasNodeAssetBinder) Option {
 	return func(service *Service) { service.canvasNodeAssets = binder }
-}
-
-// WithOfficialMaterialization 开启首次读物化。未配置时读路径行为不变，因此该能力可以
-// 独立开关，不影响既有资源库读取。
-func WithOfficialMaterialization(materializer OfficialMaterializer) Option {
-	return func(service *Service) {
-		if materializer != nil {
-			service.officialMaterializer = materializer
-		}
-	}
 }
 
 func WithProjectStatistics(projector applicationprojectstatistics.Projector) Option {
@@ -571,25 +560,11 @@ func (s *Service) List(ctx context.Context, input ListInput) ([]domainresource.R
 	if input.Type != nil && !input.Type.Valid() {
 		return nil, 0, errno.New(errno.ErrInvalidArgument)
 	}
-	// 资源库列表是官方预置的入口，因此在此处按清单补齐本 scope 的官方记录。
-	s.materializeOfficial(ctx, input.Scope)
 	items, total, err := s.repository.List(ctx, ListQuery{
 		Scope: input.Scope, ProjectID: input.ProjectID, Type: input.Type, Keyword: input.Keyword,
 		SortField: field, SortDirection: direction, PageSize: input.Page.PageSize, PageNum: input.Page.PageNum,
 	})
 	return items, total, classifyError(err)
-}
-
-// materializeOfficial 按官方清单补齐本 scope 的官方记录。
-//
-// 刻意吞掉错误：物化是让官方预置可见的补齐动作，不是本次读取的正确性前提。若它失败就让
-// 整个资源库列表报错，用户会因为官方素材的问题看不到自己的资源。失败通过 reporter 可观测，
-// 并在下次读取时自然重试。
-func (s *Service) materializeOfficial(ctx context.Context, scope Scope) {
-	if s.officialMaterializer == nil {
-		return
-	}
-	s.officialMaterializer.MaterializeForScope(ctx, scope)
 }
 
 func (s *Service) Update(ctx context.Context, input UpdateInput) (domainresource.Resource, error) {
@@ -1294,7 +1269,6 @@ func (s *Service) GetProjectResourceStats(ctx context.Context, input GetProjectR
 	if !validScope(input.Scope) || strings.TrimSpace(input.ProjectID) == "" {
 		return ResourceStats{}, errno.New(errno.ErrInvalidArgument)
 	}
-	s.materializeOfficial(ctx, input.Scope)
 	stats, err := s.repository.StatsByProject(ctx, input.Scope, input.ProjectID)
 	return stats, classifyError(err)
 }

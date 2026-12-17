@@ -27,10 +27,14 @@ type SelectedVideoSnapshotStore interface {
 }
 
 type TaskRunStore interface {
+	TaskRunLifecycleStore
+	GetTaskRun(context.Context, string) (domaintask.TaskRun, error)
 	Create(context.Context, domaintask.TaskRun) error
 }
 
 type AsyncDispatchStore interface {
+	LockAsyncDispatch(context.Context, string) (domaintask.AsyncDispatch, error)
+	DeleteAsyncDispatch(context.Context, string) error
 	CreateAsyncDispatch(context.Context, domaintask.AsyncDispatch) error
 }
 
@@ -45,22 +49,8 @@ type ExecutionStore interface {
 	CommitSuccess(context.Context, string, domaintask.Status, SuccessResult, time.Time, time.Time) (bool, error)
 }
 
-type ExecutionTaskStore interface {
-	GetTaskRun(context.Context, string) (domaintask.TaskRun, error)
-	UpdateTaskRun(context.Context, domaintask.TaskRun, applicationtask.TaskRunUpdate, time.Time) (bool, error)
-}
-
 type TaskRunLifecycleStore interface {
 	UpdateTaskRun(context.Context, domaintask.TaskRun, applicationtask.TaskRunUpdate, time.Time) (bool, error)
-}
-
-type TaskRunCancellationStore interface {
-	GetTaskRun(context.Context, string) (domaintask.TaskRun, error)
-	UpdateTaskRun(context.Context, domaintask.TaskRun, applicationtask.TaskRunUpdate, time.Time) (bool, error)
-}
-
-type AsyncDispatchDeleteStore interface {
-	DeleteAsyncDispatch(context.Context, string) error
 }
 
 type TransactionManager interface {

@@ -200,6 +200,14 @@ func (r *Repository) HasUnfinishedAsyncExecutionEventBefore(
 	return r.db.Queries(ctx).HasEarlierTaskEvent(ctx, sqlc.HasEarlierTaskEventParams{Token: executionToken, Sequence: sequence})
 }
 
+func (r *Repository) LockAsyncDispatch(ctx context.Context, taskRunID string) (domain.AsyncDispatch, error) {
+	row, err := r.db.Queries(ctx).LockExecutionDispatch(ctx, taskRunID)
+	if err != nil {
+		return domain.AsyncDispatch{}, readErr(err)
+	}
+	return asyncDispatchFromRow(row), nil
+}
+
 func (r *Repository) GetAsyncDispatch(ctx context.Context, taskRunID string) (domain.AsyncDispatch, error) {
 	id, err := persistenceid.Parse(taskRunID)
 	if err != nil {
@@ -304,6 +312,14 @@ func (r *Repository) ClaimDueAsyncDispatches(
 	}
 	items := make([]domain.AsyncDispatch, 0, len(rows))
 	for _, row := range rows {
+		// A cancellation or a recovered terminal task cannot own further work.
+		removed, removeErr := q.RemoveTerminalDispatch(ctx, sqlc.RemoveTerminalDispatchParams{ID: row.TaskRunID, Version: row.ExecutionVersion})
+		if removeErr != nil {
+			return nil, removeErr
+		}
+		if removed != 0 {
+			continue
+		}
 		var item domain.AsyncDispatch
 		var ok bool
 		switch domain.AsyncExecutionState(row.ExecutionState) {

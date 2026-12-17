@@ -16,7 +16,7 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 )
 
-type authorizationRepository struct{ application.Repository }
+type authorizationRepository struct{ application.AssetRepository }
 
 func (authorizationRepository) ClaimAuthorizesRevision(context.Context, application.ClaimAuthorizationInput) (bool, error) {
 	return false, nil

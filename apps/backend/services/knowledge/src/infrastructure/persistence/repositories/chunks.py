@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from secrets import token_hex
 from typing import Any, cast
 
-from bootstrap.config import get_settings
+from config import get_settings
 from domain.indexing import PendingChunk
 from sqlalchemy import Row, delete, text
 from sqlalchemy.engine import CursorResult

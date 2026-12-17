@@ -44,6 +44,7 @@ type Querier interface {
 	ChangeQuotaObjectClass(ctx context.Context, arg ChangeQuotaObjectClassParams) error
 	ChangeTaskRun(ctx context.Context, arg ChangeTaskRunParams) (int64, error)
 	ChangedCanvasScopes(ctx context.Context) ([]ChangedCanvasScopesRow, error)
+	ClaimAssistantCreation(ctx context.Context, arg ClaimAssistantCreationParams) (string, error)
 	ClaimDeletionJobs(ctx context.Context, arg ClaimDeletionJobsParams) ([]ClaimDeletionJobsRow, error)
 	ClaimDirtyQuotaReports(ctx context.Context, arg ClaimDirtyQuotaReportsParams) ([]ClaimDirtyQuotaReportsRow, error)
 	ClaimDueAssetIntents(ctx context.Context, arg ClaimDueAssetIntentsParams) ([]ClaimDueAssetIntentsRow, error)
@@ -62,7 +63,6 @@ type Querier interface {
 	CompleteExpiredDispatch(ctx context.Context, arg CompleteExpiredDispatchParams) error
 	CompletePoll(ctx context.Context, arg CompletePollParams) (int64, error)
 	CompleteReviewCleanupJob(ctx context.Context, arg CompleteReviewCleanupJobParams) (int64, error)
-	ConfirmAssistant(ctx context.Context, sessionID string) error
 	CountActiveCanvases(ctx context.Context, arg CountActiveCanvasesParams) (int64, error)
 	CountAssetsForReview(ctx context.Context, arg CountAssetsForReviewParams) (int64, error)
 	CountFilteredCanvases(ctx context.Context, arg CountFilteredCanvasesParams) (int64, error)
@@ -125,7 +125,6 @@ type Querier interface {
 	InsertCanvasEvent(ctx context.Context, arg InsertCanvasEventParams) error
 	InsertClaimIntent(ctx context.Context, arg InsertClaimIntentParams) (int64, error)
 	InsertGenerationDraft(ctx context.Context, arg InsertGenerationDraftParams) error
-	InsertOfficialAsset(ctx context.Context, arg InsertOfficialAssetParams) error
 	InsertOwnedAsset(ctx context.Context, arg InsertOwnedAssetParams) error
 	InsertPollSchedule(ctx context.Context, arg InsertPollScheduleParams) error
 	InsertProject(ctx context.Context, arg InsertProjectParams) error
@@ -160,10 +159,10 @@ type Querier interface {
 	LockAssetResourceOwner(ctx context.Context, arg LockAssetResourceOwnerParams) (string, error)
 	LockAssetsForReferences(ctx context.Context, arg LockAssetsForReferencesParams) ([]string, error)
 	LockAssetsForRetirement(ctx context.Context, arg LockAssetsForRetirementParams) ([]Asset, error)
-	LockAssistantCreation(ctx context.Context, sessionID string) ([]byte, error)
 	LockCanvasStatistics(ctx context.Context, arg LockCanvasStatisticsParams) (string, error)
 	LockClaimIntent(ctx context.Context, arg LockClaimIntentParams) (AssetClaimIntent, error)
 	LockEventHead(ctx context.Context, canvasID string) (LockEventHeadRow, error)
+	LockExecutionDispatch(ctx context.Context, taskRunID string) (AsyncDispatch, error)
 	LockExpiredDispatch(ctx context.Context, arg LockExpiredDispatchParams) (AsyncDispatch, error)
 	LockExpiredQuotaReservations(ctx context.Context, expiresAt time.Time) ([]ResourceQuotaReservation, error)
 	LockGenerationDraft(ctx context.Context, arg LockGenerationDraftParams) (ResourceAssetImageGenerationDraft, error)
@@ -194,8 +193,6 @@ type Querier interface {
 	ModifyCanvas(ctx context.Context, arg ModifyCanvasParams) (int64, error)
 	ModifyCanvasView(ctx context.Context, arg ModifyCanvasViewParams) (int64, error)
 	ModifyGenerationDraft(ctx context.Context, arg ModifyGenerationDraftParams) (int64, error)
-	ModifyOfficialAsset(ctx context.Context, arg ModifyOfficialAssetParams) (int64, error)
-	ModifyOfficialResource(ctx context.Context, arg ModifyOfficialResourceParams) (int64, error)
 	ModifyProject(ctx context.Context, arg ModifyProjectParams) error
 	ModifyProjectCover(ctx context.Context, arg ModifyProjectCoverParams) (int64, error)
 	ModifyResource(ctx context.Context, arg ModifyResourceParams) (int64, error)
@@ -251,12 +248,6 @@ type Querier interface {
 	ReadCanvases(ctx context.Context, arg ReadCanvasesParams) ([]Canvase, error)
 	ReadGenerationDraft(ctx context.Context, arg ReadGenerationDraftParams) (ResourceAssetImageGenerationDraft, error)
 	ReadLatestTaskSubjects(ctx context.Context, arg ReadLatestTaskSubjectsParams) ([]TaskRun, error)
-	ReadOfficialAsset(ctx context.Context, arg ReadOfficialAssetParams) (OfficialAsset, error)
-	ReadOfficialAssetByInternalID(ctx context.Context, arg ReadOfficialAssetByInternalIDParams) (OfficialAsset, error)
-	ReadOfficialAssetScopes(ctx context.Context) ([]ReadOfficialAssetScopesRow, error)
-	ReadOfficialAssets(ctx context.Context, arg ReadOfficialAssetsParams) ([]OfficialAsset, error)
-	ReadOfficialAssetsByStatus(ctx context.Context, arg ReadOfficialAssetsByStatusParams) ([]OfficialAsset, error)
-	ReadOfficialResource(ctx context.Context, arg ReadOfficialResourceParams) (Resource, error)
 	ReadOwnedAsset(ctx context.Context, arg ReadOwnedAssetParams) (Asset, error)
 	ReadOwnedAssetUnscoped(ctx context.Context, arg ReadOwnedAssetUnscopedParams) (Asset, error)
 	ReadOwnedAssets(ctx context.Context, arg ReadOwnedAssetsParams) ([]Asset, error)
@@ -295,6 +286,7 @@ type Querier interface {
 	ReleaseScopedAssetReferences(ctx context.Context, arg ReleaseScopedAssetReferencesParams) error
 	ReleaseTaskExecution(ctx context.Context, arg ReleaseTaskExecutionParams) (AsyncDispatch, error)
 	RemoveReplacedReviews(ctx context.Context, ids []string) error
+	RemoveTerminalDispatch(ctx context.Context, arg RemoveTerminalDispatchParams) (int64, error)
 	RenewPollLease(ctx context.Context, arg RenewPollLeaseParams) (int64, error)
 	RenewTaskExecution(ctx context.Context, arg RenewTaskExecutionParams) (AsyncDispatch, error)
 	ReplaceClaimIntent(ctx context.Context, arg ReplaceClaimIntentParams) error
@@ -311,7 +303,6 @@ type Querier interface {
 	RetireAssetSlot(ctx context.Context, arg RetireAssetSlotParams) (int64, error)
 	RetireCanvas(ctx context.Context, arg RetireCanvasParams) (int64, error)
 	RetireGenerationDrafts(ctx context.Context, arg RetireGenerationDraftsParams) error
-	RetireOfficialAsset(ctx context.Context, arg RetireOfficialAssetParams) (int64, error)
 	RetireOwnedAsset(ctx context.Context, arg RetireOwnedAssetParams) (int64, error)
 	RetireProject(ctx context.Context, arg RetireProjectParams) error
 	RetireProjectCanvases(ctx context.Context, arg RetireProjectCanvasesParams) error
@@ -329,6 +320,7 @@ type Querier interface {
 	ScopedEventCursor(ctx context.Context, arg ScopedEventCursorParams) (int64, error)
 	SerializeQuotaReservationKey(ctx context.Context, idempotencyKey string) error
 	SetDraftActiveRun(ctx context.Context, arg SetDraftActiveRunParams) (int64, error)
+	SettleAssistantCreation(ctx context.Context, arg SettleAssistantCreationParams) (int64, error)
 	SlotRevisionAssetIDs(ctx context.Context, resourceAssetID string) ([]string, error)
 	SlotRevisionExists(ctx context.Context, arg SlotRevisionExistsParams) (bool, error)
 	StartReviewSubmission(ctx context.Context, arg StartReviewSubmissionParams) (int64, error)

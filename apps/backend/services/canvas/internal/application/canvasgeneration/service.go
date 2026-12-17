@@ -3,9 +3,11 @@ package canvasgeneration
 import (
 	"context"
 	"errors"
-	applicationtask "github.com/example/monorepo/canvas/internal/application/task"
 	"strings"
 	"time"
+
+	"github.com/example/monorepo/canvas/internal/application/canvasgeneration/history"
+	applicationtask "github.com/example/monorepo/canvas/internal/application/task"
 
 	applicationasset "github.com/example/monorepo/canvas/internal/application/asset"
 	applicationcanvas "github.com/example/monorepo/canvas/internal/application/canvas"
@@ -38,6 +40,21 @@ type ImageEngine interface {
 	Cancel(context.Context, applicationimagegeneration.CancelInput) error
 }
 
+type VideoEngine interface {
+	Start(context.Context, applicationcanvas.Scope, string, string, string) (string, error)
+	StartCanvas(context.Context, applicationcanvas.Scope, string, string) ([]applicationvideogeneration.CanvasStart, int, error)
+	List(context.Context, applicationcanvas.Scope, string, string, string) ([]history.Entry, error)
+	Select(context.Context, applicationcanvas.Scope, string, string, string, string) (history.Entry, error)
+	Cancel(context.Context, applicationcanvas.Scope, string, string, string, string) error
+	CancelActive(context.Context, applicationcanvas.Scope, domaincanvas.CanvasNode) error
+}
+
+type TextEngine interface {
+	List(context.Context, applicationcanvas.Scope, string, string, string) ([]applicationtextgeneration.Session, error)
+	Select(context.Context, applicationcanvas.Scope, string, string, string, string) (applicationtextgeneration.Session, error)
+	Cancel(context.Context, applicationcanvas.Scope, string, string, string, string) error
+}
+
 type AssetPreviewer interface {
 	BatchPresignReferencedAssets(context.Context, applicationasset.BatchGetReferencedAssetsInput) ([]applicationasset.PresignedReferencedAsset, error)
 }
@@ -49,8 +66,8 @@ type ImageModelCatalog interface {
 type Service struct {
 	nodes  NodeReader
 	images ImageEngine
-	videos *applicationvideogeneration.Service
-	texts  *applicationtextgeneration.Service
+	videos VideoEngine
+	texts  TextEngine
 	assets AssetPreviewer
 	models ImageModelCatalog
 }
@@ -63,7 +80,7 @@ func WithImageModelCatalog(models ImageModelCatalog) ServiceOption {
 	}
 }
 
-func NewService(nodes NodeReader, images ImageEngine, videos *applicationvideogeneration.Service, texts *applicationtextgeneration.Service, assets AssetPreviewer, options ...ServiceOption) *Service {
+func NewService(nodes NodeReader, images ImageEngine, videos VideoEngine, texts TextEngine, assets AssetPreviewer, options ...ServiceOption) *Service {
 	service := &Service{
 		nodes: nodes, images: images, videos: videos, texts: texts, assets: assets,
 	}
@@ -175,7 +192,7 @@ func (s *Service) CancelActive(ctx context.Context, scope applicationcanvas.Scop
 func (s *Service) StartCanvas(ctx context.Context, scope applicationcanvas.Scope, projectID, canvasID string) ([]applicationvideogeneration.CanvasStart, int, error) {
 	return s.videos.StartCanvas(ctx, scope, projectID, canvasID)
 }
-func (s *Service) List(ctx context.Context, scope applicationcanvas.Scope, projectID, canvasID, nodeID string) ([]applicationvideogeneration.TaskRun, error) {
+func (s *Service) List(ctx context.Context, scope applicationcanvas.Scope, projectID, canvasID, nodeID string) ([]history.Entry, error) {
 	node, err := s.node(ctx, scope, projectID, canvasID, nodeID)
 	if err != nil {
 		return nil, err
@@ -188,7 +205,7 @@ func (s *Service) List(ctx context.Context, scope applicationcanvas.Scope, proje
 		if listErr != nil {
 			return nil, classify(listErr)
 		}
-		result := make([]applicationvideogeneration.TaskRun, 0, len(views))
+		result := make([]history.Entry, 0, len(views))
 		references := make([]applicationasset.AssetReference, 0, len(views))
 		for _, view := range views {
 			item := imageRun(view, node)
@@ -202,7 +219,7 @@ func (s *Service) List(ctx context.Context, scope applicationcanvas.Scope, proje
 			return nil, previewErr
 		}
 		for index := range result {
-			result[index].VideoURL = urls[result[index].OutputAssetID]
+			result[index].OutputURL = urls[result[index].OutputAssetID]
 		}
 		return result, nil
 	case domaincanvas.NodeTypeTextGeneration:
@@ -210,7 +227,7 @@ func (s *Service) List(ctx context.Context, scope applicationcanvas.Scope, proje
 		if listErr != nil {
 			return nil, listErr
 		}
-		result := make([]applicationvideogeneration.TaskRun, 0, len(sessions))
+		result := make([]history.Entry, 0, len(sessions))
 		for _, session := range sessions {
 			result = append(result, textRun(session))
 		}
@@ -219,10 +236,10 @@ func (s *Service) List(ctx context.Context, scope applicationcanvas.Scope, proje
 		return nil, errno.New(errno.ErrInvalidArgument)
 	}
 }
-func (s *Service) Select(ctx context.Context, scope applicationcanvas.Scope, projectID, canvasID, nodeID, historyID string) (applicationvideogeneration.TaskRun, error) {
+func (s *Service) Select(ctx context.Context, scope applicationcanvas.Scope, projectID, canvasID, nodeID, historyID string) (history.Entry, error) {
 	node, err := s.node(ctx, scope, projectID, canvasID, nodeID)
 	if err != nil {
-		return applicationvideogeneration.TaskRun{}, err
+		return history.Entry{}, err
 	}
 	switch node.Type {
 	case domaincanvas.NodeTypeVideoGeneration:
@@ -230,33 +247,33 @@ func (s *Service) Select(ctx context.Context, scope applicationcanvas.Scope, pro
 	case domaincanvas.NodeTypeImageGeneration:
 		view, getErr := s.images.GetRun(ctx, applicationimagegeneration.GetRunInput{Scope: imageScope(scope), TargetType: domainimagegeneration.TargetCanvasNode, TargetID: nodeID, TaskRunID: historyID})
 		if getErr != nil {
-			return applicationvideogeneration.TaskRun{}, classify(getErr)
+			return history.Entry{}, classify(getErr)
 		}
 		item := imageRun(view, node)
 		if item.Status != string(domaintask.StatusSucceeded) || item.OutputAssetID == "" {
-			return applicationvideogeneration.TaskRun{}, errno.NewWithMessage(errno.ErrFailedPrecondition, "只能选用已成功生成的图片")
+			return history.Entry{}, errno.NewWithMessage(errno.ErrFailedPrecondition, "只能选用已成功生成的图片")
 		}
 		selected, selectErr := s.nodes.SelectGeneratedAsset(ctx, scope, projectID, canvasID, nodeID, historyID, item.OutputAssetID, domaincanvas.NodeTypeImageGeneration, time.Now().UTC())
 		if selectErr != nil {
-			return applicationvideogeneration.TaskRun{}, classify(selectErr)
+			return history.Entry{}, classify(selectErr)
 		}
 		if !selected {
-			return applicationvideogeneration.TaskRun{}, errno.New(errno.ErrConflict)
+			return history.Entry{}, errno.New(errno.ErrConflict)
 		}
 		urls, previewErr := s.previewURLs(ctx, scope, []applicationasset.AssetReference{{Owner: applicationasset.ReferenceOwner{Type: applicationasset.ReferenceOwnerImageGenerationOutput, Key: item.TaskRunID}, AssetID: item.OutputAssetID}})
 		if previewErr != nil {
-			return applicationvideogeneration.TaskRun{}, previewErr
+			return history.Entry{}, previewErr
 		}
-		item.VideoURL = urls[item.OutputAssetID]
+		item.OutputURL = urls[item.OutputAssetID]
 		return item, nil
 	case domaincanvas.NodeTypeTextGeneration:
 		session, selectErr := s.texts.Select(ctx, scope, projectID, canvasID, nodeID, historyID)
 		if selectErr != nil {
-			return applicationvideogeneration.TaskRun{}, selectErr
+			return history.Entry{}, selectErr
 		}
 		return textRun(session), nil
 	default:
-		return applicationvideogeneration.TaskRun{}, errno.New(errno.ErrInvalidArgument)
+		return history.Entry{}, errno.New(errno.ErrInvalidArgument)
 	}
 }
 
@@ -293,7 +310,7 @@ func imageScope(scope applicationcanvas.Scope) applicationimagegeneration.Scope 
 	return applicationimagegeneration.Scope{TenantID: scope.TenantID, WorkspaceID: scope.WorkspaceID, CallerID: scope.CallerID}
 }
 
-func imageRun(view applicationimagegeneration.RunView, node domaincanvas.CanvasNode) applicationvideogeneration.TaskRun {
+func imageRun(view applicationimagegeneration.RunView, node domaincanvas.CanvasNode) history.Entry {
 	provider := domainvideo.ProviderStatusPending
 	if view.TaskRun.Status == domaintask.StatusRunning {
 		provider = domainvideo.ProviderStatusRunning
@@ -307,11 +324,11 @@ func imageRun(view applicationimagegeneration.RunView, node domaincanvas.CanvasN
 	if view.TaskRun.Status == domaintask.StatusCancelled {
 		provider = domainvideo.ProviderStatusCancelled
 	}
-	return applicationvideogeneration.TaskRun{TaskRunID: view.TaskRun.ID, TenantID: view.TaskRun.TenantID, WorkspaceID: view.TaskRun.WorkspaceID, ProjectID: node.ProjectID, CanvasID: node.CanvasID, NodeID: node.ID, CallerID: view.TaskRun.CreatedBy, Status: string(view.TaskRun.Status), ErrorCode: view.TaskRun.ErrorCode, ErrorMessage: view.TaskRun.ErrorMessage, ProviderStatus: provider, NodeType: domaincanvas.NodeTypeImageGeneration, OutputAssetID: view.Detail.OutputAssetID, ModelServiceID: view.Detail.Config.ModelID, Prompt: view.Detail.Config.Prompt, Inputs: view.Detail.InputSnapshots, Resolution: imageResolutionHistory(view.Detail.Config.Resolution), AspectRatio: imageAspectRatioHistory(view.Detail.Config.AspectRatio), Watermark: view.Detail.Config.Watermark, CreatedAt: view.TaskRun.CreatedAt, UpdatedAt: view.TaskRun.UpdatedAt, FinishedAt: view.TaskRun.FinishedAt}
+	return history.Entry{TaskRunID: view.TaskRun.ID, TenantID: view.TaskRun.TenantID, WorkspaceID: view.TaskRun.WorkspaceID, ProjectID: node.ProjectID, CanvasID: node.CanvasID, NodeID: node.ID, CallerID: view.TaskRun.CreatedBy, Status: string(view.TaskRun.Status), ErrorCode: view.TaskRun.ErrorCode, ErrorMessage: view.TaskRun.ErrorMessage, ProviderStatus: provider, NodeType: domaincanvas.NodeTypeImageGeneration, OutputAssetID: view.Detail.OutputAssetID, ModelServiceID: view.Detail.Config.ModelID, Prompt: view.Detail.Config.Prompt, Inputs: view.Detail.InputSnapshots, Resolution: imageResolutionHistory(view.Detail.Config.Resolution), AspectRatio: imageAspectRatioHistory(view.Detail.Config.AspectRatio), Watermark: view.Detail.Config.Watermark, CreatedAt: view.TaskRun.CreatedAt, UpdatedAt: view.TaskRun.UpdatedAt, FinishedAt: view.TaskRun.FinishedAt}
 }
 
-func textRun(session applicationtextgeneration.Session) applicationvideogeneration.TaskRun {
-	item := applicationvideogeneration.TaskRun{
+func textRun(session applicationtextgeneration.Session) history.Entry {
+	item := history.Entry{
 		TaskRunID: session.ID, ProjectID: session.ProjectID, CanvasID: session.CanvasID, NodeID: session.NodeID,
 		Status: string(session.Status), NodeType: domaincanvas.NodeTypeTextGeneration, ModelServiceID: session.ModelServiceID,
 		Prompt: session.Prompt, OutputText: session.Content, Inputs: session.Inputs,

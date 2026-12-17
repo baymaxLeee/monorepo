@@ -44,6 +44,17 @@ HTML、纯文本等支持格式转换为 Markdown；图片使用有视觉输入�
 
 字节上传和内容读取使用 Storage API，不经过 Knowledge 的 public media route。
 
+[ASGI 组合根](../../apps/backend/services/knowledge/src/bootstrap/server.py)为 HTTP 和 MCP 注入文档、处理及检索用例。
+lifespan 退出时先通知并等待 Claim relay，再退出 MCP 会话管理器、关闭外部客户端和数据库。
+[文档用例](../../apps/backend/services/knowledge/src/application/documents.py)按稳定顺序锁定待删除文档，
+整批核验权限后才删除，同时登记 Claim 释放意图。任一写入失败会回滚整批。
+编辑在远端生成修订后有条件地更新本地引用。检索在外部重排前归还数据库连接。
+转换、向量生成、上下文生成和重排由[模型端口](../../apps/backend/services/knowledge/src/application/model_ports.py)注入。
+[文档处理](../../apps/backend/services/knowledge/src/infrastructure/persistence/processing.py)复用持有会话级 advisory lock 的同一连接，
+读快照与提交结果分别使用短事务。模型调用期间保留文档锁，释放行锁，完成后复验文档版本。
+在已完成迁移的隔离数据库上执行 `KNOWLEDGE_POSTGRES_INTEGRATION=1 just test backend/knowledge`，
+验证单连接池并发索引、回滚及锁释放。
+
 ## Agent MCP surface
 
 Knowledge 同一服务进程挂载官方 Python MCP SDK 的 stateless Streamable HTTP `/mcp`。它只接受
@@ -82,7 +93,7 @@ fencing 决定。
 
 ## 同步文档处理
 
-[入库用例](../../apps/backend/services/knowledge/src/application/ingest.py)先在事务外校验上传意图与不可变版本，再调用[持久化操作](../../apps/backend/services/knowledge/src/infrastructure/persistence/sources.py)把文档和 Claim 意图一起提交。同一操作引用绑定不同版本会失败。索引从文档快照生成待写分块，提交时重新检查版本，由数据层生成分块主键并写入 ORM 行。
+[入库用例](../../apps/backend/services/knowledge/src/application/ingest.py)先在事务外校验上传意图与不可变版本，再调用[持久化操作](../../apps/backend/services/knowledge/src/infrastructure/persistence/workspace_documents.py)把文档和 Claim 意图一起提交。同一操作引用绑定不同版本会失败。索引从文档快照生成待写分块，提交时重新检查版本，由数据层生成分块主键并写入 ORM 行。
 
 Knowledge 在 source ingest 请求内依次执行转换与索引，完成后才返回。批量 ingest 使用
 `INGEST_MAX_PARALLEL` 限制并发；convert/index command 保持幂等，并用 PostgreSQL

@@ -23,9 +23,20 @@ Deployment、容器入口、资源、探针和扩缩容生命周期。
 
 [进程生命周期](../../apps/backend/services/canvas/internal/bootstrap/lifecycle.go)在绑定监听地址后启动循环。收到停止信号就撤销就绪状态并停止领取新任务。HTTP 和已领取的轮询、异步派发共享 20 秒排空时间，随后取消剩余工作，再等最多 5 秒收尾。超时报告错误。退出时逆序释放客户端、Redis 与数据库，最后刷新遥测。单 VPS 的两个 Canvas 容器均有 30 秒停止宽限期。
 
+[组合根](../../apps/backend/services/canvas/internal/bootstrap/modules.go)区分路由与工作任务。
+归档、首尾帧和跨模块清理各有应用用例，媒体适配器负责文件和编解码。
+[执行协调器](../../apps/backend/services/canvas/internal/application/task/async_execution.go)在写检查点或终态前锁定派发记录，
+复验执行令牌和租约。终态写入与派发完成使用同一事务，任一失败均回滚。过期执行者不能续租或覆盖新执行者，
+已结束任务残留的到期派发记录由领取流程移除。
+[取消归档](../../apps/backend/services/canvas/internal/application/canvasarchive/service.go)先校验归属，在事务内按派发记录、归档记录、任务记录的顺序加锁，与 worker 一致。等待派发锁后重新读取任务状态。若 worker 已提交终态，取消直接返回。若取消先完成，后续检查点和终态写入会因丢失执行权而失败。两种交错由[并发测试](../../apps/backend/services/canvas/internal/infrastructure/persistence/task/local_archive_integration_test.go)验证。
+
+项目列表、资源统计和画布素材查询只读取已有的官方资源。查询不会触发预置音色上传或后台对账。已有官方资源仍受只读约束。
+
 ## 画布助手
 
-Studio 通过 `/api/canvas-server` 访问助手。打开时 `GET /projects/{projectId}/canvases/{canvasId}/assistant` 返回已绑定的 `id` 或空对象。首次发送调用同路径 POST。服务验证项目权限与租户、工作区、画布归属，在 [绑定表](../../apps/backend/services/canvas/migrations/v1.0.0/v1.0.0.1.up.sql) 预留唯一 ID 和非敏感的初始化参数。锁定预留行后创建 Runtime Session，确认成功才清除参数并对读取方可见。请求中断后下次发送重用同一预留记录。附件上传或首次消息提交中断时可能已有一条空会话。
+Studio 通过 `/api/canvas-server` 访问助手。打开时 `GET /projects/{projectId}/canvases/{canvasId}/assistant` 返回已绑定的 `id` 或空对象。首次发送调用同路径 POST。服务验证项目权限与租户、工作区、画布归属，在 [绑定表](../../apps/backend/services/canvas/migrations/v1.0.0/v1.0.0.1.up.sql) 预留唯一 ID 和非敏感的初始化参数。[初始化用例](../../apps/backend/services/canvas/internal/application/assistant/service.go)通过短事务领取初始化租约，
+释放数据库锁后调用 Runtime。只有当前令牌能确认绑定，确认成功才清除初始化参数并对读取方可见。
+并发请求等待读取结果。失败释放或租约过期后，接手者复用同一请求 ID 和原始参数，覆盖远端成功但响应丢失的情况。附件上传或首次消息提交中断时可能已有一条空会话。
 
 `/conversations/{id}` 及其子资源每次重新查找有效项目和画布并校验权限。协作者共用历史、模型和审批档位。打开助手读取 Runtime 消息和未解决的交互，活动 Turn 可通过 [SSE 续流](../ADR/chat-stream-resumption.md)。已空闲的页面没有跨设备新消息通知。只有原始提交页面执行本轮页面工具。画布或项目软删除后拒绝访问，画布物理删除时级联移除绑定。此流程不清除 Runtime journal。
 

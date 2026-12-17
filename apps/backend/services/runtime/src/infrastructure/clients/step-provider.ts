@@ -6,9 +6,9 @@ import {
 import { z } from "zod";
 
 import type { RuntimeProviderCapability, TurnCapabilities } from "../../application/agent/runs/capabilities.js";
+import { toolGrantSchema, providerCapabilitySchema } from "../../application/capability.js";
 import { sessionProduct } from "../../application/product.js";
 import { getServerSettings } from "../../config/server.js";
-import { toolGrantSchema, providerCapabilitySchema } from "../provider/capability.js";
 
 const skillFileSchema = z.union([
   z.object({ storageKind: z.literal("inline"), mimeType: z.string().nullable(), content: z.string() }).strict(),
@@ -69,12 +69,7 @@ const renewedTurnCapabilitiesSchema = z
   })
   .strict();
 
-type ModelSelection = { providerId: string; model: string };
-
-export function matchesModel(provider: Pick<RuntimeProviderCapability, "id" | "model">, selected: ModelSelection) {
-  return provider.id === selected.providerId && provider.model === selected.model;
-}
-
+import { matchesModel, type ModelSelection } from "../../application/agent/runs/capabilities.js";
 function productServiceUrl(sessionId: string) {
   const settings = getServerSettings();
   const product = sessionProduct(sessionId);

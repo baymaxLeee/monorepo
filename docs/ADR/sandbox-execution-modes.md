@@ -185,7 +185,7 @@ Desktop 的本地隔离后端是 macOS Seatbelt。Cloud 在租户 guest 中使�
 4. 共享 `firstAttemptPermissionProfile` 冻结首次执行权限。命令前缀授权在存在 mandatory deny-read 时保留整个原 profile。显式升级且获本次批准才可扩大写范围，并继续实施读拒绝、只读根和网络约束。Desktop 与 Cloud 只消费冻结的 profile，分别在本机和 guest 内执行；只有 `disabled` 选择原生执行，不能实施的 profile 直接返回失败。
 5. executor 用 typed result 区分普通非零退出、启动错误、timeout、filesystem denial、network denial 与 sandbox unavailable。平台 adapter 可以用 OS violation 事件或有界 exit/output signature 归类，但必须集中实现并测试后返回统一类型；executor、工具和业务层不得各自用任意 stderr regex 猜测升级。
 6. 已经返回的 sandbox 拒绝按失败结算。命令可能在拒绝前写过文件；新授权不能证明重跑安全。
-7. [命令会话](../../packages/runtime-core/src/unified-exec/command-sessions.ts)先绑定当前调用的网络审查权限。[本地](../../packages/runtime-local/src/sandbox.ts)在 supervisor 发出启动事件后、[云端](../../apps/backend/services/runtime/src/application/agent/adapters/cloud-sandbox.ts)在收到 guest 启动回执后调用 `ProcessIO.started`，交互命令同时注册输入通道。此时才开始首次输出等待。启动前若已失败或终止，直接返回失败或终态，不暴露运行中的会话。
+7. [命令会话](../../packages/runtime-core/src/unified-exec/command-sessions.ts)先绑定当前调用的网络审查权限。[本地](../../packages/runtime-local/src/sandbox.ts)在 supervisor 发出启动事件后、[云端](../../apps/backend/services/runtime/src/infrastructure/host/adapters/cloud-sandbox.ts)在收到 guest 启动回执后调用 `ProcessIO.started`，交互命令同时注册输入通道。此时才开始首次输出等待。启动前若已失败或终止，直接返回失败或终态，不暴露运行中的会话。
 8. HTTP 或 CONNECT 绑定执行环境、协议、主机、端口和仍然有效的 Attempt。同一 Attempt 与目标的并发连接共享一次裁决，最后一个等待者取消后撤回请求。保留进程在两次调用之间的连接由 `DeferredNetworkApproval` 等待有效的 poll 或 stdin，再用启动命令和当前许可审查。进程退出时取消等待。人工决定和自动审查使用同一目标，只有明确的会话授权才可跨调用复用。
 9. [`stdinRequirement`](../../packages/runtime-core/src/unified-exec/stdin-approval.ts) 对照进程启动权限与当前权限逐次判定终端输入。空输入只轮询输出。需要审查的输入只允许单次决定，含 NUL 或转义后的输入、权限详情与理由合计超过 8,000 字节时直接拒绝。
 
@@ -351,9 +351,9 @@ stateDiagram-v2
     Releasing --> Absent: 已释放相应执行范围
 ```
 
-图中同时展示 guest 是否存在与执行成员的退出路径。[执行记录](../../apps/backend/services/runtime/src/application/agent/runs/sandbox-executions.ts)按 attempt 保存。子执行退出只释放自己的范围。根执行交回实例时记录 `released` 和具体 outcome，包括 `retained`、`destroyed`、`resource_missing` 或 `superseded`。保留的 guest 仍受控制器硬期限约束。
+图中同时展示 guest 是否存在与执行成员的退出路径。[执行记录](../../apps/backend/services/runtime/src/infrastructure/host/runs/sandbox-executions.ts)按 attempt 保存。子执行退出只释放自己的范围。根执行交回实例时记录 `released` 和具体 outcome，包括 `retained`、`destroyed`、`resource_missing` 或 `superseded`。保留的 guest 仍受控制器硬期限约束。
 
-同一 run 的模型推理间隔和连续工具调用复用实例，不在每条命令后销毁。[根执行清理](../../apps/backend/services/runtime/src/application/agent/adapters/sandbox-lease.ts)在没有其他成员时才冻结 workspace、提交 Storage 和 effect ledger，再把 guest 标记 retained；后续 run 可以在保温窗口和物理硬期限内复用同一个 Session guest，但必须通过新 generation 重绑，并先与 Storage 当前清单对账。该优化不提供长期 idle Pod，也不让进程、PID、输出日志、source staging、`.home` 或 `/tmp` 跨 attempt 继承。
+同一 run 的模型推理间隔和连续工具调用复用实例，不在每条命令后销毁。[根执行清理](../../apps/backend/services/runtime/src/infrastructure/host/adapters/sandbox-lease.ts)在没有其他成员时才冻结 workspace、提交 Storage 和 effect ledger，再把 guest 标记 retained；后续 run 可以在保温窗口和物理硬期限内复用同一个 Session guest，但必须通过新 generation 重绑，并先与 Storage 当前清单对账。该优化不提供长期 idle Pod，也不让进程、PID、输出日志、source staging、`.home` 或 `/tmp` 跨 attempt 继承。
 
 ### “结束”与“空闲”
 
@@ -433,7 +433,7 @@ Runtime server 数据库按 [Session Runtime 的绿地模型](session-runtime.md
 
 ### 云端编辑
 
-没有活动实例时，用户可以通过 Runtime 直接保存到 Storage 并更新会话文件引用。[工作区编辑](../../apps/backend/services/runtime/src/application/cloud-workspace-edit.ts)在恢复中或归属不确定时返回 `workspace_busy`，客户端确认当前版本后重试。
+没有活动实例时，用户可以通过 Runtime 直接保存到 Storage 并更新会话文件引用。[工作区编辑](../../apps/backend/services/runtime/src/infrastructure/host/workspace/cloud-workspace-edit.ts)在恢复中或归属不确定时返回 `workspace_busy`，客户端确认当前版本后重试。
 
 实例存在时，用户和 Agent 的文件操作通过同一个会话协调入口到达同一工作目录。用户编辑保存携带读取时的基线；冲突保留草稿，不替换令牌重试旧内容，也不自动另存为。
 
@@ -515,7 +515,7 @@ Runtime server 数据库按 [Session Runtime 的绿地模型](session-runtime.md
 
 ## 当前差距、实施边界与验收
 
-云端 [Cloud Kernel host](../../apps/backend/services/runtime/src/application/agent/runs/cloud-kernel-host.ts) 通过 [RunSandbox adapter](../../apps/backend/services/runtime/src/application/agent/adapters/cloud-sandbox.ts) 使用 [Runtime Sandbox Engine](../../apps/backend/services/runtime/src/sandbox/engine.ts)。shared [`driveKernel`](../../packages/runtime-core/src/execution/core/kernel-host.ts) 独占 ModelRun、Call、Interaction 与 next-action 语义；Cloud 只执行已 claim 的 effect。controller 按 Session 命名物理 guest，按 attempt/generation 管理执行权、期限、finalization 和回收。
+云端 [Cloud Kernel host](../../apps/backend/services/runtime/src/infrastructure/host/runs/cloud-kernel-host.ts) 通过 [RunSandbox adapter](../../apps/backend/services/runtime/src/infrastructure/host/adapters/cloud-sandbox.ts) 使用 [Runtime Sandbox Engine](../../apps/backend/services/runtime/src/sandbox/engine.ts)。shared [`driveKernel`](../../packages/runtime-core/src/execution/core/kernel-host.ts) 独占 ModelRun、Call、Interaction 与 next-action 语义；Cloud 只执行已 claim 的 effect。controller 按 Session 命名物理 guest，按 attempt/generation 管理执行权、期限、finalization 和回收。
 
 云端代码使用稳定路径恢复、warm inventory/Storage 对账、静止文件清单、新增/修改/删除自动提交、内容与路径 generation fencing，以及成员退出、工作区分离、最终写回和崩溃后的对账回收。`upload_artifacts` 在恢复工作区基准后批量发布当轮交付物，包含再次请求的既有文件。生成工具已在当轮发布的媒体可直接引用。工作区持久化独立于显式发布。每次发布的 occurrence 绑定文件和精确版本，供子任务预览校验。相同内容沿用原 revision 和 ETag。
 
@@ -580,10 +580,10 @@ Cloud 的工作区、沙箱终态与产物发布记录由 Runtime 持久化，De
 | 旧 worker 迟到、删除会话、并发新 run | 旧写入和错误实例删除被拒绝 |
 | 配额、缓存和垃圾回收 | 不截断文件，不删有效引用，不保留无界实例或历史对象 |
 
-云端 [SandboxLease](../../apps/backend/services/runtime/src/application/agent/adapters/sandbox-lease.ts) 在首次使用时先登记 attempt 所有权并分配 workspace generation，再重绑或创建 guest、对账 workspace。关闭期间等待创建结果，撤销进程句柄，冻结并发布 workspace，成功后 `retain_scope`；只有初始化失败才走 fenced destroy。登记失败不会删除可能已属于新 generation 的 Session guest；可恢复的保存或 retain 失败由 finalizing journal 留给 reconciler。共享 [ProcessManager](../../packages/runtime-core/src/unified-exec/process-manager.ts) 先移除全部进程 ID，再逐个调用终止回调，确保回调重入与个别终止失败都不能留下可寻址的旧句柄。
+云端 [SandboxLease](../../apps/backend/services/runtime/src/infrastructure/host/adapters/sandbox-lease.ts) 在首次使用时先登记 attempt 所有权并分配 workspace generation，再重绑或创建 guest、对账 workspace。关闭期间等待创建结果，撤销进程句柄，冻结并发布 workspace，成功后 `retain_scope`；只有初始化失败才走 fenced destroy。登记失败不会删除可能已属于新 generation 的 Session guest；可恢复的保存或 retain 失败由 finalizing journal 留给 reconciler。共享 [ProcessManager](../../packages/runtime-core/src/unified-exec/process-manager.ts) 先移除全部进程 ID，再逐个调用终止回调，确保回调重入与个别终止失败都不能留下可寻址的旧句柄。
 
-工作区有其他成员时，[执行记录](../../apps/backend/services/runtime/src/application/agent/runs/sandbox-executions.ts) 先分离退出的执行者。宿主正常退出和失租接管使用相同的成员判定。子任务仍在运行时保留根 guest，延迟首次访问也使用原文件树。`sandbox-assets/integration/delegation.ts` 验证父 Turn 挂起、取消、失败和失租下的共享写入与唯一最终快照。
+工作区有其他成员时，[执行记录](../../apps/backend/services/runtime/src/infrastructure/host/runs/sandbox-executions.ts) 先分离退出的执行者。宿主正常退出和失租接管使用相同的成员判定。子任务仍在运行时保留根 guest，延迟首次访问也使用原文件树。`sandbox-assets/integration/delegation.ts` 验证父 Turn 挂起、取消、失败和失租下的共享写入与唯一最终快照。
 
-现有测试入口包括 [cloud sandbox tests](../../apps/backend/services/runtime/src/application/agent/adapters/cloud-sandbox.test.ts)、[Engine tests](../../apps/backend/services/runtime/src/sandbox/engine.test.ts)、[runtime tests](../../apps/backend/services/runtime/src/sandbox/runtime.test.ts) 和 [Docker integration](../../apps/backend/services/runtime/sandbox-assets/integration/docker.ts)。新增行为需增加能复现失败的测试，不能把已有 suite 当作目标能力已验证。
+现有测试入口包括 [cloud sandbox tests](../../apps/backend/services/runtime/src/infrastructure/host/adapters/cloud-sandbox.test.ts)、[Engine tests](../../apps/backend/services/runtime/src/sandbox/engine.test.ts)、[runtime tests](../../apps/backend/services/runtime/src/sandbox/runtime.test.ts) 和 [Docker integration](../../apps/backend/services/runtime/sandbox-assets/integration/docker.ts)。新增行为需增加能复现失败的测试，不能把已有 suite 当作目标能力已验证。
 
 实施时运行受影响的 Chat、Sandbox、Storage、Admin/Gateway 边界测试与构建，契约变化运行 `just sync` 并验证消费者；执行层需通过 `just test-sandbox-integration` 和目标生产隔离环境故障验证。本地路径在阻断云端业务服务时验证鉴权、参数约束、配额、取消、重试与无正文落盘；绿地 migration 验证 fresh apply、幂等 schema check 和约束，不为旧 execution/scope 数据建立升级用例。本地须在发布支持矩阵内的真实 macOS 签名包验证隔离、外部编辑和进程树清理，其他系统验证明确拒绝。单元测试不能替代这些检查。仅编写本 ADR 时运行链接、命令、内容一致性检查与 `just check-repo`，不据此声称运行时行为通过。

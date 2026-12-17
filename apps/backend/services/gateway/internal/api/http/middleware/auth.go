@@ -1,7 +1,6 @@
 package middleware
 
 import (
-	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
@@ -36,7 +35,7 @@ type TokenVerifier func(token string, now time.Time) (Claims, error)
 
 func IdentityPropagation(verify TokenVerifier, publicPathPrefixes, publicExactPaths, optionalAuthPathPrefixes []string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		w, r := c.Writer, c.Request
+		r := c.Request
 		r.Header.Del(HeaderAuthTenantID)
 		r.Header.Del(HeaderAuthUserID)
 		r.Header.Del(HeaderAuthEmail)
@@ -67,14 +66,14 @@ func IdentityPropagation(verify TokenVerifier, publicPathPrefixes, publicExactPa
 		}
 
 		if raw == "" {
-			writeProblem(w, http.StatusUnauthorized,
+			abortProblem(c, http.StatusUnauthorized,
 				"missing_access_token", "access token is required")
 			return
 		}
 
 		claims, err := verify(raw, time.Now().UTC())
 		if err != nil {
-			writeProblem(w, http.StatusUnauthorized,
+			abortProblem(c, http.StatusUnauthorized,
 				"invalid_access_token", "access token is invalid")
 			return
 		}
@@ -143,15 +142,4 @@ func isPublicExact(method, path string, entries []string) bool {
 		}
 	}
 	return false
-}
-
-func writeProblem(w http.ResponseWriter, status int, title, detail string) {
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"type":   "about:blank",
-		"title":  title,
-		"detail": detail,
-		"status": status,
-	})
 }

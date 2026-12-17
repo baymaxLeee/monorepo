@@ -30,7 +30,6 @@ type Service struct {
 	clock            Clock
 	children         ProjectChildCleaner
 	cleanupFailure   CleanupFailureReporter
-	officialAssets   OfficialMaterializer
 	modelPermissions ModelPermissionGateway
 	usagePolicies    ProjectUsagePolicyGateway
 	quota            ProjectQuota
@@ -46,15 +45,6 @@ type uploadIntentResolver interface {
 }
 
 type Option func(*Service)
-
-// WithOfficialMaterialization 开启项目列表上的官方预置补齐。未配置时读路径行为不变。
-func WithOfficialMaterialization(materializer OfficialMaterializer) Option {
-	return func(service *Service) {
-		if materializer != nil {
-			service.officialAssets = materializer
-		}
-	}
-}
 
 func WithProjectChildCleanup(cleaner ProjectChildCleaner, reporter CleanupFailureReporter) Option {
 	return func(service *Service) {
@@ -902,11 +892,6 @@ func (s *Service) List(ctx context.Context, input ListInput) ([]domainproject.Pr
 	}
 	if direction != SortAscending && direction != SortDescending {
 		return nil, 0, errno.New(errno.ErrInvalidArgument)
-	}
-	// 项目列表是进入工作台的必经入口，因此在此处补齐本 scope 的官方预置。实现自行短路，
-	// 稳定态不产生额外查询；失败不影响本次读取，仅由其内部上报。
-	if s.officialAssets != nil {
-		s.officialAssets.MaterializeForScope(ctx, input.Scope)
 	}
 
 	projects, total, err := s.repository.List(ctx, ListQuery{

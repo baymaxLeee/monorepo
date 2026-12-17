@@ -1,39 +1,17 @@
+import { periodic } from "@backend/platform-node/lifecycle";
+
 import { isTaskCancelled } from "./notify.js";
 
-const CANCELLATION_POLL_MS = 250;
-
-export function observeTaskCancellation(workflowRunId: string): {
-  signal: AbortSignal;
-  dispose: () => void;
-} {
+export function observeTaskCancellation(workflowRunId: string): { signal: AbortSignal; dispose: () => Promise<void> } {
   const controller = new AbortController();
-  let disposed = false;
-  let checking = false;
-  const check = async () => {
-    if (disposed || checking || controller.signal.aborted) {
-      return;
-    }
-    checking = true;
-    try {
-      if (await isTaskCancelled(workflowRunId)) {
+  const dispose = periodic(
+    250,
+    async () => {
+      if (!controller.signal.aborted && (await isTaskCancelled(workflowRunId)))
         controller.abort(new DOMException("task cancelled", "AbortError"));
-      }
-    } catch (error) {
-      console.error("[tools-server] cancellation status check failed", {
-        workflowRunId,
-        error,
-      });
-    } finally {
-      checking = false;
-    }
-  };
-  void check();
-  const timer = setInterval(() => void check(), CANCELLATION_POLL_MS);
-  return {
-    signal: controller.signal,
-    dispose: () => {
-      disposed = true;
-      clearInterval(timer);
     },
-  };
+    (error) => console.error("[tools-server] cancellation status check failed", { workflowRunId, error }),
+    true,
+  );
+  return { signal: controller.signal, dispose };
 }

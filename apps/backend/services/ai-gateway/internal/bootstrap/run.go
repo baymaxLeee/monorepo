@@ -2,12 +2,12 @@ package bootstrap
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"time"
+
+	"github.com/example/monorepo/httpserver-go/lifecycle"
 
 	httpapi "github.com/example/monorepo/ai-gateway/internal/api/http"
 	rpcapi "github.com/example/monorepo/ai-gateway/internal/api/rpc"
@@ -55,47 +55,12 @@ func Run(ctx context.Context) error {
 	if _, err = repository.ReconcileStaleAttempts(ctx, clock.Now().Add(-5*time.Minute), clock.Now(), 500); err != nil {
 		return fmt.Errorf("reconcile stale AI provider attempts: %w", err)
 	}
-	reconcileCtx, stopReconcile := context.WithCancel(ctx)
-	defer stopReconcile()
-	go reconcileAttempts(reconcileCtx, repository, clock)
 	service := &application.Service{Repository: repository, Cipher: cipher, Transport: providerhttp.NewClient(0), Clock: clock}
 	providers := application.ProviderService{Repository: repository, Keys: cipher, Errors: persistence.ErrorClassifier{}, Probe: providerprobe.New()}
 	server := &http.Server{Addr: ":" + cfg.Port, Handler: httpapi.New(service, providers, func(request *http.Request) error { return repository.Ping(request.Context()) }, func(caller, token string) bool { return authenticated(cfg.InternalServiceTokens, caller, token) }), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 0, WriteTimeout: 0, IdleTimeout: 120 * time.Second}
-	rpcListener, err := net.Listen("tcp", ":"+cfg.RPCPort)
-	if err != nil {
-		return fmt.Errorf("listen on AI Gateway RPC port: %w", err)
-	}
 	rpcServer := innerruntime.NewServer(innerruntime.ServerOptions{Authenticator: innerruntime.TokenAuthenticator(cfg.InternalServiceTokens), Authorizer: rpcapi.Authorizer()})
 	rpcapi.Register(rpcServer, providers, cfg.DataPlaneURL)
-	errorsCh := make(chan error, 2)
-	go func() {
-		slog.Info("AI Gateway service starting", "port", cfg.Port, "environment", cfg.Environment)
-		errorsCh <- server.ListenAndServe()
-	}()
-	go func() {
-		slog.Info("AI Gateway RPC service starting", "port", cfg.RPCPort)
-		errorsCh <- rpcServer.Serve(rpcListener)
-	}()
-	defer rpcServer.Stop()
-	select {
-	case err = <-errorsCh:
-		if errors.Is(err, http.ErrServerClosed) || errors.Is(err, net.ErrClosed) {
-			return nil
-		}
-		return err
-	case <-ctx.Done():
-		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer shutdownCancel()
-		httpErr := server.Shutdown(shutdownCtx)
-		stopped := make(chan struct{})
-		go func() { rpcServer.GracefulStop(); close(stopped) }()
-		select {
-		case <-stopped:
-		case <-shutdownCtx.Done():
-			rpcServer.Stop()
-		}
-		return httpErr
-	}
+	return (lifecycle.Host{HTTP: server, ShutdownTimeout: 30 * time.Second, RPC: rpcServer, RPCAddr: ":" + cfg.RPCPort, Workers: []lifecycle.Worker{func(ctx context.Context) { reconcileAttempts(ctx, repository, clock) }}}).Run(ctx)
 }
 
 func reconcileAttempts(ctx context.Context, repository application.AttemptReconciler, clock application.Clock) {

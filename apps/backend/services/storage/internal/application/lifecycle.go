@@ -7,14 +7,14 @@ import (
 )
 
 type Collector struct {
-	repository   Repository
-	storage      BlobStore
+	repository   CollectionRepository
+	storage      CleanupStorage
 	clock        Clock
 	candidateAge time.Duration
 	retention    time.Duration
 }
 
-func NewCollector(repository Repository, storage BlobStore, clock Clock, candidateAge, retention time.Duration) *Collector {
+func NewCollector(repository CollectionRepository, storage CleanupStorage, clock Clock, candidateAge, retention time.Duration) *Collector {
 	return &Collector{repository: repository, storage: storage, clock: clock, candidateAge: candidateAge, retention: retention}
 }
 

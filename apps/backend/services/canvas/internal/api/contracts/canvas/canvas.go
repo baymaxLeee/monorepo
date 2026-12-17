@@ -1,8 +1,6 @@
 package canvas
 
 import (
-	"database/sql"
-	"database/sql/driver"
 	"fmt"
 
 	"github.com/example/monorepo/canvas/internal/api/contracts/common"
@@ -36,19 +34,6 @@ func CanvasViewModeFromString(s string) (CanvasViewMode, error) {
 }
 
 func CanvasViewModePtr(v CanvasViewMode) *CanvasViewMode { return &v }
-func (p *CanvasViewMode) Scan(value interface{}) (err error) {
-	var result sql.NullInt64
-	err = result.Scan(value)
-	*p = CanvasViewMode(result.Int64)
-	return
-}
-
-func (p *CanvasViewMode) Value() (driver.Value, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return int64(*p), nil
-}
 
 // ProjectCanvasSortField 定义剧集列表支持的排序字段。
 type ProjectCanvasSortField int64
@@ -74,19 +59,6 @@ func ProjectCanvasSortFieldFromString(s string) (ProjectCanvasSortField, error) 
 }
 
 func ProjectCanvasSortFieldPtr(v ProjectCanvasSortField) *ProjectCanvasSortField { return &v }
-func (p *ProjectCanvasSortField) Scan(value interface{}) (err error) {
-	var result sql.NullInt64
-	err = result.Scan(value)
-	*p = ProjectCanvasSortField(result.Int64)
-	return
-}
-
-func (p *ProjectCanvasSortField) Value() (driver.Value, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return int64(*p), nil
-}
 
 // CanvasVideoArchiveExportStatus 是剧集视频压缩包导出的生命周期状态。
 type CanvasVideoArchiveExportStatus int64
@@ -134,19 +106,6 @@ func CanvasVideoArchiveExportStatusFromString(s string) (CanvasVideoArchiveExpor
 func CanvasVideoArchiveExportStatusPtr(v CanvasVideoArchiveExportStatus) *CanvasVideoArchiveExportStatus {
 	return &v
 }
-func (p *CanvasVideoArchiveExportStatus) Scan(value interface{}) (err error) {
-	var result sql.NullInt64
-	err = result.Scan(value)
-	*p = CanvasVideoArchiveExportStatus(result.Int64)
-	return
-}
-
-func (p *CanvasVideoArchiveExportStatus) Value() (driver.Value, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return int64(*p), nil
-}
 
 // ProjectCanvasVideoArchiveExportSortField 定义视频压缩包导出列表支持的排序字段。
 type ProjectCanvasVideoArchiveExportSortField int64
@@ -173,19 +132,6 @@ func ProjectCanvasVideoArchiveExportSortFieldFromString(s string) (ProjectCanvas
 
 func ProjectCanvasVideoArchiveExportSortFieldPtr(v ProjectCanvasVideoArchiveExportSortField) *ProjectCanvasVideoArchiveExportSortField {
 	return &v
-}
-func (p *ProjectCanvasVideoArchiveExportSortField) Scan(value interface{}) (err error) {
-	var result sql.NullInt64
-	err = result.Scan(value)
-	*p = ProjectCanvasVideoArchiveExportSortField(result.Int64)
-	return
-}
-
-func (p *ProjectCanvasVideoArchiveExportSortField) Value() (driver.Value, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return int64(*p), nil
 }
 
 // ProjectCanvasStats 汇总项目剧集下的业务统计信息。

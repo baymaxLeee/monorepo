@@ -27,21 +27,18 @@ var (
 )
 
 type Service struct {
-	repository     Repository
-	snapshots      SelectedVideoSnapshotStore
-	runs           TaskRunStore
-	dispatches     AsyncDispatchStore
-	transactions   TransactionManager
-	ids            IDGenerator
-	clock          Clock
-	lifecycle      LifecycleStore
-	cancelRuns     TaskRunCancellationStore
-	deleteDispatch AsyncDispatchDeleteStore
-	executions     ExecutionStore
-	executionRuns  ExecutionTaskStore
-	storageQuota   StorageQuota
-	canvasAccess   CanvasAccessValidator
-	claimIntents   ClaimIntentStore
+	repository   Repository
+	snapshots    SelectedVideoSnapshotStore
+	runs         TaskRunStore
+	dispatches   AsyncDispatchStore
+	transactions TransactionManager
+	ids          IDGenerator
+	clock        Clock
+	lifecycle    LifecycleStore
+	executions   ExecutionStore
+	storageQuota StorageQuota
+	canvasAccess CanvasAccessValidator
+	claimIntents ClaimIntentStore
 }
 
 type Option func(*Service)
@@ -56,13 +53,6 @@ func WithClaimIntents(store ClaimIntentStore) Option {
 
 func WithCanvasAccessValidator(validator CanvasAccessValidator) Option {
 	return func(service *Service) { service.canvasAccess = validator }
-}
-
-func WithCancellation(runs TaskRunCancellationStore, dispatches AsyncDispatchDeleteStore) Option {
-	return func(service *Service) {
-		service.cancelRuns = runs
-		service.deleteDispatch = dispatches
-	}
 }
 
 type GetInput struct {
@@ -99,9 +89,6 @@ func NewService(
 	}
 	if executions, ok := repository.(ExecutionStore); ok {
 		service.executions = executions
-	}
-	if executionRuns, ok := runs.(ExecutionTaskStore); ok {
-		service.executionRuns = executionRuns
 	}
 	for _, option := range options {
 		option(service)
@@ -253,10 +240,10 @@ func (s *Service) validateCanvasAccess(ctx context.Context, scope Scope, project
 }
 
 func (s *Service) LoadExecution(ctx context.Context, taskRunID string) (Execution, error) {
-	if s.executions == nil || s.executionRuns == nil {
+	if s.executions == nil || s.runs == nil {
 		return Execution{}, errors.New("canvas video archive execution is not configured")
 	}
-	run, err := s.executionRuns.GetTaskRun(ctx, taskRunID)
+	run, err := s.runs.GetTaskRun(ctx, taskRunID)
 	if err != nil {
 		return Execution{}, err
 	}
@@ -280,11 +267,12 @@ func (s *Service) LoadExecution(ctx context.Context, taskRunID string) (Executio
 	return Execution{Export: item, Inputs: inputs}, nil
 }
 
-func (s *Service) CommitSuccess(ctx context.Context, taskRunID string, result SuccessResult) error {
-	if s.executions == nil || s.executionRuns == nil || result.AssetID == "" || result.RevisionID == "" || result.SHA256 == "" || result.Size <= 0 || result.RetentionStartedAt.IsZero() {
+func (s *Service) CommitSuccess(ctx context.Context, attempt applicationtask.Attempt, result SuccessResult) error {
+	taskRunID := attempt.TaskRunID()
+	if s.executions == nil || s.runs == nil || result.AssetID == "" || result.RevisionID == "" || result.SHA256 == "" || result.Size <= 0 || result.RetentionStartedAt.IsZero() {
 		return errors.New("invalid canvas video archive success result")
 	}
-	run, err := s.executionRuns.GetTaskRun(ctx, taskRunID)
+	run, err := s.runs.GetTaskRun(ctx, taskRunID)
 	if err != nil {
 		return err
 	}
@@ -313,7 +301,7 @@ func (s *Service) CommitSuccess(ctx context.Context, taskRunID string, result Su
 	now := s.clock.Now()
 	retentionUntil := result.RetentionStartedAt.Add(7 * 24 * time.Hour)
 	finishedAt := now
-	return s.transactions.WithinTransaction(ctx, func(txCtx context.Context) error {
+	return attempt.Finish(ctx, func(txCtx context.Context) error {
 		detailUpdated, updateErr := s.executions.CommitSuccess(txCtx, taskRunID, domaintask.StatusRunning, result, retentionUntil, now)
 		if updateErr != nil {
 			return updateErr
@@ -321,7 +309,7 @@ func (s *Service) CommitSuccess(ctx context.Context, taskRunID string, result Su
 		if !detailUpdated {
 			return errLifecycleCASLost
 		}
-		runUpdated, updateErr := s.executionRuns.UpdateTaskRun(txCtx, run, applicationtask.TaskRunUpdate{Status: domaintask.StatusSucceeded, FinishedAt: &finishedAt}, now)
+		runUpdated, updateErr := s.runs.UpdateTaskRun(txCtx, run, applicationtask.TaskRunUpdate{Status: domaintask.StatusSucceeded, FinishedAt: &finishedAt}, now)
 		if updateErr != nil {
 			return updateErr
 		}
@@ -356,11 +344,12 @@ func workspaceValue(value *string) string {
 	return strings.TrimSpace(*value)
 }
 
-func (s *Service) RecordOutput(ctx context.Context, taskRunID string, result SuccessResult) error {
-	if s.executions == nil || s.executionRuns == nil || result.AssetID == "" || result.RevisionID == "" || result.SHA256 == "" || result.Size <= 0 || result.RetentionStartedAt.IsZero() {
+func (s *Service) RecordOutput(ctx context.Context, attempt applicationtask.Attempt, result SuccessResult) error {
+	taskRunID := attempt.TaskRunID()
+	if s.executions == nil || s.runs == nil || result.AssetID == "" || result.RevisionID == "" || result.SHA256 == "" || result.Size <= 0 || result.RetentionStartedAt.IsZero() {
 		return errors.New("invalid canvas video archive output checkpoint")
 	}
-	run, err := s.executionRuns.GetTaskRun(ctx, taskRunID)
+	run, err := s.runs.GetTaskRun(ctx, taskRunID)
 	if err != nil {
 		return err
 	}
@@ -378,7 +367,7 @@ func (s *Service) RecordOutput(ctx context.Context, taskRunID string, result Suc
 		}
 		return errors.New("canvas video archive output checkpoint conflicts with persisted output")
 	}
-	return s.transactions.WithinTransaction(ctx, func(txCtx context.Context) error {
+	return attempt.Checkpoint(ctx, func(txCtx context.Context) error {
 		updated, updateErr := s.executions.RecordOutput(
 			txCtx, taskRunID, domaintask.StatusRunning, result, s.clock.Now(),
 		)
@@ -398,11 +387,12 @@ func (s *Service) RecordOutput(ctx context.Context, taskRunID string, result Suc
 	})
 }
 
-func (s *Service) CommitFailure(ctx context.Context, taskRunID string) error {
-	if s.lifecycle == nil || s.executionRuns == nil {
+func (s *Service) CommitFailure(ctx context.Context, attempt applicationtask.Attempt) error {
+	taskRunID := attempt.TaskRunID()
+	if s.lifecycle == nil || s.runs == nil {
 		return errors.New("canvas video archive failure convergence is not configured")
 	}
-	run, err := s.executionRuns.GetTaskRun(ctx, taskRunID)
+	run, err := s.runs.GetTaskRun(ctx, taskRunID)
 	if err != nil {
 		return err
 	}
@@ -421,7 +411,7 @@ func (s *Service) CommitFailure(ctx context.Context, taskRunID string) error {
 		Status: domaintask.StatusFailed, ErrorCode: archiveExportFailureCode,
 		ErrorMessage: archiveExportFailureMessage, FinishedAt: &finishedAt,
 	}
-	return s.transactions.WithinTransaction(ctx, func(txCtx context.Context) error {
+	return attempt.Finish(ctx, func(txCtx context.Context) error {
 		detailUpdated, updateErr := s.lifecycle.UpdateLifecycle(txCtx, taskRunID, run.Status, update, now)
 		if updateErr != nil {
 			return updateErr
@@ -429,7 +419,7 @@ func (s *Service) CommitFailure(ctx context.Context, taskRunID string) error {
 		if !detailUpdated {
 			return errLifecycleCASLost
 		}
-		runUpdated, updateErr := s.executionRuns.UpdateTaskRun(txCtx, run, applicationtask.TaskRunUpdate{
+		runUpdated, updateErr := s.runs.UpdateTaskRun(txCtx, run, applicationtask.TaskRunUpdate{
 			Status: domaintask.StatusFailed, ErrorCode: archiveExportFailureCode,
 			ErrorMessage: archiveExportFailureMessage, FinishedAt: &finishedAt,
 		}, now)
@@ -444,25 +434,29 @@ func (s *Service) CommitFailure(ctx context.Context, taskRunID string) error {
 }
 
 func (s *Service) Cancel(ctx context.Context, input GetInput) error {
-	if s.lifecycle == nil || s.cancelRuns == nil || s.deleteDispatch == nil {
+	if s.lifecycle == nil || s.runs == nil || s.dispatches == nil {
 		return errors.New("canvas video archive cancellation is not configured")
 	}
 	if _, err := s.repository.Get(ctx, input.Scope, input.ProjectID, input.CanvasID, input.TaskRunID); err != nil {
 		return err
 	}
-	// The scoped export read above establishes ownership. Cancellation must also
-	// reach hidden runs after their parent was deleted.
-	run, err := s.cancelRuns.GetTaskRun(ctx, input.TaskRunID)
-	if err != nil {
-		return err
-	}
-	if run.Terminal() {
-		return nil
-	}
-	now := s.clock.Now()
-	finishedAt := now
-	update := applicationtask.TaskRunUpdate{Status: domaintask.StatusCancelled, FinishedAt: &finishedAt}
-	err = s.transactions.WithinTransaction(ctx, func(txCtx context.Context) error {
+	// The scoped read establishes ownership even after the parent was hidden.
+	return s.transactions.WithinTransaction(ctx, func(txCtx context.Context) error {
+		// Match the worker's lock order. A concurrent finish may have consumed
+		// the dispatch while we waited, so read the task state after the lock.
+		if _, err := s.dispatches.LockAsyncDispatch(txCtx, input.TaskRunID); err != nil && !errors.Is(err, applicationtask.ErrNotFound) {
+			return err
+		}
+		run, err := s.runs.GetTaskRun(txCtx, input.TaskRunID)
+		if err != nil {
+			return err
+		}
+		if run.Terminal() {
+			return nil
+		}
+		now := s.clock.Now()
+		finishedAt := now
+		update := applicationtask.TaskRunUpdate{Status: domaintask.StatusCancelled, FinishedAt: &finishedAt}
 		detailUpdated, updateErr := s.lifecycle.UpdateLifecycle(txCtx, run.ID, run.Status, LifecycleUpdate{Status: domaintask.StatusCancelled, FinishedAt: &finishedAt}, now)
 		if updateErr != nil {
 			return updateErr
@@ -470,19 +464,15 @@ func (s *Service) Cancel(ctx context.Context, input GetInput) error {
 		if !detailUpdated {
 			return errLifecycleCASLost
 		}
-		runUpdated, updateErr := s.cancelRuns.UpdateTaskRun(txCtx, run, update, now)
+		runUpdated, updateErr := s.runs.UpdateTaskRun(txCtx, run, update, now)
 		if updateErr != nil {
 			return updateErr
 		}
 		if !runUpdated {
 			return errLifecycleCASLost
 		}
-		if updateErr := s.deleteDispatch.DeleteAsyncDispatch(txCtx, run.ID); updateErr != nil {
-			return updateErr
-		}
-		return nil
+		return s.dispatches.DeleteAsyncDispatch(txCtx, run.ID)
 	})
-	return err
 }
 
 func archiveStorageObject(item Export, result SuccessResult) applicationquota.StorageObject {

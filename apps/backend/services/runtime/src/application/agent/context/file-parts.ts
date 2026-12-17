@@ -2,12 +2,11 @@ import { type FileUIPart, type ReasoningFileUIPart, type UIMessage } from "ai";
 
 import { RequestError } from "../../errors.js";
 import { sessionProduct } from "../../product.js";
-import { getSessionAttachment } from "../../session-files.js";
 
 export async function authorizedUserFilePart(
   sessionId: string,
   part: FileUIPart,
-  resolve = getSessionAttachment,
+  resolve: (sessionId: string, fileId: string) => Promise<{ filename: string; mime_type: string }>,
 ): Promise<FileUIPart> {
   const fileId = sessionFileIdFromUrl(part.url, sessionId);
   if (!fileId || part.providerReference != null) throw new RequestError("invalid session attachment reference");

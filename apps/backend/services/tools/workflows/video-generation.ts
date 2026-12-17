@@ -98,7 +98,7 @@ async function createVideoStep(input: VideoGenerationInput): Promise<string> {
     }
     return providerTaskId;
   } finally {
-    cancellation.dispose();
+    await cancellation.dispose();
   }
 }
 

@@ -2,11 +2,11 @@ package bootstrap
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"time"
+
+	"github.com/example/monorepo/httpserver-go/lifecycle"
 
 	httpapi "github.com/example/monorepo/admin/internal/api/http"
 	rpcapi "github.com/example/monorepo/admin/internal/api/rpc"
@@ -74,9 +74,9 @@ func Run(ctx context.Context) error {
 		storagev1.NewClaimServiceClient(storageConnection),
 		storagev1.NewDeliveryServiceClient(storageConnection),
 	)
-	go runAssetClaimRelay(ctx, application.NewAssetClaimRelay(
+	relay := application.NewAssetClaimRelay(
 		persistence.AssetClaimIntentRepository{Pool: pool}, storageClient, utcClock{},
-	))
+	)
 	skills := application.SkillService{
 		Repository: persistence.SkillRepository{Pool: pool}, Assets: storageClient, Errors: errorClassifier,
 		ArchiveMaxBytes: 256 * 1024 * 1024, ArchiveExpandedBytes: 512 * 1024 * 1024, AttachmentMaxBytes: 32 * 1024 * 1024,
@@ -91,33 +91,7 @@ func Run(ctx context.Context) error {
 	readiness := health.Readiness{Postgres: pool, Redis: redisClient}
 	handler := httpapi.New(readiness, apps, canvas, skills, benefitPackages, agentPlugins)
 	server := &http.Server{Addr: fmt.Sprintf(":%d", config.Port), Handler: handler, ReadHeaderTimeout: 10 * time.Second}
-	rpcListener, err := net.Listen("tcp", fmt.Sprintf(":%d", config.RPCPort))
-	if err != nil {
-		return fmt.Errorf("listen on admin RPC port: %w", err)
-	}
 	rpcServer := innerruntime.NewServer(innerruntime.ServerOptions{Authenticator: innerruntime.TokenAuthenticator(config.InternalServiceTokens), Authorizer: rpcapi.Authorizer()})
 	rpcapi.Register(rpcServer, canvas, &skills, benefitPackages, agentPlugins)
-	errCh := make(chan error, 2)
-	go func() { errCh <- server.ListenAndServe() }()
-	go func() { errCh <- rpcServer.Serve(rpcListener) }()
-	defer rpcServer.Stop()
-	select {
-	case err = <-errCh:
-		if errors.Is(err, http.ErrServerClosed) || errors.Is(err, net.ErrClosed) {
-			return nil
-		}
-		return err
-	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), config.ShutdownTimeout)
-		defer cancel()
-		httpErr := server.Shutdown(shutdownCtx)
-		stopped := make(chan struct{})
-		go func() { rpcServer.GracefulStop(); close(stopped) }()
-		select {
-		case <-stopped:
-		case <-shutdownCtx.Done():
-			rpcServer.Stop()
-		}
-		return httpErr
-	}
+	return (lifecycle.Host{HTTP: server, ShutdownTimeout: config.ShutdownTimeout, RPC: rpcServer, RPCAddr: fmt.Sprintf(":%d", config.RPCPort), Workers: []lifecycle.Worker{func(ctx context.Context) { runAssetClaimRelay(ctx, relay) }}}).Run(ctx)
 }

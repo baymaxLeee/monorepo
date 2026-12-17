@@ -3535,12 +3535,19 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const runtime = new LocalSessionManager(f.options);
     runtimes.push(runtime);
     const stream = runtime.openStream(id);
-    expect(stream.segment).toBeDefined();
+    expect(stream.segment).not.toBeNull();
+    expect(runtime.openStream(id).segment).toEqual(stream.segment);
     streams.length = 0;
     await runtime.stop(id);
     const types = streams.map((frame) => frame.chunk?.type ?? "eof");
     expect(types.slice(-3)).toEqual(["abort", "finish", "eof"]);
     expect(types.filter((type) => type === "finish")).toHaveLength(1);
+    expect(streams.map(({ segmentId, index }) => [segmentId, index])).toEqual(
+      streams.map((_, offset) => [stream.segment!.id, stream.segment!.nextIndex + offset]),
+    );
+    await runtime.stop(id);
+    expect(streams.filter((frame) => frame.chunk === null)).toHaveLength(1);
+    expect(runtime.openStream(id).segment).toBeNull();
   });
 
   it.each(["live", "restart"])("steering supersedes a parked approval on the same Turn (%s)", async (mode) => {
@@ -3624,4 +3631,66 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     runtimes.push(reopened);
     expect(reopened.get(f.sessionSnapshot.id).status).toBe("cancelled");
   });
+});
+
+it("binds app cancellation to its session and releases the request id on failure", async () => {
+  const pluginId = "cards@demo";
+  const callback = {
+    pluginId,
+    server: "cards",
+    tool: "search",
+    uri: "ui://cards/search",
+    bindings: {},
+    digest: "hash",
+    fingerprint: "id",
+  };
+  const signals: AbortSignal[] = [];
+  const f = await fixture(vi.fn(), {
+    resolvePlugins: (_selection, signal) =>
+      new Promise((_resolve, reject) => {
+        signals.push(signal);
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      }),
+  });
+  vi.spyOn(f.runtime.store, "snapshot").mockReturnValue({
+    ...f.sessionSnapshot,
+    pluginActivations: [{ pluginId }],
+    messages: [
+      {
+        id: "assistant",
+        role: "assistant",
+        parts: [
+          {
+            type: "dynamic-tool",
+            toolName: "mcp__cards__search",
+            toolCallId: "call",
+            input: {},
+            toolMetadata: { agent: { source: "mcp", pluginId } },
+            state: "output-available",
+            output: {
+              ok: true,
+              status: "completed",
+              data: { _meta: { mcpAppResource: { uri: callback.uri, callback } } },
+            },
+          },
+        ],
+      },
+    ],
+  });
+  const id = f.sessionSnapshot.id;
+  const requestId = randomUUID();
+  const start = () => f.runtime.callAppTool(id, requestId, "call", "search", {});
+  const first = expect(start()).rejects.toThrow("未完成");
+  await expect(start()).rejects.toThrow("不可用");
+  f.runtime.cancelAppCall("other-session", requestId);
+  expect(signals).toHaveLength(1);
+  expect(signals[0].aborted).toBe(false);
+  f.runtime.cancelAppCall(id, requestId);
+  await first;
+  const next = expect(start()).rejects.toThrow("未完成");
+  expect(signals).toHaveLength(2);
+  await f.runtime.close();
+  runtimes.splice(runtimes.indexOf(f.runtime), 1);
+  await next;
+  expect(signals[1].aborted).toBe(true);
 });

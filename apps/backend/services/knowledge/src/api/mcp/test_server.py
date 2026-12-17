@@ -53,9 +53,14 @@ def _scope_credential(headers: dict[str, str]) -> str:
 _TRUSTED_HEADERS["X-Runtime-Scope-Credential"] = _scope_credential(_TRUSTED_HEADERS)
 
 
+async def unexpected_search(**kwargs: Any) -> RetrieveResult:
+    raise AssertionError("unexpected search")
+
+
 @pytest.mark.asyncio
 async def test_inventory_matches_the_published_release_schema() -> None:
-    tools = await server.mcp.list_tools()
+    mcp, _ = server.create_mcp(unexpected_search)
+    tools = await mcp.list_tools()
 
     releases = json.loads((Path(__file__).resolve().parents[7] / "schemas/mcp/system-plugins.json").read_text())
     published = next(release for release in releases if release["id"] == "knowledge@platform")["mcpServers"][0]["tools"]
@@ -67,7 +72,7 @@ async def test_inventory_matches_the_published_release_schema() -> None:
 
 
 @pytest.mark.asyncio
-async def test_runtime_can_initialize_list_and_call_the_tool(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_runtime_can_initialize_list_and_call_the_tool() -> None:
     calls: list[dict[str, Any]] = []
 
     async def fake_retrieve(**kwargs: Any) -> RetrieveResult:
@@ -87,10 +92,10 @@ async def test_runtime_can_initialize_list_and_call_the_tool(monkeypatch: pytest
             ],
         )
 
-    monkeypatch.setattr(server, "_retrieve_knowledge", fake_retrieve)
-    transport = httpx.ASGITransport(app=server.mcp_app)
+    mcp, mcp_app = server.create_mcp(fake_retrieve)
+    transport = httpx.ASGITransport(app=mcp_app)
     async with (
-        server.mcp.session_manager.run(),
+        mcp.session_manager.run(),
         httpx.AsyncClient(
             transport=transport,
             base_url="http://localhost",
@@ -154,8 +159,9 @@ async def test_runtime_can_initialize_list_and_call_the_tool(monkeypatch: pytest
     ],
 )
 async def test_untrusted_requests_are_rejected_before_mcp_dispatch(headers: dict[str, str]) -> None:
+    _, mcp_app = server.create_mcp(unexpected_search)
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=server.mcp_app),
+        transport=httpx.ASGITransport(app=mcp_app),
         base_url="http://localhost",
         headers=headers,
     ) as client:

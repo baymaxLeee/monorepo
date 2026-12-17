@@ -1,8 +1,6 @@
 package modeltypes
 
 import (
-	"database/sql"
-	"database/sql/driver"
 	"fmt"
 )
 
@@ -42,19 +40,6 @@ func ThinkingModesFromString(s string) (ThinkingModes, error) {
 }
 
 func ThinkingModesPtr(v ThinkingModes) *ThinkingModes { return &v }
-func (p *ThinkingModes) Scan(value interface{}) (err error) {
-	var result sql.NullInt64
-	err = result.Scan(value)
-	*p = ThinkingModes(result.Int64)
-	return
-}
-
-func (p *ThinkingModes) Value() (driver.Value, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return int64(*p), nil
-}
 
 // 策略时间窗口单位
 type PolicyTimeUnit = string

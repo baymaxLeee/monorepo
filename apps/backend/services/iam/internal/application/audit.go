@@ -54,7 +54,7 @@ func auditEvent(e auditEntry) IamAuditEvent {
 	}
 }
 
-func recordAudit(ctx context.Context, store Store, e auditEntry) {
+func recordAudit(ctx context.Context, store AuditWriter, e auditEntry) {
 	if err := store.RecordAudit(ctx, auditEvent(e)); err != nil {
 		slog.ErrorContext(ctx, "iam audit write failed",
 			"action", e.Action,
@@ -67,8 +67,8 @@ func recordAudit(ctx context.Context, store Store, e auditEntry) {
 	}
 }
 
-func mutateWithAudit(ctx context.Context, store Store, e auditEntry, mutate func(Store) error) error {
-	err := store.Transaction(ctx, func(txStore Store) error {
+func mutateWithAudit[T AuditWriter](ctx context.Context, store AuditWriter, within func(context.Context, func(T) error) error, e auditEntry, mutate func(T) error) error {
+	err := within(ctx, func(txStore T) error {
 		if err := mutate(txStore); err != nil {
 			return err
 		}

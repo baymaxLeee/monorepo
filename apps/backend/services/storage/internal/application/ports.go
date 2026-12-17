@@ -22,13 +22,15 @@ type BlobStore interface {
 	Stage(context.Context, string, io.Reader, int64) (StagedBlob, error)
 	Commit(context.Context, StagedBlob, string) error
 	Abort(context.Context, StagedBlob) error
-	CleanupUpload(context.Context, string) error
 	Open(context.Context, string) (BlobReader, error)
 	Delete(context.Context, string) error
-	Healthy(context.Context, int64) error
+}
+type CleanupStorage interface {
+	CleanupUpload(context.Context, string) error
+	Delete(context.Context, string) error
 }
 
-type Repository interface {
+type AssetRepository interface {
 	BeginUpload(context.Context, CreateUploadInput, string, time.Time, time.Time) (BeginUploadResult, error)
 	BeginRevisionAppend(context.Context, AppendRevisionInput, string, time.Time, time.Time) (BeginUploadResult, error)
 	CreateUploadSession(context.Context, CreateUploadSessionInput, string, time.Time, time.Time) (UploadSession, error)
@@ -42,6 +44,8 @@ type Repository interface {
 	ActivateClaim(context.Context, ClaimMutationInput, time.Time) (domain.Claim, error)
 	ReleaseClaim(context.Context, ClaimMutationInput, time.Time) (domain.Claim, error)
 	ClaimAuthorizesRevision(context.Context, ClaimAuthorizationInput) (bool, error)
+}
+type CollectionRepository interface {
 	ExpireLeases(context.Context, time.Time, int) (int, error)
 	ReconcileBlockingClaimCounts(context.Context, time.Time, int) (int, error)
 	ClaimExpiredUploads(context.Context, time.Time, time.Time, int) ([]ExpiredUpload, error)
@@ -50,7 +54,6 @@ type Repository interface {
 	ClaimDeletions(context.Context, time.Time, time.Time, int) ([]DeletionCandidate, error)
 	CompleteDeletion(context.Context, DeletionCandidate, time.Time) error
 	RetryDeletion(context.Context, DeletionCandidate, time.Time, string) error
-	Ping(context.Context) error
 }
 
 type CreateUploadInput struct {

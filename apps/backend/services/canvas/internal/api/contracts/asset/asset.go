@@ -1,8 +1,6 @@
 package asset
 
 import (
-	"database/sql"
-	"database/sql/driver"
 	"fmt"
 
 	"github.com/example/monorepo/canvas/internal/api/contracts/common"
@@ -39,19 +37,6 @@ func AssetOwnerTypeFromString(s string) (AssetOwnerType, error) {
 }
 
 func AssetOwnerTypePtr(v AssetOwnerType) *AssetOwnerType { return &v }
-func (p *AssetOwnerType) Scan(value interface{}) (err error) {
-	var result sql.NullInt64
-	err = result.Scan(value)
-	*p = AssetOwnerType(result.Int64)
-	return
-}
-
-func (p *AssetOwnerType) Value() (driver.Value, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return int64(*p), nil
-}
 
 // AssetMediaType 定义服务端根据文件内容识别的媒体类型。
 type AssetMediaType int64
@@ -118,19 +103,6 @@ func AssetMediaTypeFromString(s string) (AssetMediaType, error) {
 }
 
 func AssetMediaTypePtr(v AssetMediaType) *AssetMediaType { return &v }
-func (p *AssetMediaType) Scan(value interface{}) (err error) {
-	var result sql.NullInt64
-	err = result.Scan(value)
-	*p = AssetMediaType(result.Int64)
-	return
-}
-
-func (p *AssetMediaType) Value() (driver.Value, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return int64(*p), nil
-}
 
 type AssetReviewStatus int64
 
@@ -170,19 +142,6 @@ func AssetReviewStatusFromString(s string) (AssetReviewStatus, error) {
 }
 
 func AssetReviewStatusPtr(v AssetReviewStatus) *AssetReviewStatus { return &v }
-func (p *AssetReviewStatus) Scan(value interface{}) (err error) {
-	var result sql.NullInt64
-	err = result.Scan(value)
-	*p = AssetReviewStatus(result.Int64)
-	return
-}
-
-func (p *AssetReviewStatus) Value() (driver.Value, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return int64(*p), nil
-}
 
 // AssetReview 是素材一次送审的展示投影；每次送审均独立持久化。
 type AssetReview struct {

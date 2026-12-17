@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/example/monorepo/canvas/internal/application/projectaccess"
 	"github.com/example/monorepo/canvas/internal/application/requestcontext"
@@ -21,7 +22,8 @@ type Binding struct {
 type Repository interface {
 	LookupAssistant(context.Context, sessionhost.AuthContext, string, string) (Binding, error)
 	ReserveAssistant(context.Context, string, string, json.RawMessage) error
-	InitializeAssistant(context.Context, string, func(context.Context, json.RawMessage) error) error
+	ClaimAssistant(context.Context, string, time.Duration) (string, error)
+	SettleAssistant(context.Context, string, string, bool) error
 	AssistantOwner(context.Context, string) (Binding, error)
 }
 
@@ -97,35 +99,66 @@ func (s Service) Binding(ctx context.Context, scope sessionhost.AuthContext, pro
 			return Result{}, ErrMissing
 		}
 	}
-	if len(b.Creation) != 0 {
-		err = s.Store.InitializeAssistant(ctx, b.SessionID, func(ctx context.Context, frozen json.RawMessage) error {
-			var settings creation
-			if err := json.Unmarshal(frozen, &settings); err != nil {
-				return err
-			}
-			settings.RequestID = b.SessionID
-			raw, err := json.Marshal(settings)
-			if err != nil {
-				return err
-			}
-			command, err := sessionhost.EncodeCreation(nil, raw)
-			if err != nil {
-				return err
-			}
-			detail, err := s.Sessions.Establish(ctx, scope.UserID, command)
-			if err != nil {
-				return err
-			}
-			if detail["id"] != b.SessionID {
-				return errors.New("unexpected runtime session")
-			}
-			return nil
-		})
+	// Other senders wait for the same durable reservation. The database owns
+	// lease time. A crash can only replay the original request ID and settings.
+	for len(b.Creation) != 0 {
+		token, err := s.Store.ClaimAssistant(ctx, b.SessionID, initializationLease)
 		if err != nil {
 			return Result{}, err
 		}
+		if token != "" {
+			call, cancel := context.WithTimeout(ctx, initializationLease)
+			callErr := s.createSession(call, scope, b)
+			cancel()
+			settle, release := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			settleErr := s.Store.SettleAssistant(settle, b.SessionID, token, callErr == nil)
+			release()
+			if err = errors.Join(callErr, settleErr); err != nil {
+				return Result{}, err
+			}
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return Result{}, ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+		current, err := lookup()
+		if err != nil {
+			return Result{}, err
+		}
+		if current.SessionID != b.SessionID {
+			return Result{}, ErrMissing
+		}
+		b = current
 	}
 	return Result{ID: b.SessionID}, nil
+}
+
+const initializationLease = time.Minute
+
+func (s Service) createSession(ctx context.Context, scope sessionhost.AuthContext, b Binding) error {
+	var settings creation
+	if err := json.Unmarshal(b.Creation, &settings); err != nil {
+		return err
+	}
+	settings.RequestID = b.SessionID
+	raw, err := json.Marshal(settings)
+	if err != nil {
+		return err
+	}
+	command, err := sessionhost.EncodeCreation(nil, raw)
+	if err != nil {
+		return err
+	}
+	detail, err := s.Sessions.Establish(ctx, scope.UserID, command)
+	if err != nil {
+		return err
+	}
+	if detail["id"] != b.SessionID {
+		return errors.New("unexpected runtime session")
+	}
+	return nil
 }
 
 // Authorize resolves the resource on every request, including recovery. A session ID never grants access.

@@ -2,11 +2,12 @@ package bootstrap
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/example/monorepo/httpserver-go/lifecycle"
 
 	"github.com/joho/godotenv"
 
@@ -62,15 +63,13 @@ func Run(ctx context.Context) error {
 		return fmt.Errorf("check chat persistence readiness: %w", err)
 	}
 
+	var workers []lifecycle.Worker
 	if config.FeedbackURL != "" {
 		writer, err := analytics.NewFeedbackWriter(config.FeedbackURL, config.FeedbackPassword)
 		if err != nil {
 			return err
 		}
-		exportCtx, stop := context.WithCancel(ctx)
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
+		workers = append(workers, func(exportCtx context.Context) {
 			for exportCtx.Err() == nil {
 				n, err := repository.ExportFeedback(exportCtx, writer.Write)
 				if err != nil && exportCtx.Err() == nil {
@@ -85,30 +84,12 @@ func Run(ctx context.Context) error {
 				case <-time.After(5 * time.Second):
 				}
 			}
-		}()
-		defer func() { stop(); <-done }()
+		})
 	}
-
 	server := &http.Server{
 		Addr:              fmt.Sprintf(":%d", config.Port),
 		Handler:           httpapi.New(service, host, config.RuntimeCallerToken),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	serverErrors := make(chan error, 1)
-	go func() {
-		slog.Info("chat listening", "port", config.Port)
-		serverErrors <- server.ListenAndServe()
-	}()
-
-	select {
-	case <-ctx.Done():
-		shutdownContext, cancel := context.WithTimeout(context.Background(), config.ShutdownTimeout)
-		defer cancel()
-		return server.Shutdown(shutdownContext)
-	case err := <-serverErrors:
-		if errors.Is(err, http.ErrServerClosed) {
-			return nil
-		}
-		return err
-	}
+	return (lifecycle.Host{HTTP: server, ShutdownTimeout: config.ShutdownTimeout, Workers: workers}).Run(ctx)
 }

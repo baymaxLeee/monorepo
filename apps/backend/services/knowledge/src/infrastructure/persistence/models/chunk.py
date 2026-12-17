@@ -8,7 +8,7 @@ so there is no separate lexical column to map here.
 
 from datetime import datetime
 
-from bootstrap.config import get_settings
+from config import get_settings
 from pgvector.sqlalchemy import Vector  # type: ignore[import-untyped]
 from sqlalchemy import DateTime, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column

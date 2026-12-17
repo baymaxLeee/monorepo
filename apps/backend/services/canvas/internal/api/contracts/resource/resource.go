@@ -1,8 +1,6 @@
 package resource
 
 import (
-	"database/sql"
-	"database/sql/driver"
 	"fmt"
 
 	"github.com/example/monorepo/canvas/internal/api/contracts/asset"
@@ -47,19 +45,6 @@ func ResourceTypeFromString(s string) (ResourceType, error) {
 }
 
 func ResourceTypePtr(v ResourceType) *ResourceType { return &v }
-func (p *ResourceType) Scan(value interface{}) (err error) {
-	var result sql.NullInt64
-	err = result.Scan(value)
-	*p = ResourceType(result.Int64)
-	return
-}
-
-func (p *ResourceType) Value() (driver.Value, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return int64(*p), nil
-}
 
 // ResourceOwnerType 是 Resource 的所有权归属。OFFICIAL 为受信系统对账维护的只读官方资源。
 type ResourceOwnerType int64
@@ -90,19 +75,6 @@ func ResourceOwnerTypeFromString(s string) (ResourceOwnerType, error) {
 }
 
 func ResourceOwnerTypePtr(v ResourceOwnerType) *ResourceOwnerType { return &v }
-func (p *ResourceOwnerType) Scan(value interface{}) (err error) {
-	var result sql.NullInt64
-	err = result.Scan(value)
-	*p = ResourceOwnerType(result.Int64)
-	return
-}
-
-func (p *ResourceOwnerType) Value() (driver.Value, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return int64(*p), nil
-}
 
 type ResourceSortField int64
 
@@ -132,19 +104,6 @@ func ResourceSortFieldFromString(s string) (ResourceSortField, error) {
 }
 
 func ResourceSortFieldPtr(v ResourceSortField) *ResourceSortField { return &v }
-func (p *ResourceSortField) Scan(value interface{}) (err error) {
-	var result sql.NullInt64
-	err = result.Scan(value)
-	*p = ResourceSortField(result.Int64)
-	return
-}
-
-func (p *ResourceSortField) Value() (driver.Value, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return int64(*p), nil
-}
 
 type ResourceAssetSourceType int64
 
@@ -174,19 +133,6 @@ func ResourceAssetSourceTypeFromString(s string) (ResourceAssetSourceType, error
 }
 
 func ResourceAssetSourceTypePtr(v ResourceAssetSourceType) *ResourceAssetSourceType { return &v }
-func (p *ResourceAssetSourceType) Scan(value interface{}) (err error) {
-	var result sql.NullInt64
-	err = result.Scan(value)
-	*p = ResourceAssetSourceType(result.Int64)
-	return
-}
-
-func (p *ResourceAssetSourceType) Value() (driver.Value, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return int64(*p), nil
-}
 
 type ResourceAssetGenerationResolution int64
 
@@ -232,19 +178,6 @@ func ResourceAssetGenerationResolutionFromString(s string) (ResourceAssetGenerat
 
 func ResourceAssetGenerationResolutionPtr(v ResourceAssetGenerationResolution) *ResourceAssetGenerationResolution {
 	return &v
-}
-func (p *ResourceAssetGenerationResolution) Scan(value interface{}) (err error) {
-	var result sql.NullInt64
-	err = result.Scan(value)
-	*p = ResourceAssetGenerationResolution(result.Int64)
-	return
-}
-
-func (p *ResourceAssetGenerationResolution) Value() (driver.Value, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return int64(*p), nil
 }
 
 type ResourceAssetGenerationAspectRatio int64
@@ -307,19 +240,6 @@ func ResourceAssetGenerationAspectRatioFromString(s string) (ResourceAssetGenera
 func ResourceAssetGenerationAspectRatioPtr(v ResourceAssetGenerationAspectRatio) *ResourceAssetGenerationAspectRatio {
 	return &v
 }
-func (p *ResourceAssetGenerationAspectRatio) Scan(value interface{}) (err error) {
-	var result sql.NullInt64
-	err = result.Scan(value)
-	*p = ResourceAssetGenerationAspectRatio(result.Int64)
-	return
-}
-
-func (p *ResourceAssetGenerationAspectRatio) Value() (driver.Value, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return int64(*p), nil
-}
 
 type ResourceAssetGenerationRunStatus int64
 
@@ -366,19 +286,6 @@ func ResourceAssetGenerationRunStatusFromString(s string) (ResourceAssetGenerati
 func ResourceAssetGenerationRunStatusPtr(v ResourceAssetGenerationRunStatus) *ResourceAssetGenerationRunStatus {
 	return &v
 }
-func (p *ResourceAssetGenerationRunStatus) Scan(value interface{}) (err error) {
-	var result sql.NullInt64
-	err = result.Scan(value)
-	*p = ResourceAssetGenerationRunStatus(result.Int64)
-	return
-}
-
-func (p *ResourceAssetGenerationRunStatus) Value() (driver.Value, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return int64(*p), nil
-}
 
 type ResourceAssetGenerationInputSourceType int64
 
@@ -409,19 +316,6 @@ func ResourceAssetGenerationInputSourceTypeFromString(s string) (ResourceAssetGe
 
 func ResourceAssetGenerationInputSourceTypePtr(v ResourceAssetGenerationInputSourceType) *ResourceAssetGenerationInputSourceType {
 	return &v
-}
-func (p *ResourceAssetGenerationInputSourceType) Scan(value interface{}) (err error) {
-	var result sql.NullInt64
-	err = result.Scan(value)
-	*p = ResourceAssetGenerationInputSourceType(result.Int64)
-	return
-}
-
-func (p *ResourceAssetGenerationInputSourceType) Value() (driver.Value, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return int64(*p), nil
 }
 
 type ResourceSort struct {

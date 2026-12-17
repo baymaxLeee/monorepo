@@ -12,16 +12,13 @@ from __future__ import annotations
 import base64
 import logging
 from datetime import UTC, datetime
-from typing import Protocol
 
 from domain.chunking import chunk_text, estimate_tokens
 from domain.indexing import IndexResult, PendingChunk
 
-from application.ai_gateway_client import ProviderNotConfiguredError, ProviderSnapshot, get_ai_gateway_client
-from application.contextual import contextualize_chunks
 from application.contracts.document import Document
-from application.embed_client import embed_image, embed_texts, is_multimodal_embedding_model
-from application.storage_client import get_storage_client
+from application.model_ports import ProviderNotConfiguredError, ProviderSnapshot
+from application.processing_ports import Processing
 
 logger = logging.getLogger("knowledge.indexing")
 
@@ -33,12 +30,12 @@ def _is_image_document(row: Document) -> bool:
 async def _maybe_append_image_chunk(
     new_rows: list[PendingChunk],
     *,
+    ports: Processing,
     row: Document,
     embed_provider: ProviderSnapshot,
     pieces: list[str],
     now: datetime,
     embedding_dim: int,
-    max_bytes: int,
 ) -> str | None:
     """Add an image-body vector (multimodal embedding) alongside the caption
     chunks. Shares the single pgvector column as text, so hybrid+rerank is
@@ -46,19 +43,19 @@ async def _maybe_append_image_chunk(
     """
     if not _is_image_document(row):
         return None
-    if not is_multimodal_embedding_model(embed_provider.model):
+    if not ports.embeddings.is_multimodal_embedding_model(embed_provider.model):
         return None
     if not (row.asset_id and row.source_revision_id and row.tenant_id and row.workspace_id):
         return "image vector skipped: source Asset revision missing"
     try:
-        image_bytes = await get_storage_client().read(
+        image_bytes = await ports.storage().read(
             asset_id=row.asset_id,
             revision_id=row.source_revision_id,
-            max_bytes=max_bytes,
+            max_bytes=ports.settings.attachment_max_upload_bytes,
         )
         mime = (row.source_mime_type or "application/octet-stream").split(";")[0].strip().lower()
         data_uri = f"data:{mime};base64,{base64.b64encode(image_bytes).decode('utf-8')}"
-        vector = await embed_image(data_uri, provider=embed_provider)
+        vector = await ports.embeddings.embed_image(data_uri, provider=embed_provider)
     except Exception as exc:
         logger.warning("image embedding failed for %s: %s", row.id, exc)
         return f"image vector skipped: {str(exc)[:120]}"
@@ -84,16 +81,9 @@ async def _maybe_append_image_chunk(
     return None
 
 
-class IndexSettings(Protocol):
-    chunk_max_tokens: int
-    chunk_overlap_tokens: int
-    contextual_retrieval_enabled: bool
-    embedding_dim: int
-    attachment_max_upload_bytes: int
-
-
-async def index_document(row: Document, settings: IndexSettings) -> tuple[IndexResult, list[PendingChunk]]:
+async def index_document(row: Document, ports: Processing) -> tuple[IndexResult, list[PendingChunk]]:
     """Build the next chunk set from a document snapshot without touching the DB."""
+    settings = ports.settings
     workspace_id = row.workspace_id
     tenant_id = row.tenant_id
     if workspace_id is None or tenant_id is None:
@@ -102,7 +92,7 @@ async def index_document(row: Document, settings: IndexSettings) -> tuple[IndexR
     if not text:
         return (IndexResult("skipped", reason="no text content"), [])
     try:
-        embed_provider = await get_ai_gateway_client().get_provider_by_kind(
+        embed_provider = await ports.providers().get_provider_by_kind(
             user_id=row.user_id, workspace_id=workspace_id, tenant_id=tenant_id, kind="embedding"
         )
     except ProviderNotConfiguredError:
@@ -112,8 +102,8 @@ async def index_document(row: Document, settings: IndexSettings) -> tuple[IndexR
             PendingChunk(
                 document_id=row.id,
                 user_id=row.user_id,
-                workspace_id=row.workspace_id,
-                tenant_id=row.tenant_id,
+                workspace_id=workspace_id,
+                tenant_id=tenant_id,
                 chunk_index=index,
                 content=piece,
                 contextualized_content=None,
@@ -134,10 +124,10 @@ async def index_document(row: Document, settings: IndexSettings) -> tuple[IndexR
     contexts: list[str | None] = [None] * len(pieces)
     if settings.contextual_retrieval_enabled:
         try:
-            chat_provider = await get_ai_gateway_client().get_provider(
+            chat_provider = await ports.providers().get_provider(
                 user_id=row.user_id, workspace_id=workspace_id, tenant_id=tenant_id
             )
-            contexts = await contextualize_chunks(pieces, document_text=text, provider=chat_provider)
+            contexts = await ports.context.contextualize_chunks(pieces, document_text=text, provider=chat_provider)
         except ProviderNotConfiguredError:
             logger.info(
                 "contextual retrieval skipped: no chat provider for tenant %s workspace %s", tenant_id, workspace_id
@@ -145,7 +135,7 @@ async def index_document(row: Document, settings: IndexSettings) -> tuple[IndexR
         except Exception:
             logger.warning("contextual retrieval failed for %s; using raw chunks", row.id)
     embed_inputs = [f"{ctx}\n\n{piece}" if ctx else piece for piece, ctx in zip(pieces, contexts, strict=True)]
-    vectors = await embed_texts(embed_inputs, provider=embed_provider)
+    vectors = await ports.embeddings.embed_texts(embed_inputs, provider=embed_provider)
     if len(vectors) != len(pieces):
         return (IndexResult("failed", reason="embedding count mismatch"), [])
     if vectors and len(vectors[0]) != settings.embedding_dim:
@@ -161,8 +151,8 @@ async def index_document(row: Document, settings: IndexSettings) -> tuple[IndexR
         PendingChunk(
             document_id=row.id,
             user_id=row.user_id,
-            workspace_id=row.workspace_id,
-            tenant_id=row.tenant_id,
+            workspace_id=workspace_id,
+            tenant_id=tenant_id,
             chunk_index=index,
             content=pieces[index],
             contextualized_content=embed_inputs[index] if contexts[index] else None,
@@ -175,11 +165,11 @@ async def index_document(row: Document, settings: IndexSettings) -> tuple[IndexR
     ]
     image_note = await _maybe_append_image_chunk(
         new_rows,
+        ports=ports,
         row=row,
         embed_provider=embed_provider,
         pieces=pieces,
         now=now,
         embedding_dim=settings.embedding_dim,
-        max_bytes=settings.attachment_max_upload_bytes,
     )
     return (IndexResult("indexed", indexed=len(new_rows), reason=image_note), new_rows)

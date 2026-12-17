@@ -11,12 +11,12 @@ import (
 )
 
 type WorkspaceService struct {
-	store    Store
+	store    WorkspaceStore
 	cfg      WorkspaceConfig
 	security Security
 }
 
-func NewWorkspaceService(store Store, cfg WorkspaceConfig, security Security) *WorkspaceService {
+func NewWorkspaceService(store WorkspaceStore, cfg WorkspaceConfig, security Security) *WorkspaceService {
 	return &WorkspaceService{store: store, cfg: cfg, security: security}
 }
 
@@ -78,10 +78,10 @@ func (s *WorkspaceService) Create(ctx context.Context, req contracts.CreateWorks
 			return contracts.WorkspaceAdminView{}, ErrOwnerNotFound
 		}
 		workspace.OwnerUserID = ownerID
-		if err := mutateWithAudit(ctx, s.store, auditEntry{
+		if err := mutateWithAudit(ctx, s.store, s.store.WithinWorkspace, auditEntry{
 			Action: "workspace.create", Actor: meta.ActorUserID, Target: ownerID, Workspace: workspace.ID,
 			After: map[string]any{"workspaceId": workspace.ID, "name": workspace.Name, "slug": workspace.Slug, "ownerUserId": ownerID}, Trace: meta.TraceID,
-		}, func(txStore Store) error {
+		}, func(txStore WorkspaceTx) error {
 			return txStore.CreateWorkspaceWithOwner(ctx, workspace, ownerID)
 		}); err != nil {
 			return contracts.WorkspaceAdminView{}, ErrConflict
@@ -113,10 +113,10 @@ func (s *WorkspaceService) Create(ctx context.Context, req contracts.CreateWorks
 			UpdatedAt:       now,
 		}
 		workspace.OwnerUserID = owner.ID
-		if err := mutateWithAudit(ctx, s.store, auditEntry{
+		if err := mutateWithAudit(ctx, s.store, s.store.WithinWorkspace, auditEntry{
 			Action: "workspace.create", Actor: meta.ActorUserID, Target: owner.ID, Workspace: workspace.ID,
 			After: map[string]any{"workspaceId": workspace.ID, "name": workspace.Name, "slug": workspace.Slug, "ownerUserId": owner.ID}, Trace: meta.TraceID,
-		}, func(txStore Store) error {
+		}, func(txStore WorkspaceTx) error {
 			return txStore.CreateWorkspaceWithNewOwner(ctx, workspace, owner, hash, s.cfg.GuestWorkspaceID)
 		}); err != nil {
 			return contracts.WorkspaceAdminView{}, ErrConflict
@@ -159,10 +159,10 @@ func (s *WorkspaceService) CreateWorkspaceAdmin(ctx context.Context, workspaceID
 		CreatedAt:       now,
 		UpdatedAt:       now,
 	}
-	if err := mutateWithAudit(ctx, s.store, auditEntry{
+	if err := mutateWithAudit(ctx, s.store, s.store.WithinWorkspace, auditEntry{
 		Action: "workspace.admin.create", Actor: meta.ActorUserID, Target: user.ID, Workspace: workspaceID,
 		After: map[string]any{"userId": user.ID, "account": user.Account, "role": "workspace_admin", "status": "active"}, Trace: meta.TraceID,
-	}, func(txStore Store) error {
+	}, func(txStore WorkspaceTx) error {
 		return txStore.CreateUserWithMembership(ctx, user, hash, s.cfg.GuestWorkspaceID, workspaceID, "workspace_admin", "active")
 	}); err != nil {
 		return contracts.WorkspaceMemberView{}, ErrConflict
@@ -187,7 +187,7 @@ func (s *WorkspaceService) TransferOwner(ctx context.Context, workspaceID, newOw
 	if workspace, err := s.store.WorkspaceByID(ctx, workspaceID); err == nil {
 		oldOwner = workspace.OwnerUserID
 	}
-	err := mutateWithAudit(ctx, s.store, auditEntry{
+	err := mutateWithAudit(ctx, s.store, s.store.WithinWorkspace, auditEntry{
 		Action:    "workspace.owner.transfer",
 		Actor:     meta.ActorUserID,
 		Target:    newOwnerUserID,
@@ -195,7 +195,7 @@ func (s *WorkspaceService) TransferOwner(ctx context.Context, workspaceID, newOw
 		Before:    map[string]any{"ownerUserId": oldOwner},
 		After:     map[string]any{"ownerUserId": newOwnerUserID},
 		Trace:     meta.TraceID,
-	}, func(txStore Store) error {
+	}, func(txStore WorkspaceTx) error {
 		if err := txStore.TransferOwner(ctx, workspaceID, newOwnerUserID); err != nil {
 			return err
 		}
@@ -218,7 +218,7 @@ func (s *WorkspaceService) ListMembers(ctx context.Context, workspaceID, status 
 
 func (s *WorkspaceService) Approve(ctx context.Context, workspaceID, userID, reviewerID string, meta AuditMeta) error {
 	beforeRole, beforeStatus, _ := s.store.MemberRoleStatus(ctx, workspaceID, userID)
-	err := mutateWithAudit(ctx, s.store, auditEntry{
+	err := mutateWithAudit(ctx, s.store, s.store.WithinWorkspace, auditEntry{
 		Action:    "member.approve",
 		Actor:     reviewerID,
 		Target:    userID,
@@ -226,7 +226,7 @@ func (s *WorkspaceService) Approve(ctx context.Context, workspaceID, userID, rev
 		Before:    map[string]any{"role": beforeRole, "status": beforeStatus},
 		After:     map[string]any{"status": "active"},
 		Trace:     meta.TraceID,
-	}, func(txStore Store) error {
+	}, func(txStore WorkspaceTx) error {
 		if err := txStore.ApproveMembership(ctx, workspaceID, userID, reviewerID); err != nil {
 			return err
 		}
@@ -238,7 +238,7 @@ func (s *WorkspaceService) Approve(ctx context.Context, workspaceID, userID, rev
 func (s *WorkspaceService) Reject(ctx context.Context, workspaceID, userID, reviewerID, reason string, meta AuditMeta) error {
 	reason = strings.TrimSpace(reason)
 	beforeRole, beforeStatus, _ := s.store.MemberRoleStatus(ctx, workspaceID, userID)
-	err := mutateWithAudit(ctx, s.store, auditEntry{
+	err := mutateWithAudit(ctx, s.store, s.store.WithinWorkspace, auditEntry{
 		Action:    "member.reject",
 		Actor:     reviewerID,
 		Target:    userID,
@@ -247,7 +247,7 @@ func (s *WorkspaceService) Reject(ctx context.Context, workspaceID, userID, revi
 		After:     map[string]any{"status": "rejected"},
 		Reason:    reason,
 		Trace:     meta.TraceID,
-	}, func(txStore Store) error {
+	}, func(txStore WorkspaceTx) error {
 		if err := txStore.RejectMembership(ctx, workspaceID, userID, reviewerID, reason); err != nil {
 			return err
 		}
@@ -262,7 +262,7 @@ func (s *WorkspaceService) SetMemberRole(ctx context.Context, workspaceID, userI
 		return ErrInvalidRole
 	}
 	beforeRole, _, _ := s.store.MemberRoleStatus(ctx, workspaceID, userID)
-	err := mutateWithAudit(ctx, s.store, auditEntry{
+	err := mutateWithAudit(ctx, s.store, s.store.WithinWorkspace, auditEntry{
 		Action:    "member.role.set",
 		Actor:     meta.ActorUserID,
 		Target:    userID,
@@ -270,7 +270,7 @@ func (s *WorkspaceService) SetMemberRole(ctx context.Context, workspaceID, userI
 		Before:    map[string]any{"role": beforeRole},
 		After:     map[string]any{"role": role},
 		Trace:     meta.TraceID,
-	}, func(txStore Store) error {
+	}, func(txStore WorkspaceTx) error {
 		if err := txStore.SetMemberRole(ctx, workspaceID, userID, role); err != nil {
 			return err
 		}
@@ -288,10 +288,10 @@ func (s *WorkspaceService) Apply(ctx context.Context, workspaceID, userID string
 	if workspace.SystemManaged || workspace.JoinPolicy != "approval" {
 		return ErrConflict
 	}
-	err = mutateWithAudit(ctx, s.store, auditEntry{
+	err = mutateWithAudit(ctx, s.store, s.store.WithinWorkspace, auditEntry{
 		Action: "member.apply", Actor: userID, Target: userID, Workspace: workspaceID,
 		After: map[string]any{"status": "pending"}, Trace: meta.TraceID,
-	}, func(txStore Store) error {
+	}, func(txStore WorkspaceTx) error {
 		return txStore.ApplyMembership(ctx, workspaceID, userID)
 	})
 	return mapMembershipErr(err)

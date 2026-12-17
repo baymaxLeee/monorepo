@@ -60,7 +60,9 @@ services/<name>/
 3. `bootstrap` 先建立 observability，再建立 pgx/Redis/outbound clients，最后开放 admission。
 4. 关闭顺序是 admission → HTTP/gRPC → workers → clients/pools → telemetry；每步有 deadline。
 5. repository 接收 application-owned input/output；sqlc model 不越过 infrastructure 边界。
-6. transaction 由 repository 明确拥有，retry 只在幂等且总体 deadline 内发生。
+6. 用例定义事务边界。持久化适配器在同一事务中执行读写、锁定、提交和回滚。重试要求操作幂等且仍在总时限内。
+7. 通过 [lifecycle.Host](../../apps/backend/libs/httpserver-go/lifecycle/host.go) 统一绑定 HTTP 和可选 RPC 端口。
+   任一端口不可用时不启动 worker。常驻 worker 提前返回会触发整组关闭并报告错误。超时后强制关闭连接，返回关闭错误。
 
 HTTP route 必须注册在共享 Gin engine。跨服务 middleware 的顺序和语义由
 `httpserver-go` 唯一拥有；业务 handler 和 middleware 直接使用 `gin.Context`，解析后只把

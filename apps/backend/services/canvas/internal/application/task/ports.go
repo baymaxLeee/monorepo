@@ -91,6 +91,7 @@ type AsyncPublisher interface {
 }
 
 type AsyncExecutionStore interface {
+	LockAsyncDispatch(context.Context, string) (domain.AsyncDispatch, error)
 	ClaimAsyncExecution(context.Context, string, string, time.Time, time.Time) (domain.AsyncDispatch, bool, error)
 	HeartbeatAsyncExecution(context.Context, domain.AsyncDispatch, time.Time, time.Time) (domain.AsyncDispatch, bool, error)
 	ReleaseAsyncExecution(context.Context, domain.AsyncDispatch, time.Time, string, string, time.Time) (domain.AsyncDispatch, bool, error)

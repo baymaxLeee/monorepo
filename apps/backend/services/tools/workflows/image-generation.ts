@@ -103,7 +103,7 @@ async function generateOneImageStep(
     if (cancellation.signal.aborted) throw error;
     return { ok: false, failure: { index: input.index, message: errorMessage(error) } };
   } finally {
-    cancellation.dispose();
+    await cancellation.dispose();
   }
 }
 

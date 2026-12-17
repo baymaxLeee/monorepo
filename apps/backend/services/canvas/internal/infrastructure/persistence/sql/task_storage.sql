@@ -434,6 +434,19 @@ WHERE
 RETURNING
     *;
 
+-- name: LockExecutionDispatch :one
+SELECT *
+FROM async_dispatches
+WHERE task_run_id = $1
+FOR UPDATE;
+
+-- name: RemoveTerminalDispatch :execrows
+DELETE FROM async_dispatches d
+USING task_runs t
+WHERE d.task_run_id = @id AND d.execution_version = @version
+  AND t.id = d.task_run_id
+  AND t.status IN ('succeeded', 'partial_success', 'failed', 'cancelled');
+
 -- name: LockExpiredDispatch :one
 SELECT
     *
@@ -591,6 +604,7 @@ WHERE
     AND execution_version = @version
     AND execution_state = 'EXECUTING'
     AND execution_token = @token
+    AND execution_lease_until > @now
 RETURNING
     *;
 

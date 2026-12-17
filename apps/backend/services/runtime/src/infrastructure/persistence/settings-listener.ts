@@ -1,4 +1,3 @@
-import { currentModelRunSettings } from "../../application/agent/runs/physical.js";
 import {
   MODEL_RUN_SETTINGS_CHANNEL,
   activeModelRunSettingsTargets,
@@ -7,6 +6,7 @@ import {
 } from "../../application/model-run-settings.js";
 import { logger } from "../observability/logger.js";
 import { getSql } from "./index.js";
+import { currentModelRunSettings } from "./physical.js";
 
 export function listenModelRunSettings() {
   return getSql().listen(

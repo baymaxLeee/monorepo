@@ -8,6 +8,9 @@ refresh token、会话与用户偏好；Gateway 负责公共请求验证，业�
 切换也由 IAM 提供。完整路由以
 [router](../../apps/backend/services/iam/internal/api/http/router/router.go) 为准。
 
+[应用端口](../../apps/backend/services/iam/internal/application/store.go)按认证、角色、工作区和初始化拆分。
+各用例只接收自己需要的事务能力，业务写入与对应的审计写入共享事务。HTTP 层解析请求元数据。
+
 IAM 以登录会话为撤销边界，负责浏览器授权、原生授权码兑换、刷新凭据轮换与重放检测。三端流程及存储边界见[单点登录（SSO）](../ADR/single-sign-on.md)。受保护的 IAM 路由在验签后检查登录状态，数据库不可用返回 503。兑换或刷新时签发失败返回 500，事务回滚。
 
 Gateway 清除客户端伪造身份头，向下游传递已验证的 tenant、user、workspace 和

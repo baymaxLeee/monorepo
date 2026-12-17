@@ -509,48 +509,6 @@ func (q *Queries) ModifyAssetSlot(ctx context.Context, arg ModifyAssetSlotParams
 	return result.RowsAffected(), nil
 }
 
-const modifyOfficialResource = `-- name: ModifyOfficialResource :execrows
-UPDATE resources
-SET name = $1,
-    description = $2,
-    revision = $3,
-    updated_at = $4
-WHERE tenant_id = $5
-  AND workspace_id IS NOT DISTINCT FROM $6::varchar
-  AND deleted_at = 0
-  AND id = $7
-  AND owner_type = 2
-  AND revision = $8::bigint
-`
-
-type ModifyOfficialResourceParams struct {
-	Name             string
-	Description      string
-	Revision         int64
-	UpdatedAt        time.Time
-	TenantID         string
-	WorkspaceID      *string
-	ID               string
-	ExpectedRevision int64
-}
-
-func (q *Queries) ModifyOfficialResource(ctx context.Context, arg ModifyOfficialResourceParams) (int64, error) {
-	result, err := q.db.Exec(ctx, modifyOfficialResource,
-		arg.Name,
-		arg.Description,
-		arg.Revision,
-		arg.UpdatedAt,
-		arg.TenantID,
-		arg.WorkspaceID,
-		arg.ID,
-		arg.ExpectedRevision,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const modifyResource = `-- name: ModifyResource :execrows
 UPDATE resources
 SET name = $1,
@@ -793,45 +751,6 @@ func (q *Queries) PageVisibleResources(ctx context.Context, arg PageVisibleResou
 		return nil, err
 	}
 	return items, nil
-}
-
-const readOfficialResource = `-- name: ReadOfficialResource :one
-SELECT id, tenant_id, workspace_id, owner_type, owner_id, type, name, description, primary_resource_asset_id, revision, resource_asset_count, created_by, created_at, updated_at, deleted_at
-FROM resources
-WHERE tenant_id = $1
-  AND workspace_id IS NOT DISTINCT FROM $2::varchar
-  AND deleted_at = 0
-  AND id = $3
-  AND owner_type = 2
-`
-
-type ReadOfficialResourceParams struct {
-	TenantID    string
-	WorkspaceID *string
-	ID          string
-}
-
-func (q *Queries) ReadOfficialResource(ctx context.Context, arg ReadOfficialResourceParams) (Resource, error) {
-	row := q.db.QueryRow(ctx, readOfficialResource, arg.TenantID, arg.WorkspaceID, arg.ID)
-	var i Resource
-	err := row.Scan(
-		&i.ID,
-		&i.TenantID,
-		&i.WorkspaceID,
-		&i.OwnerType,
-		&i.OwnerID,
-		&i.Type,
-		&i.Name,
-		&i.Description,
-		&i.PrimaryResourceAssetID,
-		&i.Revision,
-		&i.ResourceAssetCount,
-		&i.CreatedBy,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.DeletedAt,
-	)
-	return i, err
 }
 
 const readResourceSlot = `-- name: ReadResourceSlot :one

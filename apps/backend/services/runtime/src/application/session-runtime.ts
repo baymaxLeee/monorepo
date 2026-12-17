@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 
+import type { ReasoningEffort } from "@repo/platform-client";
 import {
   finalizeSessionTree,
   projectSessionInteractionBindings,
@@ -7,7 +8,9 @@ import {
   RuntimeInteractionResponseStaleError,
   RuntimeTurnAttemptOwnershipConflictError,
   SessionCommands,
-  StoredRuntimeSession,
+  type StoredRuntimeSession,
+  type CreateRuntimeSessionInput,
+  type RuntimeSessionSettings,
   type AuthorizationMode,
   type Principal,
   importedSessionHistory,
@@ -16,38 +19,14 @@ import {
   type SessionView,
 } from "@repo/runtime-core";
 import type { UIMessage } from "ai";
-import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
 
-import type { ReasoningEffort } from "#runtime/provider-model";
-
-import { storageClient } from "../infrastructure/clients/storage.js";
-import { getDb } from "../infrastructure/persistence/index.js";
-import {
-  sessionModelRuns,
-  sessionSettings,
-  sessionTurnAttempts,
-  sessionTurnLeases,
-  sessionTurnSandboxExecutions,
-  sessions,
-} from "../infrastructure/persistence/schema.js";
-import { PostgresRuntimeSessionJournal } from "../infrastructure/persistence/session-journal.js";
 import { sessionFileUrl } from "./agent/context/file-parts.js";
-import { coordinateCloudWorkspaceUserEdit } from "./cloud-workspace-edit.js";
 import { RequestError, ConflictError, NotFoundError } from "./errors.js";
 import { assertEditableFileSize } from "./file-edit-limits.js";
 import { isCanvasSession } from "./product.js";
-import {
-  getSessionFileForPreview,
-  listSessionFiles,
-  releaseSessionFileClaims,
-  saveSessionFile,
-  type SessionFile,
-} from "./session-files.js";
-import { ATTACHMENT_ROOT } from "./workspace-paths.js";
+import type { SessionFile } from "./session-file.js";
 
 type AnyUIMessage = UIMessage<unknown, any, any>;
-
-const journal = new PostgresRuntimeSessionJournal();
 
 export interface SessionRecord {
   id: string;
@@ -139,38 +118,6 @@ function deterministicSessionId(requestId: string): string {
   return createHash("sha256").update(`runtime-session:${requestId}`).digest("hex").slice(0, 32);
 }
 
-export function runtimeSession(sessionId: string): StoredRuntimeSession {
-  return new StoredRuntimeSession(sessionId, journal);
-}
-
-export async function getSessionTitles(ids: string[]): Promise<Record<string, string | null>> {
-  const rows = await getDb()
-    .select({ id: sessions.id, title: sessions.title })
-    .from(sessions)
-    .where(inArray(sessions.id, ids));
-  return Object.fromEntries(rows.map(({ id, title }) => [id, title]));
-}
-
-export async function getSessionRecord(sessionId: string): Promise<SessionRecord> {
-  const [row] = await getDb()
-    .select({ session: sessions, settings: sessionSettings })
-    .from(sessions)
-    .innerJoin(
-      sessionSettings,
-      and(eq(sessionSettings.sessionId, sessions.id), eq(sessionSettings.revision, sessions.currentSettingsRevision)),
-    )
-    .where(eq(sessions.id, sessionId))
-    .limit(1);
-  if (!row) throw new NotFoundError(`session ${sessionId} not found`);
-  return {
-    ...row.session,
-    providerId: row.settings.providerId,
-    model: row.settings.model,
-    reasoningEffort: row.settings.reasoningEffort ?? "medium",
-    authorizationMode: row.settings.authorizationMode,
-  };
-}
-
 function toSession(row: SessionRecord): Session {
   return {
     id: row.id,
@@ -221,372 +168,338 @@ export function projectInteractionBindings(sessionId: string, view: SessionView)
   }));
 }
 
-export async function submitSessionInteractionResponse(
-  sessionId: string,
-  command: {
-    interactionId: string;
-    subjectRevision: number;
-    idempotencyKey: string;
-    value?: ResponseValue;
-  },
-  responder: { principal: Principal; channel: string },
-) {
-  await getSessionRecord(sessionId);
-  try {
-    const { response, projection, wake } = await runtimeSession(sessionId).respondToInteraction(command, {
-      principal: responder.principal,
-      source: { channel: responder.channel },
-    });
-    return {
-      wake,
-      outcome: response.outcome ?? response.status,
-      response_id: response.responseId,
-      revision: projection.position,
-    };
-  } catch (error) {
-    if (error instanceof RuntimeTurnAttemptOwnershipConflictError) {
-      throw new ConflictError("Turn still has an active execution owner", "active_run_exists");
+export interface ContentEdit {
+  content: string;
+  expectedEtag: string;
+  operationId: string;
+  signal?: AbortSignal;
+}
+export interface SessionStore {
+  journal: {
+    createSession(input: CreateRuntimeSessionInput, parent?: { sessionId: string; taskId: string }): Promise<void>;
+    appendSettings(sessionId: string, patch: Partial<RuntimeSessionSettings>): Promise<boolean>;
+    load(sessionId: string, beforePosition?: number): Promise<{ view: SessionView }>;
+  };
+  runtimeSession(sessionId: string): StoredRuntimeSession;
+  getSessionRecord(sessionId: string): Promise<SessionRecord>;
+  getSessionTitles(ids: string[]): Promise<Record<string, string | null>>;
+  findStoredChild(id: string): Promise<StoredRuntimeSession | null>;
+  listProviderSettings(sessionId: string): Promise<{ revision: number | bigint; providerId: string }[]>;
+  latestAttempt(sessionId: string): Promise<{ turnId: string; attemptEpoch: bigint }[]>;
+  listAttachments(sessionId: string): Promise<SessionFile[]>;
+  liveAttempt(sessionId: string): Promise<{ turnId: string } | undefined>;
+  deleteClosedTree(sessionId: string, closed: string[]): Promise<void>;
+  feedbackModel(sessionId: string, messageId: string): Promise<{ providerId: string; model: string } | undefined>;
+  forkSession(
+    sourceId: string,
+    messageId: string,
+    requestId: string,
+  ): Promise<{ id: string; source_session_id: string; source_message_id: string }>;
+}
+export interface SessionFiles {
+  getSessionAttachment(sessionId: string, fileId: string): Promise<SessionFile>;
+  getSessionFileForPreview(sessionId: string, fileId: string): Promise<SessionFile>;
+  saveContent(
+    sessionId: string,
+    fileId: string,
+    input: ContentEdit,
+    bytes: Uint8Array,
+    contentSha256: string,
+  ): Promise<SessionFile>;
+  mintDelivery(
+    assetId: string,
+    revisionId: string,
+    maxDim?: number,
+  ): Promise<{
+    asset_id: string;
+    revision_id: string;
+    url: string;
+    expires_at: string;
+    filename: string;
+    media_type: string;
+    size_bytes: number;
+  }>;
+}
+
+export type Sessions = ReturnType<typeof createSessions>;
+export function createSessions(store: SessionStore, files: SessionFiles) {
+  const { journal, runtimeSession, getSessionRecord, getSessionTitles, findStoredChild, forkSession } = store;
+  const { getSessionFileForPreview, getSessionAttachment } = files;
+  async function submitSessionInteractionResponse(
+    sessionId: string,
+    command: {
+      interactionId: string;
+      subjectRevision: number;
+      idempotencyKey: string;
+      value?: ResponseValue;
+    },
+    responder: { principal: Principal; channel: string },
+  ) {
+    await getSessionRecord(sessionId);
+    try {
+      const { response, projection, wake } = await runtimeSession(sessionId).respondToInteraction(command, {
+        principal: responder.principal,
+        source: { channel: responder.channel },
+      });
+      return {
+        wake,
+        outcome: response.outcome ?? response.status,
+        response_id: response.responseId,
+        revision: projection.position,
+      };
+    } catch (error) {
+      if (error instanceof RuntimeTurnAttemptOwnershipConflictError) {
+        throw new ConflictError("Turn still has an active execution owner", "active_run_exists");
+      }
+      if (error instanceof RuntimeInteractionResponseStaleError) {
+        throw new ConflictError("Interaction response revision is stale", "interaction_response_stale", {
+          interaction_id: command.interactionId,
+          subject_revision: command.subjectRevision,
+        });
+      }
+      throw error;
     }
-    if (error instanceof RuntimeInteractionResponseStaleError) {
-      throw new ConflictError("Interaction response revision is stale", "interaction_response_stale", {
-        interaction_id: command.interactionId,
-        subject_revision: command.subjectRevision,
+  }
+
+  async function listMessages(sessionId: string, snapshot?: SessionView): Promise<Message[]> {
+    const view = snapshot ?? (await runtimeSession(sessionId).load()).view;
+    const settings = await store.listProviderSettings(sessionId);
+    const ui = await projectSessionUiMessages(
+      sessionId,
+      view,
+      new Map(settings.map((row) => [Number(row.revision), row.providerId])),
+    );
+    const result: Message[] = [];
+    let parent: string | null = null;
+    for (const message of ui) {
+      const turn = view.turns[message.id];
+      const delivery = view.deliveries[message.id];
+      const importedBy =
+        turn === undefined && delivery === undefined
+          ? Object.values(view.deliveries).find((candidate) =>
+              candidate.history?.some((entry) => entry.id === message.id),
+            )
+          : undefined;
+      const status: Message["status"] =
+        turn === undefined
+          ? "ok"
+          : turn.status === "running"
+            ? "streaming"
+            : turn.outcome === "completed"
+              ? "ok"
+              : "failed";
+      const createdAt = turn?.startedAt ?? delivery?.startedAt ?? importedBy?.startedAt ?? new Date(0).toISOString();
+      result.push({
+        id: message.id,
+        session_id: sessionId,
+        role: message.role,
+        content: {
+          version: 2,
+          parts: message.parts,
+          ...(message.metadata !== undefined && { metadata: message.metadata as Record<string, unknown> }),
+        },
+        status,
+        parent_message_id: parent,
+        branch_index: 0,
+        created_at: new Date(createdAt).toISOString(),
+      });
+      parent = message.id;
+    }
+    return result;
+  }
+
+  async function getSession(sessionId: string): Promise<SessionDetail> {
+    const [row, projection, attachments, latestAttempt] = await Promise.all([
+      getSessionRecord(sessionId),
+      runtimeSession(sessionId).load(),
+      store.listAttachments(sessionId),
+      store.latestAttempt(sessionId),
+    ]);
+    const messages = await listMessages(sessionId, projection.view);
+    const activeTurn = projection.view.session.latestTurnId
+      ? projection.view.turns[projection.view.session.latestTurnId]
+      : undefined;
+    const active = activeTurn?.status === "running" ? activeTurn.turnId : null;
+    const attempt = latestAttempt[0]?.turnId === active ? latestAttempt[0] : null;
+    return {
+      ...toSession(row),
+      title: projection.view.session.title?.text,
+      revision: projection.position,
+      messages,
+      branches: [],
+      history_cursor: null,
+      attachments,
+      active_run_id: active,
+      active_attempt_epoch: attempt?.attemptEpoch.toString() ?? null,
+      latest_run_id: projection.view.session.latestTurnId ?? null,
+      interaction_bindings: projectInteractionBindings(sessionId, projection.view),
+    };
+  }
+
+  async function createSession(
+    input: {
+      request_id: string;
+      provider_id: string;
+      model: string;
+      reasoning_effort?: ReasoningEffort | null;
+      authorization_mode?: AuthorizationMode | null;
+    },
+    product: "canvas" | "chat" = "chat",
+  ): Promise<Session> {
+    if (product === "canvas" && !isCanvasSession(input.request_id))
+      throw new RequestError("invalid canvas session identity");
+    const sessionId = product === "canvas" ? input.request_id : deterministicSessionId(input.request_id);
+    await journal.createSession({
+      sessionId,
+      settings: {
+        providerId: input.provider_id,
+        model: input.model,
+        reasoningEffort: input.reasoning_effort ?? "medium",
+        authorizationMode: input.authorization_mode ?? "ask-for-approval",
+      },
+    });
+    return toSession(await getSessionRecord(sessionId));
+  }
+
+  async function readForkHistory(sessionId: string, beforePosition: number) {
+    const { view } = await journal.load(sessionId, beforePosition);
+    return importedSessionHistory(view, sessionId);
+  }
+
+  async function openDelegatedSession(work: { parentSessionId: string; childSessionId: string; taskId: string }) {
+    const source = await getSessionRecord(work.parentSessionId);
+    await journal.createSession(
+      {
+        sessionId: work.childSessionId,
+        settings: {
+          providerId: source.providerId,
+          model: source.model,
+          reasoningEffort: source.reasoningEffort,
+          authorizationMode: source.authorizationMode as AuthorizationMode,
+        },
+      },
+      { sessionId: source.id, taskId: work.taskId },
+    );
+    return runtimeSession(work.childSessionId);
+  }
+
+  async function updateSessionSettings(
+    sessionId: string,
+    patch: Partial<{
+      providerId: string;
+      model: string;
+      reasoningEffort: ReasoningEffort;
+      authorizationMode: AuthorizationMode;
+    }>,
+  ): Promise<Session> {
+    if (!(await journal.appendSettings(sessionId, patch))) throw new NotFoundError("session not found");
+    return toSession(await getSessionRecord(sessionId));
+  }
+
+  function updateSessionModel(
+    sessionId: string,
+    input: { providerId: string; model: string; reasoningEffort: ReasoningEffort },
+  ): Promise<Session> {
+    return updateSessionSettings(sessionId, input);
+  }
+
+  function updateSessionAuthorizationMode(sessionId: string, authorizationMode: AuthorizationMode): Promise<Session> {
+    return updateSessionSettings(sessionId, { authorizationMode });
+  }
+
+  async function getSessionHistory(sessionId: string, _cursor: string): Promise<HistoryPage> {
+    await getSessionRecord(sessionId);
+    return { messages: await listMessages(sessionId), branches: [], history_cursor: null };
+  }
+
+  async function selectSessionHistory(
+    sessionId: string,
+    input: { leaf_message_id: string; expected_revision: number },
+  ): Promise<SessionDetail> {
+    const session = runtimeSession(sessionId);
+    const projection = await session.load();
+    if (projection.position !== input.expected_revision) {
+      throw new ConflictError("session history revision is stale", "history_revision_conflict", {
+        expected_revision: input.expected_revision,
+        current_revision: projection.position,
       });
     }
-    throw error;
+    const turnId =
+      projection.view.turns[input.leaf_message_id] !== undefined
+        ? input.leaf_message_id
+        : Object.values(projection.view.deliveries).find((delivery) => delivery.deliveryId === input.leaf_message_id)
+            ?.turnId;
+    if (!turnId) throw new NotFoundError("history message not found");
+    const changeId = `select:${randomBytes(8).toString("hex")}`;
+    await session.transition({ commitId: changeId, at: new Date().toISOString() }, (view) =>
+      SessionCommands.selectHistory(view, changeId, turnId),
+    );
+    return getSession(sessionId);
   }
-}
 
-export async function listMessages(sessionId: string, snapshot?: SessionView): Promise<Message[]> {
-  const view = snapshot ?? (await runtimeSession(sessionId).load()).view;
-  const settings = await getDb()
-    .select({ revision: sessionSettings.revision, providerId: sessionSettings.providerId })
-    .from(sessionSettings)
-    .where(eq(sessionSettings.sessionId, sessionId));
-  const ui = await projectSessionUiMessages(
-    sessionId,
-    view,
-    new Map(settings.map((row) => [Number(row.revision), row.providerId])),
-  );
-  const result: Message[] = [];
-  let parent: string | null = null;
-  for (const message of ui) {
-    const turn = view.turns[message.id];
-    const delivery = view.deliveries[message.id];
-    const importedBy =
-      turn === undefined && delivery === undefined
-        ? Object.values(view.deliveries).find((candidate) =>
-            candidate.history?.some((entry) => entry.id === message.id),
-          )
-        : undefined;
-    const status: Message["status"] =
-      turn === undefined
-        ? "ok"
-        : turn.status === "running"
-          ? "streaming"
-          : turn.outcome === "completed"
-            ? "ok"
-            : "failed";
-    const createdAt = turn?.startedAt ?? delivery?.startedAt ?? importedBy?.startedAt ?? new Date(0).toISOString();
-    result.push({
-      id: message.id,
-      session_id: sessionId,
-      role: message.role,
-      content: {
-        version: 2,
-        parts: message.parts,
-        ...(message.metadata !== undefined && { metadata: message.metadata as Record<string, unknown> }),
-      },
-      status,
-      parent_message_id: parent,
-      branch_index: 0,
-      created_at: new Date(createdAt).toISOString(),
-    });
-    parent = message.id;
+  async function deleteSession(
+    sessionId: string,
+    cancelTurn: (id: string, turnId: string) => Promise<void>,
+  ): Promise<void> {
+    const stored = await findStoredChild(sessionId);
+    if (!stored) throw new NotFoundError(`session ${sessionId} not found`);
+    const live = await store.liveAttempt(sessionId);
+    if (live)
+      throw new ConflictError("session has an active agent run; cancel it before deleting", "active_run_exists", {
+        run_id: live.turnId,
+      });
+    const closed = await finalizeSessionTree(stored, { findChild: findStoredChild, cancelTurn }, "session-deleted");
+    await store.deleteClosedTree(sessionId, closed);
   }
-  return result;
-}
 
-export async function getSession(sessionId: string): Promise<SessionDetail> {
-  const [row, projection, attachments, latestAttempt] = await Promise.all([
-    getSessionRecord(sessionId),
-    runtimeSession(sessionId).load(),
-    listSessionFiles({ sessionId }, getDb(), ATTACHMENT_ROOT),
-    getDb()
-      .select({ turnId: sessionTurnAttempts.turnId, attemptEpoch: sessionTurnAttempts.attemptEpoch })
-      .from(sessionTurnAttempts)
-      .where(eq(sessionTurnAttempts.sessionId, sessionId))
-      .orderBy(desc(sessionTurnAttempts.startedAt))
-      .limit(1),
-  ]);
-  const messages = await listMessages(sessionId, projection.view);
-  const activeTurn = projection.view.session.latestTurnId
-    ? projection.view.turns[projection.view.session.latestTurnId]
-    : undefined;
-  const active = activeTurn?.status === "running" ? activeTurn.turnId : null;
-  const attempt = latestAttempt[0]?.turnId === active ? latestAttempt[0] : null;
+  async function getFeedbackTarget(sessionId: string, messageId: string) {
+    const projection = await runtimeSession(sessionId).load();
+    const turn = projection.view.turns[messageId];
+    if (!turn) throw new NotFoundError("assistant reply not found");
+    if (turn.status === "running") throw new ConflictError("reply is still in progress");
+    const modelRun = await store.feedbackModel(sessionId, messageId);
+    return { turn_id: messageId, provider_id: modelRun?.providerId ?? null, model: modelRun?.model ?? null };
+  }
+
+  async function updateSessionFileContent(sessionId: string, fileId: string, input: ContentEdit) {
+    assertEditableFileSize(Buffer.byteLength(input.content, "utf8"));
+    const bytes = new TextEncoder().encode(input.content);
+    const contentSha256 = createHash("sha256").update(bytes).digest("hex");
+    return files.saveContent(sessionId, fileId, input, bytes, contentSha256);
+  }
+
+  async function authorizeFileDelivery(sessionId: string, fileId: string, expectedRevision?: string, maxDim?: number) {
+    const file = await getSessionFileForPreview(sessionId, fileId);
+    if (expectedRevision !== undefined && expectedRevision !== file.revision_id) {
+      throw new ConflictError("session file changed while loading", "file_content_conflict");
+    }
+    return files.mintDelivery(file.asset_id, file.revision_id, maxDim);
+  }
+
   return {
-    ...toSession(row),
-    title: projection.view.session.title?.text,
-    revision: projection.position,
-    messages,
-    branches: [],
-    history_cursor: null,
-    attachments,
-    active_run_id: active,
-    active_attempt_epoch: attempt?.attemptEpoch.toString() ?? null,
-    latest_run_id: projection.view.session.latestTurnId ?? null,
-    interaction_bindings: projectInteractionBindings(sessionId, projection.view),
+    submitSessionInteractionResponse,
+    listMessages,
+    getSession,
+    createSession,
+    readForkHistory,
+    openDelegatedSession,
+    updateSessionModel,
+    updateSessionAuthorizationMode,
+    getSessionHistory,
+    selectSessionHistory,
+    deleteSession,
+    getFeedbackTarget,
+    updateSessionFileContent,
+    authorizeFileDelivery,
+    runtimeSession,
+    getSessionRecord,
+    getSessionTitles,
+    findStoredChild,
+    getSessionAttachment,
+    getSessionFileForPreview,
+    forkSession,
   };
 }
-
-export async function createSession(
-  input: {
-    request_id: string;
-    provider_id: string;
-    model: string;
-    reasoning_effort?: ReasoningEffort | null;
-    authorization_mode?: AuthorizationMode | null;
-  },
-  product: "canvas" | "chat" = "chat",
-): Promise<Session> {
-  if (product === "canvas" && !isCanvasSession(input.request_id))
-    throw new RequestError("invalid canvas session identity");
-  const sessionId = product === "canvas" ? input.request_id : deterministicSessionId(input.request_id);
-  await journal.createSession({
-    sessionId,
-    settings: {
-      providerId: input.provider_id,
-      model: input.model,
-      reasoningEffort: input.reasoning_effort ?? "medium",
-      authorizationMode: input.authorization_mode ?? "ask-for-approval",
-    },
-  });
-  return toSession(await getSessionRecord(sessionId));
-}
-
-export async function readForkHistory(sessionId: string, beforePosition: number) {
-  const { view } = await journal.load(sessionId, beforePosition);
-  return importedSessionHistory(view, sessionId);
-}
-
-export async function openDelegatedSession(work: { parentSessionId: string; childSessionId: string; taskId: string }) {
-  const source = await getSessionRecord(work.parentSessionId);
-  await journal.createSession(
-    {
-      sessionId: work.childSessionId,
-      settings: {
-        providerId: source.providerId,
-        model: source.model,
-        reasoningEffort: source.reasoningEffort,
-        authorizationMode: source.authorizationMode as AuthorizationMode,
-      },
-    },
-    { sessionId: source.id, taskId: work.taskId },
-  );
-  return runtimeSession(work.childSessionId);
-}
-
-async function updateSessionSettings(
-  sessionId: string,
-  patch: Partial<{
-    providerId: string;
-    model: string;
-    reasoningEffort: ReasoningEffort;
-    authorizationMode: AuthorizationMode;
-  }>,
-): Promise<Session> {
-  if (!(await journal.appendSettings(sessionId, patch))) throw new NotFoundError("session not found");
-  return toSession(await getSessionRecord(sessionId));
-}
-
-export function updateSessionModel(
-  sessionId: string,
-  input: { providerId: string; model: string; reasoningEffort: ReasoningEffort },
-): Promise<Session> {
-  return updateSessionSettings(sessionId, input);
-}
-
-export function updateSessionAuthorizationMode(
-  sessionId: string,
-  authorizationMode: AuthorizationMode,
-): Promise<Session> {
-  return updateSessionSettings(sessionId, { authorizationMode });
-}
-
-export async function getSessionHistory(sessionId: string, _cursor: string): Promise<HistoryPage> {
-  await getSessionRecord(sessionId);
-  return { messages: await listMessages(sessionId), branches: [], history_cursor: null };
-}
-
-export async function selectSessionHistory(
-  sessionId: string,
-  input: { leaf_message_id: string; expected_revision: number },
-): Promise<SessionDetail> {
-  const session = runtimeSession(sessionId);
-  const projection = await session.load();
-  if (projection.position !== input.expected_revision) {
-    throw new ConflictError("session history revision is stale", "history_revision_conflict", {
-      expected_revision: input.expected_revision,
-      current_revision: projection.position,
-    });
-  }
-  const turnId =
-    projection.view.turns[input.leaf_message_id] !== undefined
-      ? input.leaf_message_id
-      : Object.values(projection.view.deliveries).find((delivery) => delivery.deliveryId === input.leaf_message_id)
-          ?.turnId;
-  if (!turnId) throw new NotFoundError("history message not found");
-  const changeId = `select:${randomBytes(8).toString("hex")}`;
-  await session.transition({ commitId: changeId, at: new Date().toISOString() }, (view) =>
-    SessionCommands.selectHistory(view, changeId, turnId),
-  );
-  return getSession(sessionId);
-}
-
-export async function findStoredChild(id: string) {
-  const [record] = await getDb().select({ id: sessions.id }).from(sessions).where(eq(sessions.id, id));
-  return record ? runtimeSession(id) : null;
-}
-
-export async function deleteSession(
-  sessionId: string,
-  cancelTurn: (id: string, turnId: string) => Promise<void>,
-): Promise<void> {
-  const stored = await findStoredChild(sessionId);
-  if (!stored) throw new NotFoundError(`session ${sessionId} not found`);
-  const [live] = await getDb()
-    .select()
-    .from(sessionTurnLeases)
-    .where(and(eq(sessionTurnLeases.sessionId, sessionId), sql`${sessionTurnLeases.expiresAt}>clock_timestamp()`));
-  if (live)
-    throw new ConflictError("session has an active agent run; cancel it before deleting", "active_run_exists", {
-      run_id: live.turnId,
-    });
-  const closed = await finalizeSessionTree(stored, { findChild: findStoredChild, cancelTurn }, "session-deleted");
-  await getDb().transaction(async (tx) => {
-    const members = await tx
-      .select({ id: sessions.id, status: sessions.status })
-      .from(sessions)
-      .where(inArray(sessions.id, closed))
-      .orderBy(asc(sessions.id))
-      .for("update");
-    if (members.length !== closed.length) throw new NotFoundError(`session tree ${sessionId} changed during deletion`);
-    if (members.some((row) => row.status !== "ended"))
-      throw new ConflictError("session tree is still active", "active_run_exists");
-    const [lease] = await tx
-      .select()
-      .from(sessionTurnLeases)
-      .where(and(inArray(sessionTurnLeases.sessionId, closed), sql`${sessionTurnLeases.expiresAt}>clock_timestamp()`))
-      .limit(1)
-      .for("update");
-    if (lease)
-      throw new ConflictError("session tree still has an active owner", "active_run_exists", { run_id: lease.turnId });
-    const [busy] = await tx
-      .select({ id: sessionTurnSandboxExecutions.sessionId })
-      .from(sessionTurnSandboxExecutions)
-      .where(
-        and(
-          inArray(sessionTurnSandboxExecutions.sessionId, closed),
-          ne(sessionTurnSandboxExecutions.state, "released"),
-        ),
-      )
-      .limit(1);
-    if (busy) throw new ConflictError("session workspace cleanup is pending", "workspace_busy");
-    await releaseSessionFileClaims(tx, closed);
-    await tx.delete(sessions).where(inArray(sessions.id, closed));
-  });
-}
-
-export async function getFeedbackTarget(sessionId: string, messageId: string) {
-  const projection = await runtimeSession(sessionId).load();
-  const turn = projection.view.turns[messageId];
-  if (!turn) throw new NotFoundError("assistant reply not found");
-  if (turn.status === "running") throw new ConflictError("reply is still in progress");
-  const [modelRun] = await getDb()
-    .select({ turnId: sessionModelRuns.ownerId, providerId: sessionSettings.providerId, model: sessionSettings.model })
-    .from(sessionModelRuns)
-    .innerJoin(
-      sessionSettings,
-      and(
-        eq(sessionSettings.sessionId, sessionModelRuns.sessionId),
-        eq(sessionSettings.revision, sessionModelRuns.settingsRevision),
-      ),
-    )
-    .where(
-      and(
-        eq(sessionModelRuns.sessionId, sessionId),
-        eq(sessionModelRuns.ownerType, "turn"),
-        eq(sessionModelRuns.ownerId, messageId),
-      ),
-    )
-    .orderBy(desc(sessionModelRuns.ordinal))
-    .limit(1);
-  return { turn_id: messageId, provider_id: modelRun?.providerId ?? null, model: modelRun?.model ?? null };
-}
-
-export async function updateSessionFileContent(
-  sessionId: string,
-  fileId: string,
-  input: { content: string; expectedEtag: string; operationId: string; signal?: AbortSignal },
-) {
-  assertEditableFileSize(Buffer.byteLength(input.content, "utf8"));
-  const bytes = new TextEncoder().encode(input.content);
-  const contentSha256 = createHash("sha256").update(bytes).digest("hex");
-  return coordinateCloudWorkspaceUserEdit(
-    {
-      sessionId,
-      fileId,
-      expectedEtag: input.expectedEtag,
-      operationId: input.operationId,
-      content: bytes,
-      signal: input.signal,
-    },
-    (sandboxAttempt) =>
-      saveSessionFile(
-        {
-          sessionId,
-          fileId,
-          expectedEtag: input.expectedEtag,
-          sandboxAttempt,
-          contentSha256,
-          operationId: input.operationId,
-          writerType: "user",
-          writerId: input.operationId,
-        },
-        async (idempotencyKey, file, claim) => {
-          const client = storageClient();
-          await client.prepareClaim({ ...claim, assetId: file.asset_id, revisionId: file.revision_id, kind: "strong" });
-          await client.activateClaim(claim);
-          return client.appendRevision({
-            ...claim,
-            assetId: file.asset_id,
-            baseRevisionId: file.revision_id,
-            filename: file.filename,
-            mediaType: file.mime_type,
-            body: bytes,
-            contentLength: bytes.byteLength,
-            idempotencyKey,
-            signal: input.signal,
-          });
-        },
-      ),
-  );
-}
-
-export async function authorizeFileDelivery(
-  sessionId: string,
-  fileId: string,
-  expectedRevision?: string,
-  maxDim?: number,
-) {
-  const file = await getSessionFileForPreview(sessionId, fileId);
-  if (expectedRevision !== undefined && expectedRevision !== file.revision_id) {
-    throw new ConflictError("session file changed while loading", "file_content_conflict");
-  }
-  return storageClient().mintDelivery({ assetId: file.asset_id, revisionId: file.revision_id, maxDim });
-}
-
 function isKnowledgeSourcePart(part: unknown, sourceId: string): boolean {
   if (!part || typeof part !== "object") return false;
   const value = part as Record<string, unknown>;
@@ -602,5 +515,3 @@ function isKnowledgeSourcePart(part: unknown, sourceId: string): boolean {
 export function hasKnowledgeSourceReference(history: Message[], sourceId: string): boolean {
   return history.some((message) => message.content.parts.some((part) => isKnowledgeSourcePart(part, sourceId)));
 }
-
-export { getSessionFileForPreview };

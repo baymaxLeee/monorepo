@@ -8,19 +8,22 @@ import { fact, toRuntimeSessionCommit, transition } from "@repo/runtime-core/tes
 import { isToolUIPart } from "ai";
 
 import { sessionFileIdFromUrl } from "../../../application/agent/context/file-parts.js";
-import { ToolCatalog } from "../../../application/agent/tools/catalog.js";
 import { ConflictError, NotFoundError } from "../../../application/errors.js";
+import { runs as runsService } from "../../../bootstrap/runs.js";
+import { sessionAttachments } from "../../../bootstrap/server-app.js";
+import { sessions as sessionsService } from "../../../bootstrap/sessions.js";
+import { createTurnHost } from "../../../bootstrap/turn-host.js";
+import { closeSql, getSql } from "../../../infrastructure/persistence/index.js";
 import {
   getSessionAttachment,
   getSessionFile,
   publishSessionFile,
   saveSessionFile,
-} from "../../../application/session-files.js";
-import { getSessionRecord, listMessages } from "../../../application/session-runtime.js";
-import { attachmentStore } from "../../../infrastructure/clients/attachment-store.js";
-import { closeSql, getSql } from "../../../infrastructure/persistence/index.js";
+} from "../../../infrastructure/persistence/session-files.js";
 import { PostgresRuntimeSessionJournal } from "../../../infrastructure/persistence/session-journal.js";
 import { createSessionsRoutes } from "./sessions.js";
+
+const { getSessionRecord, listMessages } = sessionsService;
 
 const id = () => randomBytes(16).toString("hex");
 
@@ -157,7 +160,12 @@ test(
         { at, commitId: id() },
       ),
     );
-    const routes = createSessionsRoutes({ attachments: attachmentStore, toolCatalog: new ToolCatalog() });
+    const routes = createSessionsRoutes({
+      sessions: sessionsService,
+      runs: runsService,
+      turnHost: createTurnHost(),
+      attachments: sessionAttachments(),
+    });
     routes.onError((error, c) => {
       if (error instanceof ConflictError) return c.json({ error: error.message }, 409);
       if (error instanceof NotFoundError) return c.json({ error: error.message }, 404);

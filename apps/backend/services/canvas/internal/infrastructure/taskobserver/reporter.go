@@ -9,7 +9,6 @@ import (
 	applicationcanvas "github.com/example/monorepo/canvas/internal/application/canvas"
 	"github.com/example/monorepo/canvas/internal/application/logcontext"
 	applicationprojectstatistics "github.com/example/monorepo/canvas/internal/application/projectstatistics"
-	applicationresource "github.com/example/monorepo/canvas/internal/application/resource"
 	applicationvideogeneration "github.com/example/monorepo/canvas/internal/application/videogeneration"
 	domaintask "github.com/example/monorepo/canvas/internal/domain/task"
 	platformlogger "github.com/example/monorepo/canvas/pkg/platform/logger"
@@ -119,20 +118,4 @@ func (r reporter) ReportStoryboardAssetCatalogFailure(ctx context.Context, err e
 func (r reporter) ReportStoryboardCacheCleanupFailure(ctx context.Context, operation string, err error) {
 	fields := append(logcontext.Fields(ctx), slog.String("operation", operation))
 	platformlogger.Error(r.log, "storyboard live cache cleanup failed", err, fields...)
-}
-
-// officialMaterializationReporter 独立于 reporter：后者的 Report 文案固定为分镜取消失败，
-// 复用会打出与实际原因无关的日志。
-type officialMaterializationReporter struct {
-	log *slog.Logger
-}
-
-func NewOfficialMaterializationFailureReporter(
-	log *slog.Logger,
-) applicationresource.OfficialMaterializationFailureReporter {
-	return officialMaterializationReporter{log: log}
-}
-
-func (r officialMaterializationReporter) Report(ctx context.Context, err error) {
-	platformlogger.Error(r.log, "official resource materialization failed", err, logcontext.Fields(ctx)...)
 }

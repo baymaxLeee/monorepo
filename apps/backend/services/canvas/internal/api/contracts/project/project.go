@@ -1,8 +1,6 @@
 package project
 
 import (
-	"database/sql"
-	"database/sql/driver"
 	"fmt"
 
 	"github.com/example/monorepo/canvas/internal/api/contracts/common"
@@ -33,19 +31,6 @@ func ProjectSortFieldFromString(s string) (ProjectSortField, error) {
 }
 
 func ProjectSortFieldPtr(v ProjectSortField) *ProjectSortField { return &v }
-func (p *ProjectSortField) Scan(value interface{}) (err error) {
-	var result sql.NullInt64
-	err = result.Scan(value)
-	*p = ProjectSortField(result.Int64)
-	return
-}
-
-func (p *ProjectSortField) Value() (driver.Value, error) {
-	if p == nil {
-		return nil, nil
-	}
-	return int64(*p), nil
-}
 
 // ProjectStats 汇总项目下的业务统计信息。
 type ProjectStats struct {

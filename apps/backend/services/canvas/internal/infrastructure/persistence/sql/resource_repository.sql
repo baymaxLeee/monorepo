@@ -426,25 +426,3 @@ WHERE id = sqlc.arg(id)
   AND owner_id = sqlc.arg(owner_id)
   AND revision = sqlc.arg(expected_revision)::bigint
   AND deleted_at = 0;
-
--- name: ReadOfficialResource :one
-SELECT *
-FROM resources
-WHERE tenant_id = sqlc.arg(tenant_id)
-  AND workspace_id IS NOT DISTINCT FROM sqlc.narg(workspace_id)::varchar
-  AND deleted_at = 0
-  AND id = sqlc.arg(id)
-  AND owner_type = 2;
-
--- name: ModifyOfficialResource :execrows
-UPDATE resources
-SET name = sqlc.arg(name),
-    description = sqlc.arg(description),
-    revision = sqlc.arg(revision),
-    updated_at = sqlc.arg(updated_at)
-WHERE tenant_id = sqlc.arg(tenant_id)
-  AND workspace_id IS NOT DISTINCT FROM sqlc.narg(workspace_id)::varchar
-  AND deleted_at = 0
-  AND id = sqlc.arg(id)
-  AND owner_type = 2
-  AND revision = sqlc.arg(expected_revision)::bigint;

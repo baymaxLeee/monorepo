@@ -3,55 +3,12 @@ import { isDeepStrictEqual } from "node:util";
 
 import { ConflictError, NotFoundError, RequestError } from "../errors.js";
 import { createCleanup } from "./cleanup.js";
-import type { TaskTypeDefinition, TaskSnapshot, WorkflowReference } from "./types.js";
-
-export type TaskRow = Omit<TaskSnapshot, "status" | "createdAt" | "updatedAt" | "finishedAt"> & {
-  status: string;
-  createdAt: Date;
-  updatedAt: Date;
-  finishedAt: Date | null;
-  workflowRunId: string | null;
-  payload: unknown;
-  cleanupPending: boolean;
-};
-export type TaskCleanup = Pick<TaskRow, "id" | "type" | "progress" | "payload" | "workflowRunId">;
-export type TaskOutcome =
-  | { status: "completed"; result: unknown }
-  | { status: "failed"; error: string }
-  | { status: "cancelled" };
-export interface TaskStore {
-  insert(input: CreateTaskInput & { id: string; status: "queued" | "cancelled" }): Promise<{ id: string } | undefined>;
-  findByOwner(service: string, ref: string): Promise<TaskRow | undefined>;
-  findById(id: string): Promise<TaskRow | undefined>;
-  pending(): Promise<TaskRow[]>;
-  link(id: string, runId: string): Promise<boolean>;
-  rejectUnclaimed(id: string, error: string): Promise<void>;
-  finish(id: string, outcome: TaskOutcome): Promise<void>;
-  pendingCleanup(): Promise<{ id: string }[]>;
-  cleanup(id: string, release: (row: TaskCleanup) => Promise<void>): Promise<void>;
-}
-export interface TaskWorkflow {
-  start(
-    workflow: WorkflowReference,
-    payload: unknown,
-    id: string,
-  ): Promise<{ runId: string; cancel(): Promise<unknown> }>;
-  result(runId: string): Promise<unknown>;
-  isCancelled(error: unknown): boolean;
-  cancelActive(runId: string): Promise<void>;
-}
-export type TaskLookup = (type: string) => TaskTypeDefinition | undefined;
+import type { CreateTaskInput, TaskStore, TaskRow, TaskWorkflows, TaskDefinitions } from "./ports.js";
+import type { TaskSnapshot } from "./types.js";
 
 export interface TaskOwner {
   service: string;
   ref?: string;
-}
-
-export interface CreateTaskInput {
-  type: string;
-  ownerService: string;
-  ownerRef: string;
-  payload: unknown;
 }
 
 function newTaskId(): string {
@@ -97,23 +54,18 @@ function assertTaskOwner(row: TaskRow, owner: TaskOwner): void {
   }
 }
 
-export type TaskService = ReturnType<typeof createTaskService>;
+export function createTaskService(store: TaskStore, workflows: TaskWorkflows, getTaskType: TaskDefinitions) {
+  const { cleanupCancelledTask, reconcileTaskCleanup } = createCleanup(store, workflows, getTaskType);
+  const stopped = new AbortController();
 
-export function createTaskService(store: TaskStore, workflow: TaskWorkflow, getTaskType: TaskLookup) {
-  const { cleanupCancelledTask, reconcileTaskCleanup } = createCleanup(store, workflow, getTaskType);
   async function settleTaskCompletion(taskId: string, workflowRunId: string) {
-    let result: unknown;
-    try {
-      result = await workflow.result(workflowRunId);
-    } catch (error) {
-      return store.finish(
-        taskId,
-        workflow.isCancelled(error)
-          ? { status: "cancelled" }
-          : { status: "failed", error: errorMessage(error).slice(0, 2000) },
-      );
-    }
-    return store.finish(taskId, { status: "completed", result });
+    const outcome = await workflows.outcome(workflowRunId, stopped.signal);
+    if (!outcome || stopped.signal.aborted) return;
+    await store.finish(
+      taskId,
+      workflowRunId,
+      outcome.status === "failed" ? { status: "failed", error: errorMessage(outcome.error).slice(0, 2000) } : outcome,
+    );
   }
 
   const completionWatchers = new Map<string, Promise<void>>();
@@ -144,7 +96,7 @@ export function createTaskService(store: TaskStore, workflow: TaskWorkflow, getT
       throw new RequestError("invalid task payload", { issues: parsed.error.issues });
     }
 
-    const inserted = await store.insert({ ...input, id: newTaskId(), status: "queued", payload: parsed.data });
+    const inserted = await store.admit({ ...input, id: newTaskId(), payload: parsed.data, status: "queued" });
     if (!inserted) {
       const existing = await store.findByOwner(input.ownerService, input.ownerRef);
       if (!existing || existing.type !== input.type)
@@ -161,6 +113,7 @@ export function createTaskService(store: TaskStore, workflow: TaskWorkflow, getT
       throw new NotFoundError(`task ${id} not found after creation`);
     }
     if (row.status === "cancelled") {
+      await store.requestCleanup(id);
       await cleanupCancelledTask(id).catch((error) =>
         console.error("[tools-server] cleanup will retry", { taskId: id, error }),
       );
@@ -178,16 +131,16 @@ export function createTaskService(store: TaskStore, workflow: TaskWorkflow, getT
     const definition = getTaskType(row.type);
     const parsed = definition?.inputSchema.safeParse(row.payload);
     if (!definition || !parsed?.success) {
-      await store.rejectUnclaimed(
+      await store.failUnbound(
         id,
         definition ? "persisted task payload is invalid" : `unknown persisted task type: ${row.type}`,
       );
       return;
     }
 
-    let run: Awaited<ReturnType<TaskWorkflow["start"]>>;
+    let run: Awaited<ReturnType<TaskWorkflows["start"]>>;
     try {
-      run = await workflow.start(definition.workflow, parsed.data, id);
+      run = await workflows.start(definition.workflow, parsed.data, id);
     } catch (error) {
       // start() can fail after the World accepted the run. Keep the durable
       // admission queued: a candidate run must claim this task before any side
@@ -196,7 +149,8 @@ export function createTaskService(store: TaskStore, workflow: TaskWorkflow, getT
       return;
     }
 
-    if (await store.link(id, run.runId)) {
+    const linked = await store.link(id, run.runId);
+    if (linked) {
       watchCompletion(id, run.runId);
       return;
     }
@@ -233,7 +187,7 @@ export function createTaskService(store: TaskStore, workflow: TaskWorkflow, getT
     if (!row) throw new NotFoundError(`task ${id} not found`);
     assertTaskOwner(row, owner);
     if (row.status === "completed" || row.status === "failed") return toSnapshot(row);
-    await store.finish(id, { status: "cancelled" });
+    await store.cancel(id);
     await cleanupCancelledTask(id).catch((error) =>
       console.error("[tools-server] cancellation cleanup will retry", { taskId: id, error }),
     );
@@ -243,7 +197,7 @@ export function createTaskService(store: TaskStore, workflow: TaskWorkflow, getT
   }
 
   async function cancelTaskByOwner(ownerService: string, ownerRef: string, type: string): Promise<TaskSnapshot> {
-    await store.insert({ id: newTaskId(), type, status: "cancelled", ownerService, ownerRef, payload: {} });
+    await store.admit({ id: newTaskId(), type, status: "cancelled", ownerService, ownerRef, payload: {} });
     const row = await store.findByOwner(ownerService, ownerRef);
     if (!row) throw new NotFoundError("task owner not found");
     // A tombstone has no workflow or provider work to clean up.
@@ -261,13 +215,22 @@ export function createTaskService(store: TaskStore, workflow: TaskWorkflow, getT
       }
     }
   }
-
+  async function stopWatching() {
+    stopped.abort();
+    await Promise.allSettled(completionWatchers.values());
+  }
   return {
     createTask,
     getTaskWatchSource,
-    cancelTaskByOwner,
     waitForTaskCompletion,
+    cancelTaskByOwner,
     reconcilePendingTasks,
     reconcileTaskCleanup,
+    stopWatching,
   };
 }
+export type TaskService = ReturnType<typeof createTaskService>;
+export type MediaTasks = Pick<
+  TaskService,
+  "createTask" | "getTaskWatchSource" | "waitForTaskCompletion" | "cancelTaskByOwner"
+>;
