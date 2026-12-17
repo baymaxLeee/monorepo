@@ -38,19 +38,18 @@ export class ModelSelectorComponent extends Container implements Focusable {
   private listContainer: Container;
 
   private scope: ModelScope;
-  private scopeText?: Text;
-  private scopeHintText?: Text;
+  private readonly scopeHeader = new Container();
   private activeModels: Provider[];
   private filteredModels: Provider[] = [];
   private selectedIndex = 0;
   constructor(
     tui: TUI,
     private readonly currentModel: string,
-    private readonly allModels: Provider[],
+    private allModels: Provider[],
     private readonly onSelectCallback: (id: string) => void,
     private readonly onCancelCallback: () => void,
     initialSearchInput?: string,
-    private readonly scopedModelItems: Provider[] = [],
+    private scopedModelItems: Provider[] = [],
   ) {
     super();
     this.scope = scopedModelItems.length > 0 ? "scoped" : "all";
@@ -59,16 +58,8 @@ export class ModelSelectorComponent extends Container implements Focusable {
     this.addChild(new DynamicBorder());
     this.addChild(new Spacer(1));
 
-    // Add hint about model filtering
-    if (scopedModelItems.length > 0) {
-      this.scopeText = new Text(this.getScopeText(), 0, 0);
-      this.addChild(this.scopeText);
-      this.scopeHintText = new Text(this.getScopeHintText(), 0, 0);
-      this.addChild(this.scopeHintText);
-    } else {
-      const hintText = "Only showing models from configured providers.";
-      this.addChild(new Text(theme.fg("warning", hintText), 0, 0));
-    }
+    this.addChild(this.scopeHeader);
+    this.updateScopeHeader();
     this.addChild(new Spacer(1));
 
     // Create search input
@@ -108,6 +99,23 @@ export class ModelSelectorComponent extends Container implements Focusable {
     this.filterModels(initialSearchInput ?? "", initialSearchInput ? undefined : currentModel);
     tui.requestRender();
   }
+  refreshModels(items: Provider[], scoped: Provider[]) {
+    const selected = this.filteredModels[this.selectedIndex]?.id ?? this.currentModel;
+    this.allModels = items;
+    this.scopedModelItems = scoped;
+    if (!scoped.length) this.scope = "all";
+    this.activeModels = this.scope === "scoped" ? scoped : items;
+    this.updateScopeHeader();
+    this.filterModels(this.searchInput.getValue(), selected);
+  }
+  private updateScopeHeader() {
+    this.scopeHeader.clear();
+    if (this.scopedModelItems.length) {
+      this.scopeHeader.addChild(new Text(this.getScopeText(), 0, 0));
+      this.scopeHeader.addChild(new Text(this.getScopeHintText(), 0, 0));
+    } else
+      this.scopeHeader.addChild(new Text(theme.fg("warning", "Only showing models from configured providers."), 0, 0));
+  }
   private getScopeText(): string {
     const allText = this.scope === "all" ? theme.fg("accent", "all") : theme.fg("muted", "all");
     const scopedText = this.scope === "scoped" ? theme.fg("accent", "scoped") : theme.fg("muted", "scoped");
@@ -129,9 +137,7 @@ export class ModelSelectorComponent extends Container implements Focusable {
     const currentIndex = this.activeModels.findIndex((item) => this.currentModel === item.id);
     this.selectedIndex = currentIndex >= 0 ? currentIndex : 0;
     this.filterModels(this.searchInput.getValue());
-    if (this.scopeText) {
-      this.scopeText.setText(this.getScopeText());
-    }
+    this.updateScopeHeader();
   }
 
   private filterModels(query: string, preferredModel?: string): void {
@@ -208,9 +214,6 @@ export class ModelSelectorComponent extends Container implements Focusable {
       if (this.scopedModelItems.length > 0) {
         const nextScope: ModelScope = this.scope === "all" ? "scoped" : "all";
         this.setScope(nextScope);
-        if (this.scopeHintText) {
-          this.scopeHintText.setText(this.getScopeHintText());
-        }
       }
       return;
     }

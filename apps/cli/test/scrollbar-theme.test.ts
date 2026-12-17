@@ -40,6 +40,7 @@ describe("fullscreen theme colors", () => {
   it.each([
     ["scrollbarTrack", "muted"],
     ["scrollbarThumb", "text"],
+    ["editorAttachment", "syntaxVariable"],
   ] as const)("falls back to %s when omitted", (token, fallback) => {
     const themeJson = loadDarkTheme();
     themeJson.name = `missing-${token}-theme`;
@@ -47,6 +48,15 @@ describe("fullscreen theme colors", () => {
 
     const loadedTheme = loadThemeFromPath(writeTheme(themeJson), "truecolor");
     expect(loadedTheme.getFgAnsi(token)).toBe(loadedTheme.getFgAnsi(fallback));
+  });
+
+  it("allows a custom theme to change draft attachments independently of code", () => {
+    const themeJson = loadDarkTheme();
+    themeJson.name = "custom-attachment-theme";
+    themeJson.colors.editorAttachment = "green";
+    const loaded = loadThemeFromPath(writeTheme(themeJson), "truecolor");
+    expect(loaded.getFgAnsi("editorAttachment")).toBe(loaded.getFgAnsi("success"));
+    expect(loaded.getFgAnsi("editorAttachment")).not.toBe(loaded.getFgAnsi("syntaxVariable"));
   });
 
   it("uses explicitly configured scrollbar colors", () => {

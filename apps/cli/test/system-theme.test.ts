@@ -39,6 +39,7 @@ function resolved(input: SystemThemeInput, token: ThemeToken): RgbColor {
 describe("generateSystemThemeColors", () => {
   it("keeps body text readable (WCAG 4.5:1) on the background and its panels", () => {
     for (const [name, input] of Object.entries(TERMINALS)) {
+      expect(wcagContrast(resolved(input, "editorAttachment"), input.background!), name).toBeGreaterThanOrEqual(4.5);
       const text = resolved(input, "text");
       for (const surface of [input.background!, resolved(input, "selectedBg")]) {
         expect(wcagContrast(text, surface), name).toBeGreaterThanOrEqual(4.5);
@@ -72,6 +73,8 @@ describe("generateSystemThemeColors", () => {
     expect(generateSystemThemeColors(TERMINALS.solarizedLight!).colors.text).not.toBe("");
     const hue = ({ r, g, b }: RgbColor) => colorToOklch(rgbColor(r, g, b)).h;
     expect(Math.abs(hue(resolved(DRACULA, "error")) - hue(DRACULA.palette![1]))).toBeLessThan(8);
+    expect(Math.abs(hue(resolved(DRACULA, "editorAttachment")) - hue(DRACULA.palette![6]))).toBeLessThan(8);
+    expect(generateSystemThemeColors({}).colors.editorAttachment).toBe(6);
   });
 
   it("keeps pastel palette colors pastel at other lightnesses", () => {

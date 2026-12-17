@@ -1,7 +1,8 @@
-import { Editor, type EditorOptions, type EditorTheme, type TUI, visibleWidth } from "#tui";
+import { Editor, type EditorOptions, type EditorTheme, type TUI, type TuiMouseEvent, visibleWidth } from "#tui";
 import type { KeybindingsManager } from "#tui";
 
 import type { AppKeybinding } from "../../../core/keybindings.ts";
+import { EditorAttachments } from "../editor-attachments.ts";
 import { accent } from "../theme/theme.ts";
 import type { StatusIndicator } from "./status-indicator.ts";
 
@@ -16,6 +17,53 @@ export type CustomEditorOptions = EditorOptions & {
  * Custom editor that handles app-level keybindings.
  */
 export class CustomEditor extends Editor {
+  readonly attachments = new EditorAttachments();
+  private snapCursor() {
+    const { line, col } = this.getCursor();
+    const range = this.attachments
+      .entries(this.getLines()[line] ?? "")
+      .find(({ start, end }) => col > start && col < end);
+    if (!range) return;
+    const left = col - range.start < range.end - col;
+    const steps = left ? col - range.start : range.end - col;
+    for (let i = 0; i < steps; i++) super.handleInput(left ? "\x1b[D" : "\x1b[C");
+  }
+
+  override handleMouse(event: TuiMouseEvent) {
+    const result = super.handleMouse(event);
+    if (result && this.attachments.active) this.snapCursor();
+    return result;
+  }
+
+  private edit(data: string) {
+    if (!this.attachments.active) return super.handleInput(data);
+    const backwards =
+      this.keybindings.matches(data, "tui.editor.cursorLeft") ||
+      this.keybindings.matches(data, "tui.editor.deleteCharBackward");
+    const forwards =
+      this.keybindings.matches(data, "tui.editor.cursorRight") ||
+      this.keybindings.matches(data, "tui.editor.deleteCharForward");
+    if (backwards || forwards) {
+      const { line, col } = this.getCursor();
+      const element = this.attachments
+        .entries(this.getLines()[line] ?? "")
+        .find(({ start, end }) => (backwards ? col === end : col === start));
+      if (element) {
+        for (let i = 0; i < element.id.length; i++) super.handleInput(data);
+        return;
+      }
+    }
+    super.handleInput(data);
+    if (this.keybindings.matches(data, "tui.editor.undo")) {
+      for (let i = 1; i < this.attachments.width; i++) {
+        const cursor = this.getCursor();
+        if (!this.attachments.partial(this.getLines()[cursor.line] ?? "", cursor.col)) break;
+        super.handleInput(data);
+      }
+    }
+    this.snapCursor();
+  }
+
   private keybindings: KeybindingsManager;
   private workingStatusIndicator: StatusIndicator | undefined;
   public readonly embedWorkingStatus: boolean;
@@ -42,6 +90,7 @@ export class CustomEditor extends Editor {
   override render(width: number): string[] {
     // Use the editor's own padding so wrapping, mouse hits and IME placement share one layout.
     const rows = super.render(width);
+    if (this.attachments.active) this.attachments.decorate(rows, this.getText());
     if (width > 2 && rows[1]?.startsWith(" ")) rows[1] = accent(">") + rows[1].slice(1);
     return rows;
   }
@@ -180,7 +229,6 @@ export class CustomEditor extends Editor {
       }
     }
 
-    // Pass to parent for editor handling
-    super.handleInput(data);
+    this.edit(data);
   }
 }

@@ -1,8 +1,8 @@
 import type { LocalPendingInput, LocalInteractionResponseCommand } from "@repo/runtime-local/bridge";
 
-import { draftParts } from "../cli/file-processor.ts";
+import { draftParts, type ImageDraft } from "../cli/file-processor.ts";
 import type { AgentSession } from "../core/agent-session.ts";
-import type { Provider } from "../core/model-registry.ts";
+import type { LoadModels } from "../core/model-registry.ts";
 import type { Cycle, Setting } from "../core/settings.ts";
 import type { InteractiveMode } from "./interactive/interactive-mode.ts";
 import { cycleSetting, settings } from "./interactive/settings.ts";
@@ -11,13 +11,13 @@ export type Action =
   | { type: "cycle"; action: Cycle }
   | Setting
   | { type: "respond"; command: LocalInteractionResponseCommand }
-  | { type: "input"; line: string; target: string | null; mode?: LocalPendingInput["mode"] };
+  | { type: "input"; line: string; draft?: ImageDraft; target: string | null; mode?: LocalPendingInput["mode"] };
 
 export async function handleCommand(
   action: Action,
   session: AgentSession,
   ui: InteractiveMode | undefined,
-  load: () => Promise<Provider[]>,
+  load: LoadModels,
   enqueue: (action: Action) => void,
 ) {
   const { output } = session;
@@ -26,7 +26,20 @@ export async function handleCommand(
       return session.respond(action.command);
     case "cycle":
       if (!ui || !output.snapshot) return;
-      return session.configure({ type: "model", ...(await cycleSetting(action.action, output.snapshot, load, ui)) });
+      if (action.action !== "effort" && !ui.models.length) {
+        return ui.selectors.load(
+          "正在加载模型…",
+          async (signal) => {
+            const items = await load(signal);
+            if (signal.aborted) return;
+            ui.models = items;
+            ui.dismiss();
+            enqueue(action);
+          },
+          (error) => output.reportError(error instanceof Error ? error.message : "无法加载模型"),
+        );
+      }
+      return session.configure({ type: "model", ...cycleSetting(action.action, output.snapshot, ui) });
     case "model":
     case "policy":
       return session.configure(action);
@@ -34,7 +47,7 @@ export async function handleCommand(
   const { target } = action;
   let text = action.line.trim();
   if (!text || ui?.command(text)) return;
-  if (ui && text === "/scoped-models") return ui.showModelsSelector(await load());
+  if (ui && text === "/scoped-models") return ui.showModelsSelector(ui.models, load);
   if (text === "/stop") {
     if (!target) throw new Error("没有可停止的轮次");
     return session.stop(target);
@@ -50,5 +63,12 @@ export async function handleCommand(
       return ui.ask("输入追加指令", (line) => enqueue({ type: "input", line: "/steer " + line, target }));
     if (!text) throw new Error("请输入追加指令");
   } else if (text.startsWith("/")) throw new Error("未知命令，输入 / 查看可用命令");
-  return session.send(draftParts(text, output.snapshot?.workspace), target, action.mode);
+  // Image positions belong to the submitted line, including any /steer prefix.
+  const offset = action.line.trimEnd().length - text.length;
+  const images = action.draft?.images.map(({ start, end, path }) => ({
+    start: start - offset,
+    end: end - offset,
+    path,
+  }));
+  return session.send(draftParts(text, output.snapshot?.workspace, images), target, action.mode);
 }

@@ -23,6 +23,7 @@ function defineThemeTokens<const T extends ThemeTokenDescriptors>(tokens: T): T 
 /** Theme token metadata in the same order used by theme files. */
 export const THEME_TOKENS = defineThemeTokens({
   accent: { slot: "foreground", description: "Primary accent color (logo, selected items, cursor)" },
+  editorAttachment: { slot: "foreground", description: "Attached images in the draft", fallback: "syntaxVariable" },
   border: { slot: "foreground", description: "Normal borders" },
   borderAccent: { slot: "foreground", description: "Highlighted borders" },
   borderMuted: { slot: "foreground", description: "Subtle borders" },

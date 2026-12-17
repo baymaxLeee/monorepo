@@ -4,6 +4,7 @@ import { parsePartialJson } from "ai";
 import { Container, getCapabilities, hyperlink, Image, Spacer, type TuiMouseEvent } from "#tui";
 
 import { messageText, safeText } from "../../core/messages.ts";
+import type { SessionChunk } from "../../core/session-stream.ts";
 import { SETTINGS_DEFAULTS, type TerminalSettings } from "../../core/settings-defaults.ts";
 import { clean } from "../../core/tools/render-utils.ts";
 import { getToolRenderer } from "../../core/tools/renderers/index.ts";
@@ -58,6 +59,20 @@ export class Transcript extends Container {
     return this.current;
   }
 
+  onChunk(chunk: SessionChunk) {
+    if (chunk.type === "start-step") this.step();
+    else if (chunk.type === "reset-step") this.resetStep();
+    else if (chunk.type === "data-file") this.file(chunk.id, chunk.data);
+    else if (chunk.type === "source-url" || chunk.type === "source-document") this.source(chunk);
+    else if (chunk.type === "file") this.attachment(chunk.url, messageText([chunk]), chunk.mediaType);
+    else if ("toolCallId" in chunk || chunk.type === "tool-approval-response") {
+      this.tool(chunk);
+    } else if (chunk.type === "reasoning-delta") this.thinking(chunk.delta, chunk.id);
+    else if (chunk.type === "reasoning-end") this.endThinking(chunk.id);
+    else if (chunk.type === "text-delta") this.assistant(chunk.delta, chunk.id);
+    else if (chunk.type === "text-end") this.finish(chunk.id);
+  }
+
   step() {
     this.streamingMessage = undefined;
     this.replyBeforeStep = this.lastReply;
@@ -95,6 +110,7 @@ export class Transcript extends Container {
   }
 
   override clear() {
+    this.cancelExpansion();
     this.hoverHeader();
     this.current = undefined;
     this.clearLive();
@@ -199,11 +215,40 @@ export class Transcript extends Container {
     if (message) this.addChild(new ThemedText(() => muted(message), 1, 0));
     this.refresh();
   }
-  toggleTools() {
+  private expansion?: NodeJS.Immediate;
+  cancelExpansion() {
+    if (this.expansion) clearImmediate(this.expansion);
+    this.expansion = undefined;
+  }
+  toggleTools(followingWidth?: number) {
+    this.cancelExpansion();
     this.hoverHeader();
     this.expanded = !this.expanded;
-    for (const child of this.children) if (isExpandable(child)) child.setExpanded(this.expanded);
-    this.refresh();
+    if (!this.expanded || !followingWidth) {
+      for (const child of this.children) if (isExpandable(child)) child.setExpanded(this.expanded);
+      this.refresh();
+      return;
+    }
+
+    // While following the tail, render the latest turns first. Yield between
+    // frames for typing, cancellation and stream delivery during cold highlighting.
+    let index = this.children.length;
+    const expand = () => {
+      this.expansion = undefined;
+      const deadline = performance.now() + 16;
+      while (index > 0) {
+        const child = this.children[--index];
+        if (!child || !isExpandable(child)) continue;
+        child.setExpanded(true);
+        child.render(followingWidth);
+        if (index && performance.now() >= deadline) {
+          this.expansion = setImmediate(expand);
+          break;
+        }
+      }
+      this.refresh();
+    };
+    expand();
   }
 
   private call(id: string, name: string, part: ToolPart | Extract<ToolChunk, { toolName: string }>) {

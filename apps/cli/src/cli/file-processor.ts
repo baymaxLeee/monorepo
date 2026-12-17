@@ -9,6 +9,9 @@ import type { LocalClient } from "@repo/runtime-local/client";
 
 export type DraftPart = { type: "text"; text: string } | { type: "file"; path: string };
 
+export type DraftImage = { start: number; end: number; path: string };
+export type ImageDraft = { raw: string; images: DraftImage[] };
+
 // Terminal drops are path strings. Decode Finder quoting without shell expansion.
 const words = /(?:^|(?<=\s))(@?)("(?:[^"\\]|\\.)*"|'[^']*'|(?:\\.|[^\s"'\\])+)(?=\s|$)/gu;
 
@@ -77,8 +80,14 @@ export function validateFiles(count: number) {
   if (count > MAX_FILE_PARTS) throw new Error("本地消息最多添加 " + MAX_FILE_PARTS + " 个附件");
 }
 
-export function draftParts(text: string, cwd = process.cwd()) {
-  const parts = parseDraft(text, cwd);
+export function draftParts(text: string, cwd = process.cwd(), images: DraftImage[] = []) {
+  const parts: DraftPart[] = [];
+  let cursor = 0;
+  for (const { start, end, path } of images) {
+    parts.push(...parseDraft(text.slice(cursor, start), cwd), { type: "file", path });
+    cursor = end;
+  }
+  parts.push(...parseDraft(text.slice(cursor), cwd));
   validateFiles(parts.filter((part) => part.type === "file").length);
   return parts;
 }

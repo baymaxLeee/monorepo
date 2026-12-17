@@ -154,6 +154,13 @@ export class ScopedModelsSelectorComponent extends Container implements Focusabl
     this.updateList();
   }
 
+  refreshModels(items: Provider[]) {
+    const selected = this.filteredItems[this.selectedIndex]?.fullId;
+    this.modelsById = new Map(items.map((item) => [item.id, item]));
+    this.allIds = [...this.modelsById.keys()];
+    this.refresh(selected);
+  }
+
   private buildItems(): ModelItem[] {
     return getSortedIds(this.enabledIds, this.allIds).map((id) => ({
       fullId: id,
@@ -179,7 +186,7 @@ export class ScopedModelsSelectorComponent extends Container implements Focusabl
     return theme.fg("dim", `  ${parts.join(" · ")}`);
   }
 
-  private refresh(): void {
+  private refresh(selected?: string): void {
     const query = this.searchInput.getValue();
     const items = this.buildItems();
     this.filteredItems = query
@@ -187,7 +194,8 @@ export class ScopedModelsSelectorComponent extends Container implements Focusabl
           item.model ? getModelSearchText(modelSearchItem(item.model)) : item.fullId,
         )
       : items;
-    this.selectedIndex = Math.min(this.selectedIndex, Math.max(0, this.filteredItems.length - 1));
+    const index = this.filteredItems.findIndex((item) => item.fullId === selected);
+    this.selectedIndex = index >= 0 ? index : Math.min(this.selectedIndex, Math.max(0, this.filteredItems.length - 1));
     this.updateList();
     this.footerText.setText(this.getFooterText());
   }

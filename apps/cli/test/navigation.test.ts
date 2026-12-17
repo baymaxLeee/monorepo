@@ -427,3 +427,67 @@ it("toggles public reasoning independently of completed tool logs", () => {
   expect(read().match(/公开思考/g)).toHaveLength(1);
   expect(read()).toContain("pwd");
 });
+
+it("keeps approval actions visible while paging command details in a short fullscreen dock", ({ onTestFinished }) => {
+  const { ui, key, screen } = fullscreenDisplay(onTestFinished, 24);
+  const choose = vi.fn();
+  ui.select({
+    title: "确认命令",
+    detail: "printf first\n" + "内容\n".repeat(48) + "工作目录 /project\n权限 沙箱外执行",
+    items: [{ label: "允许一次" }, { label: "拒绝" }],
+    selected: -1,
+    choose,
+  });
+  const first = key("\x1b[5~").join("\n");
+  expect(first).toContain("printf first");
+  expect(first).toContain("允许一次");
+  expect(first).not.toContain("沙箱外执行");
+  vi.spyOn(screen.terminal, "rows", "get").mockReturnValue(16);
+  for (let i = 0; i < 8; i++) key("\x1b[6~");
+  const last = key("\x1b[6~").join("\n");
+  expect(last).toContain("工作目录 /project");
+  expect(last).toContain("沙箱外执行");
+  expect(last).toContain("拒绝");
+  key("\r");
+  expect(choose).not.toHaveBeenCalled();
+  key("\x1b");
+  expect(ui.busy).toBe(false);
+});
+
+it("yields cold expansion from the latest turn and cancels remaining work on collapse or clear", async () => {
+  const view = new Transcript(() => {});
+  for (const id of ["first", "middle", "last"]) {
+    view.user("question " + id);
+    view.history({
+      id,
+      role: "assistant",
+      metadata: { status: "completed" },
+      parts: [{ type: "text", text: "detail-" + id }, { type: "step-start" }, { type: "text", text: "answer" }],
+    });
+  }
+  const read = () => view.render(80).map(stripTerminalSequences).join("\n");
+  let elapsed = 0;
+  const now = vi.spyOn(performance, "now").mockImplementation(() => (elapsed += 20));
+  try {
+    view.toggleTools(80);
+    expect(read()).toContain("detail-last");
+    expect(read()).not.toContain("detail-first");
+    view.toggleTools(80);
+    await setImmediate();
+    expect(read()).not.toContain("detail-");
+    view.toggleTools(80);
+    await setImmediate();
+    await setImmediate();
+    expect(read()).toContain("detail-first");
+    view.toggleTools(80);
+    view.toggleTools(80);
+    view.clear();
+    view.user("next draft");
+    await setImmediate();
+    expect(read()).toContain("next draft");
+    expect(read()).not.toContain("detail-");
+  } finally {
+    now.mockRestore();
+    view.cancelExpansion();
+  }
+});

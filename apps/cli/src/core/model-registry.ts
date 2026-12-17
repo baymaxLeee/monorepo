@@ -24,3 +24,5 @@ export async function providers(origin: string, token: string, signal: AbortSign
   return items;
 }
 export type Provider = z.infer<typeof providerSchema>;
+
+export type LoadModels = (signal?: AbortSignal) => Promise<Provider[]>;

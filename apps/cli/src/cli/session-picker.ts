@@ -14,6 +14,7 @@ export async function selectSession(
   choose: (id: string) => void,
   cancel?: () => void,
 ) {
+  if (signal.aborted) return;
   const items: LocalSessionPage["items"] = [];
   for await (const item of listSessions(connection, signal)) items.push(item);
   if (signal.aborted) return;
@@ -29,10 +30,9 @@ export async function selectSession(
   });
 }
 
-export async function openSessionSelector(
+export function openSessionSelector(
   line: string,
   connection: () => Promise<LocalClient>,
-  signal: AbortSignal,
   ui: InteractiveMode,
   session: AgentSession,
   enqueue: (destination: SessionDestination) => void,
@@ -42,28 +42,28 @@ export async function openSessionSelector(
     enqueue(destination);
   };
   if (line === "/new") return navigate({ type: "new" });
-  ui.loading("正在加载会话…");
-  try {
-    if (line.startsWith("/resume")) {
-      await selectSession(await connection(), signal, ui, session.output.snapshot?.id, line.slice(7).trim(), (id) =>
-        navigate({ type: "resume", id }),
-      );
-      return;
-    }
-    const snapshot = await session.getSnapshot();
-    if (signal.aborted) return;
-    if (snapshot.status === "running" || snapshot.status === "waiting") throw new Error("请先结束当前轮次");
-    if (line === "/clone") {
-      const leaf = snapshot.messages.at(-1);
-      if (leaf?.role !== "assistant") throw new Error("没有可复制的回答");
-      return navigate({ type: "fork", target: leaf.id });
-    }
-    ui.dismiss();
-    const tree = sessionTree(snapshot);
-    if (line === "/fork") ui.showUserMessageSelector(tree, navigate);
-    else ui.showTreeSelector(tree, navigate);
-  } catch (error) {
-    ui.dismiss();
-    throw error;
-  }
+  ui.selectors.load(
+    "正在加载会话…",
+    async (signal) => {
+      if (line.startsWith("/resume")) {
+        await selectSession(await connection(), signal, ui, session.output.snapshot?.id, line.slice(7).trim(), (id) =>
+          navigate({ type: "resume", id }),
+        );
+        return;
+      }
+      const snapshot = await session.getSnapshot();
+      if (signal.aborted) return;
+      if (snapshot.status === "running" || snapshot.status === "waiting") throw new Error("请先结束当前轮次");
+      if (line === "/clone") {
+        const leaf = snapshot.messages.at(-1);
+        if (leaf?.role !== "assistant") throw new Error("没有可复制的回答");
+        return navigate({ type: "fork", target: leaf.id });
+      }
+      ui.dismiss();
+      const tree = sessionTree(snapshot);
+      if (line === "/fork") ui.showUserMessageSelector(tree, navigate);
+      else ui.showTreeSelector(tree, navigate);
+    },
+    (error) => ui.restore(line, error instanceof Error ? error.message : "无法加载会话"),
+  );
 }

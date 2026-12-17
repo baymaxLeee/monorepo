@@ -9,15 +9,20 @@ import {
 import { theme } from "../theme/theme.ts";
 import { keyHint } from "./keybinding-hints.ts";
 const FALLBACK_PREVIEW_LINES = 10;
+// Each layout owns its mutable child components. Only renderer state (e.g. syntax
+// highlighting) can be shared between the two views of a call.
+class ToolLayout extends Box {
+  call?: Component;
+  result?: Component;
+  dirty = true;
+}
+
 export class ToolExecutionComponent extends Container {
-  private contentBox: Box;
-  private callRendererComponent?: Component;
-  private resultRendererComponent?: Component;
+  private readonly layouts = new Map<boolean, ToolLayout>();
   private readonly rendererState: Record<string, unknown> = {};
   private expanded = false;
   private isPartial = true;
   private argsComplete = false;
-  private argsPending = false;
   private result?: ToolResult;
   constructor(
     private readonly toolName: string,
@@ -25,16 +30,17 @@ export class ToolExecutionComponent extends Container {
     private readonly toolDefinition: ToolRenderers | undefined,
     private readonly ui: Pick<TUI, "requestRender">,
     private readonly cwd: string,
-    outputPad = 1,
+    private outputPad = 1,
   ) {
     super();
     this.addChild(new Spacer(1));
-    this.contentBox = new Box(outputPad, 0, (text: string) => theme.bg("toolPendingBg", text));
-    this.addChild(this.contentBox);
-    this.updateDisplay();
   }
   setOutputPad(outputPad: number): void {
-    this.contentBox.setPaddingX(outputPad);
+    this.outputPad = outputPad;
+    for (const layout of this.layouts.values()) layout.setPaddingX(outputPad);
+  }
+  private markDirty() {
+    for (const layout of this.layouts.values()) layout.dirty = true;
   }
   private getRenderContext(lastComponent: Component | undefined): ToolRenderContext {
     return {
@@ -83,20 +89,20 @@ export class ToolExecutionComponent extends Container {
    */
   updateArgs(args: unknown): void {
     this.args = args;
-    this.argsPending = true;
+    this.markDirty();
     this.ui.requestRender();
   }
 
   setArgsComplete(): void {
     this.argsComplete = true;
-    this.updateDisplay();
+    this.markDirty();
     this.ui.requestRender();
   }
 
   updateResult(result: ToolResult, isPartial = false): void {
     this.result = result;
     this.isPartial = isPartial;
-    this.updateDisplay();
+    this.markDirty();
   }
   stop(status: "failed" | "cancelled") {
     if (!this.isPartial) return;
@@ -105,27 +111,32 @@ export class ToolExecutionComponent extends Container {
   }
   setExpanded(expanded: boolean): void {
     this.expanded = expanded;
-    this.updateDisplay();
   }
 
   override invalidate(): void {
-    super.invalidate();
-    this.updateDisplay();
+    this.layouts.clear();
+    this.clear();
+    this.addChild(new Spacer(1));
   }
 
   override render(width: number): readonly string[] {
-    if (this.argsPending) this.updateDisplay();
+    let layout = this.layouts.get(this.expanded);
+    if (!layout) {
+      layout = new ToolLayout(this.outputPad, 0);
+      this.layouts.set(this.expanded, layout);
+    }
+    if (layout.dirty) this.updateDisplay(layout);
+    this.children[1] = layout;
     return super.render(width);
   }
-  private updateDisplay(): void {
-    this.argsPending = false;
+  private updateDisplay(renderContainer: ToolLayout): void {
+    renderContainer.dirty = false;
     const bgFn = this.isPartial
       ? (text: string) => theme.bg("toolPendingBg", text)
       : this.result?.isError
         ? (text: string) => theme.bg("toolErrorBg", text)
         : (text: string) => theme.bg("toolSuccessBg", text);
 
-    const renderContainer = this.contentBox;
     renderContainer.setBgFn(bgFn);
     renderContainer.clear();
     const callRenderer = this.toolDefinition?.renderCall;
@@ -133,11 +144,11 @@ export class ToolExecutionComponent extends Container {
       renderContainer.addChild(this.createResultRegion(this.createCallFallback()));
     } else {
       try {
-        const component = callRenderer(this.args, theme, this.getRenderContext(this.callRendererComponent));
-        this.callRendererComponent = component;
+        const component = callRenderer(this.args, theme, this.getRenderContext(renderContainer.call));
+        renderContainer.call = component;
         renderContainer.addChild(this.createResultRegion(component));
       } catch {
-        this.callRendererComponent = undefined;
+        renderContainer.call = undefined;
         renderContainer.addChild(this.createResultRegion(this.createCallFallback()));
       }
     }
@@ -155,12 +166,12 @@ export class ToolExecutionComponent extends Container {
             this.result,
             { expanded: this.expanded, isPartial: this.isPartial },
             theme,
-            this.getRenderContext(this.resultRendererComponent),
+            this.getRenderContext(renderContainer.result),
           );
-          this.resultRendererComponent = component;
+          renderContainer.result = component;
           renderContainer.addChild(this.createResultRegion(component));
         } catch {
-          this.resultRendererComponent = undefined;
+          renderContainer.result = undefined;
           const component = this.createResultFallback();
           if (component) {
             renderContainer.addChild(this.createResultRegion(component));

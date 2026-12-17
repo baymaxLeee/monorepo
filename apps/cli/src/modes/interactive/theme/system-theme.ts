@@ -97,6 +97,7 @@ const TOKEN_FAMILIES: Record<ThemeToken, FamilyName> = {
   borderMuted: "neutral",
 
   accent: "violet",
+  editorAttachment: "calamine",
   borderAccent: "violet",
   customMessageLabel: "violet",
   mdCode: "violet",
@@ -291,6 +292,7 @@ const each = (tokens: ThemeToken[], on: Surface[], level: Level): Rule[] =>
 const RULES: Rule[] = [
   ...each(PANELS, ["background"], "panel"),
   { token: "text", on: ["background"], level: "text" },
+  { token: "editorAttachment", on: ["background"], level: "emphasis" },
   { token: "text", on: ["selectedBg"], level: "textOnPanel" },
   { token: "userMessageText", on: ["userMessageBg"], level: "textOnPanel" },
   { token: "toolTitle", on: TOOL_PANELS, level: "textOnPanel" },

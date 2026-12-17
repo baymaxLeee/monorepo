@@ -64,8 +64,7 @@ function updateWriteHighlightCacheIncremental(
 ): WriteHighlightCache | undefined {
   const lang = rawPath ? getLanguageFromPath(rawPath) : undefined;
   if (!lang) return undefined;
-  if (!cache) return rebuildWriteHighlightCacheFull(rawPath, fileContent);
-  if (cache.lang !== lang || cache.rawPath !== rawPath || !fileContent.startsWith(cache.rawContent)) {
+  if (!cache || cache.lang !== lang || cache.rawPath !== rawPath || !fileContent.startsWith(cache.rawContent)) {
     return rebuildWriteHighlightCacheFull(rawPath, fileContent);
   }
   if (fileContent.length === cache.rawContent.length) return cache;
@@ -87,7 +86,7 @@ function updateWriteHighlightCacheIncremental(
     cache.normalizedLines.push(segments[i]);
     cache.highlightedLines.push(highlightSingleLine(segments[i], cache.lang));
   }
-  refreshWriteHighlightPrefix(cache, highlighter);
+  if (lastIndex < WRITE_PARTIAL_FULL_HIGHLIGHT_LINES) refreshWriteHighlightPrefix(cache, highlighter);
   return cache;
 }
 function trimTrailingEmptyLines(lines: readonly string[]): string[] {

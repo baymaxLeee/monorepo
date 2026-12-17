@@ -6,12 +6,15 @@ import { setImmediate } from "node:timers/promises";
 import type { LocalInteractionBinding, LocalSessionSnapshot } from "@repo/runtime-local/bridge";
 import { beforeEach, expect, it, vi } from "vitest";
 
-import { stripTerminalSequences, visibleWidth, type NativeClipboard } from "#tui";
+import { getCapabilities, setCapabilities, stripTerminalSequences, visibleWidth, type NativeClipboard } from "#tui";
 
 import { draftParts } from "../src/cli/file-processor.ts";
+import { AgentSession } from "../src/core/agent-session.ts";
 import { sessionTree } from "../src/core/session-manager.ts";
 import { SessionStream, type SessionChunk } from "../src/core/session-stream.ts";
 import { SETTINGS_DEFAULTS } from "../src/core/settings-defaults.ts";
+import { handleCommand } from "../src/modes/commands.ts";
+import { EditorAttachments } from "../src/modes/interactive/editor-attachments.ts";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.ts";
 import { cycleSetting, settings } from "../src/modes/interactive/settings.ts";
 import { theme, setTheme, colorEnabled } from "../src/modes/interactive/theme/theme.ts";
@@ -55,6 +58,7 @@ function display(clipboard?: NativeClipboard, outputPad = SETTINGS_DEFAULTS.outp
   const screen = ui["renderer"];
   vi.spyOn(screen, "requestRender").mockImplementation(() => {});
   vi.spyOn(screen.terminal, "write").mockImplementation(() => {});
+  vi.spyOn(screen.terminal, "setTitle").mockImplementation(() => {});
   vi.spyOn(screen.terminal, "hideCursor").mockImplementation(() => {});
   const respond = vi.fn();
   ui.onResponse = respond;
@@ -620,15 +624,50 @@ it("does not present a folded text paste as an image", () => {
   expect(read()).not.toContain("[Image");
 });
 
+it.skipIf(!colorEnabled)(
+  "colors only live image elements, including when wrapped or under the cursor",
+  async ({ onTestFinished }) => {
+    const { ui, key, output, read } = display({ getImage: async () => new Uint8Array([1]), getText: vi.fn() });
+    setTheme("dark");
+    onTestFinished(() => {
+      setTheme("system");
+    });
+    onTestFinished(ui.close);
+    output.state(snapshot);
+    key("字面 [Image #1] 附件 ");
+    key("\x16");
+    await vi.waitFor(() => expect(read()).toContain("附件 [Image #1]"));
+    const editor = ui["editor"];
+    const dark = theme.getFgAnsi("editorAttachment");
+    expect(editor.render(60)[1]).toContain("字面 [Image #1] 附件 " + theme.fg("editorAttachment", "[Image #1]"));
+    setTheme("light");
+    expect(theme.getFgAnsi("editorAttachment")).not.toBe(dark);
+    expect(editor.render(60)[1]).toContain("字面 [Image #1] 附件 " + theme.fg("editorAttachment", "[Image #1]"));
+    key("\x1b[D");
+    const lines = editor.render(12);
+    expect(lines.every((line) => visibleWidth(line) === 12)).toBe(true);
+    expect(lines.map(stripTerminalSequences).join("").replace(/\s/g, "")).toContain("附件[Image#1]");
+    expect(lines.join("")).toContain(theme.fg("editorAttachment", "["));
+    key("\x1b[3~");
+    expect(editor.render(60).join("")).not.toContain(theme.getFgAnsi("editorAttachment"));
+    expect(read()).toContain("字面 [Image #1]");
+  },
+);
+
 it("keeps pasted PNG bytes private through edits, blocks early submission, and removes them on exit", async ({
   onTestFinished,
 }) => {
+  const before = getCapabilities();
+  onTestFinished(() => setCapabilities(before));
+  setCapabilities({ ...before, images: "kitty" });
   const image = Promise.withResolvers<Uint8Array>();
   const clipboard = { getImage: vi.fn(() => image.promise), getText: vi.fn() };
   const { ui, output, key, read, submit } = display(clipboard);
   onTestFinished(ui.close);
   output.state(snapshot);
   key("说明");
+  const editor = ui["editor"];
+  const height = editor.render(80).length;
   key("\x16");
   key("\r");
   key("\x1b[13;3u");
@@ -639,12 +678,17 @@ it("keeps pasted PNG bytes private through edits, blocks early submission, and r
     "base64",
   );
   image.resolve(bytes);
-  await vi.waitFor(() => expect(read(180)).toContain(".png"));
+  await vi.waitFor(() => expect(read(180)).toContain("[Image #1]"));
+  expect(editor.render(80)).toHaveLength(height);
+  expect(editor.render(80).join("")).not.toContain("\x1b_G");
+  expect(read(180)).not.toContain(".png");
   expect(read(180)).not.toContain("iVBORw0KG");
   expect(clipboard.getText).not.toHaveBeenCalled();
   key("\r");
   expect(submit).toHaveBeenCalledTimes(1);
-  const file = draftParts(submit.mock.calls[0]![0], snapshot.workspace).find((part) => part.type === "file")!;
+  const [line, , draft] = submit.mock.calls[0]!;
+  expect(line).toBe("说明[Image #1]");
+  const file = draftParts(line, snapshot.workspace, draft.images).find((part) => part.type === "file")!;
   expect((await stat(file.path)).mode & 0o777).toBe(0o600);
   expect(await readFile(file.path)).toEqual(bytes);
   ui.close();
@@ -985,6 +1029,46 @@ it("restores auto-compaction after a retry and clears transient indicators on se
   }
   expect(ui["activeStatusIndicator"]).toBeUndefined();
 });
+it("animates the title on attach without a new event, follows renames and clears it on leave", () => {
+  const { ui, output } = display();
+  const renderer = ui["renderer"];
+  const title = vi.mocked(renderer.terminal.setTitle);
+  const status = vi.spyOn(renderer.terminal, "setProgramStatus").mockImplementation(() => {});
+  const progress = vi.spyOn(renderer.terminal, "setProgress").mockImplementation(() => {});
+  vi.spyOn(renderer, "stop").mockImplementation(() => {});
+  ui["isInitialized"] = true;
+  vi.useFakeTimers();
+  try {
+    output.state(snapshot);
+    expect(title).toHaveBeenLastCalledWith("comer | 旅行计划");
+    const running = { ...snapshot, title: "审查\nCLI", status: "running" as const, turnId: "turn" };
+    output.attach({ sessionSnapshot: running, segment: { id: "live", nextIndex: 0, chunks: [] } });
+    expect(title).toHaveBeenLastCalledWith("⠋ 审查 CLI | 旅行计划");
+    output.state(running);
+    expect(title).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(100);
+    expect(title).toHaveBeenLastCalledWith("⠙ 审查 CLI | 旅行计划");
+    output.state({ ...running, title: "新\x1b]0;bad\x07\u202e标题" });
+    expect(title).toHaveBeenLastCalledWith("⠙ 新标题 | 旅行计划");
+    expect(status).toHaveBeenCalledTimes(2);
+    expect(progress).not.toHaveBeenCalled();
+    output.state({ ...running, status: "waiting" });
+    expect(title).toHaveBeenLastCalledWith("[!] 等待处理 审查 CLI | 旅行计划");
+    expect(vi.getTimerCount()).toBe(0);
+    output.state(running);
+    output.state({ ...running, status: "idle", turnId: null });
+    expect(title).toHaveBeenLastCalledWith("审查 CLI | 旅行计划");
+    expect(vi.getTimerCount()).toBe(0);
+    output.state(running);
+    ui.leaveSession();
+    expect(title).toHaveBeenLastCalledWith("");
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    ui.leaveSession();
+    vi.useRealTimers();
+  }
+});
+
 it("reports state transitions without user content and stops the spinner and progress on exit", () => {
   const { ui, read, key } = display();
   const terminal = ui["renderer"].terminal;
@@ -1399,7 +1483,7 @@ it("keeps a session model scope for cycling, allows Tab to select from all model
   key("\r");
   key("\x1b");
   expect(ui.getScopedModels(items).map((item) => item.id)).toEqual(["a", "c"]);
-  expect(await cycleSetting("next", { ...snapshot, providerId: "a" }, async () => items, ui)).toEqual({
+  expect(cycleSetting("next", { ...snapshot, providerId: "a" }, ui)).toEqual({
     providerId: "c",
     reasoningEffort: "medium",
   });
@@ -1585,4 +1669,172 @@ it("uses output padding for errors and keeps warnings inset without terminal con
   ui.diagnostic({ level: "error", code: "failed", message: "失败\u001b[2J" });
   ui.diagnostic({ level: "warning", code: "quota", message: "额度不足" });
   expect(read().split("\n")).toEqual(expect.arrayContaining(["Error: 失败[2J", " Warning: 额度不足"]));
+});
+
+it("pages through an approval without implicitly selecting or accepting it", () => {
+  const { ui, key, read } = display();
+  vi.spyOn(ui["renderer"].terminal, "rows", "get").mockReturnValue(24);
+  const choose = vi.fn();
+  ui.select({
+    title: "授权",
+    detail: "first line\n" + "command\n".repeat(40) + "last workdir",
+    selected: -1,
+    items: [{ label: "同意" }, { label: "拒绝" }],
+    choose,
+  });
+  expect(read()).toContain("first line");
+  expect(read()).not.toContain("last workdir");
+  for (let i = 0; i < 10; i++) {
+    key("\x1b[6~");
+    read();
+  }
+  expect(read()).toContain("last workdir");
+  expect(read()).not.toContain("first line");
+  key("\r");
+  expect(choose).not.toHaveBeenCalled();
+  key("\x1b[B");
+  key("\r");
+  expect(choose).toHaveBeenCalledExactlyOnceWith(0);
+});
+it("shows the model snapshot during refresh, preserves search and ignores dismissed work", async () => {
+  const { ui, key, read } = display();
+  const item = { id: "a", model: "alpha", is_default: false, is_enabled: true, provider_kind: "chat" };
+  ui.models = [item];
+  const pending = Promise.withResolvers<typeof ui.models>();
+  const apply = vi.fn();
+  const opening = settings("/model", snapshot, ui, () => pending.promise, apply);
+  expect(read()).toContain("alpha");
+  key("beta");
+  pending.resolve([{ ...item, id: "b", model: "beta" }, item]);
+  await opening;
+  await setImmediate();
+  expect(read()).toContain("beta");
+  expect(read()).not.toContain("alpha");
+  key("\r");
+  expect(apply).toHaveBeenCalledExactlyOnceWith({ type: "model", providerId: "b", reasoningEffort: "medium" });
+  const stale = Promise.withResolvers<typeof ui.models>();
+  const dismissed = settings("/model", snapshot, ui, () => stale.promise, apply);
+  key("\x1b");
+  stale.resolve([item]);
+  await dismissed;
+  await setImmediate();
+  expect(ui.busy).toBe(false);
+  expect(ui.models[0]?.id).toBe("b");
+});
+
+it("keeps screenshots atomic through edits, undo, failed sends, and history without binding literal labels", async ({
+  onTestFinished,
+}) => {
+  const { ui, output, read, key, submit } = display({ getImage: async () => new Uint8Array([1]), getText: vi.fn() });
+  onTestFinished(ui.close);
+  output.state(snapshot);
+  key("前");
+  key("\x16");
+  await vi.waitFor(() => expect(read()).toContain("[Image #1]"));
+  key("\x7f");
+  expect(read()).not.toContain("[Image");
+  key("\x1f");
+  expect(read()).toContain("[Image #1]");
+  key("\x16");
+  await vi.waitFor(() => expect(read()).toContain("[Image #2]"));
+  expect(read(18).replace(/\s/g, "")).toContain("[Image#1][Image#2]");
+  key("\x1b[D");
+  key("\x7f");
+  expect(read()).toContain("[Image #1]");
+  expect(read()).not.toContain("[Image #2]");
+  key("\x1b[C");
+  key("后");
+  key("\r");
+  const [line, , draft] = submit.mock.calls[0]!;
+  expect(line).toBe("前[Image #1]后");
+  const parts = draftParts(line, snapshot.workspace, draft.images);
+  expect(parts).toEqual([
+    { type: "text", text: "前" },
+    { type: "file", path: expect.stringMatching(/截图-2\.png$/) },
+    { type: "text", text: "后" },
+  ]);
+  ui.restore(draft.raw, "失败");
+  expect(read()).toContain("[Image #1]");
+  key("\r");
+  key("\x1b[A");
+  expect(read()).toContain("[Image #1]");
+  key("\r");
+  expect(submit.mock.calls.map(([value]) => value)).toEqual([line, line, line]);
+  key("\x1b[200~[Image #1]\x1b[201~");
+  key("\r");
+  expect(submit).toHaveBeenLastCalledWith("[Image #1]");
+});
+
+it("keeps literal labels and folded text separate from a screenshot queued with Alt+Enter", async ({
+  onTestFinished,
+}) => {
+  const { ui, output, read, key, submit } = display({ getImage: async () => new Uint8Array([1]), getText: vi.fn() });
+  onTestFinished(ui.close);
+  output.state({ ...snapshot, status: "running", turnId: "t" });
+  const paragraph = "示例 [Image #1]\n".repeat(15) + "前";
+  key("\x1b[200~" + paragraph + "\x1b[201~");
+  key("\x16");
+  await vi.waitFor(() => expect(read()).toContain("[Image #1]"));
+  key("\x1b[D");
+  key("\x1b[3~");
+  expect(read()).not.toContain("[Image #1]");
+  key("\x1f");
+  expect(read()).toContain("[Image #1]");
+  key("\x1b[C");
+  key("后 @./test.ts");
+  key("\x1b[13;3u");
+  const [line, mode, draft] = submit.mock.calls[0]!;
+  expect(mode).toBe("next-turn");
+  expect(line).toBe(paragraph + "[Image #1]后 @./test.ts");
+  expect(draftParts(line, snapshot.workspace, draft.images)).toEqual([
+    { type: "text", text: paragraph },
+    { type: "file", path: expect.stringMatching(/截图-1\.png$/) },
+    { type: "text", text: "后 " },
+    { type: "file", path: expect.stringMatching(/\/test\.ts$/) },
+  ]);
+});
+
+it("cancels a pending selector with Ctrl+C without quitting the session", () => {
+  const { ui, quit, key } = display();
+  const pending = Promise.withResolvers<void>();
+  ui.selectors.load("正在加载…", () => pending.promise, vi.fn());
+  key("\x03");
+  expect(quit).not.toHaveBeenCalled();
+  expect(ui.busy).toBe(false);
+  pending.resolve();
+});
+
+it("keeps screenshot positions when stripping the steering command", async ({ onTestFinished }) => {
+  const { ui, output, read, key, submit } = display({ getImage: async () => new Uint8Array([1]), getText: vi.fn() });
+  onTestFinished(ui.close);
+  output.state({ ...snapshot, status: "running", turnId: "t" });
+  key("\x1b[200~/steer   示例 [Image #1] 对比\x1b[201~");
+  key("\x16");
+  await vi.waitFor(() => expect(read()).toContain("对比[Image #1]"));
+  key("。");
+  key("\r");
+  const [line, mode, draft] = submit.mock.calls[0]!;
+  const session = new AgentSession(vi.fn(), snapshot.id, output);
+  const send = vi.spyOn(session, "send").mockResolvedValue();
+  await handleCommand({ type: "input", target: "t", line, mode, draft }, session, ui, vi.fn(), vi.fn());
+  expect(send).toHaveBeenCalledExactlyOnceWith(
+    [
+      { type: "text", text: "示例 [Image #1] 对比" },
+      { type: "file", path: expect.stringMatching(/截图-1\.png$/) },
+      { type: "text", text: "。" },
+    ],
+    "t",
+    undefined,
+  );
+});
+
+it("reserves literal labels when round-tripping images through the external editor", () => {
+  const attachments = new EditorAttachments();
+  const literal = "示例 [Image #1] ";
+  const raw = literal + attachments.attach("/tmp/private.png", literal);
+  const { content, restore } = attachments.externalEdit(raw);
+  expect(content).toBe(literal + "[Image #2]");
+  expect(restore(content + "。")).toBe(raw + "。");
+  expect(restore(literal)).toBe(literal);
+  expect(restore(content + "[Image #2]")).toBe(content + "[Image #2]");
 });

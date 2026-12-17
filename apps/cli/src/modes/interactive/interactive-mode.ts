@@ -14,28 +14,25 @@ import {
   type AutocompleteItem,
   Container,
   getNativeClipboard,
-  Markdown,
   isAppleTerminalSession,
   setKeybindings,
   Spacer,
-  Text,
   TruncatedText,
   TuiMainScreen,
   TuiAltScreen,
   type Component,
   type NativeClipboard,
   type TUI,
-  type Keybinding,
   type SlashCommand,
   type AutocompleteProvider,
 } from "#tui";
 
 import manifest from "../../../package.json" with { type: "json" };
-import { fileToken, pastedPaths } from "../../cli/file-processor.ts";
+import { fileToken, type ImageDraft, pastedPaths } from "../../cli/file-processor.ts";
 import { FooterDataProvider } from "../../core/footer-data-provider.ts";
 import { KeybindingsManager, type AppKeybinding } from "../../core/keybindings.ts";
 import { messageText, safeText } from "../../core/messages.ts";
-import type { Provider } from "../../core/model-registry.ts";
+import type { LoadModels, Provider } from "../../core/model-registry.ts";
 import type { sessionTree, SessionDestination } from "../../core/session-manager.ts";
 import type { TurnNotice, SessionMode, SessionMessage, SessionChunk } from "../../core/session-stream.ts";
 import { SETTINGS_DEFAULTS, type TerminalSettings } from "../../core/settings-defaults.ts";
@@ -47,12 +44,12 @@ import { loadAllHighlightLanguages } from "../../utils/syntax-highlight.ts";
 import { getToolPath } from "../../utils/tools-manager.ts";
 import { createChatViewport } from "./chat-viewport.ts";
 import { CustomEditor } from "./components/custom-editor.ts";
-import { DynamicBorder } from "./components/dynamic-border.ts";
 import { ExpandableText } from "./components/expandable-text.ts";
 import { contextLabel, FooterComponent } from "./components/footer.ts";
+import { hotkeysView } from "./components/hotkeys.ts";
 import { InteractionInputComponent } from "./components/interaction-input.ts";
 import { InteractionSelectorComponent, type Picker } from "./components/interaction-selector.ts";
-import { keyHint, rawKeyHint, keyText, keyDisplayText } from "./components/keybinding-hints.ts";
+import { keyHint, rawKeyHint, keyText } from "./components/keybinding-hints.ts";
 import { ModelSelectorComponent } from "./components/model-selector.ts";
 import { ScopedModelsSelectorComponent } from "./components/scoped-models-selector.ts";
 import { SessionSelectorComponent, type SessionMenu } from "./components/session-selector.ts";
@@ -72,12 +69,12 @@ import { editInExternalEditor } from "./external-editor.ts";
 import { presentInteraction } from "./interactions.ts";
 import { scopedModels, getModelSearchText, modelSearchItem } from "./model-search.ts";
 import { ProgramStatusReporter } from "./program-status-reporter.ts";
+import { LoadingSelector, SelectorHost } from "./selector-host.ts";
 import { InteractiveThemeController } from "./theme/theme-controller.ts";
 import {
   theme,
   colorEnabled,
   getEditorTheme,
-  getMarkdownTheme,
   loadCustomThemes,
   getAvailableThemes,
   SYSTEM_THEME_NAME,
@@ -125,8 +122,7 @@ export class InteractiveMode implements SessionMode {
   private documentContainer: Container;
   private pendingMessagesContainer: Container;
   private readonly widgetContainerAbove = new Container();
-  private statusContainer: Container;
-  private editorContainer: Container;
+  readonly selectors: SelectorHost;
   private editor: CustomEditor;
   private footer: FooterComponent;
   private fullscreenLayoutRoot: Component;
@@ -138,8 +134,6 @@ export class InteractiveMode implements SessionMode {
   private settingsFrame?: SettingsFrame;
   private compacting = false;
   private retry?: { attempt: number; maxAttempts: number };
-  private activeSelectorToken?: object;
-  private activeSelectorDispose?: () => void;
   private lastStatusSpacer?: Spacer;
   private lastStatusText?: ThemedText;
   private lastStatusMessage = "";
@@ -157,7 +151,6 @@ export class InteractiveMode implements SessionMode {
   private workspace = process.cwd();
   private snapshot?: SessionView;
   private pending: SessionView["pendingInputs"] = [];
-  interaction?: string;
   onIdle?: () => void;
   onCycle?: (action: Cycle) => void;
   onResponse?: (command: LocalInteractionResponseCommand) => void;
@@ -172,7 +165,7 @@ export class InteractiveMode implements SessionMode {
     void this.handleRightClickPaste();
   };
   constructor(
-    private readonly submit: (line: string, mode?: LocalPendingInput["mode"]) => void,
+    private readonly submit: (line: string, mode?: LocalPendingInput["mode"], draft?: ImageDraft) => void,
     private readonly quit: () => void,
     private readonly getClipboard: () => NativeClipboard | undefined = getNativeClipboard,
     private readonly settings: TerminalSettings = { ...SETTINGS_DEFAULTS },
@@ -205,7 +198,6 @@ export class InteractiveMode implements SessionMode {
     this.documentContainer.addChild(this.headerContainer);
     this.documentContainer.addChild(this.chatContainer);
     this.pendingMessagesContainer = new Container();
-    this.statusContainer = new Container();
 
     setKeybindings(this.keybindings);
     this.editor = new CustomEditor(this.ui, getEditorTheme(), this.keybindings, {
@@ -213,8 +205,12 @@ export class InteractiveMode implements SessionMode {
       autocompleteMaxVisible,
       embedWorkingStatus: true,
     });
-    this.editorContainer = new Container();
-    this.editorContainer.addChild(this.editor);
+    this.selectors = new SelectorHost(
+      this.ui,
+      this.editor,
+      () => this.cancelPaste(),
+      () => this.onIdle?.(),
+    );
     this.footer = new FooterComponent(
       () => this.snapshot,
       (id) => this.modelName(id),
@@ -226,9 +222,8 @@ export class InteractiveMode implements SessionMode {
       document: this.documentContainer,
       onLeaveHeader: this.chatContainer.hoverHeader,
       pendingMessages: this.pendingMessagesContainer,
-      status: this.statusContainer,
       widgetsAbove: this.widgetContainerAbove,
-      editor: this.editorContainer,
+      editor: this.selectors.dock,
       footer: this.footer,
       scrollbar: settings.fullscreenScrollbar,
       scrollbarTrackStyle: (text) => theme.fg("scrollbarTrack", text),
@@ -239,9 +234,8 @@ export class InteractiveMode implements SessionMode {
     this.mountInteractiveTui(this.renderer, [
       this.documentContainer,
       this.pendingMessagesContainer,
-      this.statusContainer,
       this.widgetContainerAbove,
-      this.editorContainer,
+      this.selectors.dock,
       this.footer,
     ]);
 
@@ -250,7 +244,7 @@ export class InteractiveMode implements SessionMode {
     this.showHeader();
     this.setupAutocompleteProvider();
     this.setupKeyHandlers();
-    this.setupEditorSubmitHandler();
+    this.editor.onSubmit = (text) => this.submitDraft(text.trim());
     this.ui.setFocus(this.editor);
   }
 
@@ -474,9 +468,9 @@ export class InteractiveMode implements SessionMode {
     }
   }
 
-  private report(status?: SessionView["status"]) {
-    if (!this.programStatus.report(status)) return;
-    if (status === "running") this.updateStatusIndicator();
+  private report(snapshot?: SessionView) {
+    if (!this.programStatus.report(snapshot)) return;
+    if (snapshot?.status === "running") this.updateStatusIndicator();
     else this.showStatusIndicator(undefined);
   }
 
@@ -545,13 +539,7 @@ export class InteractiveMode implements SessionMode {
   }
 
   private readonly handleTerminalInput = (data: string) => {
-    if (this.renderer.getFocusedComponent() !== this.editor) {
-      if (this.keybindings.matches(data, "app.clear") && this.renderer.getFocusedComponent() instanceof ThemedText) {
-        this.quit();
-        return { consume: true };
-      }
-      return;
-    }
+    if (this.renderer.getFocusedComponent() !== this.editor) return;
     if (data.startsWith("\x1b[200~") && data.endsWith("\x1b[201~")) {
       const paths = pastedPaths(data.slice(6, -6));
       if (paths?.length) {
@@ -581,8 +569,10 @@ export class InteractiveMode implements SessionMode {
       const value = await paste;
       if (this.paste !== paste) return;
       if (value.files) this.insertFiles(value.files);
-      else if (value.image) this.insertFiles([this.clipboard.save(value.image)]);
-      else this.editor.insertTextAtCursor(safeText(value.text));
+      else if (value.image) {
+        const path = this.clipboard.save(value.image);
+        this.editor.insertTextAtCursor(this.editor.attachments.attach(path, this.editor.getText()));
+      } else this.editor.insertTextAtCursor(safeText(value.text));
     } catch (error) {
       if (this.paste === paste)
         this.showError(`Failed to paste from clipboard: ${error instanceof Error ? error.message : String(error)}`);
@@ -602,26 +592,21 @@ export class InteractiveMode implements SessionMode {
   }
   private handleFollowUp(): void {
     if (this.editor.disableSubmit) return;
-    const text = (this.editor.getExpandedText?.() ?? this.editor.getText()).trim();
+    const text = this.editor.getExpandedText().trim();
     if (!text) return;
-
-    if (!text.startsWith("/") && (this.snapshot?.status === "running" || this.snapshot?.status === "waiting")) {
-      this.editor.addToHistory(text);
-      this.editor.setText("");
-      this.submit(text, "next-turn");
-    } else if (this.editor.onSubmit) {
-      this.editor.setText("");
-      this.editor.onSubmit(text);
-    }
+    this.editor.setText("");
+    const followUp =
+      !text.startsWith("/") && (this.snapshot?.status === "running" || this.snapshot?.status === "waiting");
+    this.submitDraft(text, followUp ? "next-turn" : undefined);
   }
-  private setupEditorSubmitHandler(): void {
-    this.editor.onSubmit = (text: string) => {
-      text = text.trim();
-      if (!text) return;
 
-      this.editor.addToHistory(text);
-      this.submit(text);
-    };
+  private submitDraft(text: string, mode?: LocalPendingInput["mode"]) {
+    if (!text) return;
+    this.editor.addToHistory(text);
+    const message = this.editor.attachments.submit(text);
+    if (message) this.submit(message.line, mode, message.draft);
+    else if (mode) this.submit(text, mode);
+    else this.submit(text);
   }
   private handleCtrlC(): void {
     const now = Date.now();
@@ -661,12 +646,13 @@ export class InteractiveMode implements SessionMode {
       process.removeListener("SIGINT", ignoreSigint);
       this.ui.start();
       this.themeController.rebindTui();
-      this.programStatus.resume();
+      this.report(this.snapshot);
       this.ui.requestRender(true);
     });
 
     try {
       // Stop the TUI (restore terminal to normal mode)
+      this.report();
       this.themeController.dispose();
       this.ui.stop();
 
@@ -680,7 +666,10 @@ export class InteractiveMode implements SessionMode {
   }
 
   private toggleToolOutputExpansion() {
-    this.chatContainer.toggleTools();
+    const follow = this.fullscreen && this.transcriptScrollView.isFollowingEnd;
+    this.chatContainer.toggleTools(
+      follow ? this.transcriptScrollView.getContentWidth(this.ui.terminal.columns) : undefined,
+    );
     const expanded = this.chatContainer.expanded;
     this.builtInHeader.setExpanded(expanded);
     this.showStatus(`Tool output: ${expanded ? "expanded" : "collapsed"}`);
@@ -694,7 +683,7 @@ export class InteractiveMode implements SessionMode {
     this.cancelPaste();
     const controller = (this.external = new AbortController());
     const editorCmd = process.env.VISUAL || process.env.EDITOR || "nano";
-    const content = this.editor.getExpandedText?.() ?? this.editor.getText();
+    const { content, restore } = this.editor.attachments.externalEdit(this.editor.getExpandedText());
     this.report();
     this.themeController.dispose();
     this.ui.stop();
@@ -706,7 +695,7 @@ export class InteractiveMode implements SessionMode {
       });
       if (controller.signal.aborted) return;
       if (result.status === "complete") {
-        this.editor.setText(safeText(result.content));
+        this.editor.setText(restore(safeText(result.content)));
       } else {
         this.showStatus(result.message);
       }
@@ -715,7 +704,7 @@ export class InteractiveMode implements SessionMode {
         this.external = undefined;
         this.ui.start();
         this.themeController.rebindTui();
-        this.report(this.snapshot?.status);
+        this.report(this.snapshot);
         this.ui.requestRender(true);
       }
     }
@@ -819,128 +808,15 @@ export class InteractiveMode implements SessionMode {
     if (!keybindingsError && !missing) this.showStatus("Reloaded keybindings and themes");
   }
 
-  private getAppKeyDisplay(action: AppKeybinding): string {
-    return keyDisplayText(action);
-  }
-
-  /**
-   * Get capitalized display string for an editor keybinding action.
-   */
-  private getEditorKeyDisplay(action: Keybinding): string {
-    return keyDisplayText(action);
-  }
-
-  private handleHotkeysCommand(): void {
-    // Navigation keybindings
-    const cursorUp = this.getEditorKeyDisplay("tui.editor.cursorUp");
-    const cursorDown = this.getEditorKeyDisplay("tui.editor.cursorDown");
-    const cursorLeft = this.getEditorKeyDisplay("tui.editor.cursorLeft");
-    const cursorRight = this.getEditorKeyDisplay("tui.editor.cursorRight");
-    const cursorWordLeft = this.getEditorKeyDisplay("tui.editor.cursorWordLeft");
-    const cursorWordRight = this.getEditorKeyDisplay("tui.editor.cursorWordRight");
-    const cursorLineStart = this.getEditorKeyDisplay("tui.editor.cursorLineStart");
-    const cursorLineEnd = this.getEditorKeyDisplay("tui.editor.cursorLineEnd");
-    const jumpForward = this.getEditorKeyDisplay("tui.editor.jumpForward");
-    const jumpBackward = this.getEditorKeyDisplay("tui.editor.jumpBackward");
-    const pageUp = this.getEditorKeyDisplay("tui.editor.pageUp");
-    const pageDown = this.getEditorKeyDisplay("tui.editor.pageDown");
-
-    // Editing keybindings
-    const submit = this.getEditorKeyDisplay("tui.input.submit");
-    const newLine = this.getEditorKeyDisplay("tui.input.newLine");
-    const deleteWordBackward = this.getEditorKeyDisplay("tui.editor.deleteWordBackward");
-    const deleteWordForward = this.getEditorKeyDisplay("tui.editor.deleteWordForward");
-    const deleteToLineStart = this.getEditorKeyDisplay("tui.editor.deleteToLineStart");
-    const deleteToLineEnd = this.getEditorKeyDisplay("tui.editor.deleteToLineEnd");
-    const yank = this.getEditorKeyDisplay("tui.editor.yank");
-    const yankPop = this.getEditorKeyDisplay("tui.editor.yankPop");
-    const undo = this.getEditorKeyDisplay("tui.editor.undo");
-    const tab = this.getEditorKeyDisplay("tui.input.tab");
-    const cancelAutocomplete = this.getEditorKeyDisplay("tui.select.cancel");
-
-    // App keybindings
-    const interrupt = this.getAppKeyDisplay("app.interrupt");
-    const clear = this.getAppKeyDisplay("app.clear");
-    const exit = this.getAppKeyDisplay("app.exit");
-    const suspend = this.getAppKeyDisplay("app.suspend");
-    const cycleThinkingLevel = this.getAppKeyDisplay("app.thinking.cycle");
-    const cycleModelForward = this.getAppKeyDisplay("app.model.cycleForward");
-    const selectModel = this.getAppKeyDisplay("app.model.select");
-    const expandTools = this.getAppKeyDisplay("app.tools.expand");
-    const toggleThinking = this.getAppKeyDisplay("app.thinking.toggle");
-    const externalEditor = this.getAppKeyDisplay("app.editor.external");
-    const cycleModelBackward = this.getAppKeyDisplay("app.model.cycleBackward");
-    const copyMessage = this.getAppKeyDisplay("app.message.copy");
-    const followUp = this.getAppKeyDisplay("app.message.followUp");
-    const pasteImage = this.getAppKeyDisplay("app.clipboard.pasteImage");
-
-    let hotkeys = `
-**Navigation**
-| Key | Action |
-|-----|--------|
-| \`${cursorUp}\` / \`${cursorDown}\` / \`${cursorLeft}\` / \`${cursorRight}\` | Move cursor / browse history |
-| \`${cursorWordLeft}\` / \`${cursorWordRight}\` | Move by word |
-| \`${cursorLineStart}\` | Start of line |
-| \`${cursorLineEnd}\` | End of line |
-| \`${jumpForward}\` | Jump forward to character |
-| \`${jumpBackward}\` | Jump backward to character |
-| \`${pageUp}\` / \`${pageDown}\` | Scroll by page |
-
-**Editing**
-| Key | Action |
-|-----|--------|
-| \`${submit}\` | Send message |
-| \`${followUp}\` | Queue follow-up after the current turn |
-| \`${newLine}\` | New line |
-| \`${deleteWordBackward}\` | Delete word backwards |
-| \`${deleteWordForward}\` | Delete word forwards |
-| \`${deleteToLineStart}\` | Delete to start of line |
-| \`${deleteToLineEnd}\` | Delete to end of line |
-| \`${yank}\` | Paste the most-recently-deleted text |
-| \`${yankPop}\` | Cycle through the deleted text after pasting |
-| \`${undo}\` | Undo |
-
-**Other**
-| Key | Action |
-|-----|--------|
-| \`${tab}\` | Path completion / accept autocomplete |
-| \`${cancelAutocomplete}\` | Cancel autocomplete |
-| \`${interrupt}\` | Stop current turn |
-| \`${clear}\` | Clear editor (first) / exit (second) |
-| \`${exit}\` | Exit (when editor is empty) |
-| \`${suspend}\` | Suspend to background |
-| \`${cycleThinkingLevel}\` | Cycle thinking level |
-| \`${cycleModelForward}\` / \`${cycleModelBackward}\` | Cycle models |
-| \`${selectModel}\` | Open model selector |
-| \`${expandTools}\` | Toggle turn and tool output expansion |
-| \`${toggleThinking}\` | Toggle thinking block visibility |
-| \`${externalEditor}\` | Edit message in external editor |
-| \`${copyMessage}\` | Copy selection or last assistant message |
-| \`${pasteImage}\` | Paste files on macOS, images, or text from clipboard |
-| \`/\` | Slash commands |
-`;
-
-    for (const action of ["app.session.new", "app.session.tree", "app.session.fork", "app.session.resume"] as const) {
-      const keyDisplay = this.getAppKeyDisplay(action);
-      const description = this.keybindings.getDefinition(action).description;
-      if (keyDisplay) hotkeys += `| \`${keyDisplay}\` | ${description} |\n`;
-    }
-    this.chatContainer.addChild(new Spacer(1));
-    this.chatContainer.addChild(new DynamicBorder());
-    this.chatContainer.addChild(new ThemedText(() => theme.bold(theme.fg("accent", "Keyboard Shortcuts")), 1, 0));
-    this.chatContainer.addChild(new Spacer(1));
-    this.chatContainer.addChild(new Markdown(hotkeys.trim(), 1, 1, getMarkdownTheme()));
-    this.chatContainer.addChild(new DynamicBorder());
-    this.ui.requestRender();
-  }
-
   command(text: string) {
     if (text === "/settings") this.showSettingsSelector();
     else if (text === "/reload") this.handleReloadCommand();
     else if (text === "/copy") void this.handleCopyCommand();
     else if (text === "/session" && this.snapshot) this.handleSessionCommand(this.snapshot);
-    else if (text === "/hotkeys") this.handleHotkeysCommand();
-    else return false;
+    else if (text === "/hotkeys") {
+      this.chatContainer.addChild(hotkeysView(this.keybindings));
+      this.ui.requestRender();
+    } else return false;
     return true;
   }
   private updatePendingMessagesDisplay() {
@@ -962,55 +838,16 @@ export class InteractiveMode implements SessionMode {
     }
   }
   get busy() {
-    return !!this.activeSelectorToken;
+    return this.selectors.busy;
   }
-  private disposeActiveSelector(): void {
-    const dispose = this.activeSelectorDispose;
-    this.activeSelectorToken = undefined;
-    this.activeSelectorDispose = undefined;
-    dispose?.();
-  }
-
-  /**
-   * Shows a selector component in place of the editor.
-   * @param create Factory that receives a `done` callback and returns the component and focus target
-   */
-  private showSelector(
-    create: (done: (action?: () => void) => void) => { component: Component; focus: Component; dispose?: () => void },
-  ): void {
-    const token = {};
-    this.cancelPaste();
-    const done = (action?: () => void) => {
-      if (this.activeSelectorToken !== token) return;
-      const interaction = this.interaction;
-      this.dismiss();
-      action?.();
-      if (this.busy) this.interaction = interaction;
-      else this.onIdle?.();
-    };
-    const created = create(done);
-
-    this.disposeActiveSelector();
-    this.activeSelectorToken = token;
-    this.activeSelectorDispose = created.dispose;
-    this.editorContainer.clear();
-    this.editorContainer.addChild(created.component);
-    this.ui.setFocus(created.focus);
-    this.ui.requestRender();
-  }
-
   dismiss() {
-    this.disposeActiveSelector();
-    this.interaction = undefined;
-    this.statusContainer.clear();
-    this.editorContainer.clear();
-    this.editorContainer.addChild(this.editor);
-    this.ui.setFocus(this.editor);
-    this.ui.requestRender();
+    this.selectors.dismiss();
   }
   loading(message: string) {
-    this.showSelector(() => {
-      const component = new ThemedText(() => theme.fg("muted", message), 0, 1);
+    this.selectors.show(() => {
+      const component = new LoadingSelector(message, (key) => {
+        if (this.keybindings.matches(key, "app.clear")) this.quit();
+      });
       return { component, focus: component };
     });
   }
@@ -1027,7 +864,7 @@ export class InteractiveMode implements SessionMode {
       return;
     }
     const initialSelectedId = userMessages.at(-1)?.id;
-    this.showSelector((done) => {
+    this.selectors.show((done) => {
       const selector = new UserMessageSelectorComponent(
         userMessages,
         (entryId) => {
@@ -1051,7 +888,7 @@ export class InteractiveMode implements SessionMode {
       this.showStatus("No entries in session");
       return;
     }
-    this.showSelector((done) => {
+    this.selectors.show((done) => {
       const selector = new TreeSelectorComponent(
         tree,
         realLeafId,
@@ -1087,7 +924,7 @@ export class InteractiveMode implements SessionMode {
     });
   }
   selectSession(menu: SessionMenu) {
-    this.showSelector((done) => {
+    this.selectors.show((done) => {
       const selector = new SessionSelectorComponent(
         { ...menu, choose: (id) => done(() => menu.choose(id)), cancel: () => done(menu.cancel) },
         this.workspace,
@@ -1100,9 +937,9 @@ export class InteractiveMode implements SessionMode {
   getScopedModels(available: Provider[]) {
     return scopedModels(available, this.enabledModelIds);
   }
-  showModelsSelector(availableModels: Provider[]) {
+  showModelsSelector(availableModels: Provider[], load?: LoadModels) {
     this.models = availableModels;
-    this.showSelector((done) => {
+    this.selectors.show((done, signal) => {
       const selector = new ScopedModelsSelectorComponent(
         {
           allModels: availableModels,
@@ -1119,11 +956,17 @@ export class InteractiveMode implements SessionMode {
           },
         },
       );
-      return { component: selector, focus: selector };
+      return this.modelMenu(selector, signal, load);
     });
   }
-  selectModel(items: Provider[], current: string, choose: (id: string) => void, initialSearchInput = "") {
-    this.showSelector((done) => {
+  selectModel(
+    items: Provider[],
+    current: string,
+    choose: (id: string) => void,
+    initialSearchInput = "",
+    load?: LoadModels,
+  ) {
+    this.selectors.show((done, signal) => {
       const selector = new ModelSelectorComponent(
         this.ui,
         current,
@@ -1133,15 +976,51 @@ export class InteractiveMode implements SessionMode {
         initialSearchInput,
         this.getScopedModels(items),
       );
-      return { component: selector, focus: selector };
+      return this.modelMenu(selector, signal, load);
     });
   }
+  private modelMenu(
+    selector: ModelSelectorComponent | ScopedModelsSelectorComponent,
+    signal: AbortSignal,
+    load?: LoadModels,
+  ) {
+    if (load) {
+      let failure = "";
+      const status = new ThemedText(
+        () => (failure ? theme.fg("error", failure) : theme.fg("muted", "正在刷新模型…")),
+        1,
+        0,
+      );
+      const menu = new Container();
+      menu.addChild(status);
+      menu.addChild(selector);
+      void load(signal)
+        .then((items) => {
+          if (signal.aborted) return;
+          this.models = items;
+          selector.refreshModels(items, this.getScopedModels(items));
+        })
+        .catch((error: unknown) => {
+          if (signal.aborted) return;
+          failure = error instanceof Error ? safeText(error.message) : "无法刷新模型";
+          status.invalidate();
+        })
+        .finally(() => {
+          if (signal.aborted) return;
+          if (!failure) menu.removeChild(status);
+          this.ui.requestRender();
+        });
+      return { component: menu, focus: selector };
+    }
+    return { component: selector, focus: selector };
+  }
+
   selectThinking(
     current: LocalReasoningEffort,
     levels: LocalReasoningEffort[],
     choose: (level: LocalReasoningEffort) => void,
   ) {
-    this.showSelector((done) => {
+    this.selectors.show((done) => {
       const selector = new ThinkingSelectorComponent(
         current,
         levels,
@@ -1166,7 +1045,7 @@ export class InteractiveMode implements SessionMode {
     this.ui.requestRender();
   }
   private showSettingsSelector(): void {
-    this.showSelector((done) => {
+    this.selectors.show((done) => {
       const settings = this.settings;
       const selector = new SettingsSelectorComponent(
         { ...settings, terminalTheme: this.themeController.getTerminalTheme(), availableThemes: getAvailableThemes() },
@@ -1217,9 +1096,6 @@ export class InteractiveMode implements SessionMode {
           onClearOnShrinkChange: (enabled) => {
             settings.clearOnShrink = enabled;
             this.ui.setClearOnShrink(enabled);
-            if (!enabled && !this.activeStatusIndicator) {
-              this.statusContainer.clear();
-            }
           },
           onShowTerminalProgressChange: (enabled) => {
             settings.showTerminalProgress = enabled;
@@ -1232,7 +1108,6 @@ export class InteractiveMode implements SessionMode {
               return;
             }
             settings.tuiMode = mode;
-            if (!this.activeStatusIndicator) this.statusContainer.clear();
             this.showStatus(`TUI mode: ${mode}`);
           },
           onFullscreenExitOutputChange: (output) => {
@@ -1264,19 +1139,25 @@ export class InteractiveMode implements SessionMode {
     });
   }
   select(picker: Picker) {
-    this.showSelector((done) => {
+    this.selectors.show((done) => {
       const selector = new InteractionSelectorComponent(
         picker,
         (index) => done(() => picker.choose(index)),
         () => done(picker.cancel),
         () => this.toggleToolOutputExpansion(),
+        (width) =>
+          this.ui.terminal.rows -
+          1 -
+          [this.footer, this.pendingMessagesContainer, this.widgetContainerAbove].reduce(
+            (sum, component) => sum + component.render(width).length,
+            0,
+          ),
       );
-      if (picker.detail) this.statusContainer.addChild(new Text(safeText(picker.detail), 1, 0));
       return { component: selector, focus: selector };
     });
   }
   ask(title: string, submit: (value: string) => void, prompt?: string) {
-    this.showSelector((done) => {
+    this.selectors.show((done) => {
       const input = new InteractionInputComponent(
         safeText(title),
         (value) => done(() => submit(value)),
@@ -1370,11 +1251,11 @@ export class InteractiveMode implements SessionMode {
     } else this.notice(messageText(message.parts));
   }
   dismissInteraction(id: string) {
-    if (this.interaction === id) this.dismiss();
+    if (this.selectors.interaction === id) this.dismiss();
   }
   presentInteraction(binding: LocalInteractionBinding, input: unknown) {
     if (this.onResponse && presentInteraction(this, binding, input, this.onResponse))
-      this.interaction = binding.interactionId;
+      this.selectors.interaction = binding.interactionId;
     else this.notice(binding.request.prompt + " · 请在桌面端处理");
   }
   onChunk(chunk: SessionChunk) {
@@ -1401,24 +1282,14 @@ export class InteractiveMode implements SessionMode {
       const contextUsage = chunk.data as LocalContextUsage;
       this.snapshot = { ...this.snapshot, contextUsage };
       this.ui.requestRender();
-    } else if (chunk.type === "start-step") this.chatContainer.step();
-    else if (chunk.type === "reset-step") this.chatContainer.resetStep();
-    else if (chunk.type === "finish") {
+    } else if (chunk.type === "finish") {
       this.turnStartedAt = undefined;
       this.settingsFrame = undefined;
       this.clearOperationStatus();
       this.showStatusIndicator();
       this.chatContainer.complete(chunk.messageMetadata);
-    } else if (chunk.type === "data-file") this.chatContainer.file(chunk.id, chunk.data);
-    else if (chunk.type === "source-url" || chunk.type === "source-document") this.chatContainer.source(chunk);
-    else if (chunk.type === "file") this.chatContainer.attachment(chunk.url, messageText([chunk]), chunk.mediaType);
-    else if ("toolCallId" in chunk || chunk.type === "tool-approval-response") {
-      this.chatContainer.tool(chunk);
-    } else if (chunk.type === "reasoning-delta") this.chatContainer.thinking(chunk.delta, chunk.id);
-    else if (chunk.type === "reasoning-end") this.chatContainer.endThinking(chunk.id);
-    else if (chunk.type === "text-delta") this.chatContainer.assistant(chunk.delta, chunk.id);
-    else if (chunk.type === "text-end") this.chatContainer.finish(chunk.id);
-    else if (chunk.type === "steering-message") this.delivered(chunk.id, messageText(chunk.parts));
+    } else if (chunk.type === "steering-message") this.delivered(chunk.id, messageText(chunk.parts));
+    else this.chatContainer.onChunk(chunk);
   }
 
   update(snapshot: SessionView) {
@@ -1438,7 +1309,7 @@ export class InteractiveMode implements SessionMode {
     }
     this.snapshot = snapshot;
     this.updateEditorBorderColor();
-    if (this.isInitialized && !this.external) this.report(snapshot.status);
+    if (this.isInitialized && !this.external) this.report(snapshot);
     this.pending = snapshot.pendingInputs.filter((input) => input.state === "accepted");
     this.updatePendingMessagesDisplay();
     this.ui.requestRender();
@@ -1458,8 +1329,9 @@ export class InteractiveMode implements SessionMode {
       this.showHeader();
     }
     this.lifetime.abort();
+    this.chatContainer.cancelExpansion();
     this.cancelPaste();
-    this.disposeActiveSelector();
+    this.selectors.dispose();
     this.clipboard.close();
     this.footerData?.dispose();
     if (!this.isInitialized) return;
@@ -1470,9 +1342,7 @@ export class InteractiveMode implements SessionMode {
     process.stdin.off("end", this.quit);
     process.off("exit", this.close);
     process.off("SIGTERM", this.quit);
-    this.editorContainer.clear();
-    this.statusContainer.clear();
-    this.editorContainer.addChild(new Spacer(1));
+    this.selectors.dock.addChild(new Spacer(1));
     if (!this.external) this.stopInteractiveTui();
     if (this.snapshot?.id)
       process.stderr.write(theme.fg("dim", "继续对话  ") + "comer resume " + safeText(this.snapshot.id) + "\n");

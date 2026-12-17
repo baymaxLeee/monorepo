@@ -42,6 +42,7 @@ it.skipIf(process.platform !== "darwin")(
     let modelIds = ["disabled", "image", "other", "base"];
     let defaultId: string | undefined = "base";
     let listRequests = 0;
+    let holdCatalog: Promise<void> | undefined;
     const tool = (toolName: string, input: unknown) => ({
       type: "function_call",
       status: "completed",
@@ -83,6 +84,7 @@ it.skipIf(process.platform !== "darwin")(
         if (req.headers.authorization !== (rejectAccess ? "Bearer renewed" : "Bearer test"))
           return res.writeHead(403).end();
         listRequests++;
+        await holdCatalog;
         return json(
           modelIds.map((id) => ({
             id,
@@ -274,6 +276,8 @@ sys.exit(child.wait())`,
       expect((await fetch(callback + "wrong")).status).toBe(400);
       expect((await fetch(callback + params.get("state"))).ok).toBe(true);
       await wait("Model base • medium");
+      const titles = () => [...screen.matchAll(/\x1b\]0;([^\x07]*)\x07/g)].map((match) => match[1]!);
+      expect(titles().at(-1)).toBe("comer | 项目 with spaces");
       await expect(realpath(join(home, "sessions"))).rejects.toMatchObject({ code: "ENOENT" });
       expect(listRequests).toBe(1);
       expect(screen).not.toContain("Only showing models from configured providers");
@@ -362,16 +366,31 @@ sys.exit(child.wait())`,
         reasoningEffort: "high",
       });
       const active = await get();
+      const sessionTitle = active.title + " | 项目 with spaces";
+      expect(active.title).toContain("看一下");
+      const animated = titles().filter((title) => title.endsWith(" " + sessionTitle));
+      expect(new Set(animated).size).toBeGreaterThan(1);
       expect(active.contextUsage?.contextWindow).toBe(100000);
       expect(active.messages[0]?.parts.map((part) => part.type)).toEqual(["text", "file", "text", "file", "text"]);
+      const catalog = Promise.withResolvers<void>();
+      holdCatalog = catalog.promise;
+      const beforeRefresh = listRequests;
+      terminal.stdin.write("\x0c");
+      await wait("正在刷新模型");
+      await expect.poll(() => listRequests).toBe(beforeRefresh + 1);
       await peer.call("setModelBinding", { id, providerId: "other", reasoningEffort: "medium" });
       await wait("配置已更新，将在下次模型调用时生效");
+      terminal.stdin.write("\x1b");
+      await wait("─");
+      catalog.resolve();
+      holdCatalog = undefined;
       await peer.call("setModelBinding", { id, providerId: "other", reasoningEffort: "high" });
       enter("附加指令-721");
       await wait("Steering:");
       expect((await get()).turnId).toBe(active.turnId);
       release.resolve();
       await wait("请选择 region");
+      await expect.poll(() => titles().at(-1)).toBe("[!] 等待处理 " + sessionTitle);
       expect(prompts[1]).toContain("附加指令-721");
       enter();
       await wait("请选择 label");
@@ -398,6 +417,7 @@ sys.exit(child.wait())`,
       await wait("→ 允许本会话");
       enter();
       await wait("执行完毕");
+      await expect.poll(() => titles().at(-1)).toBe(sessionTitle);
       expect(stripVTControlCharacters(screen)).not.toContain("交互已处理");
       await expect.poll(() => stripVTControlCharacters(screen)).toMatch(/用时(?:不到 1 秒| \d+ 秒)/);
       expect((await get()).contextUsage?.contextWindow).toBe(100000);
@@ -410,6 +430,7 @@ sys.exit(child.wait())`,
       expect(states).toContain("working");
       expect(states).toContain("blocked");
       expect(states.at(-1)).toBe("clear");
+      expect(titles().at(-1)).toBe("");
       expect(screen).toContain("\x1b[?2004l");
       expect(screen).toContain("comer resume " + id);
       terminal = openTerminal("resume");
@@ -424,12 +445,14 @@ sys.exit(child.wait())`,
       await wait(id.slice(-8));
       enter();
       await wait("执行完毕");
+      expect(titles()).toEqual([sessionTitle]);
       terminal.stdin.write("\x1b[102;6u执行完毕");
       await wait("1/1");
       terminal.stdin.write("\x1b");
       await wait("Comer");
       terminal.stdin.write("\x07");
       await wait("外部草稿");
+      expect(titles().slice(-2)).toEqual(["", sessionTitle]);
       const tempPath = () => readFile(editor + ".path", "utf8");
       await expect(readFile(await tempPath())).rejects.toMatchObject({ code: "ENOENT" });
       terminal.stdin.write("\x07");
@@ -482,6 +505,7 @@ sys.exit(child.wait())`,
       await peer.call("remove", stale.id);
       enter();
       await wait("切换会话失败");
+      expect(titles().at(-1)).toBe(sessionTitle);
       enter("/resume " + id);
       await wait("re:<pattern>");
       terminal.stdin.write("\x1b");
@@ -515,6 +539,7 @@ sys.exit(child.wait())`,
       terminal.stdin.write("\x15");
       enter("/new");
       await wait("• high");
+      expect(titles().at(-1)).toBe("comer | 项目 with spaces");
       expect(prompts).toHaveLength(5);
       enter("按顺序做第一项");
       await wait("等待队列");
@@ -528,6 +553,7 @@ sys.exit(child.wait())`,
       await wait("re:<pattern>");
       enter();
       await wait("执行完毕");
+      expect(titles().at(-1)).toBe(sessionTitle);
       enter("/quit");
       expect((await resumed)[0]).toBe(0);
       expect(screen.slice(screen.lastIndexOf("comer resume "))).toContain(id);

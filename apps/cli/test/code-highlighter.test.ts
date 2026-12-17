@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { codeModeRenderers } from "../src/core/tools/renderers/code-mode.ts";
+import { readRenderers } from "../src/core/tools/renderers/read.ts";
 import { writeRenderers } from "../src/core/tools/renderers/write.ts";
 import { ToolExecutionComponent } from "../src/modes/interactive/components/tool-execution.ts";
 import { CodeHighlighter, colorEnabled, highlightCode, setTheme } from "../src/modes/interactive/theme/theme.ts";
@@ -40,6 +41,27 @@ describe("CodeHighlighter", () => {
     row.updateResult({ text: "done", isError: false }, false);
     row.render(80);
     expect(highlight).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips hidden renders and reuses unchanged tool output across repeated toggles", () => {
+    const highlight = vi.spyOn(syntaxHighlight, "highlight");
+    const row = new ToolExecutionComponent("read_file", { path: "a.ts" }, readRenderers, tui, "/");
+    row.setArgsComplete();
+    row.updateResult({ text: "const before = 1;", isError: false });
+    row.setExpanded(true);
+    expect(highlight).not.toHaveBeenCalled();
+    const first = row.render(80);
+    row.setExpanded(false);
+    row.render(80);
+    row.setExpanded(true);
+    expect(row.render(80)).toEqual(first);
+    expect(highlight).toHaveBeenCalledTimes(1);
+    row.updateResult({ text: "const after = 2;", isError: false });
+    expect(row.render(80).join("")).toContain("after");
+    expect(highlight).toHaveBeenCalledTimes(2);
+    row.invalidate();
+    row.render(60);
+    expect(highlight).toHaveBeenCalledTimes(3);
   });
 
   it("write highlights unchanged first lines and a complete file only once", () => {
