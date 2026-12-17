@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { LanguageModelV4CallOptions } from "@ai-sdk/provider";
-import { assertPublicProviderUrl } from "@backend/platform-node/provider-url";
 import { projectRuntimeContext, type RuntimeContextCheckpointWrite } from "@repo/runtime-core/testing";
 import { streamText } from "ai";
 
@@ -19,12 +18,6 @@ const provider = {
   maxOutputTokens: 8_192,
 };
 type RunCompactionModel = Parameters<typeof projectRuntimeContext>[0]["runCompactionModel"];
-
-test("rejects local and reserved provider addresses before fetch", async () => {
-  await assert.rejects(assertPublicProviderUrl("http://localhost/v1"), /public host/);
-  await assert.rejects(assertPublicProviderUrl("http://127.0.0.1/v1"), /private or reserved/);
-  await assert.rejects(assertPublicProviderUrl("http://[::1]/v1"), /private or reserved/);
-});
 
 test("uses the Ark Responses contract", async () => {
   const originalFetch = globalThis.fetch;
@@ -530,7 +523,7 @@ test("Responses compaction chains opaque batches through the installed SDK and e
   assert.ok(saved);
   assert.deepEqual(saved.state, {
     version: "responses-compaction-v2",
-    binding: binding.remoteCompaction!.binding,
+    binding: binding.remoteCompaction.binding,
     itemId: "cmp_2",
     encryptedContent: "sealed_2",
   });
@@ -550,7 +543,7 @@ test("Responses compaction chains opaque batches through the installed SDK and e
   assert.doesNotMatch(JSON.stringify(requests[2]), /compaction_trigger|previous_response_id|sealed_1|a{2000}|b{2000}/);
   const switched = await projectRuntimeContext({
     ...projection,
-    remoteCompaction: { ...binding.remoteCompaction!, binding: "another/model" },
+    remoteCompaction: { ...binding.remoteCompaction, binding: "another/model" },
     checkpoint,
     limits: { contextWindow: 128000, maxOutputTokens: 1000 },
   });

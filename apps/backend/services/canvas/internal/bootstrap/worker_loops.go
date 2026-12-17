@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"context"
 	"log/slog"
+	"sync"
 	"time"
 
 	applicationassetclaim "github.com/example/monorepo/canvas/internal/application/assetclaim"
@@ -13,56 +14,39 @@ import (
 	domaintask "github.com/example/monorepo/canvas/internal/domain/task"
 )
 
-func runPollScheduler(ctx context.Context, scheduler *applicationtask.PollScheduler) {
+func runPollScheduler(ctx, work context.Context, scheduler *applicationtask.PollScheduler) {
 	config := scheduler.Config()
-	slots := make(chan struct{}, config.Concurrency)
-	ticker := time.NewTicker(config.ClaimInterval)
-	defer ticker.Stop()
-	for {
-		available := cap(slots) - len(slots)
-		if available > 0 {
-			claims, err := scheduler.Claim(ctx, available)
-			if err != nil && ctx.Err() == nil {
-				slog.Error("claim generation tasks", "run_type", config.RunType, "error", err)
-			}
-			for _, claim := range claims {
-				slots <- struct{}{}
-				go func(claim domaintask.PollSchedule) {
-					defer func() { <-slots }()
-					if err := scheduler.ProcessClaim(ctx, claim); err != nil && ctx.Err() == nil {
-						slog.Error("process generation task", "run_type", config.RunType, "task_run_id", claim.TaskRunID, "error", err)
-					}
-				}(claim)
-			}
+	runClaims(ctx, config.Concurrency, config.ClaimInterval, scheduler.Claim, func(claim domaintask.PollSchedule) {
+		if err := scheduler.ProcessClaim(work, claim); err != nil && work.Err() == nil {
+			slog.Error("process generation task", "run_type", config.RunType, "task_run_id", claim.TaskRunID, "error", err)
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
+	})
 }
 
-func runLocalAsyncWorker(ctx context.Context, worker *applicationtask.LocalAsyncWorker) {
-	const concurrency = 2
+func runLocalAsyncWorker(ctx, work context.Context, worker *applicationtask.LocalAsyncWorker) {
+	runClaims(ctx, 2, time.Second, worker.Claim, func(claim domaintask.AsyncDispatch) {
+		if err := worker.ProcessClaim(work, claim); err != nil && work.Err() == nil {
+			slog.Error("process local async task", "run_type", claim.RunType, "task_run_id", claim.TaskRunID, "error", err)
+		}
+	})
+}
+
+func runClaims[T any](ctx context.Context, concurrency int, interval time.Duration, claim func(context.Context, int) ([]T, error), process func(T)) {
+	var active sync.WaitGroup
+	defer active.Wait()
 	slots := make(chan struct{}, concurrency)
-	ticker := time.NewTicker(time.Second)
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	for {
-		available := cap(slots) - len(slots)
-		if available > 0 {
-			claims, err := worker.Claim(ctx, available)
+	for ctx.Err() == nil {
+		if available := cap(slots) - len(slots); available > 0 {
+			claims, err := claim(ctx, available)
 			if err != nil && ctx.Err() == nil {
-				slog.Error("claim local async tasks", "error", err)
+				slog.Error("claim Canvas tasks", "error", err)
 			}
-			for _, claim := range claims {
+			// A claim committed concurrently with stop is already admitted.
+			for _, item := range claims {
 				slots <- struct{}{}
-				go func(claim domaintask.AsyncDispatch) {
-					defer func() { <-slots }()
-					if err := worker.ProcessClaim(ctx, claim); err != nil && ctx.Err() == nil {
-						slog.Error("process local async task", "run_type", claim.RunType, "task_run_id", claim.TaskRunID, "error", err)
-					}
-				}(claim)
+				active.Go(func() { defer func() { <-slots }(); process(item) })
 			}
 		}
 		select {

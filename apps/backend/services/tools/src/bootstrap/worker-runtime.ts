@@ -1,16 +1,7 @@
 import { shutdownOpenTelemetry } from "@backend/platform-node/foundation";
 import { getWorld } from "workflow/runtime";
 
-import {
-  reconcileTaskCleanup,
-  startTaskCleanupRecovery,
-  stopTaskCleanupRecovery,
-} from "../application/tasks/cleanup.js";
-import {
-  reconcilePendingTasks,
-  startPendingTaskRecovery,
-  stopPendingTaskRecovery,
-} from "../application/tasks/service.js";
+import { createTaskService } from "../application/tasks/service.js";
 import { getWorkerSettings } from "../config/worker.js";
 import {
   markBootFailed,
@@ -20,6 +11,37 @@ import {
 } from "../infrastructure/health/worker-readiness.js";
 import { logger } from "../infrastructure/observability/worker-logger.js";
 import { closeSql, getSql } from "../infrastructure/persistence/index.js";
+import { taskStore } from "../infrastructure/persistence/task-store.js";
+import { taskWorkflow } from "../infrastructure/workflow/runs.js";
+import { getTaskType } from "./registry.js";
+
+export const generationTasks = createTaskService(taskStore, taskWorkflow, getTaskType);
+
+function recoveryLoop(run: () => Promise<void>) {
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let pending: Promise<void> | undefined;
+  return {
+    async start() {
+      await run();
+      if (workerStopping) return;
+      timer = setInterval(() => {
+        if (pending) return;
+        pending = run()
+          .catch((error) => logger.error({ err: error }, "task recovery failed"))
+          .finally(() => {
+            pending = undefined;
+          });
+      }, 5000);
+      timer.unref();
+    },
+    async stop() {
+      clearInterval(timer);
+      await pending;
+    },
+  };
+}
+const admissions = recoveryLoop(generationTasks.reconcilePendingTasks);
+const cleanups = recoveryLoop(generationTasks.reconcileTaskCleanup);
 
 let workerBootstrap: Promise<void> | undefined;
 let workerStopping = false;
@@ -32,10 +54,8 @@ async function runWorkerBootstrap(): Promise<void> {
       await (await getWorld()).start?.();
       markWorkflowWorldStarted();
     }
-    await reconcilePendingTasks();
-    startPendingTaskRecovery();
-    await reconcileTaskCleanup();
-    startTaskCleanupRecovery();
+    await admissions.start();
+    await cleanups.start();
     if (!workerStopping) markBootReady();
     logger.info("tools service bootstrap complete");
   } catch (error) {
@@ -88,7 +108,7 @@ export function createWorkerShutdown(dependencies: WorkerShutdownDependencies): 
 
 async function stopWorkerRecoveries(): Promise<void> {
   await workerBootstrap?.catch(() => undefined);
-  await Promise.all([stopPendingTaskRecovery(), stopTaskCleanupRecovery()]);
+  await Promise.all([admissions.stop(), cleanups.stop()]);
 }
 
 export function workerShutdown(closeHttp: () => Promise<void>): () => Promise<void> {

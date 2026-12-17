@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { lstat, mkdir, open, realpath, rename, rm } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve } from "node:path";
 
+import { downloadMedia } from "@repo/platform-client/media-download";
 import type { RemoteMediaResult, RemoteMediaReference, remoteFileSchema } from "@repo/platform-client/tools";
 import {
   publishMediaBatch,
@@ -17,8 +18,6 @@ import type { LocalSessionSnapshot } from "../../contracts/bridge.generated";
 import { MAX_FILE_BYTES } from "../local-user-message";
 import { within } from "../sandboxing/path";
 import { localFileMediaType } from "./media-types";
-
-const MAX_LOCAL_MEDIA_BYTES = 512 * 1024 * 1024;
 
 async function fileReference(sessionSnapshot: LocalSessionSnapshot, candidate: string, attachmentRoot: string) {
   const workspace = await realpath(sessionSnapshot.workspace);
@@ -101,33 +100,17 @@ async function persistRemoteFile(
   const canonicalDirectory = await realpath(directory);
   if (!within(workspace, canonicalDirectory)) throw new Error("本地媒体目录超出工作区");
   const target = join(canonicalDirectory, filename);
-  const url = new URL(file.url);
-  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) {
-    throw new Error("媒体下载地址无效");
-  }
-  const response = await fetch(url, { redirect: "error", signal });
-  if (!response.ok || !response.body) throw new Error(`媒体下载失败（HTTP ${response.status}）`);
   const temporary = join(canonicalDirectory, `.${randomUUID()}.tmp`);
   const handle = await open(temporary, "wx", 0o600);
   const hash = createHash("sha256");
-  let size = 0;
   try {
-    const reader = response.body.getReader();
-    try {
-      for (;;) {
-        const chunk = await reader.read();
-        if (chunk.done) break;
+    const size = await downloadMedia(file.url, signal, async (body) => {
+      for await (const chunk of body) {
         signal?.throwIfAborted();
-        size += chunk.value.byteLength;
-        if (size > MAX_LOCAL_MEDIA_BYTES) throw new Error("媒体文件超过允许大小");
-        hash.update(chunk.value);
-        await handle.writeFile(chunk.value, { signal });
+        hash.update(chunk);
+        await handle.writeFile(chunk, { signal });
       }
-    } finally {
-      await reader.cancel().catch(() => undefined);
-      reader.releaseLock();
-    }
-    signal?.throwIfAborted();
+    });
     await handle.sync();
     const published = localWorkspaceFile({
       root: workspace,
@@ -162,7 +145,7 @@ export async function persistRemoteMedia(
   }
   return publishMediaBatch(
     remote.files.map((file, index) => safeFilename(file.filename, index)),
-    (name, index) => persistRemoteFile(sessionSnapshot, operationRef, remote.files[index]!, name, signal),
+    (name, index) => persistRemoteFile(sessionSnapshot, operationRef, remote.files[index], name, signal),
     signal,
   );
 }

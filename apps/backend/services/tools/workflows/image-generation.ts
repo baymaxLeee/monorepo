@@ -1,7 +1,7 @@
 import { getWorkflowMetadata } from "workflow";
 import { z } from "zod";
 
-import { mediaProviderCapabilitySchema } from "../src/infrastructure/provider/capability.js";
+import { mediaProviderCapabilitySchema } from "../src/application/capability.js";
 
 export const imageGenerationInputSchema = z.object({
   provider: mediaProviderCapabilitySchema.refine((provider) => provider.providerKind === "image", {
@@ -60,7 +60,7 @@ async function generateOneImageStep(
   "use step";
   const { workflowRunId } = getWorkflowMetadata();
   const [cancellationModule, arkModule, storageModule] = await Promise.all([
-    import("../src/application/tasks/cancellation.js"),
+    import("../src/infrastructure/workflow/cancellation.js"),
     import("../src/infrastructure/clients/ark.js"),
     import("../src/infrastructure/clients/storage-media.js"),
   ]);
@@ -113,7 +113,7 @@ generateOneImageStep.maxRetries = 0;
 
 async function claimTask(taskId: string): Promise<void> {
   "use step";
-  const { claimTaskStep } = await import("../src/application/tasks/binding.js");
+  const { claimTaskStep } = await import("../src/infrastructure/workflow/binding.js");
   await claimTaskStep(taskId);
 }
 

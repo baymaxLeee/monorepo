@@ -3,7 +3,6 @@ package application
 import (
 	"context"
 	"encoding/json"
-	"net/http"
 	"regexp"
 )
 
@@ -48,15 +47,11 @@ func (service *Service) SetFeedback(ctx context.Context, scope FeedbackSession, 
 		return err
 	}
 	var target FeedbackTarget
-	response, err := service.runtime.Do(ctx, RuntimeRequest{Method: http.MethodGet, Path: conversation.binding().RuntimePath("/messages/" + messageID + "/feedback-target")})
+	raw, err := service.runtime.Feedback(ctx, scope.UserID, conversation.binding(), messageID)
 	if err != nil {
 		return err
 	}
-	if response.StatusCode != http.StatusOK {
-		return &RuntimeResponseError{Response: response}
-	}
-	defer response.Body.Close()
-	if err := json.NewDecoder(response.Body).Decode(&target); err != nil {
+	if err := json.Unmarshal(raw, &target); err != nil {
 		return err
 	}
 	return service.repository.SaveFeedback(ctx, scope, messageID, rating, target)

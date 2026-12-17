@@ -9,7 +9,11 @@ import { cancelRun } from "../../../application/agent/runs/lease.js";
 import type { ToolCatalog } from "../../../application/agent/tools/catalog.js";
 import { editableFileByteLimit } from "../../../application/file-edit-limits.js";
 import { isCanvasSession } from "../../../application/product.js";
-import { completeSessionAttachment, prepareSessionAttachment } from "../../../application/session-attachments.js";
+import {
+  type AttachmentStore,
+  completeSessionAttachment,
+  prepareSessionAttachment,
+} from "../../../application/session-attachments.js";
 import { forkSession } from "../../../application/session-fork.js";
 import {
   authorizeFileDelivery,
@@ -85,7 +89,7 @@ const interactionResponseSchema = z
   })
   .strict();
 
-export function createSessionsRoutes(dependencies: { toolCatalog: ToolCatalog }) {
+export function createSessionsRoutes(dependencies: { toolCatalog: ToolCatalog; attachments: AttachmentStore }) {
   const sessionsRoutes = new Hono();
 
   sessionsRoutes.post(
@@ -187,14 +191,14 @@ export function createSessionsRoutes(dependencies: { toolCatalog: ToolCatalog })
   sessionsRoutes.post(
     "/:sessionId/attachments/prepare",
     defineHandler({ param: sessionParamSchema, json: prepareAttachmentSchema })(async (c, { param, json }) =>
-      c.json(await prepareSessionAttachment(param.sessionId, json)),
+      c.json(await prepareSessionAttachment(dependencies.attachments, param.sessionId, json)),
     ),
   );
 
   sessionsRoutes.post(
     "/:sessionId/attachments/complete",
     defineHandler({ param: sessionParamSchema, json: completeAttachmentSchema })(async (c, { param, json }) =>
-      c.json(await completeSessionAttachment(param.sessionId, json)),
+      c.json(await completeSessionAttachment(dependencies.attachments, param.sessionId, json)),
     ),
   );
 

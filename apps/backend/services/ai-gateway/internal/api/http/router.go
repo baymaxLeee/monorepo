@@ -108,8 +108,8 @@ func (h *Handler) responses(c *gin.Context) {
 		copyResponseHeaders(c.Writer.Header(), headers)
 		c.Status(status)
 	}, Context: c.Request.Context()})
-	if err != nil && result.Status == 0 {
-		writeProxyError(c, err, result.Balance)
+	if err != nil {
+		finishProxyError(c, err, result.Balance)
 	}
 }
 
@@ -148,8 +148,8 @@ func (h *Handler) embeddings(c *gin.Context) {
 		},
 		Context: c.Request.Context(),
 	}, path)
-	if err != nil && result.Status == 0 {
-		writeProxyError(c, err, result.Balance)
+	if err != nil {
+		finishProxyError(c, err, result.Balance)
 	}
 }
 
@@ -179,8 +179,8 @@ func (h *Handler) rerank(c *gin.Context) {
 		},
 		Context: c.Request.Context(),
 	})
-	if err != nil && result.Status == 0 {
-		writeProxyError(c, err, result.Balance)
+	if err != nil {
+		finishProxyError(c, err, result.Balance)
 	}
 }
 
@@ -282,7 +282,7 @@ func estimateTokens(body []byte, maxOutput *int) int64 {
 	return estimate
 }
 func (h *Handler) getBalance(c *gin.Context) {
-	actor, err := application.ActorFromRequest(c.Request)
+	actor, err := actor(c.Request)
 	if err != nil {
 		writeError(c, err)
 		return
@@ -299,7 +299,7 @@ func (h *Handler) getBalance(c *gin.Context) {
 	c.JSON(200, value)
 }
 func (h *Handler) putLimit(c *gin.Context) {
-	actor, err := application.ActorFromRequest(c.Request)
+	actor, err := actor(c.Request)
 	if err != nil {
 		writeError(c, err)
 		return
@@ -334,6 +334,18 @@ func copyResponseHeaders(target, source http.Header) {
 }
 func writeError(c *gin.Context, err error) {
 	writeErrorWithBalance(c, err, nil)
+}
+
+func finishProxyError(c *gin.Context, err error, balance domain.Balance) {
+	if c.Writer.Written() {
+		// The downstream parser must see a truncated stream, never a synthetic success or appended JSON.
+		slog.WarnContext(c.Request.Context(), "provider stream interrupted", "error", err)
+		c.Abort()
+		return
+	}
+	c.Writer.Header().Del("Content-Type")
+	c.Writer.Header().Del("Content-Encoding")
+	writeProxyError(c, err, balance)
 }
 
 func writeProxyError(c *gin.Context, err error, balance domain.Balance) {

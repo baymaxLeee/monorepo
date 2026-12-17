@@ -90,14 +90,23 @@ def sync_receiver_maps(paths: dict[str, Path], caller_tokens: dict[str, str], fi
         except json.JSONDecodeError:
             errors.append(f"{path.relative_to(ROOT)} has invalid INTERNAL_SERVICE_TOKENS JSON")
             continue
-        if actual == expected:
+        changes = {}
+        if actual != expected:
+            changes["INTERNAL_SERVICE_TOKENS"] = json.dumps(expected, separators=(",", ":"))
+        # The resource grant recipient is independent of the inbound RPC allowlist.
+        if receiver == "admin" and values.get("KNOWLEDGE_INTERNAL_API_TOKEN") != caller_tokens["knowledge"]:
+            changes["KNOWLEDGE_INTERNAL_API_TOKEN"] = caller_tokens["knowledge"]
+        if not changes:
             continue
         if not fix:
-            errors.append(f"{path.relative_to(ROOT)} INTERNAL_SERVICE_TOKENS does not match current caller credentials")
+            errors.extend(
+                f"{path.relative_to(ROOT)} {key} does not match current caller credentials" for key in changes
+            )
             continue
-        set_value(lines, "INTERNAL_SERVICE_TOKENS", json.dumps(expected, separators=(",", ":")))
+        for key, value in changes.items():
+            set_value(lines, key, value)
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        print(f"  synchronized caller map in {path.relative_to(ROOT)}")
+        print(f"  synchronized service credentials in {path.relative_to(ROOT)}")
     return errors
 
 

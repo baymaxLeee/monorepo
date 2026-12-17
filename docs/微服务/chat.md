@@ -9,8 +9,8 @@ journal、工具、文件执行、Sandbox 和 detached durable Job 都由 [Runti
 Chat 沿用后端服务的模块聚合规范，但每层只保留产品层职责：
 
 - `cmd/server/`、`cmd/openapi/`：服务与 OpenAPI 导出入口；
-- `internal/api/http/`：浏览器-facing `/conversations` 路由、请求校验、Gateway scope 鉴权与统一错误边界；
-- `internal/application/`：产品 conversation 用例编排、Runtime Session 映射、响应投影与代理授权；
+- `internal/api/http/`：`/conversations` 路由、请求校验、Gateway 身份解码、Runtime 请求与事件流转发、错误编码；
+- `internal/application/`：产品 conversation 用例编排、Runtime Session 映射、代理授权与轮次接纳后的活跃时间更新；
 - `internal/bootstrap/`：配置、依赖装配、健康检查与进程生命周期；
 - `internal/infrastructure/`：Chat PostgreSQL repository。Runtime HTTP client 与能力解析由[共享宿主适配层](../../apps/backend/libs/inner-api-go/sessionhost)提供。
 

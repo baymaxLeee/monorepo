@@ -52,11 +52,11 @@ func Run(ctx context.Context) error {
 		return err
 	}
 	defer aiGatewayConnection.Close()
-	service := application.NewService(
-		repository,
-		sessionhost.NewClient("chat", config.RuntimeURL, config.InternalAPIToken),
-		sessionhost.NewCapabilityResolver("chat", adminConnection, aiGatewayConnection),
-	)
+	host := sessionhost.Host{
+		Runtime:      sessionhost.NewClient("chat", config.RuntimeURL, config.InternalAPIToken),
+		Capabilities: sessionhost.NewCapabilityResolver("chat", adminConnection, aiGatewayConnection),
+	}
+	service := application.NewService(repository, host, host.Capabilities)
 	defer service.Close()
 	if err := service.Ping(ctx); err != nil {
 		return fmt.Errorf("check chat persistence readiness: %w", err)
@@ -91,7 +91,7 @@ func Run(ctx context.Context) error {
 
 	server := &http.Server{
 		Addr:              fmt.Sprintf(":%d", config.Port),
-		Handler:           httpapi.New(service, config.RuntimeCallerToken),
+		Handler:           httpapi.New(service, host, config.RuntimeCallerToken),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	serverErrors := make(chan error, 1)

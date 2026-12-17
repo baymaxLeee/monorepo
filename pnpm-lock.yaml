@@ -468,6 +468,9 @@ importers:
       turbo:
         specifier: ^2.0.0
         version: 2.9.18
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
       yaml:
         specifier: 'catalog:'
         version: 2.9.0
@@ -580,9 +583,6 @@ importers:
       ioredis:
         specifier: ^5.6.0
         version: 5.11.1(supports-color@8.1.1)
-      openapi-fetch:
-        specifier: ^0.17.0
-        version: 0.17.0
       pino:
         specifier: ^9.5.0
         version: 9.14.0
@@ -1651,6 +1651,9 @@ importers:
       ai:
         specifier: ^7.1.4
         version: 7.1.4(zod@4.6.5)
+      guarded-fetch:
+        specifier: 'catalog:'
+        version: 0.3.0
       zod:
         specifier: ^4.6.5
         version: 4.6.5
@@ -8197,12 +8200,6 @@ packages:
   open@8.4.2:
     resolution: {integrity: sha512-7x81NCL719oNbsq/3mh+hVrAWmFuEYUqrq/Iw3kUzH8ReypT9QQ0BLoJS7/G9k6N81XjW4qHWtjWwe/9eLy1EQ==}
     engines: {node: '>=12'}
-
-  openapi-fetch@0.17.0:
-    resolution: {integrity: sha512-PsbZR1wAPcG91eEthKhN+Zn92FMHxv+/faECIwjXdxfTODGSGegYv0sc1Olz+HYPvKOuoXfp+0pA2XVt2cI0Ig==}
-
-  openapi-typescript-helpers@0.1.0:
-    resolution: {integrity: sha512-OKTGPthhivLw/fHz6c3OPtg72vi86qaMlqbJuVJ23qOvQ+53uw1n7HdmkJFibloF7QEjDrDkzJiOJuockM/ljw==}
 
   openapi-typescript@7.13.0:
     resolution: {integrity: sha512-EFP392gcqXS7ntPvbhBzbF8TyBA+baIYEm791Hy5YkjDYKTnk/Tn5OQeKm5BIZvJihpp8Zzr4hzx0Irde1LNGQ==}
@@ -16719,12 +16716,6 @@ snapshots:
       define-lazy-prop: 2.0.0
       is-docker: 2.2.1
       is-wsl: 2.2.0
-
-  openapi-fetch@0.17.0:
-    dependencies:
-      openapi-typescript-helpers: 0.1.0
-
-  openapi-typescript-helpers@0.1.0: {}
 
   openapi-typescript@7.13.0(typescript@5.9.3):
     dependencies:

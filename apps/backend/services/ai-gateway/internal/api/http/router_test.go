@@ -110,3 +110,25 @@ func TestQuotaExceededResponseIncludesCurrentBalance(t *testing.T) {
 		t.Fatalf("response=%+v", body)
 	}
 }
+
+func TestProviderFailureBeforeAndAfterFirstEvent(t *testing.T) {
+	for _, started := range []bool{false, true} {
+		writer := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(writer)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		c.Header("Content-Type", "text/event-stream")
+		c.Status(http.StatusOK)
+		const event = "data: partial\n\n"
+		if started {
+			_, _ = c.Writer.Write([]byte(event))
+		}
+		finishProxyError(c, errors.New("upstream interrupted"), domain.Balance{})
+		if started {
+			if writer.Code != 200 || writer.Body.String() != event || !c.IsAborted() {
+				t.Fatalf("already started response changed: %d %s", writer.Code, writer.Body.String())
+			}
+		} else if writer.Code != 502 || !strings.Contains(writer.Body.String(), "AI_PROVIDER_UNAVAILABLE") || !strings.HasPrefix(writer.Header().Get("Content-Type"), "application/json") {
+			t.Fatalf("invalid upstream error: %d %s", writer.Code, writer.Body.String())
+		}
+	}
+}

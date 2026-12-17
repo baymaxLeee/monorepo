@@ -17,6 +17,7 @@ import {
   saveSessionFile,
 } from "../../../application/session-files.js";
 import { getSessionRecord, listMessages } from "../../../application/session-runtime.js";
+import { attachmentStore } from "../../../infrastructure/clients/attachment-store.js";
 import { closeSql, getSql } from "../../../infrastructure/persistence/index.js";
 import { PostgresRuntimeSessionJournal } from "../../../infrastructure/persistence/session-journal.js";
 import { createSessionsRoutes } from "./sessions.js";
@@ -156,7 +157,7 @@ test(
         { at, commitId: id() },
       ),
     );
-    const routes = createSessionsRoutes({ toolCatalog: new ToolCatalog() });
+    const routes = createSessionsRoutes({ attachments: attachmentStore, toolCatalog: new ToolCatalog() });
     routes.onError((error, c) => {
       if (error instanceof ConflictError) return c.json({ error: error.message }, 409);
       if (error instanceof NotFoundError) return c.json({ error: error.message }, 404);
@@ -195,7 +196,7 @@ test(
     assert.equal(published.asset_id, file.asset_id);
     assert.equal(published.revision_id, file.revision_id);
     assert.notEqual(published.etag, file.etag);
-    const { size_bytes, ...publicFile } = output.data.files[0]!;
+    const { size_bytes, ...publicFile } = output.data.files[0];
     assert.deepEqual(copy.data, { ...publicFile, file_id: published.id, etag: published.etag });
     const tool = parts.find(isToolUIPart);
     assert.ok(tool?.state === "output-available");
@@ -308,7 +309,7 @@ test(
       earlier.map((message) => message.id),
       [deliveryId, turnId],
     );
-    const current = earlier[1]!.content.parts.find((part) => part.type === "data-file");
+    const current = earlier[1].content.parts.find((part) => part.type === "data-file");
     assert.ok(current?.type === "data-file" && current.id);
     assert.equal(
       (await getSessionFile(retryId, current.id)).revision_id,

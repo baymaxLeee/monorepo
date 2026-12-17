@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/base32"
 	"errors"
-	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
@@ -365,10 +364,6 @@ func membershipsFromRows(rows []MembershipRow) []contracts.Membership {
 type RequestMeta struct {
 	UserAgent string
 	IPAddress string
-}
-
-func RequestMetaFromHTTP(r *http.Request) RequestMeta {
-	return RequestMeta{UserAgent: UserAgent(r), IPAddress: ClientIP(r)}
 }
 
 func NewID() string {

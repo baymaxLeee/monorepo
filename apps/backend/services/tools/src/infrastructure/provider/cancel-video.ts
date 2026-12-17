@@ -1,7 +1,7 @@
 import type { VideoGenerationInput } from "../../../workflows/video-generation.js";
-import { deleteArkVideoTask } from "../../infrastructure/clients/ark.js";
-import { validateMediaProviderCapability } from "../../infrastructure/provider/capability-validation.js";
-import type { TaskProgress } from "../tasks/types.js";
+import type { TaskProgress } from "../../application/tasks/types.js";
+import { deleteArkVideoTask } from "../clients/ark.js";
+import { validateMediaProviderCapability } from "./capability-validation.js";
 
 export async function cancelVideoGeneration(
   input: VideoGenerationInput,

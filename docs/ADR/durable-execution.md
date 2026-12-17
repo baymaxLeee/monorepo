@@ -7,7 +7,7 @@
 | 事实 | 所有者 | 故障时的依据 |
 | --- | --- | --- |
 | 授权、工具 Call、文件发布与最终结果 | 发起操作的本机或云端宿主 | 当前 Session 的 journal、操作引用与工作区 |
-| 网络搜索 | Tools | 同步返回，传播取消，不创建生成任务 |
+| 网络搜索 | Tools | 按[搜索策略](../../apps/backend/services/tools/src/application/web-search.ts)依次请求已配置的供应商，总计 40 秒，每家最多 20 秒。调用方取消即停止，不创建生成任务 |
 | 图片和视频生成 | Tools | 独立任务表、输入快照、外部任务 ID 与待清理状态 |
 | 步骤调度及恢复 | Tools 内的 Workflow | 独立 PostgreSQL World，只用于引擎恢复 |
 | 模型授权、外部凭据和请求计量 | AI Gateway | 当前授权、调用记录与模型绑定 |
@@ -41,8 +41,8 @@ sequenceDiagram
 
 1. [操作入口](../../apps/backend/services/tools/src/api/http/routes/generations.ts)把调用方、主体、租户、工作区与原操作引用一起散列。上传意图另含素材序号、路径和摘要。[文件规则](files-and-assets.md#上传引用与回收)限定两端对素材的权限。另一用户、另一个工作区或另一调用方不能凭同一原始引用完成或取消操作。
 2. [任务受理](../../apps/backend/services/tools/src/application/tasks/service.ts)仅接受注册的生成类型。同一归属及操作引用只对应一次任务，相同操作不能更换输入。响应丢失时客户端仍持有 Call 并用相同标识请求。流程按落库记录恢复，不能因为丢失 HTTP 连接而换键重做付费工作。
-3. [模型授权](../../apps/backend/services/tools/src/infrastructure/provider/capability-validation.ts)在执行时核对已选模型和用途。任务记录只保存主体和模型引用，禁止存储模型密钥或临时访问令牌。异步视频保留外部 ID 供查询及清理。停止时显式取消同一归属的任务。先于受理到达的取消也建立终态记录。[清理循环](../../apps/backend/services/tools/src/application/tasks/cleanup.ts)处理未完成的外部取消。
-4. [工作流](../../apps/backend/services/tools/workflows)交付供应商的限时结果。临时地址只在服务到宿主的交付中使用。云端经沙箱发布到会话，本机在授权工作区写入。地址过期不代表持久文件已发布，禁止通过重做付费任务恢复地址。UI 与模型只接收宿主已结算的文件和结果。
+3. [模型授权](../../apps/backend/services/tools/src/infrastructure/provider/capability-validation.ts)在执行时核对已选模型和用途。任务记录只保存主体和模型引用，禁止存储模型密钥或临时访问令牌。异步视频保留外部 ID 供查询及清理。停止时显式取消同一归属的任务。返回 `cancelled`、`completed` 或 `failed` 表示 Tools 已确认任务终态，供应商清理和已发生费用须独立核对。先于受理到达的取消也建立终态记录。[清理循环](../../apps/backend/services/tools/src/application/tasks/cleanup.ts)处理未完成的外部取消。
+4. [工作流](../../apps/backend/services/tools/workflows)交付供应商的限时结果。临时地址只在服务到宿主的交付中使用。两个宿主调用同一个[下载实现](../../packages/platform-client/src/media-download.ts)，建连时检查实际解析结果，拒绝内网、带凭据地址和重定向。单文件按声明长度及实际流量限制为 512 MiB。云端经沙箱发布到会话，本机在授权工作区写入。地址过期不代表持久文件已发布，禁止通过重做付费任务恢复地址。UI 与模型只接收宿主已结算的文件和结果。
 
 ## 部署与切换
 

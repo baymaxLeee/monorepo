@@ -21,12 +21,13 @@ import (
 type authContextKey struct{}
 
 type Router struct {
+	host      sessionhost.Host
 	service   *application.Service
 	readiness *readiness
 }
 
-func New(service *application.Service, runtimeToken string) http.Handler {
-	transport := &Router{service: service, readiness: newReadiness()}
+func New(service *application.Service, host sessionhost.Host, runtimeToken string) http.Handler {
+	transport := &Router{service: service, host: host, readiness: newReadiness()}
 	transport.readiness.ready()
 	router := httpserver.New("chat")
 	router.GET("/healthz", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) })
@@ -134,7 +135,7 @@ func requireAuth(c *gin.Context) {
 		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"code": "unauthorized", "message": "missing auth context"})
 		return
 	}
-	c.Request = request.WithContext(context.WithValue(request.Context(), authContextKey{}, scope))
+	c.Request = request.WithContext(context.WithValue(sessionhost.WithTrace(request.Context(), request.Header), authContextKey{}, scope))
 	c.Next()
 }
 
@@ -177,13 +178,13 @@ func (router *Router) createConversation(c *gin.Context) {
 		writeError(writer, request, err)
 		return
 	}
-	value, err := router.service.Create(request.Context(), auth(request), request.Header, input)
+	value, err := router.service.Create(request.Context(), auth(request), input)
 	writeResult(writer, request, http.StatusCreated, value, err)
 }
 
 func (router *Router) getConversation(c *gin.Context) {
 	writer, request := c.Writer, c.Request
-	value, err := router.service.Get(request.Context(), auth(request), request.Header, c.Param("conversationID"))
+	value, err := router.service.Get(request.Context(), auth(request), c.Param("conversationID"))
 	writeResult(writer, request, http.StatusOK, value, err)
 }
 
@@ -202,7 +203,7 @@ func (router *Router) updateConversation(c *gin.Context) {
 
 func (router *Router) deleteConversation(c *gin.Context) {
 	writer, request := c.Writer, c.Request
-	err := router.service.Delete(request.Context(), auth(request), request.Header, c.Param("conversationID"))
+	err := router.service.Delete(request.Context(), auth(request), c.Param("conversationID"))
 	if err != nil {
 		writeError(writer, request, err)
 		return
@@ -224,7 +225,7 @@ func (router *Router) respondToInteraction(c *gin.Context, interactionID string)
 		writeInvalidRequest(writer)
 		return
 	}
-	response, err := router.service.RespondToInteraction(
+	response, err := router.submitInteraction(
 		request.Context(),
 		auth(request),
 		request.Header,
@@ -253,7 +254,7 @@ func (router *Router) forkConversation(c *gin.Context) {
 		return
 	}
 	value, err := router.service.Fork(
-		request.Context(), auth(request), request.Header, c.Param("conversationID"), input.MessageID, input.RequestID,
+		request.Context(), auth(request), c.Param("conversationID"), input.MessageID, input.RequestID,
 	)
 	writeResult(writer, request, http.StatusCreated, value, err)
 }
@@ -264,7 +265,7 @@ func (router *Router) proxyConversation(c *gin.Context) {
 	if suffix != "" && !strings.HasPrefix(suffix, "/") {
 		suffix = "/" + suffix
 	}
-	response, err := router.service.ProxyConversation(
+	response, err := router.forwardConversation(
 		request.Context(), auth(request), request.Header, request.Method, c.Param("conversationID"),
 		suffix, request.URL.RawQuery, request.Body,
 	)
@@ -479,7 +480,7 @@ func writeResult(writer http.ResponseWriter, request *http.Request, status int, 
 }
 
 func writeError(writer http.ResponseWriter, request *http.Request, err error) {
-	var runtimeError *application.RuntimeResponseError
+	var runtimeError *sessionhost.RuntimeResponseError
 	if errors.As(err, &runtimeError) {
 		sessionhost.WriteUpstream(writer, runtimeError.Response)
 		return

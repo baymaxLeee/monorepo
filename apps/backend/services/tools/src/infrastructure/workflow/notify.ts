@@ -1,8 +1,8 @@
 import { eq } from "drizzle-orm";
 
-import { getDb } from "../../infrastructure/persistence/index.js";
-import { tasks } from "../../infrastructure/persistence/task-schema.js";
-import type { TaskProgress } from "./types.js";
+import type { TaskProgress } from "../../application/tasks/types.js";
+import { getDb } from "../persistence/index.js";
+import { tasks } from "../persistence/task-schema.js";
 
 export function reportTaskProgress(workflowRunId: string, progress: TaskProgress): Promise<void> {
   return updateTaskProgress(workflowRunId, (previous) => ({ ...previous, ...progress }));

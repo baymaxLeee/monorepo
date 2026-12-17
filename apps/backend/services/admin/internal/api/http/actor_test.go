@@ -1,4 +1,4 @@
-package application
+package httpapi
 
 import (
 	"net/http/httptest"
@@ -11,7 +11,7 @@ func TestActorAndInternalAuthentication(t *testing.T) {
 	r.Header.Set("X-Auth-Workspace-ID", "workspace-1")
 	r.Header.Set("X-Auth-Workspace-Role", "workspace_admin")
 	r.Header.Set("X-Auth-Roles", "member,super_admin")
-	a, err := ActorFromRequest(r)
+	a, err := actor(r)
 	if err != nil {
 		t.Fatal(err)
 	}

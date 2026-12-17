@@ -14,6 +14,7 @@ it.skipIf(process.platform !== "darwin")(
     const warning = vi.spyOn(process.stderr, "write").mockReturnValue(true);
     const commands = [["login"], ["list"], ["exec", "--provider", "fixture", "test"], ["logout"]];
     for (const args of commands) expect((await parseCliArgs(args))!.origin).toBe("http://124.222.245.5:8080");
+    expect(warning).toHaveBeenCalledTimes(commands.length);
     expect(warning).toHaveBeenCalledWith(expect.stringContaining("HTTP"));
 
     vi.stubEnv("COMER_PLATFORM_URL", "https://example.test/");

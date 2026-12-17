@@ -12,34 +12,33 @@ from __future__ import annotations
 import base64
 import logging
 from datetime import UTC, datetime
+from typing import Protocol
 
-from bootstrap.config import get_settings
 from domain.chunking import chunk_text, estimate_tokens
-from domain.indexing import IndexResult
-from infrastructure.persistence.models.chunk import DocumentChunkRow
-from infrastructure.persistence.models.document import DocumentRow
-from infrastructure.persistence.repositories import chunks as chunk_crud
+from domain.indexing import IndexResult, PendingChunk
 
 from application.ai_gateway_client import ProviderNotConfiguredError, ProviderSnapshot, get_ai_gateway_client
 from application.contextual import contextualize_chunks
+from application.contracts.document import Document
 from application.embed_client import embed_image, embed_texts, is_multimodal_embedding_model
 from application.storage_client import get_storage_client
 
 logger = logging.getLogger("knowledge.indexing")
 
 
-def _is_image_document(row: DocumentRow) -> bool:
+def _is_image_document(row: Document) -> bool:
     return (row.source_mime_type or "").lower().startswith("image/")
 
 
 async def _maybe_append_image_chunk(
-    new_rows: list[DocumentChunkRow],
+    new_rows: list[PendingChunk],
     *,
-    row: DocumentRow,
+    row: Document,
     embed_provider: ProviderSnapshot,
     pieces: list[str],
     now: datetime,
     embedding_dim: int,
+    max_bytes: int,
 ) -> str | None:
     """Add an image-body vector (multimodal embedding) alongside the caption
     chunks. Shares the single pgvector column as text, so hybrid+rerank is
@@ -55,7 +54,7 @@ async def _maybe_append_image_chunk(
         image_bytes = await get_storage_client().read(
             asset_id=row.asset_id,
             revision_id=row.source_revision_id,
-            max_bytes=get_settings().attachment_max_upload_bytes,
+            max_bytes=max_bytes,
         )
         mime = (row.source_mime_type or "application/octet-stream").split(";")[0].strip().lower()
         data_uri = f"data:{mime};base64,{base64.b64encode(image_bytes).decode('utf-8')}"
@@ -68,8 +67,7 @@ async def _maybe_append_image_chunk(
     name = row.source_filename or row.filename or "image"
     lexical = pieces[0] if pieces else name
     new_rows.append(
-        DocumentChunkRow(
-            id=chunk_crud.new_chunk_id(),
+        PendingChunk(
             document_id=row.id,
             user_id=row.user_id,
             workspace_id=row.workspace_id,
@@ -86,9 +84,16 @@ async def _maybe_append_image_chunk(
     return None
 
 
-async def index_document(row: DocumentRow) -> tuple[IndexResult, list[DocumentChunkRow]]:
+class IndexSettings(Protocol):
+    chunk_max_tokens: int
+    chunk_overlap_tokens: int
+    contextual_retrieval_enabled: bool
+    embedding_dim: int
+    attachment_max_upload_bytes: int
+
+
+async def index_document(row: Document, settings: IndexSettings) -> tuple[IndexResult, list[PendingChunk]]:
     """Build the next chunk set from a document snapshot without touching the DB."""
-    settings = get_settings()
     workspace_id = row.workspace_id
     tenant_id = row.tenant_id
     if workspace_id is None or tenant_id is None:
@@ -104,8 +109,7 @@ async def index_document(row: DocumentRow) -> tuple[IndexResult, list[DocumentCh
         pieces = chunk_text(text, max_tokens=settings.chunk_max_tokens, overlap_tokens=settings.chunk_overlap_tokens)
         now = datetime.now(UTC)
         sparse_rows = [
-            DocumentChunkRow(
-                id=chunk_crud.new_chunk_id(),
+            PendingChunk(
                 document_id=row.id,
                 user_id=row.user_id,
                 workspace_id=row.workspace_id,
@@ -154,8 +158,7 @@ async def index_document(row: DocumentRow) -> tuple[IndexResult, list[DocumentCh
         )
     now = datetime.now(UTC)
     new_rows = [
-        DocumentChunkRow(
-            id=chunk_crud.new_chunk_id(),
+        PendingChunk(
             document_id=row.id,
             user_id=row.user_id,
             workspace_id=row.workspace_id,
@@ -171,6 +174,12 @@ async def index_document(row: DocumentRow) -> tuple[IndexResult, list[DocumentCh
         for index in range(len(pieces))
     ]
     image_note = await _maybe_append_image_chunk(
-        new_rows, row=row, embed_provider=embed_provider, pieces=pieces, now=now, embedding_dim=settings.embedding_dim
+        new_rows,
+        row=row,
+        embed_provider=embed_provider,
+        pieces=pieces,
+        now=now,
+        embedding_dim=settings.embedding_dim,
+        max_bytes=settings.attachment_max_upload_bytes,
     )
     return (IndexResult("indexed", indexed=len(new_rows), reason=image_note), new_rows)

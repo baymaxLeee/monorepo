@@ -1,94 +1,62 @@
 import {
-  canvasAdminGetProject,
-  canvasAdminUpdateProject,
+  type CanvasAdminUpdateProjectBody,
   canvasDownloadProjectUsage,
   type CanvasProjectDetail,
 } from "@repo/api/canvas";
-import { listWorkspaceMembers, type WorkspaceMemberView } from "@repo/api/iam";
-import { Button, Card, CardContent, CardHeader, CardTitle, Input, Skeleton, toast } from "@repo/design-system";
-import { useEffect, useState } from "react";
+import type { WorkspaceMemberView } from "@repo/api/iam";
+import { Button, Card, CardContent, CardHeader, CardTitle, Input, toast } from "@repo/design-system";
+import { useMutation } from "@tanstack/react-query";
+import { useState } from "react";
 
 import { MembersForm } from "./MembersForm";
 
 export function ProjectDetails({
-  projectId,
-  workspaceId,
+  project,
+  members,
   canManageMembers,
+  saving,
+  onSave,
 }: {
-  projectId: string;
-  workspaceId: string;
+  project: CanvasProjectDetail;
+  members: WorkspaceMemberView[];
   canManageMembers: boolean;
+  saving: boolean;
+  onSave: (body: CanvasAdminUpdateProjectBody, success: string, onSuccess?: () => void) => void;
 }) {
-  const [project, setProject] = useState<CanvasProjectDetail | null>(null);
-  const [members, setMembers] = useState<WorkspaceMemberView[]>([]);
-  const [failed, setFailed] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  const [downloading, setDownloading] = useState(false);
-  const [usageLimit, setUsageLimit] = useState("");
-  const [savingLimit, setSavingLimit] = useState(false);
-  useEffect(() => {
-    let active = true;
-    setProject(null);
-    setFailed(false);
-    void Promise.all([canvasAdminGetProject(projectId), listWorkspaceMembers(workspaceId, { status: "active" })])
-      .then(([response, directory]) => {
-        if (!active) return;
-        setProject(response.project);
-        setMembers(directory);
-        setUsageLimit(response.project.usage_limit === undefined ? "" : String(response.project.usage_limit));
-      })
-      .catch(() => {
-        if (active) setFailed(true);
-      });
-    return () => {
-      active = false;
-    };
-  }, [projectId, workspaceId, attempt]);
-
-  async function download() {
-    setDownloading(true);
-    try {
-      const result = await canvasDownloadProjectUsage(projectId);
+  const [limitDraft, setLimitDraft] = useState<string>();
+  const usageLimit = limitDraft ?? String(project.usage_limit ?? "");
+  const download = useMutation({
+    mutationFn: () => canvasDownloadProjectUsage(project.project_id),
+    onSuccess(result) {
       const link = document.createElement("a");
       link.href = result.download_url;
       link.download = result.file_name;
       link.click();
-    } finally {
-      setDownloading(false);
-    }
-  }
+    },
+  });
 
-  async function saveUsageLimit() {
-    if (!project) return;
+  function saveUsageLimit() {
     const yuan = usageLimit.trim() === "" ? undefined : Number(usageLimit);
     if (yuan !== undefined && (!Number.isInteger(yuan) || yuan <= 0 || yuan > 1_000_000_000)) {
       toast.add({ type: "error", title: "项目用量限额应为正整数且不超过 10 亿元" });
       return;
     }
-    setSavingLimit(true);
-    try {
-      const response = await canvasAdminUpdateProject(projectId, {
-        name: project.name,
-        member_user_ids: project.member_user_ids,
-        usage_limit: yuan,
-      });
-      setProject(response.project);
-      toast.add({ type: "success", title: "项目额度已保存" });
-    } finally {
-      setSavingLimit(false);
-    }
+    onSave({ name: project.name, member_user_ids: project.member_user_ids, usage_limit: yuan }, "项目额度已保存", () =>
+      setLimitDraft(undefined),
+    );
   }
 
-  if (failed) return <Button onClick={() => setAttempt((value) => value + 1)}>加载失败，重试</Button>;
-  if (!project) return <Skeleton className="h-64" />;
   return (
     <div className="space-y-6">
       <MembersForm
-        key={`members:${project.updated_at}`}
+        key={JSON.stringify(project.member_user_ids)}
         project={project}
         directory={members}
         editable={canManageMembers}
-        onSaved={setProject}
+        saving={saving}
+        onSave={(ids) =>
+          onSave({ name: project.name, member_user_ids: ids, usage_limit: project.usage_limit }, "项目成员已保存")
+        }
       />
       <Card>
         <CardHeader>
@@ -101,21 +69,22 @@ export function ProjectDetails({
               <label className="grid flex-1 gap-2 text-sm">
                 项目总金额限额（元，留空表示不限制）
                 <Input
+                  disabled={saving}
                   type="number"
                   min={1}
                   max={1_000_000_000}
                   step={1}
                   value={usageLimit}
-                  onChange={(event) => setUsageLimit(event.target.value)}
+                  onChange={(event) => setLimitDraft(event.target.value)}
                 />
               </label>
-              <Button disabled={savingLimit} onClick={() => void saveUsageLimit()}>
+              <Button disabled={saving} onClick={saveUsageLimit}>
                 保存额度
               </Button>
             </div>
           ) : null}
-          <Button variant="outline" disabled={downloading} onClick={() => void download()}>
-            {downloading ? "正在导出…" : "下载用量明细 XLSX"}
+          <Button variant="outline" disabled={download.isPending} onClick={() => download.mutate()}>
+            {download.isPending ? "正在导出…" : "下载用量明细 XLSX"}
           </Button>
         </CardContent>
       </Card>

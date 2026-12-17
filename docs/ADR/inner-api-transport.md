@@ -52,7 +52,7 @@ gRPC server、端口、Proto 与生成包已经直接删除；不提供兼容窗
 - tenant、workspace、user 等资源身份是显式 Proto 字段，owner 继续做 scope 校验；
 - trace metadata、调用方 deadline 与取消由共享 runtime 传播；inner transport 不继承
   Gateway 的公共 60 秒默认值，也不在共享 client 上设置覆盖整个响应体的 blanket timeout。
-  unary 由调用方给出总体 deadline；长流使用建连/首包、idle progress 和业务生命周期等
+  unary 由调用方给出总体 deadline。Runtime 的[内部 JSON 请求](../../apps/backend/services/runtime/src/infrastructure/transport/http.ts)从发送到读完成功或错误正文共用一个期限。仅带稳定请求 ID 与游标的沙箱进程请求可在期限内重试一次，调用方取消即停止。长流使用建连/首包、idle progress 和业务生命周期等
   operation-specific 上限，并允许健康流超过 60 秒；
 - mutation 默认不由 transport 自动重试。只有契约和幂等键明确保证幂等时才可在
   总体 deadline 内做有限重试；durable relay 仍由业务 state machine 重试；

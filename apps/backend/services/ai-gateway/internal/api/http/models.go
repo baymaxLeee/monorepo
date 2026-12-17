@@ -15,7 +15,7 @@ import (
 )
 
 func modelActor(c *gin.Context) (application.Actor, bool) {
-	actor, err := application.ActorFromRequest(c.Request)
+	actor, err := actor(c.Request)
 	if err == nil && (actor.WorkspaceID == "" || actor.TenantID == "") {
 		err = application.Forbidden("workspace required")
 	}

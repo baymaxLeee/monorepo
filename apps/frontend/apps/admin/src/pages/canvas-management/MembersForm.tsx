@@ -1,42 +1,30 @@
-import { canvasAdminUpdateProject, type CanvasProjectDetail } from "@repo/api/canvas";
+import type { CanvasProjectDetail } from "@repo/api/canvas";
 import { type WorkspaceMemberView } from "@repo/api/iam";
-import { Button, Card, CardContent, CardHeader, CardTitle, Checkbox, toast } from "@repo/design-system";
+import { Button, Card, CardContent, CardHeader, CardTitle, Checkbox } from "@repo/design-system";
 import { useState } from "react";
 
 export function MembersForm({
   project,
   directory,
   editable,
-  onSaved,
+  onSave,
+  saving,
 }: {
   project: CanvasProjectDetail;
   directory: WorkspaceMemberView[];
   editable: boolean;
-  onSaved: (value: CanvasProjectDetail) => void;
+  onSave: (ids: string[]) => void;
+  saving: boolean;
 }) {
-  const [memberIds, setMemberIds] = useState(project.member_user_ids);
-  const [saving, setSaving] = useState(false);
+  const [draft, setDraft] = useState<string[]>();
+  const memberIds = draft ?? project.member_user_ids;
+
   const candidates = [
     ...directory.map((member) => ({ id: member.userId, name: member.displayName || member.account })),
     ...project.member_user_ids
       .filter((memberId) => !directory.some((entry) => entry.userId === memberId))
       .map((memberId) => ({ id: memberId, name: memberId })),
   ];
-
-  async function save() {
-    setSaving(true);
-    try {
-      const response = await canvasAdminUpdateProject(project.project_id, {
-        name: project.name,
-        member_user_ids: [...new Set([...memberIds, project.created_by])],
-        usage_limit: project.usage_limit,
-      });
-      onSaved(response.project);
-      toast.add({ type: "success", title: "项目成员已保存" });
-    } finally {
-      setSaving(false);
-    }
-  }
 
   return (
     <Card>
@@ -56,8 +44,8 @@ export function MembersForm({
                   checked={owner || memberIds.includes(member.id)}
                   disabled={!editable || owner || saving}
                   onCheckedChange={(checked) =>
-                    setMemberIds((current) =>
-                      checked ? [...new Set([...current, member.id])] : current.filter((id) => id !== member.id),
+                    setDraft(
+                      checked ? [...new Set([...memberIds, member.id])] : memberIds.filter((id) => id !== member.id),
                     )
                   }
                 />
@@ -67,7 +55,7 @@ export function MembersForm({
           })}
         </div>
         {editable ? (
-          <Button disabled={saving} onClick={() => void save()}>
+          <Button disabled={saving} onClick={() => onSave([...new Set([...memberIds, project.created_by])])}>
             保存成员
           </Button>
         ) : (

@@ -18,6 +18,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repository = path.resolve(root, "../..");
 if (process.argv.length > 3) throw new Error("Usage: just desktop-package [output-directory]");
 const url = configuredPlatform();
+const testBuild = url.protocol === "http:";
+if (testBuild) console.warn("明文 HTTP 测试包，仅限测试账号", url.origin);
 const release = process.argv[2] ? path.resolve(process.argv[2]) : path.join(root, "release");
 
 for (const application of ["platform", "chat", "admin", "canvas"])
@@ -66,7 +68,7 @@ try {
       continueOnError: false,
     },
   });
-  const base = `comer-darwin-${process.arch}`;
+  const base = `comer-${testBuild ? "test-" : ""}darwin-${process.arch}`;
   const output = path.join(release, base);
   await rename(paths[0], output);
   const app = path.join(output, `${manifest.productName}.app`);

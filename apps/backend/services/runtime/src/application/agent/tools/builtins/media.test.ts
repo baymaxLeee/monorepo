@@ -5,7 +5,8 @@ import { asSchema } from "ai";
 
 import { createMediaToolManifests, persistGeneratedMediaFile } from "./media.js";
 
-test("generated media downloads into the active sandbox and enters the artifact publisher exactly once", async () => {
+test("generated media downloads into the active sandbox and enters the artifact publisher exactly once", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => new Response(new Uint8Array([1, 2, 3])));
   const calls: string[] = [];
   let written = Buffer.alloc(0);
   const published = {
@@ -34,7 +35,6 @@ test("generated media downloads into the active sandbox and enters the artifact 
     path: "/workspace/generated-media/task/generated.png",
     toolCallId: "tool-call",
     artifactIndex: 0,
-    download: async () => new Response(new Uint8Array([1, 2, 3])),
   });
 
   assert.deepEqual(calls, ["writeFile", "save:/workspace/generated-media/task/generated.png:tool-call:0"]);
@@ -71,8 +71,8 @@ test("media tools expose fixed-model durable generation with explicit user-confi
     assert.doesNotMatch(JSON.stringify(manifest), /production_id|confirmation_id/i);
   }
 
-  const imageSchema = await asSchema(manifests[0]!.tool!.inputSchema).jsonSchema;
-  const videoSchema = await asSchema(manifests[1]!.tool!.inputSchema).jsonSchema;
+  const imageSchema = await asSchema(manifests[0].tool!.inputSchema).jsonSchema;
+  const videoSchema = await asSchema(manifests[1].tool!.inputSchema).jsonSchema;
   assert.deepEqual(imageSchema.required?.sort(), ["aspect_ratio", "prompts", "reference_paths", "resolution"]);
   assert.deepEqual(videoSchema.required?.sort(), [
     "duration_seconds",

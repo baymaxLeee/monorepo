@@ -32,3 +32,10 @@ def document_to_schema(row: DocumentRow, *, include_content: bool = False) -> Do
         created_at=row.created_at.isoformat(),
         updated_at=row.updated_at.isoformat(),
     )
+
+
+def needs_processing(row: DocumentRow) -> bool:
+    return row.kind == "source" and (
+        row.ingest_status in {"received", "converting", "failed"}
+        or (row.ingest_status == "ready" and row.index_status in {"pending", "indexing", "failed"})
+    )

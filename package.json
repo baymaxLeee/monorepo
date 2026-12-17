@@ -17,6 +17,7 @@
     "oxlint-tsgolint": "^7.0.2001",
     "ts-proto": "2.23.8",
     "turbo": "^2.0.0",
+    "typescript": "catalog:",
     "yaml": "catalog:"
   },
   "engines": {

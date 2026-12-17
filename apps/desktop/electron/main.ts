@@ -211,7 +211,10 @@ async function start() {
       height: 900,
       minWidth: 800,
       minHeight: 600,
-      title: manifest.productName,
+      title:
+        url.protocol === "http:"
+          ? manifest.productName + " · 明文 HTTP 测试连接 · " + url.origin
+          : manifest.productName,
       show: false,
       webPreferences: {
         preload: join(directory, "preload.cjs"),
@@ -223,6 +226,7 @@ async function start() {
         additionalArguments: [`--desktop-origin=${encodeURIComponent(rendererOrigin)}`],
       },
     });
+    if (url.protocol === "http:") window.on("page-title-updated", (event) => event.preventDefault());
     window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     window.webContents.on("will-navigate", (event, target) => {

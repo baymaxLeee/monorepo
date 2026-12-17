@@ -73,6 +73,11 @@ function checkMenuGroups(file, source) {
 }
 
 function checkSource(file, source) {
+  if (/\/apps\/frontend\/apps\/(?!platform\/)[^/]+\/src\//.test(file) && !file.includes(".test.")) {
+    for (const match of source.matchAll(/<Toaster\b/g)) {
+      report(file, source, match.index, "Platform owns the toast viewport. Remotes publish through toast.add().");
+    }
+  }
   if (file.endsWith("/packages/design-system/src/overlays/toast.tsx")) {
     const viewport = source.match(/function ToastViewport[\s\S]*?^}/m)?.[0] ?? "";
     if (!viewport.includes("top-4") || viewport.includes("bottom-4")) {

@@ -26,7 +26,9 @@ type Config struct {
 	StorageRPCTarget      string
 	InternalAPIToken      string
 	InternalServiceTokens map[string]string
+	ResourceGrantKeys     map[string]string
 	ShutdownTimeout       time.Duration
+	RPCTimeout            time.Duration
 }
 
 func Load() (Config, error) {
@@ -48,10 +50,14 @@ func Load() (Config, error) {
 		StorageRPCTarget      string        `env:"STORAGE_RPC_TARGET" envDefault:"localhost:9013"`
 		InternalAPIToken      string        `env:"INTERNAL_API_TOKEN" envDefault:"dev-admin-internal-token"`
 		InternalServiceTokens string        `env:"INTERNAL_SERVICE_TOKENS" envDefault:"{\"canvas\":\"dev-canvas-internal-token\",\"chat\":\"dev-chat-internal-token\"}"`
+		RPCTimeout            time.Duration `env:"RPC_TIMEOUT" envDefault:"60s"`
 		ShutdownTimeout       time.Duration `env:"SHUTDOWN_TIMEOUT" envDefault:"10s"`
 	}]()
 	if err != nil {
 		return Config{}, fmt.Errorf("parse environment: %w", err)
+	}
+	if raw.RPCTimeout <= 0 {
+		return Config{}, fmt.Errorf("RPC_TIMEOUT must be positive")
 	}
 	environment := strings.TrimSpace(raw.Environment)
 	var internalServiceTokens map[string]string
@@ -67,8 +73,18 @@ func Load() (Config, error) {
 			return Config{}, fmt.Errorf("INTERNAL_SERVICE_TOKENS must define exactly canvas and chat")
 		}
 	}
+	knowledgeToken, configured := os.LookupEnv("KNOWLEDGE_INTERNAL_API_TOKEN")
+	if !configured && environment == "development" {
+		knowledgeToken = "dev-knowledge-internal-token"
+	}
+	if strings.TrimSpace(knowledgeToken) == "" || knowledgeToken == raw.InternalAPIToken || knowledgeToken == internalServiceTokens["canvas"] || knowledgeToken == internalServiceTokens["chat"] {
+		return Config{}, fmt.Errorf("KNOWLEDGE_INTERNAL_API_TOKEN must be a distinct resource credential")
+	}
 	if environment != "development" {
 		var unsafe []string
+		if len(knowledgeToken) < 32 || strings.HasPrefix(knowledgeToken, "dev-") {
+			unsafe = append(unsafe, "KNOWLEDGE_INTERNAL_API_TOKEN")
+		}
 		if raw.PostgresHost == "localhost" || raw.PostgresHost == "127.0.0.1" {
 			unsafe = append(unsafe, "POSTGRES_HOST")
 		}
@@ -101,6 +117,7 @@ func Load() (Config, error) {
 		RedisAddress: fmt.Sprintf("%s:%d", raw.RedisHost, raw.RedisPort), RedisDB: raw.RedisDB,
 		AdminSecretKey: raw.AdminSecretKey, AIGatewayRPCTarget: raw.AIGatewayRPCTarget, StorageRPCTarget: raw.StorageRPCTarget,
 		InternalAPIToken: raw.InternalAPIToken, InternalServiceTokens: internalServiceTokens,
-		ShutdownTimeout: raw.ShutdownTimeout,
+		ResourceGrantKeys: map[string]string{"canvas": internalServiceTokens["canvas"], "knowledge": knowledgeToken},
+		ShutdownTimeout:   raw.ShutdownTimeout, RPCTimeout: raw.RPCTimeout,
 	}, nil
 }

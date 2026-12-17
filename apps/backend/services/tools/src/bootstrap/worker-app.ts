@@ -5,9 +5,14 @@ import { HTTPException } from "hono/http-exception";
 
 import { internalAuthMiddleware } from "../api/http/middleware/worker-auth.js";
 import { problemJson } from "../api/http/problem.js";
-import { operations } from "../api/http/routes/generations.js";
+import { generationRoutes, searchRoute } from "../api/http/routes/generations.js";
+import { getWorkerSettings } from "../config/worker.js";
+import { searchProviders } from "../infrastructure/clients/search.js";
+import { storageClient } from "../infrastructure/clients/storage.js";
 import { checkReadiness, currentBootState, isBootReady } from "../infrastructure/health/worker-readiness.js";
 import { logger } from "../infrastructure/observability/worker-logger.js";
+import { availableMedia, resolveToolActor } from "../infrastructure/provider/capability-validation.js";
+import { generationTasks } from "./worker-runtime.js";
 
 export function createApp() {
   const app = new Hono();
@@ -61,8 +66,9 @@ export function createApp() {
       await next();
     }),
   );
-  api.use("*", internalAuthMiddleware);
-  api.route("/", operations);
+  api.use("*", internalAuthMiddleware(resolveToolActor));
+  api.route("/", searchRoute(searchProviders(getWorkerSettings())));
+  api.route("/", generationRoutes(generationTasks, availableMedia, storageClient));
   app.route("/", api);
 
   return app;

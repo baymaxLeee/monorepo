@@ -1,12 +1,9 @@
 import { getWorkflowMetadata } from "workflow";
 import { z } from "zod";
 
+import { mediaProviderCapabilitySchema, type MediaProviderCapability } from "../src/application/capability.js";
 import { ARK_DURATION_MAX, ARK_DURATION_MIN } from "../src/application/video/limits.js";
 import type { ArkVideoSnapshot } from "../src/infrastructure/clients/ark.js";
-import {
-  mediaProviderCapabilitySchema,
-  type MediaProviderCapability,
-} from "../src/infrastructure/provider/capability.js";
 
 const POLL_INTERVAL_MS = 5_000;
 const MAX_WAIT_MS = 15 * 60_000;
@@ -45,8 +42,8 @@ async function createVideoStep(input: VideoGenerationInput): Promise<string> {
   "use step";
   const { workflowRunId } = getWorkflowMetadata();
   const [cancellationModule, taskModule, arkModule, storageModule] = await Promise.all([
-    import("../src/application/tasks/cancellation.js"),
-    import("../src/application/tasks/notify.js"),
+    import("../src/infrastructure/workflow/cancellation.js"),
+    import("../src/infrastructure/workflow/notify.js"),
     import("../src/infrastructure/clients/ark.js"),
     import("../src/infrastructure/clients/storage-media.js"),
   ]);
@@ -115,7 +112,7 @@ async function waitForVideoStep(input: {
 }): Promise<ArkVideoSnapshot> {
   "use step";
   const [{ isTaskCancelled }, { deleteArkVideoTask, getArkVideoTask }] = await Promise.all([
-    import("../src/application/tasks/notify.js"),
+    import("../src/infrastructure/workflow/notify.js"),
     import("../src/infrastructure/clients/ark.js"),
   ]);
   const { validateMediaProviderCapability } = await import("../src/infrastructure/provider/capability-validation.js");
@@ -153,7 +150,7 @@ async function waitForVideoStep(input: {
 
 async function claimTask(taskId: string): Promise<void> {
   "use step";
-  const { claimTaskStep } = await import("../src/application/tasks/binding.js");
+  const { claimTaskStep } = await import("../src/infrastructure/workflow/binding.js");
   await claimTaskStep(taskId);
 }
 

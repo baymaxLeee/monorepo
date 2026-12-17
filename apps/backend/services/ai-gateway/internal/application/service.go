@@ -1,6 +1,7 @@
 package application
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -244,54 +245,73 @@ type usageJSON struct {
 	} `json:"input_tokens_details"`
 }
 
+// Internal embeddings can be much larger than a model event. Bound the whole JSON
+// response separately, before committing a partial success to the caller.
+const maxProviderJSON = 32 << 20
+
 func forwardAndObserve(source io.Reader, target io.Writer, flush func(), contentType string) (domain.Usage, bool, error) {
 	if strings.Contains(contentType, "text/event-stream") {
 		return forwardSSE(source, target, flush)
 	}
-	raw, err := io.ReadAll(source)
-	if len(raw) > 0 {
-		_, err = target.Write(raw)
+	raw, err := io.ReadAll(io.LimitReader(source, maxProviderJSON+1))
+	if err != nil {
+		return domain.Usage{}, false, err
+	}
+	if len(raw) > maxProviderJSON {
+		return domain.Usage{}, false, io.ErrShortBuffer
 	}
 	usage, exact := parseUsage(raw)
+	_, err = target.Write(raw)
 	return usage, exact, err
 }
 
+// Keep native SSE fields, line endings and comments intact. Bound the whole
+// event, including a line with no delimiter, without rescanning partial chunks.
 func forwardSSE(source io.Reader, target io.Writer, flush func()) (domain.Usage, bool, error) {
-	buffer := make([]byte, 32*1024)
-	pending := make([]byte, 0, 32*1024)
+	reader := bufio.NewReaderSize(source, 32<<10)
+	var event, data []byte
 	var usage domain.Usage
 	exact := false
+	lineStart := 0
 	for {
-		n, readErr := source.Read(buffer)
-		if n > 0 {
-			chunk := buffer[:n]
-			if _, err := target.Write(chunk); err != nil {
-				return usage, exact, err
-			}
-			if flush != nil {
-				flush()
-			}
-			pending = append(pending, chunk...)
-			for {
-				index := bytes.IndexByte(pending, '\n')
-				if index < 0 {
-					break
-				}
-				line := strings.TrimSpace(string(pending[:index]))
-				pending = pending[index+1:]
-				if strings.HasPrefix(line, "data:") {
-					if parsed, ok := parseUsage([]byte(strings.TrimSpace(strings.TrimPrefix(line, "data:")))); ok {
-						usage, exact = parsed, true
-					}
-				}
-			}
+		part, err := reader.ReadSlice('\n')
+		if len(event)+len(part) > ModelEventMaxBytes {
+			return usage, exact, io.ErrShortBuffer
 		}
-		if readErr != nil {
-			if errors.Is(readErr, io.EOF) {
-				return usage, exact, nil
-			}
-			return usage, exact, readErr
+		event = append(event, part...)
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
 		}
+		if errors.Is(err, io.EOF) {
+			if len(event) > 0 {
+				return usage, exact, io.ErrUnexpectedEOF
+			}
+			return usage, exact, nil
+		}
+		if err != nil {
+			return usage, exact, err
+		}
+		line := bytes.TrimSuffix(event[lineStart:len(event)-1], []byte("\r"))
+		lineStart = len(event)
+		if len(line) > 0 {
+			if value, ok := bytes.CutPrefix(line, []byte("data:")); ok {
+				data = append(data, value...)
+				data = append(data, '\n')
+			}
+			continue
+		}
+		if parsed, ok := parseUsage(data); ok {
+			usage, exact = parsed, true
+		}
+		if _, err = target.Write(event); err != nil {
+			return usage, exact, err
+		}
+		if flush != nil {
+			flush()
+		}
+		event = event[:0]
+		data = data[:0]
+		lineStart = 0
 	}
 }
 

@@ -1,4 +1,4 @@
-from main import create_app
+from bootstrap.server import create_app
 
 
 def test_public_http_surface_has_no_legacy_internal_routes() -> None:

@@ -21,6 +21,8 @@ poll schedules、async dispatches、deletion jobs、Asset claim relay、配额�
 两者复用 domain、application 和 infrastructure，且共享 Canvas 数据库，但使用独立的
 Deployment、容器入口、资源、探针和扩缩容生命周期。
 
+[进程生命周期](../../apps/backend/services/canvas/internal/bootstrap/lifecycle.go)在绑定监听地址后启动循环。收到停止信号就撤销就绪状态并停止领取新任务。HTTP 和已领取的轮询、异步派发共享 20 秒排空时间，随后取消剩余工作，再等最多 5 秒收尾。超时报告错误。退出时逆序释放客户端、Redis 与数据库，最后刷新遥测。单 VPS 的两个 Canvas 容器均有 30 秒停止宽限期。
+
 ## 画布助手
 
 Studio 通过 `/api/canvas-server` 访问助手。打开时 `GET /projects/{projectId}/canvases/{canvasId}/assistant` 返回已绑定的 `id` 或空对象。首次发送调用同路径 POST。服务验证项目权限与租户、工作区、画布归属，在 [绑定表](../../apps/backend/services/canvas/migrations/v1.0.0/v1.0.0.1.up.sql) 预留唯一 ID 和非敏感的初始化参数。锁定预留行后创建 Runtime Session，确认成功才清除参数并对读取方可见。请求中断后下次发送重用同一预留记录。附件上传或首次消息提交中断时可能已有一条空会话。

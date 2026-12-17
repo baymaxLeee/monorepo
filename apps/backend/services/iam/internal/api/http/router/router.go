@@ -138,7 +138,7 @@ func (rt *Router) register(c *gin.Context) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	response, refreshToken, refreshExpiresAt, err := rt.auth.Register(r.Context(), req, application.RequestMetaFromHTTP(r))
+	response, refreshToken, refreshExpiresAt, err := rt.auth.Register(r.Context(), req, RequestMetaFromHTTP(r))
 	switch {
 	case errors.Is(err, application.ErrInvalidRegistration):
 		writeProblem(w, http.StatusBadRequest, "invalid_registration", "valid account, email, and password are required")
@@ -163,7 +163,7 @@ func (rt *Router) login(c *gin.Context) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	response, refreshToken, refreshExpiresAt, err := rt.auth.Login(r.Context(), req, application.RequestMetaFromHTTP(r))
+	response, refreshToken, refreshExpiresAt, err := rt.auth.Login(r.Context(), req, RequestMetaFromHTTP(r))
 	if errors.Is(err, application.ErrInvalidCredentials) {
 		writeProblem(w, http.StatusUnauthorized, "invalid_credentials", "account or password is incorrect")
 		return
@@ -226,7 +226,7 @@ func (rt *Router) exchangeNative(c *gin.Context) {
 		writeProblem(w, 400, "invalid_request", "invalid client or grant type")
 		return
 	}
-	response, token, expires, err := rt.auth.ExchangeNative(r.Context(), req.Code, req.Verifier, req.RedirectURI, application.RequestMetaFromHTTP(r))
+	response, token, expires, err := rt.auth.ExchangeNative(r.Context(), req.Code, req.Verifier, req.RedirectURI, RequestMetaFromHTTP(r))
 	if errors.Is(err, application.ErrInvalidCredentials) || errors.Is(err, application.ErrInvalidRefreshToken) {
 		writeProblem(w, 401, "invalid_grant", "invalid or expired grant")
 		return
@@ -246,7 +246,7 @@ func (rt *Router) refresh(c *gin.Context) {
 		writeProblem(w, http.StatusUnauthorized, "missing_refresh_token", "refresh token is required")
 		return
 	}
-	response, refreshToken, refreshExpiresAt, err := rt.auth.Refresh(r.Context(), cookie.Value, application.RequestMetaFromHTTP(r))
+	response, refreshToken, refreshExpiresAt, err := rt.auth.Refresh(r.Context(), cookie.Value, RequestMetaFromHTTP(r))
 	if err != nil && !errors.Is(err, application.ErrInvalidRefreshToken) {
 		writeProblem(w, http.StatusInternalServerError, "refresh_failed", "could not refresh session")
 		return
@@ -305,7 +305,7 @@ func (rt *Router) applyMembership(c *gin.Context) {
 	if !ok {
 		return
 	}
-	err := rt.workspace.Apply(r.Context(), c.Param("workspaceID"), claims.Subject, application.AuditMetaFromHTTP(r, claims.Subject))
+	err := rt.workspace.Apply(r.Context(), c.Param("workspaceID"), claims.Subject, AuditMetaFromHTTP(r, claims.Subject))
 	switch {
 	case errors.Is(err, application.ErrWorkspaceNotFound):
 		writeProblem(w, http.StatusNotFound, "workspace_not_found", "workspace does not exist")
@@ -337,7 +337,7 @@ func (rt *Router) switchActiveWorkspace(c *gin.Context) {
 	}
 	response, refreshToken, refreshExpiresAt, err := rt.auth.SwitchActiveWorkspace(
 		r.Context(), cookie.Value, application.WorkspaceSwitch{LoginID: claims.LoginID, UserID: claims.Subject, WorkspaceID: req.WorkspaceID},
-		application.RequestMetaFromHTTP(r), application.AuditMetaFromHTTP(r, claims.Subject),
+		RequestMetaFromHTTP(r), AuditMetaFromHTTP(r, claims.Subject),
 	)
 	switch {
 	case errors.Is(err, application.ErrInvalidWorkspace):
@@ -377,7 +377,7 @@ func (rt *Router) createWorkspace(c *gin.Context) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	view, err := rt.workspace.Create(r.Context(), req, application.AuditMetaFromHTTP(r, claims.Subject))
+	view, err := rt.workspace.Create(r.Context(), req, AuditMetaFromHTTP(r, claims.Subject))
 	switch {
 	case errors.Is(err, application.ErrInvalidWorkspace):
 		writeProblem(w, http.StatusBadRequest, "invalid_workspace", "name, slug, and exactly one owner source are required")
@@ -418,7 +418,7 @@ func (rt *Router) createWorkspaceAdmin(c *gin.Context) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	view, err := rt.workspace.CreateWorkspaceAdmin(r.Context(), c.Param("workspaceID"), req, application.AuditMetaFromHTTP(r, claims.Subject))
+	view, err := rt.workspace.CreateWorkspaceAdmin(r.Context(), c.Param("workspaceID"), req, AuditMetaFromHTTP(r, claims.Subject))
 	switch {
 	case errors.Is(err, application.ErrWorkspaceNotFound):
 		writeProblem(w, http.StatusNotFound, "workspace_not_found", "workspace does not exist")
@@ -446,7 +446,7 @@ func (rt *Router) transferOwner(c *gin.Context) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	err := rt.workspace.TransferOwner(r.Context(), c.Param("workspaceID"), req.NewOwnerUserID, application.AuditMetaFromHTTP(r, claims.Subject))
+	err := rt.workspace.TransferOwner(r.Context(), c.Param("workspaceID"), req.NewOwnerUserID, AuditMetaFromHTTP(r, claims.Subject))
 	switch {
 	case errors.Is(err, application.ErrInvalidWorkspace):
 		writeProblem(w, http.StatusBadRequest, "invalid_workspace", "newOwnerUserId is required")
@@ -485,7 +485,7 @@ func (rt *Router) approveMember(c *gin.Context) {
 	if !ok {
 		return
 	}
-	err := rt.workspace.Approve(r.Context(), workspaceID, c.Param("userID"), claims.Subject, application.AuditMetaFromHTTP(r, claims.Subject))
+	err := rt.workspace.Approve(r.Context(), workspaceID, c.Param("userID"), claims.Subject, AuditMetaFromHTTP(r, claims.Subject))
 	rt.writeMembershipResult(w, err)
 }
 
@@ -500,7 +500,7 @@ func (rt *Router) rejectMember(c *gin.Context) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	err := rt.workspace.Reject(r.Context(), workspaceID, c.Param("userID"), claims.Subject, req.Reason, application.AuditMetaFromHTTP(r, claims.Subject))
+	err := rt.workspace.Reject(r.Context(), workspaceID, c.Param("userID"), claims.Subject, req.Reason, AuditMetaFromHTTP(r, claims.Subject))
 	rt.writeMembershipResult(w, err)
 }
 
@@ -515,7 +515,7 @@ func (rt *Router) setMemberRole(c *gin.Context) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	err := rt.workspace.SetMemberRole(r.Context(), workspaceID, c.Param("userID"), req.Role, application.AuditMetaFromHTTP(r, claims.Subject))
+	err := rt.workspace.SetMemberRole(r.Context(), workspaceID, c.Param("userID"), req.Role, AuditMetaFromHTTP(r, claims.Subject))
 	if errors.Is(err, application.ErrInvalidRole) {
 		writeProblem(w, http.StatusBadRequest, "invalid_role", "role must be workspace_admin or member")
 		return
@@ -601,7 +601,7 @@ func (rt *Router) assignUserRole(c *gin.Context) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if err := rt.roles.Assign(r.Context(), c.Param("userID"), req.RoleID, application.AuditMetaFromHTTP(r, claims.Subject)); err != nil {
+	if err := rt.roles.Assign(r.Context(), c.Param("userID"), req.RoleID, AuditMetaFromHTTP(r, claims.Subject)); err != nil {
 		writeProblem(w, http.StatusBadRequest, "role_assignment_failed", "could not assign role")
 		return
 	}
@@ -614,7 +614,7 @@ func (rt *Router) removeUserRole(c *gin.Context) {
 	if !ok {
 		return
 	}
-	err := rt.roles.Remove(r.Context(), c.Param("userID"), c.Param("roleID"), application.AuditMetaFromHTTP(r, claims.Subject))
+	err := rt.roles.Remove(r.Context(), c.Param("userID"), c.Param("roleID"), AuditMetaFromHTTP(r, claims.Subject))
 	switch {
 	case errors.Is(err, application.ErrLastSuperAdmin):
 		writeProblem(w, http.StatusConflict, "last_super_admin", "cannot revoke the last super_admin")

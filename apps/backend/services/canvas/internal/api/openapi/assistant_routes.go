@@ -14,7 +14,7 @@ import (
 	"github.com/example/monorepo/inner-api-go/sessionhost"
 )
 
-func RegisterAssistant(mux *http.ServeMux, s assistant.Service, runtimeToken string) {
+func RegisterAssistant(mux *http.ServeMux, s assistant.Service, host sessionhost.Host, runtimeToken string) {
 	handle := func(route string, internal bool) {
 		mux.HandleFunc(route, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
@@ -34,7 +34,7 @@ func RegisterAssistant(mux *http.ServeMux, s assistant.Service, runtimeToken str
 				scope = sessionhost.AuthContext{TenantID: metadata.TenantID, UserID: metadata.UserID, WorkspaceID: metadata.WorkspaceID, WorkspaceRole: metadata.WorkspaceRole}
 				r = r.WithContext(requestcontext.WithMetadata(r.Context(), metadata))
 			}
-			value, err := assistantRequest(s, r, scope, internal)
+			value, err := assistantRequest(s, host, r, scope, internal)
 			if err != nil {
 				var upstream *sessionhost.RuntimeResponseError
 				var problem *sessionhost.Error
@@ -54,7 +54,6 @@ func RegisterAssistant(mux *http.ServeMux, s assistant.Service, runtimeToken str
 				return
 			}
 			if upstream, ok := value.(*http.Response); ok {
-
 				sessionhost.WriteUpstream(w, upstream)
 				return
 			}
@@ -71,8 +70,8 @@ func RegisterAssistant(mux *http.ServeMux, s assistant.Service, runtimeToken str
 	}
 }
 
-func assistantRequest(s assistant.Service, r *http.Request, scope sessionhost.AuthContext, internal bool) (any, error) {
-	ctx := r.Context()
+func assistantRequest(s assistant.Service, host sessionhost.Host, r *http.Request, scope sessionhost.AuthContext, internal bool) (any, error) {
+	ctx := sessionhost.WithTrace(r.Context(), r.Header)
 	id := r.PathValue("id")
 	if id == "" {
 		var start *assistant.Start
@@ -91,7 +90,7 @@ func assistantRequest(s assistant.Service, r *http.Request, scope sessionhost.Au
 	}
 	if internal {
 		if provider := r.PathValue("provider"); provider != "" {
-			return s.Host.Capabilities.ResolveProvider(ctx, scope, &provider)
+			return host.Capabilities.ResolveProvider(ctx, scope, &provider)
 		}
 		var input struct {
 			ProviderID string `json:"provider_id"`
@@ -101,15 +100,11 @@ func assistantRequest(s assistant.Service, r *http.Request, scope sessionhost.Au
 		if dec.Decode(&input) != nil || input.ProviderID == "" {
 			return nil, sessionhost.BadRequest("provider required")
 		}
-		return s.Host.Capabilities.ResolveTurn(ctx, scope, &input.ProviderID, b.Selections)
+		return host.Capabilities.ResolveTurn(ctx, scope, &input.ProviderID, b.Selections)
 	}
 	suffix := strings.TrimPrefix(r.URL.Path, "/conversations/"+id)
 	if suffix == "" {
-		response, err := s.Host.Runtime.Do(ctx, sessionhost.RuntimeRequest{Method: http.MethodGet, Path: b.RuntimePath(""), Headers: r.Header, AuthenticatedUserID: scope.UserID})
-		if err != nil {
-			return nil, err
-		}
-		detail, err := sessionhost.RequireRuntimeJSON(response)
+		detail, err := host.Detail(ctx, scope.UserID, b)
 		if err != nil {
 			return nil, err
 		}
@@ -120,7 +115,7 @@ func assistantRequest(s assistant.Service, r *http.Request, scope sessionhost.Au
 		}
 		return projected, nil
 	}
-	return s.Host.Forward(ctx, scope, b, r.Header, r.Method, suffix, r.URL.RawQuery, r.Body, nil)
+	return host.Forward(ctx, scope, b, r.Header, r.Method, suffix, r.URL.RawQuery, r.Body, nil)
 }
 
 var assistantRoutes = []string{

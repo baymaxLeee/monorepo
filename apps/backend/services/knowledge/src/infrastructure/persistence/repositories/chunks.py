@@ -7,15 +7,12 @@ from secrets import token_hex
 from typing import Any, cast
 
 from bootstrap.config import get_settings
+from domain.indexing import PendingChunk
 from sqlalchemy import Row, delete, text
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from infrastructure.persistence.models.chunk import DocumentChunkRow
-
-
-def new_chunk_id() -> str:
-    return token_hex(16)
 
 
 async def delete_document_chunks(session: AsyncSession, document_id: str) -> int:
@@ -26,9 +23,9 @@ async def delete_document_chunks(session: AsyncSession, document_id: str) -> int
     return result.rowcount or 0
 
 
-async def insert_chunks(session: AsyncSession, rows: list[DocumentChunkRow]) -> None:
+async def insert_chunks(session: AsyncSession, rows: list[PendingChunk]) -> None:
     if rows:
-        session.add_all(rows)
+        session.add_all(DocumentChunkRow(id=token_hex(16), **vars(row)) for row in rows)
         await session.flush()
 
 

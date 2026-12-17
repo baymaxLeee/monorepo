@@ -131,10 +131,10 @@ func (repositoryStub) CompleteDelete(context.Context, application.AuthContext, s
 
 type runtimeStub struct {
 	response *http.Response
-	request  application.RuntimeRequest
+	request  sessionhost.RuntimeRequest
 }
 
-func (stub *runtimeStub) Do(_ context.Context, request application.RuntimeRequest) (*http.Response, error) {
+func (stub *runtimeStub) Do(_ context.Context, request sessionhost.RuntimeRequest) (*http.Response, error) {
 	stub.request = request
 	return stub.response, nil
 }
@@ -153,6 +153,11 @@ func (capabilityResolverStub) ResolvePlugins(context.Context, application.AuthCo
 	return map[string]any{"snapshotId": "snapshot-1", "plugins": []any{}}, nil
 }
 
+func newTestHandler(repository application.Repository, runtime sessionhost.RuntimeClient) http.Handler {
+	host := sessionhost.Host{Runtime: runtime, Capabilities: capabilityResolverStub{}}
+	return New(application.NewService(repository, host, host.Capabilities), host, "runtime-test")
+}
+
 func testRouter(runtimeResponse *http.Response) (http.Handler, *runtimeStub) {
 	conversation := application.Conversation{
 		ID: "chat-conversation", State: application.ConversationReady, Operation: application.ConversationCreate,
@@ -160,7 +165,7 @@ func testRouter(runtimeResponse *http.Response) (http.Handler, *runtimeStub) {
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
 	}
 	runtime := &runtimeStub{response: runtimeResponse}
-	handler := New(application.NewService(repositoryStub{conversation: conversation}, runtime, capabilityResolverStub{}), "runtime-test")
+	handler := newTestHandler(repositoryStub{conversation: conversation}, runtime)
 	for index := 0; index < 100; index++ {
 		request := httptest.NewRequest(http.MethodGet, "/readyz", nil)
 		response := httptest.NewRecorder()
@@ -193,7 +198,7 @@ func TestMissingGatewayScopeIsRejected(t *testing.T) {
 
 func TestLocalFeedbackIsNotRouted(t *testing.T) {
 	feedback := &feedbackRepositoryStub{}
-	handler := New(application.NewService(repositoryStub{FeedbackRepository: feedback}, &runtimeStub{}, capabilityResolverStub{}), "runtime-test")
+	handler := newTestHandler(repositoryStub{FeedbackRepository: feedback}, &runtimeStub{})
 	for index := 0; index < 100; index++ {
 		ready := httptest.NewRecorder()
 		handler.ServeHTTP(ready, httptest.NewRequest(http.MethodGet, "/readyz", nil))
@@ -220,7 +225,7 @@ func TestProductMemoryIsOwnedByChatAndScopedBeforeRuntimeProjection(t *testing.T
 	repository := repositoryStub{conversation: conversation, memories: []application.UserMemory{{
 		ID: "memory", Category: application.MemoryPreference, Content: "Prefer concise answers.", Confidence: 100,
 	}}}
-	handler := New(application.NewService(repository, &runtimeStub{}, capabilityResolverStub{}), "runtime-test")
+	handler := newTestHandler(repository, &runtimeStub{})
 	for index := 0; index < 100; index++ {
 		ready := httptest.NewRecorder()
 		handler.ServeHTTP(ready, httptest.NewRequest(http.MethodGet, "/readyz", nil))

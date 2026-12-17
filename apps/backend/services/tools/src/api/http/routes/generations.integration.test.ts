@@ -4,8 +4,8 @@ import test from "node:test";
 
 import { CapabilityServiceClient } from "@backend/inner-api/gen/ai_gateway/v1/ai_gateway";
 
-import { createTask } from "../../../application/tasks/service.js";
 import { createApp } from "../../../bootstrap/worker-app.js";
+import { generationTasks } from "../../../bootstrap/worker-runtime.js";
 import { getWorkerSettings } from "../../../config/worker.js";
 import { markBootReady } from "../../../infrastructure/health/worker-readiness.js";
 import { getSql, closeSql } from "../../../infrastructure/persistence/index.js";
@@ -87,7 +87,7 @@ test(
     assert.deepEqual(before.map((row) => row.owner_ref).sort(), keys.slice(0, 2).sort());
     await cancel("one", "runtime");
     for (const caller of ["gateway", "runtime"]) {
-      const task = await createTask({
+      const task = await generationTasks.createTask({
         type: "image-generation",
         ownerService: "tools",
         ownerRef: scoped("one", caller),

@@ -116,6 +116,7 @@ test("custom caller credentials pass when every receiver map agrees", (t) => {
     }),
   );
   set("admin", "INTERNAL_SERVICE_TOKENS", JSON.stringify({ canvas: tokens.canvas, chat: tokens.chat }));
+  set("admin", "KNOWLEDGE_INTERNAL_API_TOKEN", tokens.knowledge);
   set("canvas", "INTERNAL_SERVICE_TOKENS", JSON.stringify({ runtime: tokens.runtime }));
   set("chat", "INTERNAL_SERVICE_TOKENS", JSON.stringify({ runtime: tokens.runtime }));
   set("knowledge", "INTERNAL_SERVICE_TOKENS", JSON.stringify({ runtime: tokens.runtime }));
@@ -158,5 +159,16 @@ test("Runtime sandbox accepts only the Runtime role credential", (t) => {
   const fixed = run("--fix");
   assert.equal(fixed.status, 0, fixed.stdout + fixed.stderr);
   assert.match(readFileSync(path, "utf8"), /INTERNAL_SERVICE_TOKENS=\{"runtime":"dev-runtime-internal-token"\}/);
+  assert.equal(run().status, 0);
+});
+
+test("Knowledge grant key rotation reaches Admin without granting it inbound RPC access", (t) => {
+  const { env, set, run } = fixture(t);
+  set("knowledge", "INTERNAL_API_TOKEN", "rotated-knowledge");
+  assert.notEqual(run().status, 0);
+  assert.equal(run("--fix").status, 0);
+  const admin = readFileSync(env("admin"), "utf8");
+  assert.match(admin, /^KNOWLEDGE_INTERNAL_API_TOKEN=rotated-knowledge$/m);
+  assert.doesNotMatch(admin, /^INTERNAL_SERVICE_TOKENS=.*knowledge/m);
   assert.equal(run().status, 0);
 });

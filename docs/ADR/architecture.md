@@ -44,10 +44,16 @@ Runtime server 与 sandbox 只提供内部接口。云端会话从 Chat 进入 R
 
 依赖方向固定为 `api -> application -> domain`；`infrastructure` 向内实现 consumer-owned port；
 `bootstrap` 是唯一可以同时看到 transport、application 与具体 adapters 的 composition root。
-根 `just check-repo` 通过 `scripts/backend-architecture.mjs` 检查 Go import 方向与常驻进程入口；
-`apps/backend/architecture-import-exceptions.json` 只登记尚未完成端口反转的精确旧依赖，并在依赖消失时因
-stale exception 失败。它不是新代码的白名单：新增 exception 必须先完成同一变更内可行的 ports/adapters
-整改，并记录剩余迁移边界。
+`just check-repo` 通过[依赖检查](../../scripts/backend-architecture.mjs)核对 Go、TypeScript 和 Python 的静态导入、入口与层间方向。应用和领域层还检查直接引用的数据库、工作流与传输实现。动态拼接的模块名、函数内部的网络行为和事务归属仍需走读与集成测试。
+
+[存量清单](../../apps/backend/architecture-import-exceptions.json)按源文件和导入目标逐条匹配。每次替换以下归属路径时，同步删除消失的条目。新依赖、重复或已失效条目会导致检查失败。
+
+| 负责服务 | 保留范围与删除条件 |
+| --- | --- |
+| Runtime | 会话 journal、工作区、模型、插件及沙箱仍有直接引用。替换相应读写或执行路径时由用例声明所需操作，保持当前事务及 attempt 栅栏 |
+| Knowledge | 文档编辑、索引提交、检索、MCP 和旧客户端仍直接引用配置或数据库。按现有事务逐个迁移，文档与 Claim 必须原子提交 |
+| AI Gateway | 原生模型代理在应用层仍使用 `net/http`。代理拆出传输实现时，连同响应头、取消、流式计量与结算测试一起迁移 |
+
 服务内不再建立含义重叠的通用 `app` 层。复杂服务按业务 capability 在每层内继续分包，模块可以导出
 自己的 `Module`/`Bindings` 装配函数，由 bootstrap 聚合；禁止把全部依赖继续堆进一个数百行 constructor，
 也禁止引入运行时 service locator 或反射 DI 容器。

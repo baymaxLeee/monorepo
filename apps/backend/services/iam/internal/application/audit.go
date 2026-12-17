@@ -4,11 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
-	"net/http"
 	"strings"
 	"time"
-
-	"go.opentelemetry.io/otel/trace"
 )
 
 // AuditMeta carries the request-scoped attribution for a high-value mutation:
@@ -16,20 +13,6 @@ import (
 type AuditMeta struct {
 	ActorUserID string
 	TraceID     string
-}
-
-// AuditMetaFromHTTP reads the actor from the verified access token and the
-// trace id from the active OpenTelemetry span.
-func AuditMetaFromHTTP(r *http.Request, actorUserID string) AuditMeta {
-	spanContext := trace.SpanContextFromContext(r.Context())
-	traceID := ""
-	if spanContext.IsValid() {
-		traceID = spanContext.TraceID().String()
-	}
-	return AuditMeta{
-		ActorUserID: actorUserID,
-		TraceID:     traceID,
-	}
 }
 
 // auditEntry is the service-facing shape; recordAudit maps it onto the model

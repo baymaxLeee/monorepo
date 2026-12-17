@@ -20,10 +20,13 @@ function context(caller: string, token: string) {
 }
 
 test("tools authenticate the caller and require a workspace", async () => {
+  const authenticate = internalAuthMiddleware(async () =>
+    assert.fail("a gateway request does not use a runtime grant"),
+  );
   let called = false;
-  await internalAuthMiddleware(context("gateway", "dev-gateway-internal-token"), async () => {
+  await authenticate(context("gateway", "dev-gateway-internal-token"), async () => {
     called = true;
   });
   assert.equal(called, true);
-  await assert.rejects(internalAuthMiddleware(context("chat", "dev-gateway-internal-token"), async () => {}));
+  await assert.rejects(authenticate(context("chat", "dev-gateway-internal-token"), async () => {}));
 });

@@ -75,7 +75,7 @@ it("waits for every download and returns successful images in prompt order if on
       throw new Error("unexpected video");
     },
   });
-  const output = await images!.tool!.execute!(
+  const output = await images.tool!.execute!(
     { prompts: ["1", "2", "3"], resolution: "2K", aspect_ratio: "16:9", reference_paths: [] },
     { toolCallId: "images", messages: [], context: {} },
   );
@@ -119,5 +119,24 @@ it("does not write a mismatched result or publish a temporary file after cancell
   await expect(
     persistRemoteMedia(session, ref, { kind: "image", files, count: 1, failed: 0 }, request, cancel.signal),
   ).rejects.toMatchObject({ name: "AbortError" });
+  expect(await readdir(join(workspace, "generated-media", "turn", ref.slice(0, 16)))).toEqual([]);
+});
+
+it("rejects a private generation URL before any request or publication", async () => {
+  const workspace = await realpath(await mkdtemp(join(tmpdir(), "media-private-")));
+  temporaryDirectories.push(workspace);
+  const download = vi.fn(async () => new Response("private"));
+  vi.stubGlobal("fetch", download);
+  const files = [{ filename: "image.png", mediaType: "image/png", url: "http://127.0.0.1/image" }];
+  const ref = "a".repeat(64);
+  await expect(
+    persistRemoteMedia(
+      { workspace, turnId: "turn" } as LocalSessionSnapshot,
+      ref,
+      { kind: "image", files, count: 1, failed: 0 },
+      { prompts: ["1"], resolution: "2K", aspect_ratio: "16:9", reference_paths: [] },
+    ),
+  ).rejects.toThrow();
+  expect(download).not.toHaveBeenCalled();
   expect(await readdir(join(workspace, "generated-media", "turn", ref.slice(0, 16)))).toEqual([]);
 });

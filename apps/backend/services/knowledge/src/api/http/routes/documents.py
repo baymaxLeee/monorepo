@@ -3,8 +3,8 @@
 from application.auth import AuthContext
 from application.contracts.document import Document
 from application.document_edits import apply_document_edit
-from application.document_processing import needs_processing, process_document
-from application.documents import document_to_schema
+from application.documents import document_to_schema, needs_processing
+from application.processor import process_document
 from application.storage_client import StorageDelivery, get_storage_client, mark_document_claim_released
 from fastapi import APIRouter, Query
 from infrastructure.persistence.database import write_tx

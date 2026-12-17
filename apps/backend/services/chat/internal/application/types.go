@@ -98,8 +98,13 @@ type Repository interface {
 	Close()
 }
 
-type RuntimeRequest = sessionhost.RuntimeRequest
-type RuntimeClient = sessionhost.RuntimeClient
+type RuntimeClient interface {
+	Titles(context.Context, string, []string) (map[string]any, error)
+	Establish(context.Context, string, json.RawMessage) (map[string]any, error)
+	Detail(context.Context, string, sessionhost.Binding) (map[string]any, error)
+	Delete(context.Context, string, sessionhost.Binding) error
+	Feedback(context.Context, string, sessionhost.Binding, string) (json.RawMessage, error)
+}
 
 type InteractionResponseValue struct {
 	OptionID *string         `json:"optionId,omitempty"`

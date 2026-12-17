@@ -5,6 +5,7 @@ metadata:
 data:
   PORT: "8001"
   RPC_PORT: "9001"
+  RPC_TIMEOUT: "60s"
   ENVIRONMENT: "development"
   POSTGRES_PORT: "5432"
   POSTGRES_DATABASE: "admin"

@@ -8,6 +8,8 @@
 - `runtime-sandbox`（8014）独立运行 Docker 或 Kubernetes Sandbox controller。
 
 
+[启动代码](../../apps/backend/services/runtime/src/bootstrap)组装 HTTP 和沙箱角色。会话附件用例校验上传意图及归属，由[存储适配器](../../apps/backend/services/runtime/src/infrastructure/clients/attachment-store.ts)解释上传状态和 RPC 错误。沙箱进程命令默认在 60 秒内完成请求、响应正文读取及允许的一次重试，大文件传输沿用独立的期限。
+
 Chat 管理个人会话映射，Canvas 管理画布共享会话映射。两个产品使用独立的 workload 身份和根会话命名空间。`INTERNAL_SERVICE_TOKENS` 可单独配置 `chat` 或 `canvas`，全栈部署同时配置两者且凭据必须不同。缺少配置的产品不能发起请求或续签。[分叉](../ADR/session-runtime.md)按源 Session 和请求键重放。排查分支中文件无法打开时，核对导入的 `data-file`、工具展示结果和模型回执是否使用分支文件 ID，并检查强 Claim 对应的精确 revision。子任务文件从根会话只读打开时，还要核对任务归属和发布版本。Runtime 业务数据使用 PostgreSQL `runtime`；Workflow World 使用独立的 `workflow` database 和官方迁移，不作为业务查询接口。
 
 一个用户任务在会话内保持同一逻辑 Turn ID。ModelRun、Call、Attempt、Interaction/Response、PermissionGrant 与 Effect 分别持久化。Interaction 始终归创建它的 source Session/Call；产品路径中的 root Session 只校验 source 属于同一 Session tree，`source_session_id` 定位实际 settlement 和恢复 owner。Child approval 可以投影到 root 页面，但 Interaction/Response 不复制到 parent journal。approval settlement 唤醒 source Session 中的原 Call，不由客户端重放 assistant message，也不要求模型产生权限重试调用。Call 在进入 host code 前原子 claim effect，结果未知时 fail closed。

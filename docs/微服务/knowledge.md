@@ -82,6 +82,8 @@ fencing 决定。
 
 ## 同步文档处理
 
+[入库用例](../../apps/backend/services/knowledge/src/application/ingest.py)先在事务外校验上传意图与不可变版本，再调用[持久化操作](../../apps/backend/services/knowledge/src/infrastructure/persistence/sources.py)把文档和 Claim 意图一起提交。同一操作引用绑定不同版本会失败。索引从文档快照生成待写分块，提交时重新检查版本，由数据层生成分块主键并写入 ORM 行。
+
 Knowledge 在 source ingest 请求内依次执行转换与索引，完成后才返回。批量 ingest 使用
 `INGEST_MAX_PARALLEL` 限制并发；convert/index command 保持幂等，并用 PostgreSQL
 advisory lock 串行化同一 document。失败直接写入文档状态并反映到请求结果，不经过

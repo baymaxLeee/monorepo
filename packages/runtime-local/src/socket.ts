@@ -1,4 +1,3 @@
-import { constants } from "node:buffer";
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync } from "node:fs";
 import type { Socket } from "node:net";
@@ -40,11 +39,72 @@ export function readFrames(socket: Socket, receive: (value: unknown) => void) {
     }
   });
 }
+// One 10 MiB attachment fits after base64 encoding. A stalled peer never blocks another.
+const backlogBytes = 16 * 1024 * 1024;
+const backlogFrames = 256;
+class FrameWriter {
+  private readonly queue: Buffer[] = [];
+  private bytes = 0;
+  private blocked = false;
+  private ending = false;
+  constructor(private readonly socket: Socket) {
+    socket.once("close", () => {
+      this.queue.length = 0;
+      this.bytes = 0;
+    });
+  }
+
+  write(frame: Buffer) {
+    if (this.ending) return;
+    if (!this.blocked) {
+      this.send(frame);
+      return;
+    }
+    if (this.queue.length >= backlogFrames || this.bytes + frame.length + this.socket.writableLength > backlogBytes) {
+      this.socket.destroy(new Error("本地订阅积压，请重新连接并核对会话状态"));
+      return;
+    }
+    this.bytes += frame.length;
+    this.queue.push(frame);
+  }
+
+  end() {
+    if (this.ending || this.socket.destroyed) return;
+    this.ending = true;
+    const timer = setTimeout(() => this.socket.destroy(), 10_000).unref();
+    this.socket.once("close", () => clearTimeout(timer));
+    if (!this.blocked) this.socket.destroySoon();
+  }
+
+  private send(frame: Buffer) {
+    if (this.socket.write(frame)) return;
+    this.blocked = true;
+    this.socket.once("drain", () => {
+      this.blocked = false;
+      while (this.socket.writable && !this.blocked && this.queue.length) {
+        const next = this.queue.shift()!;
+        this.bytes -= next.length;
+        this.send(next);
+      }
+      if (this.ending && !this.blocked && this.socket.writable) this.socket.destroySoon();
+    });
+  }
+}
+
+const writers = new WeakMap<Socket, FrameWriter>();
+
 export function writeFrame(socket: Socket, value: unknown) {
   if (!socket.writable) return;
-  if (socket.writableNeedDrain && socket.writableLength >= constants.MAX_STRING_LENGTH) {
-    socket.destroy(new Error("本地订阅积压，请重新连接"));
-    return;
+  let writer = writers.get(socket);
+  if (!writer) {
+    writer = new FrameWriter(socket);
+    writers.set(socket, writer);
   }
-  socket.write(JSON.stringify(value) + "\n");
+  writer.write(Buffer.from(JSON.stringify(value) + "\n"));
+}
+
+export function endFrames(socket: Socket) {
+  const writer = writers.get(socket);
+  if (writer) writer.end();
+  else socket.destroySoon();
 }

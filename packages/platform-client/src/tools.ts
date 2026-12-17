@@ -144,7 +144,7 @@ export async function submitMedia(
   }
   const references: Array<(typeof request.references)[number] & { uploadId: string }> = [];
   for (const [index, reference] of request.references.entries()) {
-    const requestedPath = requestedPaths[index]!;
+    const requestedPath = requestedPaths[index];
     const planned = await fetchApi("/generations/references", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -184,12 +184,14 @@ export async function submitMedia(
 export async function cancelMedia(
   fetchApi: ToolsTransport,
   identity: z.infer<typeof mediaRequestIdentitySchema>,
-): Promise<void> {
+  signal?: AbortSignal,
+) {
   const response = await fetchApi("/generations/cancel", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(identity),
-    signal: AbortSignal.timeout(15_000),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
   });
   if (!response.ok) throw new Error(await rejectedResponseMessage(response));
+  return z.object({ status: z.enum(["cancelled", "completed", "failed"]) }).parse(await response.json()).status;
 }

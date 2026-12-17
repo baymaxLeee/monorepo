@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/example/monorepo/ai-gateway/internal/domain"
@@ -89,5 +91,32 @@ func TestQuotaAdmissionUsesServiceClock(t *testing.T) {
 	_, err := service.ProxyResponses(ProxyInput{Context: context.Background()})
 	if !errors.Is(err, domain.ErrQuotaExceeded) || !probe.now.Equal(now) {
 		t.Fatalf("reserve time=%v, error=%v", probe.now, err)
+	}
+}
+
+func TestRejectsIncompleteAndOversizedProviderResponses(t *testing.T) {
+	var output bytes.Buffer
+	broken := io.MultiReader(strings.NewReader("{"), iotest.ErrReader(io.ErrUnexpectedEOF))
+	_, exact, err := forwardAndObserve(broken, &output, nil, "application/json")
+	if !errors.Is(err, io.ErrUnexpectedEOF) || exact || output.Len() != 0 {
+		t.Errorf("partial response emitted: %v %v %q", err, exact, output.String())
+	}
+	for _, s := range []string{strings.Repeat("x", ModelEventMaxBytes+1), strings.Repeat("data: x\n", ModelEventMaxBytes/8+1)} {
+		if _, _, err := forwardSSE(strings.NewReader(s), io.Discard, nil); err == nil {
+			t.Error("accepted oversized SSE event")
+		}
+	}
+	if _, _, err := forwardAndObserve(strings.NewReader(strings.Repeat("x", (32<<20)+1)), io.Discard, nil, "application/json"); err == nil {
+		t.Error("accepted oversized JSON")
+	}
+}
+
+func TestForwardSSEObservesMultilineUsageAndDropsTruncatedSuffix(t *testing.T) {
+	const complete = ": comment\r\ndata: {\"usage\":\r\ndata: {\"input_tokens\":2,\"output_tokens\":1}}\r\n\r\n"
+	var output bytes.Buffer
+	var flushed int
+	usage, exact, err := forwardSSE(strings.NewReader(complete+"data: {"), &output, func() { flushed++ })
+	if !errors.Is(err, io.ErrUnexpectedEOF) || !exact || usage.InputTokens != 2 || usage.OutputTokens != 1 || flushed != 1 || output.String() != complete {
+		t.Fatalf("usage=%+v exact=%v err=%v flushed=%d output=%q", usage, exact, err, flushed, output.String())
 	}
 }

@@ -44,7 +44,7 @@ func tokens(value *float32) *int {
 }
 
 func (h *Handler) listProviders(c *gin.Context) {
-	actor, err := application.ActorFromRequest(c.Request)
+	actor, err := actor(c.Request)
 	if err != nil {
 		writeError(c, err)
 		return
@@ -61,7 +61,7 @@ func (h *Handler) listProviders(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 func (h *Handler) getProvider(c *gin.Context) {
-	actor, err := application.ActorFromRequest(c.Request)
+	actor, err := actor(c.Request)
 	if err != nil {
 		writeError(c, err)
 		return
@@ -75,7 +75,7 @@ func (h *Handler) getProvider(c *gin.Context) {
 }
 
 func (h *Handler) createProvider(c *gin.Context) {
-	actor, err := application.ActorFromRequest(c.Request)
+	actor, err := actor(c.Request)
 	if err != nil {
 		writeError(c, err)
 		return
@@ -120,7 +120,7 @@ func (h *Handler) createProvider(c *gin.Context) {
 	c.JSON(http.StatusCreated, providerJSON(value))
 }
 func (h *Handler) updateProvider(c *gin.Context) {
-	actor, err := application.ActorFromRequest(c.Request)
+	actor, err := actor(c.Request)
 	if err != nil {
 		writeError(c, err)
 		return
@@ -173,7 +173,7 @@ func (h *Handler) updateProvider(c *gin.Context) {
 	c.JSON(http.StatusOK, providerJSON(updated))
 }
 func (h *Handler) deleteProvider(c *gin.Context) {
-	actor, err := application.ActorFromRequest(c.Request)
+	actor, err := actor(c.Request)
 	if err == nil {
 		err = h.Providers.Delete(c.Request.Context(), actor, c.Param("providerID"))
 	}
@@ -184,7 +184,7 @@ func (h *Handler) deleteProvider(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 func (h *Handler) bulkDeleteProviders(c *gin.Context) {
-	actor, err := application.ActorFromRequest(c.Request)
+	actor, err := actor(c.Request)
 	if err != nil {
 		writeError(c, err)
 		return
@@ -204,7 +204,7 @@ func (h *Handler) bulkDeleteProviders(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"deleted": deleted})
 }
 func (h *Handler) setDefaultProvider(c *gin.Context) {
-	actor, err := application.ActorFromRequest(c.Request)
+	actor, err := actor(c.Request)
 	if err != nil {
 		writeError(c, err)
 		return
@@ -217,7 +217,7 @@ func (h *Handler) setDefaultProvider(c *gin.Context) {
 	c.JSON(http.StatusOK, providerJSON(value))
 }
 func (h *Handler) testProvider(c *gin.Context) {
-	actor, err := application.ActorFromRequest(c.Request)
+	actor, err := actor(c.Request)
 	if err != nil {
 		writeError(c, err)
 		return

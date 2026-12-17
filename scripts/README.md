@@ -56,6 +56,12 @@ just test-affected HEAD frontend --list
 
 ## Code quality and staged checks
 
+`just check-repo` runs [the backend import check](backend-architecture.mjs) for Go, TypeScript and Python.
+It parses TypeScript from the workspace and uses an isolated Python interpreter for Python imports.
+The [architecture decision](../docs/ADR/architecture.md) defines the remaining source and import pairs.
+Delete a pair as soon as its owning dependency is removed. Run `node --test scripts/backend-architecture.test.mjs`
+to exercise rejected examples and the stale entry check.
+
 Run from the repository root. Commands call the official tools directly;
 frontend, backend, local development, agents and CI use the same root configs.
 

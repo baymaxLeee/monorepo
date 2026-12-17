@@ -9,6 +9,7 @@ import (
 
 	"github.com/example/monorepo/admin/internal/application"
 	"github.com/example/monorepo/admin/internal/domain"
+	"github.com/example/monorepo/inner-api-go/resourcegrant"
 )
 
 func TestSystemReleasesShipTwoIndependentlySelectableReadTools(t *testing.T) {
@@ -59,6 +60,7 @@ func TestPublishedBuiltinsInstallAndResolveFromPostgres(t *testing.T) {
 	}
 	defer tx.Rollback(ctx)
 	svc := application.NewAgentPluginService(persistence.AgentPluginRepository{Pool: pool, DB: tx}, nil, persistence.ErrorClassifier{})
+	svc.ResourceGrantKeys = map[string]string{"knowledge": "knowledge-test", "canvas": "canvas-test"}
 	if err := PublishPlugins(ctx, svc, "http://knowledge:8010", "http://canvas:8012"); err != nil {
 		t.Fatal(err)
 	}
@@ -81,10 +83,17 @@ func TestPublishedBuiltinsInstallAndResolveFromPostgres(t *testing.T) {
 		t.Fatalf("resolve failed: %v", err)
 	}
 	for _, grant := range resolved.ConnectionGrants {
-		if grant.Headers["X-Auth-Workspace-ID"] != actor.WorkspaceID {
-			t.Fatal("missing workspace scope")
+		var claims map[string]string
+		if err := resourcegrant.Open(grant.ServerName, svc.ResourceGrantKeys[grant.ServerName], grant.Headers[resourcegrant.Header], &claims); err != nil {
+			t.Fatal(err)
 		}
-		if grant.PluginID == "canvas@platform" && (grant.Headers["X-Canvas-ID"] != "canvas" || grant.Headers["X-Project-ID"] != "project") {
+		if claims["workspace"] != actor.WorkspaceID || claims["tenant"] != actor.TenantID || claims["user"] != actor.UserID || claims["role"] != actor.WorkspaceRole {
+			t.Fatal("missing resource scope")
+		}
+		if grant.Headers["X-Auth-Workspace-ID"] != "" || grant.Headers["X-Canvas-ID"] != "" || grant.Headers["X-Project-ID"] != "" {
+			t.Fatal("plaintext resource scope in grant")
+		}
+		if grant.PluginID == "canvas@platform" && (claims["canvas"] != "canvas" || claims["project"] != "project") {
 			t.Fatal("missing canvas scope")
 		}
 	}

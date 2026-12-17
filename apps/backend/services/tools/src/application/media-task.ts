@@ -3,13 +3,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { GenerateImagesInput, GenerateVideoInput } from "@repo/platform-client/contracts";
 import { z } from "zod";
 
-import type { MediaCapabilities } from "../infrastructure/provider/capability.js";
-import { createTask, getTaskWatchSource, waitForTaskCompletion } from "./tasks/service.js";
+import type { MediaCapabilities } from "./capability.js";
+import type { TaskService } from "./tasks/service.js";
 
 // The application watcher owns reconciliation. A disconnected HTTP request
 // must release its wait without cancelling that watcher or the paid operation.
-async function waitForCompletion(taskId: string, runId: string, signal?: AbortSignal) {
-  const completion = waitForTaskCompletion(taskId, runId);
+async function waitForCompletion(tasks: TaskService, taskId: string, runId: string, signal?: AbortSignal) {
+  const completion = tasks.waitForTaskCompletion(taskId, runId);
   if (!signal) return completion;
   signal.throwIfAborted();
   const aborted = Promise.withResolvers<never>();
@@ -22,15 +22,19 @@ async function waitForCompletion(taskId: string, runId: string, signal?: AbortSi
   }
 }
 
-async function runDurableTask(input: { type: string; ownerRef: string; payload: unknown }, signal?: AbortSignal) {
+async function runDurableTask(
+  tasks: TaskService,
+  input: { type: string; ownerRef: string; payload: unknown },
+  signal?: AbortSignal,
+) {
   const owner = { service: "tools", ref: input.ownerRef };
-  const admitted = await createTask({ ...input, ownerService: owner.service });
+  const admitted = await tasks.createTask({ ...input, ownerService: owner.service });
   for (;;) {
     signal?.throwIfAborted();
-    const { task, workflowRunId } = await getTaskWatchSource(admitted.id, owner);
+    const { task, workflowRunId } = await tasks.getTaskWatchSource(admitted.id, owner);
     if (task.status === "completed") return task;
     if (task.status === "cancelled" || task.status === "failed") throw new Error(task.status);
-    if (workflowRunId) await waitForCompletion(task.id, workflowRunId, signal);
+    if (workflowRunId) await waitForCompletion(tasks, task.id, workflowRunId, signal);
     else await delay(250, undefined, { signal });
   }
 }
@@ -104,14 +108,18 @@ export function selectMediaProvider(media: MediaCapabilities, kind: "image" | "v
   return reference;
 }
 
-export async function runImageMediaTask(input: {
-  ownerRef: string;
-  media: MediaCapabilities;
-  request: GenerateImagesInput;
-  references: Array<{ assetId: string; revisionId: string; mediaType: string }>;
-  signal?: AbortSignal;
-}) {
+export async function runImageMediaTask(
+  tasks: TaskService,
+  input: {
+    ownerRef: string;
+    media: MediaCapabilities;
+    request: GenerateImagesInput;
+    references: Array<{ assetId: string; revisionId: string; mediaType: string }>;
+    signal?: AbortSignal;
+  },
+) {
   const task = await runDurableTask(
+    tasks,
     {
       type: "image-generation",
       ownerRef: input.ownerRef,
@@ -128,15 +136,19 @@ export async function runImageMediaTask(input: {
   return { task, result: imageTaskResultSchema.parse(task.result) };
 }
 
-export async function runVideoMediaTask(input: {
-  ownerRef: string;
-  media: MediaCapabilities;
-  request: GenerateVideoInput;
-  references: Array<{ assetId: string; revisionId: string; mediaType: string }>;
-  filename: string;
-  signal?: AbortSignal;
-}) {
+export async function runVideoMediaTask(
+  tasks: TaskService,
+  input: {
+    ownerRef: string;
+    media: MediaCapabilities;
+    request: GenerateVideoInput;
+    references: Array<{ assetId: string; revisionId: string; mediaType: string }>;
+    filename: string;
+    signal?: AbortSignal;
+  },
+) {
   const task = await runDurableTask(
+    tasks,
     {
       type: "video-generation",
       ownerRef: input.ownerRef,

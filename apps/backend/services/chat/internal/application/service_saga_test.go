@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/example/monorepo/inner-api-go/sessionhost"
 )
 
 type sagaRepositoryStub struct {
@@ -64,10 +66,10 @@ func (stub *sagaRepositoryStub) CompleteDelete(_ context.Context, _ AuthContext,
 }
 
 type sagaRuntimeStub struct {
-	do func(RuntimeRequest) (*http.Response, error)
+	do func(sessionhost.RuntimeRequest) (*http.Response, error)
 }
 
-func (stub *sagaRuntimeStub) Do(_ context.Context, request RuntimeRequest) (*http.Response, error) {
+func (stub *sagaRuntimeStub) Do(_ context.Context, request sessionhost.RuntimeRequest) (*http.Response, error) {
 	return stub.do(request)
 }
 
@@ -165,7 +167,7 @@ func TestCreateConversationReservesBeforeRuntimeAndBindsSession(t *testing.T) {
 			return nil
 		},
 	}
-	runtime := &sagaRuntimeStub{do: func(request RuntimeRequest) (*http.Response, error) {
+	runtime := &sagaRuntimeStub{do: func(request sessionhost.RuntimeRequest) (*http.Response, error) {
 		order = append(order, "runtime")
 		if request.Method != http.MethodPost || request.Path != "/v1/sessions" {
 			t.Fatalf("Runtime request = %s %s", request.Method, request.Path)
@@ -195,8 +197,8 @@ func TestCreateConversationReservesBeforeRuntimeAndBindsSession(t *testing.T) {
 		return runtimeJSON(http.StatusCreated, `{"id":"runtime-session"}`), nil
 	}}
 
-	result, err := NewService(repository, runtime, sagaCapabilityResolver{}).Create(
-		context.Background(), sagaScope(), make(http.Header), CreateConversationInput{
+	result, err := NewService(repository, sessionhost.Host{Runtime: runtime}, sagaCapabilityResolver{}).Create(
+		context.Background(), sagaScope(), CreateConversationInput{
 			RequestID: "request-1234", AuthorizationMode: &authorizationMode,
 		},
 	)
@@ -248,10 +250,10 @@ func TestCreateConversationPersistsRuntimeFailureWithoutBinding(t *testing.T) {
 			return nil
 		},
 	}
-	runtime := &sagaRuntimeStub{do: func(RuntimeRequest) (*http.Response, error) { return nil, runtimeFailure }}
+	runtime := &sagaRuntimeStub{do: func(sessionhost.RuntimeRequest) (*http.Response, error) { return nil, runtimeFailure }}
 
-	_, err := NewService(repository, runtime, sagaCapabilityResolver{}).Create(
-		context.Background(), sagaScope(), make(http.Header), CreateConversationInput{RequestID: "request-1234"},
+	_, err := NewService(repository, sessionhost.Host{Runtime: runtime}, sagaCapabilityResolver{}).Create(
+		context.Background(), sagaScope(), CreateConversationInput{RequestID: "request-1234"},
 	)
 	if !errors.Is(err, runtimeFailure) {
 		t.Fatalf("error = %v", err)
@@ -290,7 +292,7 @@ func TestDeleteConversationKeepsIntentUntilRuntimeConfirmsAbsence(t *testing.T) 
 			return nil
 		},
 	}
-	runtime := &sagaRuntimeStub{do: func(request RuntimeRequest) (*http.Response, error) {
+	runtime := &sagaRuntimeStub{do: func(request sessionhost.RuntimeRequest) (*http.Response, error) {
 		order = append(order, "runtime")
 		if request.Method != http.MethodDelete || request.Path != "/v1/sessions/runtime-session" {
 			t.Fatalf("Runtime request = %s %s", request.Method, request.Path)
@@ -298,8 +300,8 @@ func TestDeleteConversationKeepsIntentUntilRuntimeConfirmsAbsence(t *testing.T) 
 		return &http.Response{StatusCode: http.StatusNotFound, Header: make(http.Header), Body: http.NoBody}, nil
 	}}
 
-	if err := NewService(repository, runtime).Delete(
-		context.Background(), sagaScope(), make(http.Header), ready.ID,
+	if err := NewService(repository, sessionhost.Host{Runtime: runtime}).Delete(
+		context.Background(), sagaScope(), ready.ID,
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -343,7 +345,7 @@ func TestForkConversationReservesDurableRequestBeforeRuntime(t *testing.T) {
 			return nil
 		},
 	}
-	runtime := &sagaRuntimeStub{do: func(request RuntimeRequest) (*http.Response, error) {
+	runtime := &sagaRuntimeStub{do: func(request sessionhost.RuntimeRequest) (*http.Response, error) {
 		order = append(order, "runtime")
 		if request.Path != "/v1/sessions/source-session/forks" {
 			t.Fatalf("fork path = %q", request.Path)
@@ -362,8 +364,8 @@ func TestForkConversationReservesDurableRequestBeforeRuntime(t *testing.T) {
 		return runtimeJSON(http.StatusCreated, `{"id":"fork-session","source_message_id":"message"}`), nil
 	}}
 
-	result, err := NewService(repository, runtime).Fork(
-		context.Background(), sagaScope(), make(http.Header), source.ID, "message", "fork-request",
+	result, err := NewService(repository, sessionhost.Host{Runtime: runtime}).Fork(
+		context.Background(), sagaScope(), source.ID, "message", "fork-request",
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -373,26 +375,5 @@ func TestForkConversationReservesDurableRequestBeforeRuntime(t *testing.T) {
 	}
 	if strings.Join(order, ",") != "reserve,runtime,bind" {
 		t.Fatalf("order = %v", order)
-	}
-}
-
-func TestGenericConversationProxyRejectsInteractionResponseBypass(t *testing.T) {
-	product := Conversation{
-		ID: "conversation", State: ConversationReady, RuntimeSessionID: "runtime-session",
-		UserID: "user", TenantID: "tenant", WorkspaceID: "workspace",
-	}
-	repository := &sagaRepositoryStub{get: func(string) (*Conversation, error) { return &product, nil }}
-	runtime := &sagaRuntimeStub{do: func(RuntimeRequest) (*http.Response, error) {
-		t.Fatal("generic Interaction response bypass reached Runtime")
-		return nil, nil
-	}}
-
-	_, err := NewService(repository, runtime).ProxyConversation(
-		context.Background(), sagaScope(), make(http.Header), http.MethodPost, product.ID,
-		"/interactions/interaction/responses", "", strings.NewReader(`{"subject_revision":1,"idempotency_key":"key"}`),
-	)
-	var applicationError *Error
-	if !errors.As(err, &applicationError) || applicationError.Code != "bad_request" {
-		t.Fatalf("generic interaction response error = %#v", err)
 	}
 }

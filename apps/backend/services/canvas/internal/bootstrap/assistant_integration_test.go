@@ -84,7 +84,8 @@ func TestSharedAssistant(t *testing.T) {
 	defer db.Exec(ctx, "DELETE FROM canvases WHERE id=$1", id)
 	runtime := &assistantRuntime{}
 	mux := http.NewServeMux()
-	openapi.RegisterAssistant(mux, assistant.Service{Store: canvas.NewRepository(transaction.New(db)), Access: assistantAccess{}, Host: sessionhost.Host{Runtime: runtime, Capabilities: runtime}}, "runtime-token")
+	host := sessionhost.Host{Runtime: runtime, Capabilities: runtime}
+	openapi.RegisterAssistant(mux, assistant.Service{Store: canvas.NewRepository(transaction.New(db)), Access: assistantAccess{}, Sessions: host, Capabilities: host.Capabilities}, host, "runtime-token")
 	path := "/projects/" + project + "/canvases/" + id + "/assistant"
 	send := func(user, method, url, body string, status int) string {
 		r := httptest.NewRequest(method, url, strings.NewReader(body))

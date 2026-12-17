@@ -1,10 +1,11 @@
-"""Idempotent source conversion during Knowledge ingest."""
+"""Synchronous source conversion and indexing during Knowledge ingest."""
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
 import logging
+from dataclasses import dataclass
 from datetime import datetime
 
 from bootstrap.config import get_settings
@@ -15,9 +16,24 @@ from sqlalchemy import text
 
 from application.ai_gateway_client import ProviderSnapshot, get_ai_gateway_client
 from application.convert import ConvertService
+from application.indexer import index_document_by_id
 from application.storage_client import get_storage_client
 
 logger = logging.getLogger("knowledge.processor")
+
+
+@dataclass(frozen=True)
+class DocumentProcessingResult:
+    conversion: str
+    indexing: str
+
+
+async def process_document(document_id: str, *, provider_id: str | None = None) -> DocumentProcessingResult:
+    conversion = await convert_document(document_id, provider_id=provider_id)
+    if conversion in {"deleted", "not-source", "failed"}:
+        return DocumentProcessingResult(conversion=conversion, indexing="skipped")
+    indexing = await index_document_by_id(document_id, get_settings())
+    return DocumentProcessingResult(conversion=conversion, indexing=indexing)
 
 
 def _lock_key(document_id: str) -> int:

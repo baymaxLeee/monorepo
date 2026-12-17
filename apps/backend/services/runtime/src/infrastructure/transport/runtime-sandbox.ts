@@ -21,17 +21,11 @@ export class RuntimeSandboxClient {
     return this.http.requestJson({ method: "POST", path: "/sessions", body: scope });
   }
   private async processRequest(path: string, input: SandboxStart | SandboxContinue, signal?: AbortSignal) {
-    const request = () => this.http.requestJson<SandboxProcess>({ method: "POST", path, body: input, signal });
-    try {
-      return await request();
-    } catch (error) {
-      signal?.throwIfAborted();
+    // Only process requests carry a stable guest request ID and cursor. Both attempts share one deadline.
+    return this.http.requestJson<SandboxProcess>({ method: "POST", path, body: input, signal }, (error) => {
       const unavailable = error instanceof TransportError && [502, 503, 504].includes(error.status);
-      const disconnected = error instanceof TypeError || (error instanceof Error && error.name === "AbortError");
-      if (!unavailable && !disconnected) throw error;
-      // The guest binds a start or write to its original request ID. Resend the same bytes and cursor.
-      return request();
-    }
+      return unavailable || error instanceof TypeError || (error instanceof Error && error.name === "AbortError");
+    });
   }
   start(id: string, input: SandboxStart, signal?: AbortSignal): Promise<SandboxProcess> {
     return this.processRequest(`/sessions/${encodeURIComponent(id)}/commands`, input, signal);

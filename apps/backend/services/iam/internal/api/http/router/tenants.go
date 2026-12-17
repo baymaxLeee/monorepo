@@ -31,7 +31,7 @@ func (rt *Router) createTenant(c *gin.Context) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	row, err := rt.workspace.CreateTenant(r.Context(), req, application.AuditMetaFromHTTP(r, claims.Subject))
+	row, err := rt.workspace.CreateTenant(r.Context(), req, AuditMetaFromHTTP(r, claims.Subject))
 	if errors.Is(err, application.ErrInvalidWorkspace) {
 		writeProblem(w, 400, "invalid_tenant", "name and valid slug are required")
 		return

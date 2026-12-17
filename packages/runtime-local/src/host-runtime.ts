@@ -22,7 +22,7 @@ import { modelRequestMaxBytes } from "../contracts/inference.generated";
 type ActiveRequest = {
   controller: AbortController;
   read?: () => Promise<void>;
-  cancel?: () => Promise<void>;
+  cancel?: () => Promise<unknown>;
 };
 
 export class RuntimeHost {
@@ -33,6 +33,8 @@ export class RuntimeHost {
   private recovery: Promise<void> | null = null;
   private recoveryAttempts = 0;
   private closing = false;
+  private readonly cleanup = new Set<Promise<Error | undefined>>();
+  private readonly cleanupLifetime = new AbortController();
   constructor(
     private readonly directory: string,
     private readonly fetchApi: (path: string, init?: RequestInit) => Promise<Response>,
@@ -53,7 +55,7 @@ export class RuntimeHost {
     child.on("close", () => {
       if (this.child !== child) return;
       this.child = null;
-      for (const request of this.requests.values()) request.controller.abort();
+      for (const request of this.requests.values()) this.cancelRequest(request);
       this.requests.clear();
       for (const callback of this.pending.values())
         callback.reject(new Error("本地运行时退出；重新打开会话后可恢复历史"));
@@ -85,6 +87,15 @@ export class RuntimeHost {
     child.on("message", (message: Record<string, unknown>) => {
       if (this.child !== child) return;
       const id = String(message.id);
+      if (this.closing && (message.type === "request" || message.type === "model-start")) {
+        child.send({
+          type: message.type === "request" ? "response" : "model-response",
+          id,
+          error: "本地运行时正在关闭",
+          status: 503,
+        });
+        return;
+      }
       if (message.type === "result") {
         const callback = this.pending.get(id);
         this.pending.delete(id);
@@ -106,7 +117,9 @@ export class RuntimeHost {
         const mediaIdentity = parsedMediaIdentity?.data;
         this.requests.set(id, {
           controller: abort,
-          ...(mediaIdentity ? { cancel: () => cancelMedia(this.tools, mediaIdentity) } : {}),
+          ...(mediaIdentity
+            ? { cancel: () => cancelMedia(this.tools, mediaIdentity, this.cleanupLifetime.signal) }
+            : {}),
         });
         const request =
           method === "config"
@@ -134,10 +147,10 @@ export class RuntimeHost {
                   error: await rejectedResponseMessage(response),
                   ...((method === "config" || method === "plugins") && { capabilityStatus: response.status }),
                 };
-            if (this.child === child) child.send({ type: "response", id, ...payload });
+            if (!this.closing && this.child === child) child.send({ type: "response", id, ...payload });
           })
           .catch((error: unknown) => {
-            if (this.child === child)
+            if (!this.closing && this.child === child)
               child.send({
                 type: "response",
                 id,
@@ -149,18 +162,31 @@ export class RuntimeHost {
       else if (message.type === "model-read") void this.requests.get(id)?.read?.();
       else if (message.type === "request-cancel") {
         const request = this.requests.get(id);
-        if (request?.cancel) {
-          void request.cancel().catch((error: unknown) => {
-            this.emit({
-              type: "runtime-error",
-              message: error instanceof Error ? `媒体任务取消确认失败：${error.message}` : "媒体任务取消确认失败",
-            });
-          });
-        }
-        request?.controller.abort();
+        if (request) this.cancelRequest(request);
       }
     });
   }
+
+  private cancelRequest(request: ActiveRequest) {
+    if (request.controller.signal.aborted) return;
+    const cancel = request.cancel;
+    if (cancel) {
+      // The waiting HTTP request can settle before the separate cancellation is acknowledged.
+      const confirmation = cancel().then(
+        () => undefined,
+        () => {
+          const message = "媒体任务取消未确认，请核对生成状态";
+          console.warn(message);
+          this.emit({ type: "runtime-error", message });
+          return new Error(message);
+        },
+      );
+      this.cleanup.add(confirmation);
+      void confirmation.then(() => this.cleanup.delete(confirmation));
+    }
+    request.controller.abort();
+  }
+
   private async fetchMedia(payload: unknown, signal: AbortSignal): Promise<Response> {
     const request = remoteMediaRequestSchema.parse(payload);
     return submitMedia(this.tools, request, signal, async (reference, _index, url, signal) => {
@@ -208,9 +234,9 @@ export class RuntimeHost {
       const timer = setTimeout(
         () => {
           this.pending.delete(id);
-          reject(new Error("本地操作超时，请重启应用"));
+          reject(new Error("本地操作未确认，请重新读取会话"));
         },
-        method === "close" ? 10_000 : 180_000,
+        method === "close" ? 8_000 : 180_000,
       );
       this.pending.set(id, {
         resolve: (value) => {
@@ -298,12 +324,27 @@ export class RuntimeHost {
   }
   async close() {
     this.closing = true;
-    for (const request of this.requests.values()) request.controller.abort();
-    await this.recovery?.catch(() => undefined);
     const child = this.child;
+    // Leave time for the server to release the partition and acknowledge disconnect (10 s).
+    const timeout = Promise.withResolvers<never>();
+    const deadline = setTimeout(
+      () => timeout.reject(new Error("本地运行时关闭或媒体取消未确认，请核对会话与生成状态")),
+      8_000,
+    );
     try {
-      if (child) await this.rawCall("close");
+      for (const request of this.requests.values()) this.cancelRequest(request);
+      const worker = child
+        ? this.rawCall("close").then(
+            () => undefined,
+            (error: Error) => error,
+          )
+        : undefined;
+      const results = await Promise.race([Promise.all([worker, ...this.cleanup]), timeout.promise]);
+      const failure = results.find((result) => result instanceof Error);
+      if (failure) throw failure;
     } finally {
+      clearTimeout(deadline);
+      this.cleanupLifetime.abort();
       this.openPayload = null;
       child?.kill();
     }

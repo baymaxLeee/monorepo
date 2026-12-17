@@ -358,9 +358,11 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       PORT: "8001"
       RPC_PORT: "9001"
+      RPC_TIMEOUT: "60s"
       STORAGE_RPC_TARGET: storage:9013
       AI_GATEWAY_RPC_TARGET: ai-gateway:9017
       INTERNAL_API_TOKEN: ${ADMIN_INTERNAL_API_TOKEN:?ADMIN_INTERNAL_API_TOKEN is required}
+      KNOWLEDGE_INTERNAL_API_TOKEN: ${KNOWLEDGE_INTERNAL_API_TOKEN:?KNOWLEDGE_INTERNAL_API_TOKEN is required}
       INTERNAL_SERVICE_TOKENS: '{"canvas":"${CANVAS_INTERNAL_API_TOKEN:?CANVAS_INTERNAL_API_TOKEN is required}","chat":"${CHAT_INTERNAL_API_TOKEN:?CHAT_INTERNAL_API_TOKEN is required}"}'
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
@@ -375,6 +377,7 @@ services:
     <<: *restart_policy
 
   canvas:
+    stop_grace_period: 30s
     image: ${IMAGE_REGISTRY:?IMAGE_REGISTRY is required}/canvas:${IMAGE_TAG:-main}
     container_name: monorepo-canvas
     entrypoint: ["/canvas-server"]
@@ -405,6 +408,7 @@ services:
     <<: *restart_policy
 
   canvas-worker:
+    stop_grace_period: 30s
     image: ${IMAGE_REGISTRY:?IMAGE_REGISTRY is required}/canvas:${IMAGE_TAG:-main}
     container_name: monorepo-canvas-worker
     entrypoint: ["/canvas-worker"]

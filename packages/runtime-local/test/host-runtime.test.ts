@@ -361,3 +361,96 @@ it("uses the public Tools entry for local search", async () => {
     expect.objectContaining({ method: "POST", body: JSON.stringify({ query: "fixture" }) }),
   );
 });
+
+it.each([false, true])("joins one media cancellation on shutdown (Stop raced: %s)", async (stop) => {
+  const child = new FakeWorker();
+  workers.fork.mockReturnValue(child);
+  const ack = Promise.withResolvers<Response>();
+  const payload = imageMediaRequest("a".repeat(64));
+  const fetchApi = vi.fn((path: string, init?: RequestInit) => {
+    if (path.endsWith("/cancel")) return ack.promise;
+    return new Promise<Response>((_, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+    });
+  });
+  const host = new RuntimeHost("/app", fetchApi, vi.fn());
+  child.emit("message", { type: "request", id: "job", method: "media", payload });
+  if (stop) child.emit("message", { type: "request-cancel", id: "job" });
+  const closed = host.close();
+  child.emit("message", { type: "request-cancel", id: "job" });
+  child.emit("message", { type: "request", id: "late", method: "media", payload });
+  await vi.waitFor(() => expect(child.messages.some((m) => m.method === "close")).toBe(true));
+  child.reply(child.messages.findIndex((m) => m.method === "close"));
+  await new Promise<void>((resolve) => {
+    setImmediate(resolve);
+  });
+  expect(fetchApi.mock.calls.map(([path]) => path)).toEqual([
+    "/api/tools-server/generations",
+    "/api/tools-server/generations/cancel",
+  ]);
+  expect(JSON.parse(String(fetchApi.mock.calls[1][1]?.body))).toEqual({
+    tool: payload.tool,
+    ownerRef: payload.ownerRef,
+  });
+  expect(child.kill).not.toHaveBeenCalled();
+  ack.resolve(Response.json({ status: "cancelled" }));
+  await closed;
+  expect(child.kill).toHaveBeenCalledOnce();
+});
+
+it("bounds disconnect when a cancellation transport ignores abort", async () => {
+  vi.useFakeTimers();
+  try {
+    const child = new FakeWorker();
+    workers.fork.mockReturnValue(child);
+    const fetchApi = vi.fn((_path: string, _init?: RequestInit) => new Promise<Response>(() => {}));
+    const host = new RuntimeHost("/app", fetchApi, vi.fn());
+    child.emit("message", { type: "request", id: "job", method: "media", payload: imageMediaRequest("a".repeat(64)) });
+    const closed = expect(host.close()).rejects.toThrow("未确认");
+    child.reply(0);
+    await vi.advanceTimersByTimeAsync(8000);
+    await closed;
+    expect(child.kill).toHaveBeenCalledOnce();
+    expect(fetchApi.mock.calls[1][1]?.signal?.aborted).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("reports an unknown outcome without replaying a timed-out operation", async () => {
+  vi.useFakeTimers();
+  try {
+    const child = new FakeWorker();
+    workers.fork.mockReturnValue(child);
+    const host = new RuntimeHost("/app", vi.fn(), vi.fn());
+    const result = expect(host.call("send", {})).rejects.toThrow("未确认");
+    await vi.advanceTimersByTimeAsync(180000);
+    await result;
+    child.reply(0);
+    expect(child.messages).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("reports a rejected cancellation even when the worker closed successfully", async () => {
+  const child = new FakeWorker();
+  workers.fork.mockReturnValue(child);
+  const send = vi.fn((url: string, init?: RequestInit) => {
+    if (url.endsWith("/cancel")) return Promise.resolve(Response.json({ message: "expired" }, { status: 401 }));
+    return new Promise<Response>((_, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+    });
+  });
+  const emit = vi.fn();
+  const host = new RuntimeHost("/app", send, emit);
+  child.emit("message", { type: "request", id: "active", method: "media", payload: imageMediaRequest("b".repeat(64)) });
+  const done = host.close();
+  child.reply(0);
+  await expect(done).rejects.toThrow("媒体任务取消未确认");
+  expect(child.kill).toHaveBeenCalledOnce();
+  expect(emit).toHaveBeenCalledExactlyOnceWith({
+    type: "runtime-error",
+    message: expect.stringContaining("取消未确认"),
+  });
+  expect(send).toHaveBeenCalledTimes(2);
+});

@@ -84,6 +84,7 @@ func buildModules(
 	db *persistencetransaction.Store,
 	pool *pgxpool.Pool,
 	redisClient *redis.Client,
+	lifecycle *lifecycle,
 ) (http.Handler, error) {
 	log := slog.Default()
 	nodeRepository := canvasnodepersistence.NewRepository(db)
@@ -107,24 +108,20 @@ func buildModules(
 	quotaRepository := quotapersistence.NewRepository(db, log)
 	quotaService := applicationquota.NewService(applicationquota.Modes{}, unavailableQuotaLimits{}, quotaRepository, utcClock{})
 	if role == roleWorker {
-		go runQuotaReconciler(ctx, applicationquota.NewReconciler(quotaRepository, utcClock{}))
+		lifecycle.background(func(ctx context.Context) {
+			runQuotaReconciler(ctx, applicationquota.NewReconciler(quotaRepository, utcClock{}))
+		})
 	}
 	adminConnection, err := innerruntime.DialContext(ctx, cfg.AdminRPCTarget, innerruntime.ClientOptions{Caller: "canvas", Token: cfg.InternalAPIToken, DefaultTimeout: 15 * time.Second})
 	if err != nil {
 		return nil, err
 	}
-	go func() {
-		<-ctx.Done()
-		_ = adminConnection.Close()
-	}()
+	lifecycle.adapters = append(lifecycle.adapters, adminConnection)
 	aiGatewayConnection, err := innerruntime.DialContext(ctx, cfg.AIGatewayRPCTarget, innerruntime.ClientOptions{Caller: "canvas", Token: cfg.InternalAPIToken, DefaultTimeout: 15 * time.Second})
 	if err != nil {
 		return nil, err
 	}
-	go func() {
-		<-ctx.Done()
-		_ = aiGatewayConnection.Close()
-	}()
+	lifecycle.adapters = append(lifecycle.adapters, aiGatewayConnection)
 	adminDirectory := admin.New(adminConnection)
 	providers := aigateway.New(aiGatewayConnection)
 	models := modelcatalog.New(providers)
@@ -132,15 +129,14 @@ func buildModules(
 	if err != nil {
 		return nil, err
 	}
-	go func() {
-		<-ctx.Done()
-		_ = storageConnection.Close()
-	}()
+	lifecycle.adapters = append(lifecycle.adapters, storageConnection)
 	storageClient := storageclient.New(storageConnection)
 	uploadIntents := applicationuploadintent.New(storageClient)
 	claimIntents := assetclaimpersistence.NewRepository(db)
 	if role == roleWorker {
-		go runAssetClaimRelay(ctx, applicationassetclaim.NewRelay(claimIntents, storageClient, utcClock{}))
+		lifecycle.background(func(ctx context.Context) {
+			runAssetClaimRelay(ctx, applicationassetclaim.NewRelay(claimIntents, storageClient, utcClock{}))
+		})
 	}
 	artifacts := artifact.New(storageClient, cfg.PublicGatewayURL)
 	coverImages := coverimagestore.New(storageClient, claimIntents, utcClock{}, cfg.PublicGatewayURL)
@@ -158,17 +154,13 @@ func buildModules(
 		archiveService, archiveRepository, taskRepository, transactions, storageClient, utcClock{}, "",
 	)
 	if role == roleWorker {
-		go runArchiveCleaner(ctx, applicationcanvasarchive.NewCleaner(archiveRepository, claimIntents, transactions, quotaService, utcClock{}))
+		lifecycle.background(func(ctx context.Context) {
+			runArchiveCleaner(ctx, applicationcanvasarchive.NewCleaner(archiveRepository, claimIntents, transactions, quotaService, utcClock{}))
+		})
 	}
 	executions := applicationtask.NewActiveExecutions()
-	assetService := applicationasset.NewService(
-		assetRepository, assetpersistence.NewOwnerResolver(db), artifacts, uuidGenerator{}, utcClock{},
-		applicationasset.WithReferenceStore(assetRepository),
-		applicationasset.WithClaimIntents(claimIntents, transactions),
-		applicationasset.WithUploadIntents(uploadIntents),
-	)
 	reviewCleanup := applicationpackage.NewReviewCleanupService(reviewRepository, taskRepository, transactions, utcClock{})
-	assetService = applicationasset.NewService(
+	assetService := applicationasset.NewService(
 		assetRepository, assetpersistence.NewOwnerResolver(db), artifacts, uuidGenerator{}, utcClock{},
 		applicationasset.WithReferenceStore(assetRepository),
 		applicationasset.WithReviewReader(reviewRepository),
@@ -182,7 +174,7 @@ func buildModules(
 	)
 	reviewCleanupProcessor := applicationpackage.NewReviewCleanupProcessor(reviewRepository, adminDirectory, transactions, utcClock{}, 8)
 	if role == roleWorker {
-		go func() {
+		lifecycle.background(func(ctx context.Context) {
 			ticker := time.NewTicker(time.Second)
 			defer ticker.Stop()
 			for {
@@ -196,7 +188,7 @@ func buildModules(
 				case <-ticker.C:
 				}
 			}
-		}()
+		})
 	}
 	providerClient := providerclient.New(providers)
 	projectStatistics := applicationprojectstatistics.NewService(
@@ -451,9 +443,9 @@ func buildModules(
 	)
 	processors := []applicationtask.PollProcessor{videos, imageProcessor, textGenerations, storyboards, nodes, reviews}
 	if role == roleWorker {
-		go runDeletionProcessor(ctx, deletionProcessor)
-		go runLocalAsyncWorker(ctx, localAsyncWorker)
-		go func() {
+		lifecycle.background(func(ctx context.Context) { runDeletionProcessor(ctx, deletionProcessor) })
+		lifecycle.workers = append(lifecycle.workers, func(ctx, work context.Context) { runLocalAsyncWorker(ctx, work, localAsyncWorker) })
+		lifecycle.background(func(ctx context.Context) {
 			ticker := time.NewTicker(time.Hour)
 			defer ticker.Stop()
 			for {
@@ -466,7 +458,7 @@ func buildModules(
 					}
 				}
 			}
-		}()
+		})
 		for _, processor := range processors {
 			scheduler, schedulerErr := applicationtask.NewRunTypePollScheduler(
 				taskRepository, taskRepository, processor, executions, utcClock{}, applicationtask.PollPoolConfig{
@@ -477,7 +469,7 @@ func buildModules(
 			if schedulerErr != nil {
 				return nil, schedulerErr
 			}
-			go runPollScheduler(ctx, scheduler)
+			lifecycle.workers = append(lifecycle.workers, func(ctx, work context.Context) { runPollScheduler(ctx, work, scheduler) })
 		}
 	}
 	handler := openapi.NewRouter(
@@ -490,7 +482,8 @@ func buildModules(
 	)
 	if role == roleServer {
 		serverMux := http.NewServeMux()
-		openapi.RegisterAssistant(serverMux, assistant.Service{Store: canvasRepository, Access: access, Host: sessionhost.Host{Runtime: sessionhost.NewClient("canvas", cfg.RuntimeServiceURL, cfg.InternalAPIToken), Capabilities: sessionhost.NewCapabilityResolver("canvas", adminConnection, aiGatewayConnection)}}, cfg.RuntimeCallerToken)
+		host := sessionhost.Host{Runtime: sessionhost.NewClient("canvas", cfg.RuntimeServiceURL, cfg.InternalAPIToken), Capabilities: sessionhost.NewCapabilityResolver("canvas", adminConnection, aiGatewayConnection)}
+		openapi.RegisterAssistant(serverMux, assistant.Service{Store: canvasRepository, Access: access, Sessions: host, Capabilities: host.Capabilities}, host, cfg.RuntimeCallerToken)
 		serverMux.Handle("/mcp", mcpapi.NewHandler(nodeHandler, access, cfg.RuntimeCallerToken, cfg.InternalAPIToken))
 		serverMux.Handle("/", handler)
 		handler = serverMux

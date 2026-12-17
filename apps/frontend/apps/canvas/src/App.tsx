@@ -1,4 +1,4 @@
-import { Main, Toaster, TooltipProvider } from "@repo/design-system";
+import { Main, TooltipProvider } from "@repo/design-system";
 import { Outlet } from "react-router-dom";
 
 import { ConfirmDialogHost } from "./components/common";
@@ -12,7 +12,6 @@ export function App() {
           <ConfirmDialogHost />
         </Main>
       </div>
-      <Toaster />
     </TooltipProvider>
   );
 }

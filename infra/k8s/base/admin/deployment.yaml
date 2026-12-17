@@ -29,6 +29,10 @@ spec:
           ports:
             - { name: http, containerPort: 8001 }
             - { name: rpc, containerPort: 9001 }
+          env:
+            - name: KNOWLEDGE_INTERNAL_API_TOKEN
+              valueFrom:
+                secretKeyRef: { name: knowledge-secrets, key: INTERNAL_API_TOKEN }
           envFrom:
             - configMapRef: { name: admin-config }
             - secretRef: { name: admin-secrets }

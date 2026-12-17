@@ -1,7 +1,8 @@
 import pytest
 from infrastructure.persistence.models.document import DocumentRow
 
-from application import document_processing
+from application import documents, processor
+from application.indexing import IndexSettings
 
 
 def document(**values: str) -> DocumentRow:
@@ -28,7 +29,7 @@ def document(**values: str) -> DocumentRow:
 )
 def test_processing_need_is_derived_from_document_state(ingest_status: str, index_status: str, expected: bool) -> None:
     row = document(ingest_status=ingest_status, index_status=index_status)
-    assert document_processing.needs_processing(row) is expected
+    assert documents.needs_processing(row) is expected
 
 
 @pytest.mark.parametrize("terminal", ["deleted", "not-source", "failed"])
@@ -40,14 +41,14 @@ async def test_terminal_conversion_skips_index(monkeypatch: pytest.MonkeyPatch, 
         assert provider_id == "provider"
         return terminal
 
-    async def index(document_id: str) -> str:
+    async def index(document_id: str, settings: IndexSettings) -> str:
         indexed.append(document_id)
         return "indexed"
 
-    monkeypatch.setattr(document_processing, "convert_document", convert)
-    monkeypatch.setattr(document_processing, "index_document_by_id", index)
+    monkeypatch.setattr(processor, "convert_document", convert)
+    monkeypatch.setattr(processor, "index_document_by_id", index)
 
-    result = await document_processing.process_document("document", provider_id="provider")
+    result = await processor.process_document("document", provider_id="provider")
 
     assert result.conversion == terminal
     assert result.indexing == "skipped"
@@ -61,14 +62,14 @@ async def test_successful_conversion_is_indexed(monkeypatch: pytest.MonkeyPatch)
         calls.append(f"convert:{document_id}:{provider_id}")
         return "ready"
 
-    async def index(document_id: str) -> str:
+    async def index(document_id: str, settings: IndexSettings) -> str:
         calls.append(f"index:{document_id}")
         return "indexed"
 
-    monkeypatch.setattr(document_processing, "convert_document", convert)
-    monkeypatch.setattr(document_processing, "index_document_by_id", index)
+    monkeypatch.setattr(processor, "convert_document", convert)
+    monkeypatch.setattr(processor, "index_document_by_id", index)
 
-    result = await document_processing.process_document("document", provider_id="provider")
+    result = await processor.process_document("document", provider_id="provider")
 
     assert result.conversion == "ready"
     assert result.indexing == "indexed"

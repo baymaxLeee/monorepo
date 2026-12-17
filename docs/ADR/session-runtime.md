@@ -62,7 +62,7 @@ Chat 继续向浏览器提供 `/conversations` 产品 API：
 - Chat 不持久化 messages、run journal、tool execution、Sandbox 或 Job；
 - Chat 负责产品授权并投影短期能力。Runtime 只得到去身份的模型与工具能力，向 Tools 出示独立工具授权。Tools 在 AI Gateway 验证并取得主体，按当前权限选择媒体模型。
 
-[Canvas](../微服务/canvas.md) 在自己的库内按画布唯一绑定一条根会话，所有授权协作者共享历史和会话设置。首次发送才预留绑定。Canvas 不读写 Chat 会话、记忆或反馈。两个宿主共用 [Session HTTP 适配层](../../apps/backend/libs/inner-api-go/sessionhost)，各自负责授权和数据库事务。Runtime 只接受已配置产品的 workload 令牌，单独启用任一产品即可运行。未配置的产品不能接入或发起续签。Chat 根 ID 是十六进制字符串，Canvas 根 ID 使用 `cv` 加 30 位十六进制字符。根路由校验调用产品，子任务通过所属根进行授权。只有 Canvas 能启用页面工具。恢复与模型切换通过所属产品重新取得授权，Canvas 使用发起工作的用户身份并重新检查项目权限。
+[Canvas](../微服务/canvas.md) 在自己的库内按画布唯一绑定一条根会话，所有授权协作者共享历史和会话设置。首次发送才预留绑定。Canvas 不读写 Chat 会话、记忆或反馈。两个宿主共用 [Session HTTP 适配层](../../apps/backend/libs/inner-api-go/sessionhost)，各自负责授权和数据库事务。HTTP 路由接收请求并转发事件流。Chat 用例授权后返回会话绑定，只在 Runtime 确认新轮次时记录活跃时间。Canvas 由用例确定画布与会话归属。创建、分叉和读取均由装配时注入的会话接口调用。Runtime 只接受已配置产品的 workload 令牌，单独启用任一产品即可运行。未配置的产品不能接入或发起续签。Chat 根 ID 是十六进制字符串，Canvas 根 ID 使用 `cv` 加 30 位十六进制字符。根路由校验调用产品，子任务通过所属根进行授权。只有 Canvas 能启用页面工具。恢复与模型切换通过所属产品重新取得授权，Canvas 使用发起工作的用户身份并重新检查项目权限。
 
 Chat 与 Runtime 分别提交各自的 PostgreSQL 事务。创建和分叉按原请求键重试，Chat 从预留记录读取请求并绑定 Runtime 返回的 Session。删除先将本地映射置为 `deleting`，收到 Runtime 的 2xx 或 404 后才删除映射。远端结果未知时保留意图并记录错误，同一请求可以继续处理。这些顺序由 [Chat 用例](../../apps/backend/services/chat/internal/application/service.go)和[失败与重试测试](../../apps/backend/services/chat/internal/application/service_saga_test.go)约束。
 

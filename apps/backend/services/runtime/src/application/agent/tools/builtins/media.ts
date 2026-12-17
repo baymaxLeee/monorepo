@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { secureProviderFetch } from "@backend/platform-node/provider-url";
+import { downloadMedia } from "@repo/platform-client/media-download";
 import {
   publishMediaBatch,
   createMediaToolManifests as createSharedMediaToolManifests,
@@ -45,7 +45,7 @@ function publishGeneratedFiles(
     (filename, index) =>
       persistGeneratedMediaFile({
         sandbox,
-        file: files[index]!,
+        file: files[index],
         path: `/workspace/generated-media/${taskId}/${filename}`,
         toolCallId: options.toolCallId,
         artifactIndex: index,
@@ -62,25 +62,10 @@ export async function persistGeneratedMediaFile(input: {
   toolCallId: string;
   artifactIndex: number;
   abortSignal?: AbortSignal;
-  download?: typeof secureProviderFetch;
 }) {
-  const response = await (input.download ?? secureProviderFetch)(input.file.url, {
-    redirect: "error",
-    signal: input.abortSignal,
+  const bytes = await downloadMedia(input.file.url, input.abortSignal, async (content) => {
+    await input.sandbox.writeFile({ path: input.path, content, abortSignal: input.abortSignal });
   });
-  if (!response.ok || !response.body) throw new Error(`generated media download failed: ${response.status}`);
-  let bytes = 0;
-  const bounded = response.body.pipeThrough(
-    new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, controller) {
-        bytes += chunk.byteLength;
-        if (bytes > 512 * 1024 * 1024) throw new Error("generated media exceeds the 512 MiB limit");
-        controller.enqueue(chunk);
-      },
-    }),
-  );
-  await input.sandbox.writeFile({ path: input.path, content: bounded, abortSignal: input.abortSignal });
-  input.abortSignal?.throwIfAborted();
   const published = await input.sandbox.save(
     input.path,
     { toolCallId: input.toolCallId, artifactIndex: input.artifactIndex },

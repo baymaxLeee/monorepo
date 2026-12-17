@@ -155,7 +155,7 @@ it.skipIf(process.platform !== "darwin")(
       await expect(first.call("list", {})).rejects.toThrow("已关闭");
       // A socket stops accepting writes before its close event is dispatched.
       await expect.poll(() => [...events]).toEqual(["runtime-error"]);
-      const directory = join(home, "sessions", readdirSync(join(home, "sessions"))[0]!);
+      const directory = join(home, "sessions", readdirSync(join(home, "sessions"))[0]);
       await expect
         .poll(
           () => {
@@ -283,4 +283,87 @@ it.skipIf(process.platform !== "darwin")(
     }
   },
   15_000,
+);
+
+it("bounds one stalled writer and resumes ordered frames on drain", async () => {
+  const { Writable } = await import("node:stream");
+  const frames: string[] = [];
+  const releases: Array<() => void> = [];
+  const peer = new Writable({
+    highWaterMark: 1,
+    write(chunk, _encoding, done) {
+      frames.push(String(chunk));
+      releases.push(done);
+    },
+  }) as Socket;
+  peer.on("error", () => {});
+  writeFrame(peer, 1);
+  writeFrame(peer, 2);
+  expect(peer.writableLength).toBe(2);
+  releases.shift()!();
+  await new Promise<void>((resolve) => {
+    setImmediate(resolve);
+  });
+  expect(frames).toEqual(["1\n", "2\n"]);
+  for (let i = 0; i < 1024; i++) writeFrame(peer, i);
+  expect(peer.destroyed).toBe(true);
+});
+
+it.skipIf(process.platform !== "darwin")(
+  "cancels a paid operation with the final connection's credentials before disconnect",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "media-server-"));
+    const directory = join(root, "bundle");
+    const home = join(root, "home");
+    const { iam, login } = await startIam();
+    const requests: Array<[string, string | undefined, string]> = [];
+    const original = iam.listeners("request")[0];
+    iam.removeAllListeners("request");
+    iam.on("request", (req, res) => {
+      if (req.url === "/api/iam-server/me") return original.call(iam, req, res);
+      let body = "";
+      req.on("data", (data) => (body += data));
+      req.on("end", () => {
+        requests.push([req.url!, req.headers.authorization, body]);
+        if (req.url?.endsWith("/cancel")) res.end(JSON.stringify({ status: "cancelled" }));
+      });
+    });
+    const ownerRef = "a".repeat(64);
+    const payload = {
+      ownerRef,
+      tool: "generate_images",
+      input: { prompts: ["sunset"], resolution: "2K", aspect_ratio: "16:9", reference_paths: [] },
+      references: [],
+    };
+    const clients: LocalClient[] = [];
+    try {
+      await cp(bundle, directory, { recursive: true });
+      const { writeFile } = await import("node:fs/promises");
+      await writeFile(
+        join(directory, "runtime-worker.cjs"),
+        [
+          'process.on("message",m=>{ if(m.type!=="call")return;',
+          'process.send({type:"result",id:m.id,result:null});',
+          'if(m.method==="open")process.send({type:"request",id:"job",method:"media",payload:' +
+            JSON.stringify(payload) +
+            "});",
+          'if(m.method==="close")process.send({type:"request-cancel",id:"job"}); });',
+        ].join("\n"),
+      );
+      for (const token of ["first", "last"])
+        clients.push(await LocalClient.open(directory, home, { ...login, accessToken: token }, () => {}));
+      await expect.poll(() => requests.length).toBe(1);
+      await clients[0].close();
+      expect(requests.map(([url]) => url)).toEqual(["/api/tools-server/generations"]);
+      await clients[1].close();
+      expect(requests.slice(1)).toEqual([
+        ["/api/tools-server/generations/cancel", "Bearer last", JSON.stringify({ tool: payload.tool, ownerRef })],
+      ]);
+    } finally {
+      await Promise.allSettled(clients.map((c) => c.close()));
+      iam.closeAllConnections();
+      iam.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
 );

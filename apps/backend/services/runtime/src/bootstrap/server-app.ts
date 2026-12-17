@@ -12,6 +12,7 @@ import { createSessionsRoutes } from "../api/http/routes/sessions.js";
 import { ToolCatalog } from "../application/agent/tools/catalog.js";
 import { sessionProduct } from "../application/product.js";
 import { getServerSettings } from "../config/server.js";
+import { attachmentStore } from "../infrastructure/clients/attachment-store.js";
 import { checkReadiness, currentBootState, isBootReady } from "../infrastructure/health/readiness.js";
 import { logger } from "../infrastructure/observability/logger.js";
 
@@ -90,7 +91,7 @@ export function createApp(dependencies: { toolCatalog?: ToolCatalog; logger?: Lo
       return c.json({ code: "forbidden", message: "unsupported operation" }, 403);
     await next();
   });
-  api.route("/v1/sessions", createSessionsRoutes({ toolCatalog }));
+  api.route("/v1/sessions", createSessionsRoutes({ attachments: attachmentStore, toolCatalog }));
   api.route("/v1/sessions", createAgentsRoutes({ toolCatalog }));
   app.route("/", api);
 

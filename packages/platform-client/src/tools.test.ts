@@ -14,6 +14,7 @@ test("media routes are relative to Tools and preserve their operation across the
     const body = JSON.parse(String(init.body));
     assert.equal(body.ownerRef, identity.ownerRef);
     if (routes.length === 2) assert.equal(body.references[0].uploadId, uploadId);
+    if (path.endsWith("/cancel")) return Response.json({ status: "cancelled" });
     return Response.json({ uploadId, uploadUrl: "/signed", completed: true });
   };
   await submitMedia(
@@ -28,4 +29,10 @@ test("media routes are relative to Tools and preserve their operation across the
   );
   await cancelMedia(send, identity);
   assert.deepEqual(routes, ["/generations/references", "/generations", "/generations/cancel"]);
+});
+
+test("cancellation distinguishes a finished job and rejects an unconfirmed outcome", async () => {
+  const id = { tool: "generate_images" as const, ownerRef: "a".repeat(64) };
+  assert.equal(await cancelMedia(async () => Response.json({ status: "completed" }), id), "completed");
+  await assert.rejects(cancelMedia(async () => Response.json({ status: "running" }), id));
 });

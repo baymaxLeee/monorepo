@@ -17,7 +17,7 @@ COMER_HOME=/absolute/path/to/comer just app
 
 `just app` 只启动桌面应用。启动和退出均不影响 `just dev` 管理的开发环境。Desktop 与 CLI 默认使用 `http://124.222.245.5:8080`，仅供受控测试，连接没有传输加密，请勿使用正式账号。开发启动和打包时可用 `COMER_PLATFORM_URL` 指定 Platform 根地址，其他远程站点必须使用 HTTPS。
 
-开发和打包需要 macOS、Xcode Command Line Tools 与 `just install`。开发启动会在系统临时缓存中从当前 Electron 版本生成 `Comer.app`，窗口和 Dock 使用产品名，依赖中的 `Electron.app` 保持原样。打包产物位于 `release/comer-darwin-<arch>/Comer.app` 和 `release/comer-darwin-<arch>.zip`。安装包内置 Platform、Chat、Admin、Canvas，从受限的 `app://platform` 协议加载 ASAR 资源，仅将 `/api/*` 流式转发给构建时固定的网关。登录和 API 使用同一站点，运行时环境变量与参数不能修改它。站点配置缺失或无效时停止启动。当前包通过 ad-hoc 签名校验，尚未使用 Developer ID、hardened runtime 或 Apple 公证，仅供内部安装验证。
+开发和打包需要 macOS、Xcode Command Line Tools 与 `just install`。开发启动会在系统临时缓存中从当前 Electron 版本生成 `Comer.app`，窗口和 Dock 使用产品名，依赖中的 `Electron.app` 保持原样。默认 HTTP 测试包生成 `release/comer-test-darwin-<arch>/Comer.app` 和同名目录对应的 ZIP。打包输出与窗口标题标明明文 HTTP 和站点地址。使用 HTTPS 时产物名为 `comer-darwin-<arch>`。安装包内置 Platform、Chat、Admin、Canvas，从受限的 `app://platform` 协议加载 ASAR 资源，仅将 `/api/*` 流式转发给构建时固定的网关。登录和 API 使用同一站点，运行时环境变量与参数不能修改它。站点配置缺失或无效时停止启动。当前包通过 ad-hoc 签名校验，尚未使用 Developer ID、hardened runtime 或 Apple 公证，仅供内部安装验证。
 
 首次登录点击“使用浏览器登录”，在系统浏览器核对账号和团队后允许本机访问。已在 Web 登录可直接确认。Desktop 和 CLI 在同一 macOS 用户、运行目录及平台地址下[共用原生凭据](../../docs/ADR/single-sign-on.md#原生客户端浏览器授权)。关闭应用保留登录。原生客户端退出会清除本机凭据。Web 或原生客户端退出都会请求撤销这次登录，关联客户端在核验或续期时发现失效。其他独立登录和会话历史保留。通过桌面菜单退出时，若平台撤销请求失败，页面会提示检查登录状态。
 
@@ -54,7 +54,7 @@ COMER_HOME=/absolute/path/to/comer just app
 - [x] 安装包内置 Platform 与 MFE 前端资源，使用受限自定义协议和固定 API 网关，并保持同一 preload capability 契约。
 - [ ] 完成签名、公证、更新签名与升级回滚验收，并在支持的 macOS/架构矩阵上复测 managed Seatbelt、disabled native launch 和后台进程回收。原生 supervisor 只在 managed 分支使用 macOS sandbox SPI 并逐次探测能力；不能将单机测试视为所有系统版本的保证。
 
-当前打包命令生成资源自包含、ad-hoc 签名的内部正式包；它不代表已通过 Developer ID 签名、Apple 公证、真实 provider 联通或所有支持系统版本验收。
+当前打包命令生成资源自包含、ad-hoc 签名的内部安装包；它不代表已通过 Developer ID 签名、Apple 公证、真实 provider 联通或所有支持系统版本验收。
 
 在 macOS 上运行 `just test client/desktop`、`just test shared/runtime-local`、`just test frontend/chat`、`just build desktop` 和 `just build chat`。其他平台跳过原生测试。
 

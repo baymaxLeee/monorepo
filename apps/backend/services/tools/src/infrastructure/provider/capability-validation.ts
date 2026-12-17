@@ -7,14 +7,14 @@ import {
 } from "@backend/inner-api/gen/ai_gateway/v1/ai_gateway";
 import { assertGatewayUrl } from "@backend/platform-node/provider-url";
 
-import { RequestError } from "../../application/errors.js";
-import { getWorkerSettings } from "../../config/worker.js";
 import {
   mediaProviderCapabilitySchema,
   type Actor,
   type MediaCapabilities,
   type MediaProviderCapability,
-} from "./capability.js";
+} from "../../application/capability.js";
+import { RequestError } from "../../application/errors.js";
+import { getWorkerSettings } from "../../config/worker.js";
 
 let connection: InstanceType<typeof CapabilityServiceClient> | undefined;
 function gateway() {

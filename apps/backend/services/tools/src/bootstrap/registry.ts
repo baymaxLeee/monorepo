@@ -1,12 +1,12 @@
-import { imageGenerationInputSchema } from "../../../workflows/image-generation.js";
-import { videoGenerationInputSchema } from "../../../workflows/video-generation.js";
-import { cancelImageGeneration } from "../image/cancel.js";
-import { cancelVideoGeneration } from "../video/cancel.js";
-import type { TaskTypeDefinition } from "./types.js";
+import { imageGenerationInputSchema } from "../../workflows/image-generation.js";
+import { videoGenerationInputSchema } from "../../workflows/video-generation.js";
+import { cancelImageGeneration } from "../application/image/cancel.js";
+import type { TaskTypeDefinition } from "../application/tasks/types.js";
+import { cancelVideoGeneration } from "../infrastructure/provider/cancel-video.js";
 
 const registry = new Map<string, TaskTypeDefinition>();
 
-export function registerTaskType<TInput, TOutput>(definition: TaskTypeDefinition<TInput, TOutput>): void {
+function registerTaskType<TInput, TOutput>(definition: TaskTypeDefinition<TInput, TOutput>): void {
   if (registry.has(definition.name)) {
     throw new Error(`task type "${definition.name}" is already registered`);
   }

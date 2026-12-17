@@ -1,5 +1,5 @@
-import { canvasAdminUpdateProject, canvasAdminCreateProject, type CanvasProjectDetail } from "@repo/api/canvas";
-import { listWorkspaceMembers, type WorkspaceMemberView } from "@repo/api/iam";
+import type { CanvasAdminUpdateProjectBody, CanvasProjectDetail } from "@repo/api/canvas";
+import type { WorkspaceMemberView } from "@repo/api/iam";
 import {
   Button,
   Checkbox,
@@ -13,38 +13,33 @@ import {
   Label,
   toast,
 } from "@repo/design-system";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 export function ProjectDialog({
   value,
-  workspaceId,
   currentUserId,
+  directory,
+  failed,
+  onRetry,
   onClose,
-  onSaved,
+  onSave,
+  saving,
 }: {
-  value: CanvasProjectDetail | null | undefined;
-  workspaceId: string;
+  value: CanvasProjectDetail | null;
   currentUserId: string;
+  directory?: WorkspaceMemberView[];
+  failed: boolean;
+  onRetry: () => void;
   onClose: () => void;
-  onSaved: () => void;
+  onSave: (body: CanvasAdminUpdateProjectBody) => void;
+  saving: boolean;
 }) {
-  const [directory, setDirectory] = useState<WorkspaceMemberView[]>([]);
   const [name, setName] = useState(value?.name ?? "");
   const [memberIds, setMemberIds] = useState(value?.member_user_ids ?? [currentUserId]);
   const [limit, setLimit] = useState(value?.usage_limit === undefined ? "" : String(value.usage_limit));
-  const [saving, setSaving] = useState(false);
-  useEffect(() => {
-    if (value === undefined) return;
-    const controller = new AbortController();
-    void listWorkspaceMembers(workspaceId, { status: "active" }, { signal: controller.signal, skipErrorNotify: true })
-      .then(setDirectory)
-      .catch(() => undefined);
-    return () => controller.abort();
-  }, [value, workspaceId]);
-  if (value === undefined) return null;
   const editing = value !== null;
 
-  async function save() {
+  function save() {
     const trimmed = name.trim();
     if (!trimmed || trimmed.length > 20 || /^[-_\s]|[-_\s]$/u.test(name)) {
       toast.add({ type: "error", title: "项目名称为 1-20 个字，且不能以连接符或空格开头/结尾" });
@@ -55,23 +50,7 @@ export function ProjectDialog({
       toast.add({ type: "error", title: "项目额度请输入正整数，且不超过 10 亿元" });
       return;
     }
-    setSaving(true);
-    try {
-      const input = {
-        name: trimmed,
-        member_user_ids: memberIds,
-        usage_limit: yuan,
-        cover_image_asset_id: value?.cover_image_asset_id,
-        cover_image_revision_id: value?.cover_image_revision_id,
-      };
-      if (value) await canvasAdminUpdateProject(value.project_id, input);
-      else await canvasAdminCreateProject(input);
-      toast.add({ type: "success", title: editing ? "项目已更新" : "项目已创建" });
-      onSaved();
-      onClose();
-    } finally {
-      setSaving(false);
-    }
+    onSave({ name: trimmed, member_user_ids: memberIds, usage_limit: yuan });
   }
 
   return (
@@ -100,25 +79,29 @@ export function ProjectDialog({
           <div className="space-y-2">
             <Label>项目成员</Label>
             <div className="max-h-56 space-y-2 overflow-y-auto rounded-md border p-3">
-              {directory.map((member) => {
-                const owner = editing && member.userId === value.created_by;
-                return (
-                  <label key={member.userId} className="flex items-center gap-3 text-sm">
-                    <Checkbox
-                      checked={owner || memberIds.includes(member.userId)}
-                      disabled={owner}
-                      onCheckedChange={(checked) =>
-                        setMemberIds((current) =>
-                          checked
-                            ? [...new Set([...current, member.userId])]
-                            : current.filter((id) => id !== member.userId),
-                        )
-                      }
-                    />
-                    {member.displayName || member.account} {owner ? "（创建者）" : ""}
-                  </label>
-                );
-              })}
+              {failed ? (
+                <Button onClick={onRetry}>加载失败，重试</Button>
+              ) : (
+                directory?.map((member) => {
+                  const owner = editing && member.userId === value.created_by;
+                  return (
+                    <label key={member.userId} className="flex items-center gap-3 text-sm">
+                      <Checkbox
+                        checked={owner || memberIds.includes(member.userId)}
+                        disabled={owner}
+                        onCheckedChange={(checked) =>
+                          setMemberIds((current) =>
+                            checked
+                              ? [...new Set([...current, member.userId])]
+                              : current.filter((id) => id !== member.userId),
+                          )
+                        }
+                      />
+                      {member.displayName || member.account} {owner ? "（创建者）" : ""}
+                    </label>
+                  );
+                })
+              )}
             </div>
           </div>
         </div>
@@ -126,7 +109,7 @@ export function ProjectDialog({
           <Button variant="outline" onClick={onClose}>
             取消
           </Button>
-          <Button disabled={saving} onClick={() => void save()}>
+          <Button disabled={saving || !directory || failed} onClick={save}>
             保存
           </Button>
         </DialogFooter>

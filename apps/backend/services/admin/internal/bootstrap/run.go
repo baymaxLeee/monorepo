@@ -53,7 +53,7 @@ func Run(ctx context.Context) error {
 		return err
 	}
 	errorClassifier := persistence.ErrorClassifier{}
-	aiGatewayConnection, err := innerruntime.DialContext(ctx, config.AIGatewayRPCTarget, innerruntime.ClientOptions{Caller: "admin", Token: config.InternalAPIToken, DefaultTimeout: config.ShutdownTimeout})
+	aiGatewayConnection, err := innerruntime.DialContext(ctx, config.AIGatewayRPCTarget, innerruntime.ClientOptions{Caller: "admin", Token: config.InternalAPIToken, DefaultTimeout: config.RPCTimeout})
 	if err != nil {
 		return err
 	}
@@ -61,9 +61,9 @@ func Run(ctx context.Context) error {
 	providers := aigatewayclient.New(aigatewayv1.NewCapabilityServiceClient(aiGatewayConnection))
 	apps := application.AppService{Repository: persistence.AppRepository{Pool: pool}, Errors: errorClassifier}
 	agentPlugins := application.NewAgentPluginService(persistence.AgentPluginRepository{Pool: pool}, keys, errorClassifier)
-	agentPlugins.ResourceGrantKeys = config.InternalServiceTokens
+	agentPlugins.ResourceGrantKeys = config.ResourceGrantKeys
 	canvas := application.CanvasSettingsService{Store: persistence.CanvasSettingsRepository{Pool: pool}, Providers: providers}
-	storageConnection, err := innerruntime.DialContext(ctx, config.StorageRPCTarget, innerruntime.ClientOptions{Caller: "admin", Token: config.InternalAPIToken, DefaultTimeout: config.ShutdownTimeout})
+	storageConnection, err := innerruntime.DialContext(ctx, config.StorageRPCTarget, innerruntime.ClientOptions{Caller: "admin", Token: config.InternalAPIToken, DefaultTimeout: config.RPCTimeout})
 	if err != nil {
 		return err
 	}
@@ -90,7 +90,7 @@ func Run(ctx context.Context) error {
 	}
 	readiness := health.Readiness{Postgres: pool, Redis: redisClient}
 	handler := httpapi.New(readiness, apps, canvas, skills, benefitPackages, agentPlugins)
-	server := &http.Server{Addr: fmt.Sprintf(":%d", config.Port), Handler: handler, ReadHeaderTimeout: config.ShutdownTimeout}
+	server := &http.Server{Addr: fmt.Sprintf(":%d", config.Port), Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	rpcListener, err := net.Listen("tcp", fmt.Sprintf(":%d", config.RPCPort))
 	if err != nil {
 		return fmt.Errorf("listen on admin RPC port: %w", err)

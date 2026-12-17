@@ -12,7 +12,8 @@ from infrastructure.persistence.repositories import chunks as chunk_crud
 from infrastructure.persistence.repositories import documents as document_crud
 from sqlalchemy import select, text
 
-from application.indexing import index_document
+from application.documents import document_to_schema
+from application.indexing import IndexSettings, index_document
 
 logger = logging.getLogger("knowledge.indexer")
 
@@ -22,7 +23,7 @@ def _lock_key(document_id: str) -> int:
     return int.from_bytes(digest, "big", signed=True)
 
 
-async def index_document_by_id(document_id: str) -> str:
+async def index_document_by_id(document_id: str, settings: IndexSettings) -> str:
     """Replace one document's searchable chunks under a cluster-wide lock.
 
     Concurrent ingest and edit requests wait for the preceding index update
@@ -33,13 +34,13 @@ async def index_document_by_id(document_id: str) -> str:
         await lock_conn.execute(text("SELECT pg_advisory_lock(:k)"), {"k": key})
         await lock_conn.commit()
         try:
-            return await _index_once(document_id)
+            return await _index_once(document_id, settings)
         finally:
             await lock_conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": key})
             await lock_conn.commit()
 
 
-async def _index_once(document_id: str) -> str:
+async def _index_once(document_id: str, settings: IndexSettings) -> str:
     factory = get_session_factory()
     async with factory() as session:
         async with write_tx(session):
@@ -54,7 +55,7 @@ async def _index_once(document_id: str) -> str:
             await document_crud.set_index_status(session, document_id, status="indexing")
 
         try:
-            result, new_rows = await index_document(row)
+            result, new_rows = await index_document(document_to_schema(row, include_content=True), settings)
         except Exception as exc:
             await _mark_failed(document_id, str(exc), expected_updated_at=captured_updated_at)
             raise

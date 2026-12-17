@@ -72,6 +72,9 @@ Provider credential 不使用 `ADMIN_SECRET_KEY`。`AI_GATEWAY_SECRET_KEY` 与 s
 
 ## 关键约束
 
+- Admin 调用 Storage 与 AI Gateway 的 `RPC_TIMEOUT` 默认为 60 秒，必须为正值。`SHUTDOWN_TIMEOUT` 仅控制停机，HTTP 请求头读取限时 10 秒。
+- 入站调用方只有 Canvas 和 Chat。Knowledge 的[资源授权](../ADR/agent-plugins.md)使用 `KNOWLEDGE_INTERNAL_API_TOKEN`。Compose 与 Kubernetes 引用现有 Knowledge 凭据，本地凭据同步工具一并更新。轮换时同步重启签发端和接收端。
+
 - 插件 installation secret 永远不出公开 list/install response 或 Turn snapshot；只有 Admin resolve
   在受限内部 RPC 上生成 connection grant。
 - RPC adapter 校验 caller allowlist，application 同时校验 `tenant_id` 与 `workspace_id`，不允许跨作用域读取。

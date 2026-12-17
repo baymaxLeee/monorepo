@@ -26,15 +26,16 @@ import { RuntimeHost } from "./host-runtime";
 import { platformUrl } from "./platform-url";
 import { holdRuntimeDirectory, scopedSessionDirectory } from "./runtime-home";
 import { importLocalPlugin, listLocalPlugins } from "./runtime/local-plugins";
-import { endpoint, readFrames, writeFrame } from "./socket";
+import { endpoint, endFrames, readFrames, writeFrame } from "./socket";
 import { WorkspaceGrants } from "./workspace-grants";
 
-const target = endpoint(process.argv[2]!);
+const target = endpoint(process.argv[2]);
 const controls = [target.directory, target.control];
 const runtime = join(target.control, "runtime");
 
 class Partition {
   readonly clients = new Set<Connection>();
+  private cleanupAuth?: LocalAuth;
   readonly runtime: RuntimeHost;
   readonly ready: Promise<unknown>;
   constructor(
@@ -44,6 +45,8 @@ class Partition {
     this.runtime = new RuntimeHost(
       runtime,
       (path, init) => {
+        if (this.cleanupAuth && path === "/api/tools-server/generations/cancel")
+          return this.cleanupAuth.fetch(path, init);
         const client = Array.from(this.clients).find((candidate) => candidate.auth?.valid());
         if (!client?.auth) throw new Error("请先登录并选择工作区");
         return client.auth.fetch(path, init);
@@ -59,6 +62,15 @@ class Partition {
       fileWorker: join(runtime, "file-worker.cjs"),
     });
   }
+  async close(auth?: LocalAuth) {
+    this.cleanupAuth = auth;
+    try {
+      await this.runtime.close();
+    } finally {
+      this.cleanupAuth = undefined;
+    }
+  }
+
   publish(event: LocalEvent, except?: Connection) {
     for (const client of this.clients) {
       if (client === except || !client.auth?.valid()) continue;
@@ -98,6 +110,8 @@ class Connection {
     const partition = this.partition;
     if (!partition) return;
     this.partition = undefined;
+    const auth = this.auth;
+    this.auth = undefined;
     partition.clients.delete(this);
     if (partition.clients.size) {
       for (const id of this.drafts) void partition.runtime.call("discardEmpty", id).catch(() => {});
@@ -105,8 +119,11 @@ class Connection {
       return;
     }
     partitions.delete(partition.directory);
-    const shutdown = partition.runtime.close().finally(() => closing.delete(partition.directory));
-    closing.set(partition.directory, shutdown);
+    const shutdown = partition.close(auth).finally(() => closing.delete(partition.directory));
+    closing.set(
+      partition.directory,
+      shutdown.catch(() => {}),
+    );
     await shutdown;
   }
 
@@ -323,7 +340,7 @@ function start() {
         });
       } finally {
         pending.delete(id);
-        if (terminal) socket.destroySoon();
+        if (terminal) endFrames(socket);
       }
     }
     readFrames(socket, (value) => {

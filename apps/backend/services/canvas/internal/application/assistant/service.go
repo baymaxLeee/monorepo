@@ -1,11 +1,9 @@
 package assistant
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
 	"slices"
 
 	"github.com/example/monorepo/canvas/internal/application/projectaccess"
@@ -27,10 +25,15 @@ type Repository interface {
 	AssistantOwner(context.Context, string) (Binding, error)
 }
 
+type SessionCreator interface {
+	Establish(context.Context, string, json.RawMessage) (map[string]any, error)
+}
+
 type Service struct {
-	Store  Repository
-	Access projectaccess.Checker
-	Host   sessionhost.Host
+	Store        Repository
+	Access       projectaccess.Checker
+	Sessions     SessionCreator
+	Capabilities sessionhost.TurnCapabilityResolver
 }
 
 type Start struct {
@@ -72,7 +75,7 @@ func (s Service) Binding(ctx context.Context, scope sessionhost.AuthContext, pro
 		if !slices.Contains([]string{"", "ask-for-approval", "risk-based-approval", "full-access"}, start.Mode) || !slices.Contains([]string{"", "none", "minimal", "low", "medium", "high", "xhigh", "max"}, start.Effort) {
 			return Result{}, sessionhost.BadRequest("invalid assistant settings")
 		}
-		provider, err := s.Host.Capabilities.ResolveProvider(ctx, scope, start.ProviderID)
+		provider, err := s.Capabilities.ResolveProvider(ctx, scope, start.ProviderID)
 		if err != nil {
 			return Result{}, err
 		}
@@ -105,11 +108,11 @@ func (s Service) Binding(ctx context.Context, scope sessionhost.AuthContext, pro
 			if err != nil {
 				return err
 			}
-			response, err := s.Host.Runtime.Do(ctx, sessionhost.RuntimeRequest{Method: http.MethodPost, Path: "/v1/sessions", Headers: http.Header{"Content-Type": {"application/json"}}, Body: bytes.NewReader(raw), AuthenticatedUserID: scope.UserID})
+			command, err := sessionhost.EncodeCreation(nil, raw)
 			if err != nil {
 				return err
 			}
-			detail, err := sessionhost.RequireRuntimeJSON(response)
+			detail, err := s.Sessions.Establish(ctx, scope.UserID, command)
 			if err != nil {
 				return err
 			}

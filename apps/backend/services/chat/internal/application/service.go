@@ -1,17 +1,12 @@
 package application
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"log/slog"
-	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -105,15 +100,7 @@ func (service *Service) resolveTitles(ctx context.Context, scope AuthContext, it
 	if len(ids) == 0 {
 		return nil
 	}
-	body, err := json.Marshal(map[string][]string{"ids": ids})
-	if err != nil {
-		return err
-	}
-	response, err := service.runtime.Do(ctx, RuntimeRequest{Method: http.MethodPost, Path: "/v1/sessions/titles", Headers: http.Header{"Content-Type": {"application/json"}}, Body: bytes.NewReader(body), AuthenticatedUserID: scope.UserID})
-	if err != nil {
-		return err
-	}
-	titles, err := sessionhost.RequireRuntimeJSON(response)
+	titles, err := service.runtime.Titles(ctx, scope.UserID, ids)
 	if err != nil {
 		return err
 	}
@@ -124,7 +111,7 @@ func (service *Service) resolveTitles(ctx context.Context, scope AuthContext, it
 	return nil
 }
 
-func (service *Service) Create(ctx context.Context, scope AuthContext, headers http.Header, input CreateConversationInput) (map[string]any, error) {
+func (service *Service) Create(ctx context.Context, scope AuthContext, input CreateConversationInput) (map[string]any, error) {
 	provider, err := service.resolveConversationProvider(ctx, scope, input.ProviderID)
 	if err != nil {
 		return nil, err
@@ -133,56 +120,23 @@ func (service *Service) Create(ctx context.Context, scope AuthContext, headers h
 	if err != nil {
 		return nil, err
 	}
-	product, runtimeValue, err := service.establishConversation(ctx, scope, headers, intent)
+	product, runtimeValue, err := service.establishConversation(ctx, scope, intent)
 	if err != nil {
 		return nil, err
 	}
 	return ProjectConversation(product, runtimeValue), nil
 }
 
-func (service *Service) Get(ctx context.Context, scope AuthContext, headers http.Header, conversationID string) (map[string]any, error) {
+func (service *Service) Get(ctx context.Context, scope AuthContext, conversationID string) (map[string]any, error) {
 	product, err := service.requireReadyConversation(ctx, scope, conversationID)
 	if err != nil {
 		return nil, err
 	}
-	response, err := service.runtime.Do(ctx, RuntimeRequest{Method: http.MethodGet, Path: product.binding().RuntimePath(""), Headers: headers})
-	if err != nil {
-		return nil, err
-	}
-	runtimeValue, err := sessionhost.RequireRuntimeJSON(response)
+	runtimeValue, err := service.runtime.Detail(ctx, scope.UserID, product.binding())
 	if err != nil {
 		return nil, err
 	}
 	return ProjectConversation(*product, runtimeValue), nil
-}
-
-func (service *Service) RespondToInteraction(
-	ctx context.Context,
-	scope AuthContext,
-	headers http.Header,
-	conversationID string,
-	interactionID string,
-	input InteractionResponseInput,
-) (*http.Response, error) {
-	product, err := service.requireReadyConversation(ctx, scope, conversationID)
-	if err != nil {
-		return nil, err
-	}
-	body, err := json.Marshal(input)
-	if err != nil {
-		return nil, err
-	}
-	response, err := service.runtime.Do(ctx, RuntimeRequest{
-		Method:              http.MethodPost,
-		Path:                product.binding().RuntimePath("/interactions/" + url.PathEscape(interactionID) + "/responses"),
-		Headers:             headers,
-		Body:                bytes.NewReader(body),
-		AuthenticatedUserID: scope.UserID,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return response, nil
 }
 
 func (service *Service) Update(ctx context.Context, scope AuthContext, conversationID, title string) (map[string]any, error) {
@@ -199,7 +153,7 @@ func (service *Service) Update(ctx context.Context, scope AuthContext, conversat
 	return PublicConversation(*product), nil
 }
 
-func (service *Service) Delete(ctx context.Context, scope AuthContext, headers http.Header, conversationID string) error {
+func (service *Service) Delete(ctx context.Context, scope AuthContext, conversationID string) error {
 	existing, err := service.repository.Get(ctx, scope, conversationID)
 	if err != nil {
 		return err
@@ -217,17 +171,8 @@ func (service *Service) Delete(ctx context.Context, scope AuthContext, headers h
 	if product == nil {
 		return Conflict("conversation_delete_conflict", "conversation cannot enter deleting state")
 	}
-	response, err := service.runtime.Do(ctx, RuntimeRequest{Method: http.MethodDelete, Path: product.binding().RuntimePath(""), Headers: headers})
-	if err != nil {
+	if err := service.runtime.Delete(ctx, scope.UserID, product.binding()); err != nil {
 		return service.sagaFailure(ctx, scope, *product, err)
-	}
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		if response.StatusCode != http.StatusNotFound {
-			return service.sagaFailure(ctx, scope, *product, &RuntimeResponseError{Response: response})
-		}
-	}
-	if response.Body != nil {
-		_ = response.Body.Close()
 	}
 	if err := service.repository.CompleteDelete(ctx, scope, product.ID, product.RuntimeSessionID); err != nil {
 		return service.sagaFailure(ctx, scope, *product, err)
@@ -235,7 +180,7 @@ func (service *Service) Delete(ctx context.Context, scope AuthContext, headers h
 	return nil
 }
 
-func (service *Service) Fork(ctx context.Context, scope AuthContext, headers http.Header, conversationID, messageID, requestID string) (map[string]any, error) {
+func (service *Service) Fork(ctx context.Context, scope AuthContext, conversationID, messageID, requestID string) (map[string]any, error) {
 	source, err := service.requireReadyConversation(ctx, scope, conversationID)
 	if err != nil {
 		return nil, err
@@ -244,11 +189,8 @@ func (service *Service) Fork(ctx context.Context, scope AuthContext, headers htt
 	if err != nil {
 		return nil, err
 	}
-	runtimeRequest, err := encodeDurableRuntimeRequest(durableRuntimeRequest{
-		Method: http.MethodPost,
-		Path:   source.binding().RuntimePath("/forks"),
-		Body:   body,
-	})
+	binding := source.binding()
+	runtimeRequest, err := sessionhost.EncodeCreation(&binding, body)
 	if err != nil {
 		return nil, err
 	}
@@ -275,7 +217,7 @@ func (service *Service) Fork(ctx context.Context, scope AuthContext, headers htt
 		SourceConversationID: &sourceConversationID,
 		SourceMessageID:      &sourceMessageID,
 	}
-	product, fork, err := service.establishConversation(ctx, scope, headers, intent)
+	product, fork, err := service.establishConversation(ctx, scope, intent)
 	if err != nil {
 		return nil, err
 	}
@@ -285,52 +227,28 @@ func (service *Service) Fork(ctx context.Context, scope AuthContext, headers htt
 	return map[string]any{"id": product.ID, "source_conversation_id": source.ID, "source_message_id": sourceMessageID}, nil
 }
 
-func (service *Service) ProxyConversation(ctx context.Context, scope AuthContext, headers http.Header, method, conversationID, suffix, rawQuery string, body io.Reader) (*http.Response, error) {
-	if isInteractionResponseSuffix(suffix) {
-		return nil, BadRequest("Interaction responses require the structured response endpoint")
-	}
-	product, err := service.requireReadyConversation(ctx, scope, conversationID)
+// AuthorizeSession resolves the current binding for every request, including recovery.
+func (service *Service) AuthorizeSession(ctx context.Context, scope AuthContext, id string, start bool) (sessionhost.Binding, []UserMemory, error) {
+	product, err := service.requireReadyConversation(ctx, scope, id)
 	if err != nil {
-		return nil, err
+		return sessionhost.Binding{}, nil, err
 	}
 	var memories []UserMemory
-	if suffix == "/stream" && method == http.MethodPost {
+	if start {
 		if repo, ok := service.repository.(MemoryRepository); ok {
 			memories, err = repo.ListActiveMemories(ctx, scope)
 			if err != nil {
-				return nil, err
+				return sessionhost.Binding{}, nil, err
 			}
 		}
 	}
-	projected, err := (sessionhost.Host{Runtime: service.runtime, Capabilities: service.capabilities}).Forward(ctx, scope, product.binding(), headers, method, suffix, rawQuery, body, memories)
-	if err != nil {
-		return nil, err
-	}
-	if suffix == "/stream" && method == http.MethodPost {
-		if started := projected.Header.Get("X-Agent-Run-Started-At"); started != "" {
-			projected.Header.Del("X-Agent-Run-Started-At")
-			at, err := time.Parse(time.RFC3339Nano, started)
-			if err == nil && projected.StatusCode == http.StatusOK {
-				updateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-				err = service.repository.RecordActivity(updateCtx, scope, product.ID, at)
-				cancel()
-			}
-			if err != nil {
-				slog.ErrorContext(ctx, "conversation activity persistence failed", "conversation_id", product.ID, "error", err)
-			}
-		}
-	}
-	return projected, nil
+	return product.binding(), memories, nil
 }
 
-func isInteractionResponseSuffix(suffix string) bool {
-	return strings.HasPrefix(suffix, "/interactions/")
-}
-
-type durableRuntimeRequest struct {
-	Method string          `json:"method"`
-	Path   string          `json:"path"`
-	Body   json.RawMessage `json:"body,omitempty"`
+func (service *Service) RecordAdmission(ctx context.Context, scope AuthContext, id string, at time.Time) error {
+	updateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return service.repository.RecordActivity(updateCtx, scope, id, at)
 }
 
 func createConversationIntent(input CreateConversationInput, provider RuntimeProviderCapability) (ConversationIntent, error) {
@@ -346,11 +264,7 @@ func createConversationIntent(input CreateConversationInput, provider RuntimePro
 	if err != nil {
 		return ConversationIntent{}, err
 	}
-	identityRequest, err := encodeDurableRuntimeRequest(durableRuntimeRequest{
-		Method: http.MethodPost,
-		Path:   "/v1/sessions",
-		Body:   identityBody,
-	})
+	identityRequest, err := sessionhost.EncodeCreation(nil, identityBody)
 	if err != nil {
 		return ConversationIntent{}, err
 	}
@@ -367,11 +281,7 @@ func createConversationIntent(input CreateConversationInput, provider RuntimePro
 	if err != nil {
 		return ConversationIntent{}, err
 	}
-	runtimeRequest, err := encodeDurableRuntimeRequest(durableRuntimeRequest{
-		Method: http.MethodPost,
-		Path:   "/v1/sessions",
-		Body:   runtimeBody,
-	})
+	runtimeRequest, err := sessionhost.EncodeCreation(nil, runtimeBody)
 	if err != nil {
 		return ConversationIntent{}, err
 	}
@@ -383,17 +293,6 @@ func createConversationIntent(input CreateConversationInput, provider RuntimePro
 	}, nil
 }
 
-func encodeDurableRuntimeRequest(request durableRuntimeRequest) (json.RawMessage, error) {
-	if request.Method == "" || request.Path == "" {
-		return nil, errors.New("durable Runtime request requires method and path")
-	}
-	encoded, err := json.Marshal(request)
-	if err != nil {
-		return nil, fmt.Errorf("encode durable Runtime request: %w", err)
-	}
-	return encoded, nil
-}
-
 func fingerprintConversationIntent(request json.RawMessage) string {
 	return fmt.Sprintf("%x", sha256.Sum256(request))
 }
@@ -401,32 +300,13 @@ func fingerprintConversationIntent(request json.RawMessage) string {
 func (service *Service) establishConversation(
 	ctx context.Context,
 	scope AuthContext,
-	headers http.Header,
 	intent ConversationIntent,
 ) (Conversation, map[string]any, error) {
 	product, err := service.repository.Reserve(ctx, scope, intent)
 	if err != nil {
 		return Conversation{}, nil, err
 	}
-	var request durableRuntimeRequest
-	if err := json.Unmarshal(product.RuntimeRequest, &request); err != nil {
-		failure := fmt.Errorf("decode durable Runtime request: %w", err)
-		return Conversation{}, nil, service.sagaFailure(ctx, scope, product, failure)
-	}
-	if request.Method == "" || request.Path == "" {
-		failure := errors.New("durable Runtime request is incomplete")
-		return Conversation{}, nil, service.sagaFailure(ctx, scope, product, failure)
-	}
-	response, err := service.runtime.Do(ctx, RuntimeRequest{
-		Method:  request.Method,
-		Path:    request.Path,
-		Headers: headers,
-		Body:    bytes.NewReader(request.Body),
-	})
-	if err != nil {
-		return Conversation{}, nil, service.sagaFailure(ctx, scope, product, err)
-	}
-	runtimeValue, err := sessionhost.RequireRuntimeJSON(response)
+	runtimeValue, err := service.runtime.Establish(ctx, scope.UserID, product.RuntimeRequest)
 	if err != nil {
 		return Conversation{}, nil, service.sagaFailure(ctx, scope, product, err)
 	}

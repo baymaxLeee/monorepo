@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { MediaCapabilities } from "../infrastructure/provider/capability.js";
+import type { MediaCapabilities } from "./capability.js";
 import { selectMediaProvider } from "./media-task.js";
 
 function provider(model: string, isDefault: boolean) {

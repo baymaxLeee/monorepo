@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./media-download": "./src/media-download.ts",
     "./tools": "./src/tools.ts",
     "./network": "./src/network.ts",
     "./contracts": "./src/contracts.ts"
@@ -17,6 +18,7 @@
     "@ai-sdk/openai": "catalog:",
     "@ai-sdk/provider": "catalog:",
     "ai": "catalog:",
+    "guarded-fetch": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {
