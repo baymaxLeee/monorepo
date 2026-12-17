@@ -51,6 +51,32 @@ function fullscreenDisplay(onTestFinished: TestContext["onTestFinished"], rows =
   return { ui, screen, key, setText };
 }
 
+it("uses the row above the editor for scrollback whenever notices are absent", ({ onTestFinished }) => {
+  const { ui, key } = fullscreenDisplay(onTestFinished, 24);
+  ui["newChat"] = true;
+  ui.chatContainer.user("文稿内容\n\n".repeat(40));
+  key("draft");
+  const page = key("\x1b[5~");
+  expect(page.at(-5)).toContain("Jump to latest message");
+  expect(page.at(-4)).toMatch(/^─/);
+  expect(page.at(-3)).toContain("> draft");
+  expect(page.at(-1)).toContain("Context 0% used");
+
+  ui.onChunk({ type: "data-context-compaction", transient: true, data: { state: "started", phase: "step" } });
+  const retry = (state: string) =>
+    ui.onChunk({
+      type: "data-model-retry",
+      transient: true,
+      data: { state, attempt: 1, maxAttempts: 5, reason: "timeout" },
+    });
+  retry("retrying");
+  expect(key("\x1b[5~").at(-5)).toContain("Compacting context");
+  retry("recovered");
+  const restored = key("\x1b[5~");
+  expect(restored.at(-5)).toContain("Jump to latest message");
+  expect(restored.slice(-4)).toEqual(page.slice(-4));
+});
+
 it("keeps the welcome in the scrollable document after paste and leaves the editor docked", ({ onTestFinished }) => {
   const { ui, screen, key } = fullscreenDisplay(onTestFinished, 24);
   vi.stubEnv("TERM_PROGRAM", "test");

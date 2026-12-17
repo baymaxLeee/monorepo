@@ -308,7 +308,7 @@ it("shows zero context from the new chat through the first turn until usage arri
   expect(read(64).split("\n").at(-1)).toBe("  test-model medium • Request approval • Context 100 used 37.0%");
   expect(read(60).split("\n").at(-1)).toBe("  test-model medium • Request approval • 100 37.0%");
   ui.chatContainer.assistant("final line");
-  expect(read()).toMatch(/final line\n\n─/);
+  expect(read()).toMatch(/final line\n─/);
   ui.command("/session");
   expect(read()).toContain("~37.0% used  37 / 100 tokens");
   expect(read()).toContain("Compaction threshold  80 tokens");
@@ -1519,7 +1519,7 @@ it("previews the selected theme on existing turns, cancels a preview, and filter
     ui.chatContainer.user("保留这份草稿");
     key("草稿");
     ui.command("/settings");
-    expect(read()).toContain("→ Show hardware cursor");
+    expect(read()).toContain(getCapabilities().images ? "→ Show images" : "→ Show hardware cursor");
     key("theme");
     key("\r");
     key("\x1b[B");

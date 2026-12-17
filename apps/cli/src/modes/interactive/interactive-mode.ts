@@ -240,7 +240,6 @@ export class InteractiveMode implements SessionMode {
       };
     });
     // Keep one component tree and remount it when changing renderers.
-    this.renderWidgetContainer(this.widgetContainerAbove);
     const viewport = createChatViewport({
       document: this.documentContainer,
       onLeaveHeader: this.chatContainer.hoverHeader,
@@ -1251,17 +1250,16 @@ export class InteractiveMode implements SessionMode {
     this.renderWidgets();
   }
   private renderWidgets() {
-    this.renderWidgetContainer(this.widgetContainerAbove);
-    this.ui.requestRender();
-  }
-  private renderWidgetContainer(container: Container) {
+    const container = this.widgetContainerAbove;
     container.clear();
-    container.addChild(new Spacer(1));
-    const add = (label: string) =>
+    const add = (label: string) => {
+      if (container.children.length === 0) container.addChild(new Spacer(1));
       container.addChild(new ThemedText(() => theme.fg("muted", label), this.settings.outputPad, 0));
+    };
     if (this.settingsFrame?.effectiveAt === "next-step") add("Settings will apply on the next model call");
     // Retry takes over the editor border while compaction is still active.
     if (this.compacting && this.retry) add("Compacting context");
+    this.ui.requestRender();
   }
   private updateSettingsFrame(frame: SettingsFrame) {
     const previous = this.settingsFrame;
