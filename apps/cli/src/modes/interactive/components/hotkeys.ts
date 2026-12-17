@@ -83,7 +83,7 @@ export function hotkeysView(keybindings: KeybindingsManager) {
 | \`${tab}\` | Path completion / accept autocomplete |
 | \`${cancelAutocomplete}\` | Cancel autocomplete |
 | \`${interrupt}\` | Stop current turn |
-| \`${clear}\` | Clear editor (first) / exit (second) |
+| \`${clear}\` | Clear draft / choose task action while running / press twice to exit when idle |
 | \`${exit}\` | Exit (when editor is empty) |
 | \`${suspend}\` | Suspend to background |
 | \`${cycleThinkingLevel}\` | Cycle thinking level |

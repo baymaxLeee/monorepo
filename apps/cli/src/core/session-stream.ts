@@ -136,7 +136,7 @@ export class SessionStream {
     if (!this.mode.presentInteraction || this.mode.busy) return;
     const binding = this.pending.values().next().value;
     if (!binding) {
-      if (force) this.notice("没有待处理的请求");
+      if (force) this.notice("No pending requests.");
       return;
     }
     if (!force && binding === this.displayed) return;
@@ -147,17 +147,18 @@ export class SessionStream {
   response(text: string): LocalInteractionResponseCommand {
     const [verb, id, ...args] = text.split(/\s+/);
     const binding = this.pending.get(id!);
-    if (!binding || !args.length) throw new Error("请指定当前待处理的交互和回答");
+    if (!binding || !args.length) throw new Error("Specify the pending request and your answer.");
     const { request } = binding;
     const answer = args.join(" ");
     if (verb === "/answer" && request.kind === "question")
       return answerQuestions(binding, this.inputs.get(binding.toolCallId), answer.split(/\s+\|\s+/));
     if (verb === "/choose") {
       const choice = interactionChoices(binding).find((item) => item.id === answer);
-      if (!choice) throw new Error("回答不在当前请求的选项内");
+      if (!choice) throw new Error("Choose one of the options for this request.");
       return answerCommand(binding, choice.value);
     }
-    if (!request.allowFreeform && request.display !== "text") throw new Error("回答不在当前请求的选项内");
+    if (!request.allowFreeform && request.display !== "text")
+      throw new Error("Choose one of the options for this request.");
     return answerCommand(binding, { text: answer });
   }
   private chunk(chunk: SessionChunk) {
@@ -197,7 +198,7 @@ export class SessionStream {
   }
   receive(event: StreamEvent) {
     if (event.segmentId !== this.segment || event.index < this.next) return false;
-    if (event.index !== this.next) throw new Error("本地消息流不连续，请使用 resume 重新打开会话");
+    if (event.index !== this.next) throw new Error("Missing session events. Use comer resume to reconnect.");
     if (event.chunk === null) {
       if (this.turnId) this.lastMessageId = this.turnId;
       const status = this.hasNotice || this.streamError ? "error" : this.status;
@@ -205,7 +206,8 @@ export class SessionStream {
         const error = this.streamError ?? this.snapshot?.error;
         if (status === "cancelled" && error) this.notice(error);
         else if (error) this.reportError(error);
-        else if (status === "error" || status === "interrupted") this.notice("执行未成功结束，请查看会话");
+        else if (status === "error" || status === "interrupted")
+          this.notice("The task did not finish successfully. Check the session for details.");
       }
       this.start(null);
       this.mode.onEnd?.(status);

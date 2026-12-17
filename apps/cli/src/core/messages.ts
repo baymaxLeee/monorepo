@@ -13,7 +13,7 @@ export function messageText(parts: readonly Part[], interactive = true) {
     .map((part) => {
       if (part.type === "text") return part.text;
       if (interactive && part.type === "file" && part.mediaType.startsWith("image/")) return imageLabel(++images);
-      if (part.type === "file") return "[附件 " + (part.filename ?? part.mediaType) + "]";
+      if (part.type === "file") return "[Attachment " + (part.filename ?? part.mediaType) + "]";
       return "";
     })
     .join("");

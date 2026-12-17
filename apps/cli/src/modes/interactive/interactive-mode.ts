@@ -15,6 +15,8 @@ import {
   Container,
   getNativeClipboard,
   isAppleTerminalSession,
+  isKeyRelease,
+  isKeyRepeat,
   setKeybindings,
   Spacer,
   TruncatedText,
@@ -37,7 +39,7 @@ import type { sessionTree, SessionDestination } from "../../core/session-manager
 import type { TurnNotice, SessionMode, SessionMessage, SessionChunk } from "../../core/session-stream.ts";
 import { SETTINGS_DEFAULTS, type TerminalSettings } from "../../core/settings-defaults.ts";
 import type { SessionView } from "../../core/settings.ts";
-import { efforts, type Cycle } from "../../core/settings.ts";
+import { efforts, statusLabels, type Cycle } from "../../core/settings.ts";
 import { BUILTIN_SLASH_COMMANDS } from "../../core/slash-commands.ts";
 import { Clipboard } from "../../utils/clipboard.ts";
 import { loadAllHighlightLanguages } from "../../utils/syntax-highlight.ts";
@@ -51,6 +53,7 @@ import { InteractionInputComponent } from "./components/interaction-input.ts";
 import { InteractionSelectorComponent, type Picker } from "./components/interaction-selector.ts";
 import { keyHint, rawKeyHint, keyText } from "./components/keybinding-hints.ts";
 import { ModelSelectorComponent } from "./components/model-selector.ts";
+import { runningTaskSelector, type RunningTaskAction } from "./components/running-task-selector.ts";
 import { ScopedModelsSelectorComponent } from "./components/scoped-models-selector.ts";
 import { SessionSelectorComponent, type SessionMenu } from "./components/session-selector.ts";
 import { SettingsSelectorComponent } from "./components/settings-selector.ts";
@@ -70,6 +73,7 @@ import { presentInteraction } from "./interactions.ts";
 import { scopedModels, getModelSearchText, modelSearchItem } from "./model-search.ts";
 import { ProgramStatusReporter } from "./program-status-reporter.ts";
 import { LoadingSelector, SelectorHost } from "./selector-host.ts";
+import { policyColors } from "./settings.ts";
 import { InteractiveThemeController } from "./theme/theme-controller.ts";
 import {
   theme,
@@ -81,6 +85,9 @@ import {
 } from "./theme/theme.ts";
 import { Transcript } from "./transcript.ts";
 import { createInteractiveTui, createInteractiveTuiReference } from "./tui-renderer.ts";
+
+const QUIT_SHORTCUT_MS = 1000;
+
 function createFuzzyAutocompleteItems<T>(
   items: T[],
   prefix: string,
@@ -138,7 +145,7 @@ export class InteractiveMode implements SessionMode {
   private lastStatusText?: ThemedText;
   private lastStatusMessage = "";
   private lastEscapeTime = 0;
-  private lastSigintTime = 0;
+  private quitShortcut?: { expiresAt: number; timer: NodeJS.Timeout };
   private isInitialized = false;
   private readonly keybindings = KeybindingsManager.create();
   private readonly clipboard = new Clipboard();
@@ -150,15 +157,17 @@ export class InteractiveMode implements SessionMode {
   );
   private workspace = process.cwd();
   private snapshot?: SessionView;
+  private newChat = false;
   private pending: SessionView["pendingInputs"] = [];
   onIdle?: () => void;
   onCycle?: (action: Cycle) => void;
+  onRunningTask?: (action: RunningTaskAction, turnId: string) => void;
   onResponse?: (command: LocalInteractionResponseCommand) => void;
   private footerData?: FooterDataProvider;
   private readonly fdPath = getToolPath("fd");
   models: Provider[] = [];
-  private modelName(id: string) {
-    return this.models.find((item) => item.id === id)?.model || id;
+  private modelName({ id, model, providerId }: SessionView) {
+    return id ? model : this.models.find((item) => item.id === providerId)?.model || providerId;
   }
   private readonly lifetime = new AbortController();
   private readonly onRightClickPaste = (): void => {
@@ -208,14 +217,24 @@ export class InteractiveMode implements SessionMode {
     this.selectors = new SelectorHost(
       this.ui,
       this.editor,
-      () => this.cancelPaste(),
+      () => {
+        this.cancelPaste();
+        this.disarmQuit();
+      },
       () => this.onIdle?.(),
     );
-    this.footer = new FooterComponent(
-      () => this.snapshot,
-      (id) => this.modelName(id),
-      () => this.footerData?.getGitBranch(),
-    );
+    this.footer = new FooterComponent(() => {
+      const inset = this.editor.textInset;
+      if (!this.snapshot) return this.newChat ? { inset } : undefined;
+      return {
+        state: this.snapshot,
+        newChat: this.newChat,
+        model: this.modelName(this.snapshot),
+        branch: this.footerData?.getGitBranch(),
+        inset,
+        quitPending: this.quitPending,
+      };
+    });
     // Keep one component tree and remount it when changing renderers.
     this.renderWidgetContainer(this.widgetContainerAbove);
     const viewport = createChatViewport({
@@ -271,8 +290,8 @@ export class InteractiveMode implements SessionMode {
     const expandedInstructions = () =>
       [
         hint("app.interrupt", "to interrupt"),
-        hint("app.clear", "to clear"),
-        rawKeyHint(`${keyText("app.clear")} twice`, "to exit"),
+        hint("app.clear", "to clear draft or choose task action"),
+        rawKeyHint(`${keyText("app.clear")} twice`, "to exit when idle"),
         hint("app.exit", "to exit (empty)"),
         hint("app.suspend", "to suspend"),
         keyHint("tui.editor.deleteToLineEnd", "to delete to end"),
@@ -420,15 +439,16 @@ export class InteractiveMode implements SessionMode {
     this.programStatus.resume();
     return true;
   }
-  start(workspace: string | null, showWelcome = false) {
+  start(workspace: string | null, newChat = false) {
     if (this.isInitialized) return;
     this.workspace = workspace ?? process.cwd();
-    if (showWelcome) this.showWelcome();
+    this.newChat = newChat;
+    if (newChat) this.showWelcome();
     this.setupAutocompleteProvider();
     process.stdin.on("end", this.quit);
     process.on("exit", this.close);
     process.on("SIGTERM", this.quit);
-    this.loading("正在登录…");
+    this.loading("Signing in…");
     this.ui.setSuspendSignalHandler(() => this.handleCtrlZ());
     this.ui.start();
     this.isInitialized = true;
@@ -540,6 +560,8 @@ export class InteractiveMode implements SessionMode {
 
   private readonly handleTerminalInput = (data: string) => {
     if (this.renderer.getFocusedComponent() !== this.editor) return;
+    if (isKeyRepeat(data) && this.keybindings.matches(data, "app.clear")) return { consume: true };
+    if (this.quitShortcut && !isKeyRelease(data) && !this.keybindings.matches(data, "app.clear")) this.disarmQuit();
     if (data.startsWith("\x1b[200~") && data.endsWith("\x1b[201~")) {
       const paths = pastedPaths(data.slice(6, -6));
       if (paths?.length) {
@@ -587,7 +609,7 @@ export class InteractiveMode implements SessionMode {
   }
   private async writeClipboard(text: string) {
     const clipboard = this.getClipboard();
-    if (!clipboard?.setText) throw new Error("无法写入剪贴板");
+    if (!clipboard?.setText) throw new Error("Could not write to the clipboard.");
     await clipboard.setText(text);
   }
   private handleFollowUp(): void {
@@ -608,14 +630,41 @@ export class InteractiveMode implements SessionMode {
     else if (mode) this.submit(text, mode);
     else this.submit(text);
   }
+  private get quitPending() {
+    return this.quitShortcut !== undefined && performance.now() < this.quitShortcut.expiresAt;
+  }
+
+  private disarmQuit() {
+    clearTimeout(this.quitShortcut?.timer);
+    this.quitShortcut = undefined;
+  }
+
   private handleCtrlC(): void {
-    const now = Date.now();
-    if (now - this.lastSigintTime < 500) {
-      this.quit();
-    } else {
-      this.clearEditor();
-      this.lastSigintTime = now;
+    const empty = !this.editor.getText() && !this.paste;
+    const exit = this.quitPending && empty;
+    this.disarmQuit();
+    if (empty && this.snapshot?.status === "running" && this.snapshot.turnId) {
+      const { turnId } = this.snapshot;
+      this.selectors.show((done) =>
+        runningTaskSelector(
+          (action) => done(() => this.onRunningTask?.(action, turnId)),
+          () => done(),
+        ),
+      );
+      this.selectors.runningTurn = turnId;
+      return;
     }
+    if (exit) return this.quit();
+    this.cancelPaste();
+    this.editor.setText("");
+    this.quitShortcut = {
+      expiresAt: performance.now() + QUIT_SHORTCUT_MS,
+      timer: setTimeout(() => {
+        this.quitShortcut = undefined;
+        this.ui.requestRender();
+      }, QUIT_SHORTCUT_MS).unref(),
+    };
+    this.ui.requestRender();
   }
 
   private handleCtrlD(): void {
@@ -713,12 +762,6 @@ export class InteractiveMode implements SessionMode {
   // =========================================================================
   // UI helpers
   // =========================================================================
-
-  clearEditor(): void {
-    this.cancelPaste();
-    this.editor.setText("");
-    this.ui.requestRender();
-  }
 
   diagnostic(notice: TurnNotice): void {
     if (notice.level === "error") this.showError(notice.message);
@@ -843,10 +886,10 @@ export class InteractiveMode implements SessionMode {
   dismiss() {
     this.selectors.dismiss();
   }
-  loading(message: string) {
+  loading(message: string, allowQuit = true) {
     this.selectors.show(() => {
       const component = new LoadingSelector(message, (key) => {
-        if (this.keybindings.matches(key, "app.clear")) this.quit();
+        if (allowQuit && this.keybindings.matches(key, "app.clear")) this.quit();
       });
       return { component, focus: component };
     });
@@ -987,7 +1030,7 @@ export class InteractiveMode implements SessionMode {
     if (load) {
       let failure = "";
       const status = new ThemedText(
-        () => (failure ? theme.fg("error", failure) : theme.fg("muted", "正在刷新模型…")),
+        () => (failure ? theme.fg("error", failure) : theme.fg("muted", "Refreshing models…")),
         1,
         0,
       );
@@ -1002,7 +1045,7 @@ export class InteractiveMode implements SessionMode {
         })
         .catch((error: unknown) => {
           if (signal.aborted) return;
-          failure = error instanceof Error ? safeText(error.message) : "无法刷新模型";
+          failure = error instanceof Error ? safeText(error.message) : "Could not refresh models.";
           status.invalidate();
         })
         .finally(() => {
@@ -1031,13 +1074,16 @@ export class InteractiveMode implements SessionMode {
     });
   }
   private handleSessionCommand(stats: SessionView): void {
-    const model = this.modelName(stats.providerId);
+    const model = this.modelName(stats);
+    const context = contextLabel(stats, this.newChat);
+    const policy = statusLabels(stats).policy;
     const renderInfo = (): string => {
       let info = `${theme.bold("Session Info")}\n\n`;
-      info += `${theme.fg("dim", "ID:")} ${safeText(stats.id ?? "首条消息发送后生成")}\n`;
+      info += `${theme.fg("dim", "ID:")} ${safeText(stats.id ?? "Assigned after the first message")}\n`;
       info += `${theme.fg("dim", "Workspace:")} ${safeText(stats.workspace)}\n`;
-      info += `${theme.fg("dim", "Model:")} ${safeText(model)} • ${stats.reasoningEffort}\n\n`;
-      info += `${theme.bold("Context")}\n${safeText(contextLabel(stats))}`;
+      info += `${theme.fg("dim", "Model:")} ${safeText(model)} • ${stats.reasoningEffort}\n`;
+      info += `${theme.fg("dim", "Permissions:")} ${theme.fg(policyColors[stats.authorizationMode], policy)}\n\n`;
+      info += `${theme.bold("Context")}\n${safeText(context)}`;
       return info;
     };
     this.chatContainer.addChild(new Spacer(1));
@@ -1185,7 +1231,7 @@ export class InteractiveMode implements SessionMode {
         !previous?.pendingInputs.some((item) => item.id === input.id && item.state === input.state)
       )
         this.notice(
-          "补充未送达 · " +
+          "Instructions not delivered · " +
             (input.parts ? messageText(input.parts) : input.text) +
             (input.reason ? " · " + input.reason : ""),
         );
@@ -1209,9 +1255,9 @@ export class InteractiveMode implements SessionMode {
     container.addChild(new Spacer(1));
     const add = (label: string) =>
       container.addChild(new ThemedText(() => theme.fg("muted", label), this.settings.outputPad, 0));
-    if (this.settingsFrame?.effectiveAt === "next-step") add("配置已更新，将在下次模型调用时生效");
+    if (this.settingsFrame?.effectiveAt === "next-step") add("Settings will apply on the next model call");
     // Retry takes over the editor border while compaction is still active.
-    if (this.compacting && this.retry) add("正在压缩上下文");
+    if (this.compacting && this.retry) add("Compacting context");
   }
   private updateSettingsFrame(frame: SettingsFrame) {
     const previous = this.settingsFrame;
@@ -1256,7 +1302,7 @@ export class InteractiveMode implements SessionMode {
   presentInteraction(binding: LocalInteractionBinding, input: unknown) {
     if (this.onResponse && presentInteraction(this, binding, input, this.onResponse))
       this.selectors.interaction = binding.interactionId;
-    else this.notice(binding.request.prompt + " · 请在桌面端处理");
+    else this.notice(binding.request.prompt + " · Respond in the desktop app");
   }
   onChunk(chunk: SessionChunk) {
     if (chunk.type === "start") {
@@ -1280,7 +1326,7 @@ export class InteractiveMode implements SessionMode {
       this.updateStatusIndicator();
     } else if (chunk.type === "data-context-usage" && this.snapshot) {
       const contextUsage = chunk.data as LocalContextUsage;
-      this.snapshot = { ...this.snapshot, contextUsage };
+      this.setSnapshot({ ...this.snapshot, contextUsage });
       this.ui.requestRender();
     } else if (chunk.type === "finish") {
       this.turnStartedAt = undefined;
@@ -1292,7 +1338,16 @@ export class InteractiveMode implements SessionMode {
     else this.chatContainer.onChunk(chunk);
   }
 
+  private setSnapshot(snapshot: SessionView) {
+    // The first send assigns an ID before the host measures context.
+    this.newChat = !snapshot.contextUsage && (this.newChat || !snapshot.id);
+    this.snapshot = snapshot;
+  }
+
   update(snapshot: SessionView) {
+    if (this.snapshot?.turnId !== snapshot.turnId || this.snapshot?.status !== snapshot.status) this.disarmQuit();
+    if (this.selectors.runningTurn && (snapshot.status !== "running" || snapshot.turnId !== this.selectors.runningTurn))
+      this.dismiss();
     if (this.snapshot?.turnId !== snapshot.turnId || (snapshot.status !== "running" && snapshot.status !== "waiting")) {
       this.turnStartedAt = undefined;
       this.settingsFrame = undefined;
@@ -1307,7 +1362,7 @@ export class InteractiveMode implements SessionMode {
       this.footerData = new FooterDataProvider(snapshot.workspace);
       this.footerData.onBranchChange(() => this.ui.requestRender());
     }
-    this.snapshot = snapshot;
+    this.setSnapshot(snapshot);
     this.updateEditorBorderColor();
     if (this.isInitialized && !this.external) this.report(snapshot);
     this.pending = snapshot.pendingInputs.filter((input) => input.state === "accepted");
@@ -1321,6 +1376,7 @@ export class InteractiveMode implements SessionMode {
   }
   leaveSession() {
     this.snapshot = undefined;
+    this.newChat = false;
     this.close();
   }
   close = () => {
@@ -1329,6 +1385,7 @@ export class InteractiveMode implements SessionMode {
       this.showHeader();
     }
     this.lifetime.abort();
+    this.disarmQuit();
     this.chatContainer.cancelExpansion();
     this.cancelPaste();
     this.selectors.dispose();
@@ -1345,6 +1402,6 @@ export class InteractiveMode implements SessionMode {
     this.selectors.dock.addChild(new Spacer(1));
     if (!this.external) this.stopInteractiveTui();
     if (this.snapshot?.id)
-      process.stderr.write(theme.fg("dim", "继续对话  ") + "comer resume " + safeText(this.snapshot.id) + "\n");
+      process.stderr.write(theme.fg("dim", "Resume session  ") + "comer resume " + safeText(this.snapshot.id) + "\n");
   };
 }

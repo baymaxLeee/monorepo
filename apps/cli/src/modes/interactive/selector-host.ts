@@ -21,6 +21,7 @@ export class LoadingSelector extends ThemedText {
 export class SelectorHost {
   readonly dock = new Container();
   interaction?: string;
+  runningTurn?: string;
   private active?: { controller: AbortController; dispose?: () => void };
 
   constructor(
@@ -39,6 +40,7 @@ export class SelectorHost {
   dispose() {
     const active = this.active;
     this.active = undefined;
+    this.runningTurn = undefined;
     active?.controller.abort();
     active?.dispose?.();
     this.dock.clear();

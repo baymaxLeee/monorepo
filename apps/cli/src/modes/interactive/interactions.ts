@@ -18,10 +18,13 @@ export function approvalDetail(input: unknown, prompt: string) {
   if (!parsed.success) return JSON.stringify(input, null, 2);
   const { command, workdir, sandbox_permissions, justification, ...rest } = parsed.data;
   const lines = ["  $ " + command.replaceAll("\n", "\n    ")];
-  if (workdir !== undefined) lines.push("  工作目录  " + workdir);
+  if (workdir !== undefined) lines.push("  Working directory  " + workdir);
   if (sandbox_permissions !== undefined)
-    lines.push("  权限  " + (sandbox_permissions === "require_escalated" ? "沙箱外执行" : sandbox_permissions));
-  if (justification && justification !== prompt) lines.push("  原因  " + justification);
+    lines.push(
+      "  Permissions  " +
+        (sandbox_permissions === "require_escalated" ? "Run outside the sandbox" : sandbox_permissions),
+    );
+  if (justification && justification !== prompt) lines.push("  Reason  " + justification);
   if (Object.keys(rest).length) lines.push(JSON.stringify(rest, null, 2));
   return lines.join("\n");
 }
@@ -47,14 +50,17 @@ export function presentInteraction(
       const progress = items.length > 1 ? values.length + 1 + "/" + items.length + "  " : "";
       const prompt = progress + (question.header ? question.header + " · " : "") + question.question;
       ui.select({
-        title: "选择回答",
+        title: "Choose an answer",
         prompt,
-        items: [...question.options.map((o) => ({ label: o.label, detail: o.description })), { label: "自己填写" }],
+        items: [
+          ...question.options.map((o) => ({ label: o.label, detail: o.description })),
+          { label: "Write your own answer" },
+        ],
         selected: 0,
         choose(index) {
           const answer = question.options[index];
           if (answer) next(answer.label);
-          else ui.ask("输入回答", next, prompt);
+          else ui.ask("Enter your answer", next, prompt);
         },
       });
     };
@@ -68,7 +74,7 @@ export function presentInteraction(
     return false;
   const items = interactionChoices(binding);
   ui.select({
-    title: request.title ?? "需要授权",
+    title: request.title ?? "Approval required",
     prompt: request.prompt,
     detail: approvalDetail(input, request.prompt),
     items,

@@ -28,7 +28,7 @@ export async function handleCommand(
       if (!ui || !output.snapshot) return;
       if (action.action !== "effort" && !ui.models.length) {
         return ui.selectors.load(
-          "正在加载模型…",
+          "Loading models…",
           async (signal) => {
             const items = await load(signal);
             if (signal.aborted) return;
@@ -36,7 +36,7 @@ export async function handleCommand(
             ui.dismiss();
             enqueue(action);
           },
-          (error) => output.reportError(error instanceof Error ? error.message : "无法加载模型"),
+          (error) => output.reportError(error instanceof Error ? error.message : "Could not load models."),
         );
       }
       return session.configure({ type: "model", ...cycleSetting(action.action, output.snapshot, ui) });
@@ -49,7 +49,7 @@ export async function handleCommand(
   if (!text || ui?.command(text)) return;
   if (ui && text === "/scoped-models") return ui.showModelsSelector(ui.models, load);
   if (text === "/stop") {
-    if (!target) throw new Error("没有可停止的轮次");
+    if (!target) throw new Error("No active turn to stop.");
     return session.stop(target);
   }
   if (text === "/respond") return output.present(true);
@@ -57,12 +57,12 @@ export async function handleCommand(
   if (/^\/(?:model|thinking|permissions)(?:\s|$)/.test(text))
     return settings(text, output.snapshot!, ui, load, enqueue);
   if (text === "/steer" || text.startsWith("/steer ")) {
-    if (!target) throw new Error("当前没有可追加指令的轮次");
+    if (!target) throw new Error("No active turn to steer.");
     text = text.slice(6).trim();
     if (!text && ui)
-      return ui.ask("输入追加指令", (line) => enqueue({ type: "input", line: "/steer " + line, target }));
-    if (!text) throw new Error("请输入追加指令");
-  } else if (text.startsWith("/")) throw new Error("未知命令，输入 / 查看可用命令");
+      return ui.ask("Add instructions", (line) => enqueue({ type: "input", line: "/steer " + line, target }));
+    if (!text) throw new Error("Enter instructions for the current turn.");
+  } else if (text.startsWith("/")) throw new Error("Unknown command. Type / to see available commands.");
   // Image positions belong to the submitted line, including any /steer prefix.
   const offset = action.line.trimEnd().length - text.length;
   const images = action.draft?.images.map(({ start, end, path }) => ({

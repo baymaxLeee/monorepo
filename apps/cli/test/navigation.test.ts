@@ -87,7 +87,7 @@ it("the default screen clicks only the selected turn and Ctrl+O toggles all", ({
     key("\x1b[<0;" + column + ";" + (row + 1) + "M");
     return key("\x1b[<0;" + column + ";" + (row + 1) + "m").join("\n");
   };
-  const second = frame.findLastIndex((line) => line.includes("执行过程"));
+  const second = frame.findLastIndex((line) => line.includes("Steps"));
   expect(second).toBeGreaterThan(0);
   const opened = click(second, 60);
   expect(opened).toContain("过程乙");
@@ -123,7 +123,7 @@ function turnList(onTestFinished: TestContext["onTestFinished"], rows = 36) {
 
 it("captures a left press on the folded header across motion reports and buttonless releases", ({ onTestFinished }) => {
   const { key, setText } = turnList(onTestFinished);
-  const y = key("draft").findIndex((line) => line.includes("点击展开")) + 1;
+  const y = key("draft").findIndex((line) => line.includes("Click to expand")) + 1;
   key(`\x1b[<0;17;${y}M`);
   key(`\x1b[<32;17;${y}M`);
   const opened = key(`\x1b[<3;17;${y}m`);
@@ -138,8 +138,8 @@ it("captures a left press on the folded header across motion reports and buttonl
 it("highlights only the pointer's disclosure row and clears it on the body and input dock", ({ onTestFinished }) => {
   const { key, screen } = turnList(onTestFinished);
   const text = key("draft");
-  const y = text.findIndex((line) => line.includes("点击展开")) + 1;
-  const other = text.findLastIndex((line) => line.includes("点击展开")) + 1;
+  const y = text.findIndex((line) => line.includes("Click to expand")) + 1;
+  const other = text.findLastIndex((line) => line.includes("Click to expand")) + 1;
   const move = (row: number) => {
     key(`\x1b[<35;23;${row}M`);
     return screen.getScreenLines().map((line) => /\x1b\[(?:48;|7m)/.test(line));
@@ -151,7 +151,7 @@ it("highlights only the pointer's disclosure row and clears it on the body and i
     inverse.mockRestore();
   });
   expect(move(y)[y - 1]).toBe(colorEnabled);
-  expect(inverse).toHaveBeenCalledWith(expect.stringContaining("点击展开"));
+  expect(inverse).toHaveBeenCalledWith(expect.stringContaining("Click to expand"));
   expect(move(other)[y - 1]).toBe(false);
   expect(move(other)[other - 1]).toBe(colorEnabled);
   expect(move(other + 2)[other - 1]).toBe(false);
@@ -166,17 +166,17 @@ it("drops the themed hover background when the header moves away from the pointe
     setTheme("system");
   });
   screen.invalidate();
-  const y = key("draft").findLastIndex((line) => line.includes("点击展开")) + 1;
+  const y = key("draft").findLastIndex((line) => line.includes("Click to expand")) + 1;
   const background = () =>
     screen
       .getScreenLines()
-      .findLast((line) => line.includes("执行过程"))
+      .findLast((line) => line.includes("Steps"))
       ?.includes(theme.getBgAnsi("selectedBg"));
   key(`\x1b[<35;45;${y}M`);
   expect(background()).toBe(colorEnabled);
   key(`\x1b[<0;45;${y}M`);
   const expanded = key(`\x1b[<0;45;${y}m`);
-  const next = expanded.findIndex((line) => line.includes("点击收起")) + 1;
+  const next = expanded.findIndex((line) => line.includes("Click to collapse")) + 1;
   expect(next).toBeGreaterThan(0);
   expect(next).toBeLessThan(y);
   screen.renderNow();
@@ -190,13 +190,13 @@ it("drops the themed hover background when the header moves away from the pointe
 
 it("reveals the process when a long transcript puts a folded heading just above the dock", ({ onTestFinished }) => {
   const { key } = turnList(onTestFinished, 15);
-  const y = key("draft").findLastIndex((line) => line.includes("点击展开")) + 1;
+  const y = key("draft").findLastIndex((line) => line.includes("Click to expand")) + 1;
   expect(y).toBeGreaterThan(0);
   key(`\x1b[<0;11;${y}M`);
   const open = key(`\x1b[<0;11;${y}m`);
-  expect(open.join("")).toContain("点击收起");
+  expect(open.join("")).toContain("Click to collapse");
   expect(open.join("")).toContain("detail last");
-  const next = open.findIndex((line) => line.includes("点击收起")) + 1;
+  const next = open.findIndex((line) => line.includes("Click to collapse")) + 1;
   key(`\x1b[<0;11;${next}M`);
   expect(key(`\x1b[<0;11;${next}m`).join("")).toContain("reply last");
 });
@@ -225,7 +225,7 @@ it("clicks one tool result independently of its turn and sibling", ({ onTestFini
     frame = key("\x1b[<0;6;" + y + "m");
     return frame.join("\n");
   };
-  expect(click("执行过程")).not.toContain("head-A");
+  expect(click("Steps")).not.toContain("head-A");
   expect(click("last-A")).toContain("head-A");
   expect(frame.join("")).not.toContain("head-B");
   expect(click("last-A")).not.toContain("head-A");
@@ -242,14 +242,14 @@ it("keeps the clicked heading in place when a long process expands above the doc
     metadata: { status: "completed" },
     parts: [{ type: "text", text: "工具详情\n".repeat(50) }, { type: "step-start" }, { type: "text", text: "完成" }],
   });
-  const row = key("draft").findIndex((line) => line.includes("执行过程"));
+  const row = key("draft").findIndex((line) => line.includes("Steps"));
   const click = () => {
     key("\x1b[<0;2;" + (row + 1) + "M");
     return key("\x1b[<0;2;" + (row + 1) + "m");
   };
-  expect(click()[row]).toContain("点击收起");
+  expect(click()[row]).toContain("Click to collapse");
   expect(screen.isFollowingOutput).toBe(false);
-  expect(click()[row]).toContain("点击展开");
+  expect(click()[row]).toContain("Click to expand");
   expect(screen.isFollowingOutput).toBe(true);
 });
 

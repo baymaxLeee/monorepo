@@ -12,7 +12,9 @@ export function platformLogin(origin: string, signal: AbortSignal, connect?: (lo
     connect && (({ accessToken, expiresAt }, expectedScope) => connect({ accessToken, expiresAt, expectedScope })),
   );
   function authorize(url: string) {
-    process.stderr.write("请在本机浏览器确认 Comer 登录。若未自动打开，请访问\n" + url + "\n");
+    process.stderr.write(
+      "Confirm your Comer sign-in in the browser. If it doesn't open, visit this link on this computer.\n" + url + "\n",
+    );
     openBrowser(url);
   }
   async function authenticate(interactive = false, rejectedToken?: string) {
@@ -21,7 +23,7 @@ export function platformLogin(origin: string, signal: AbortSignal, connect?: (lo
       rejectedToken,
     );
     const expectedScope = sessionScope(origin, user);
-    if (!expectedScope) throw new Error("请在网页选择有效团队后重新登录");
+    if (!expectedScope) throw new Error("Select a valid team in the browser and sign in again.");
     return { accessToken, expiresAt, expectedScope };
   }
   return { authenticate, logout: native.logout };

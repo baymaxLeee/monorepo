@@ -1,7 +1,7 @@
 import { Container, getKeybindings, Spacer, Text, truncateToWidth, type TuiMouseEvent } from "#tui";
 
 import { safeText } from "../../../core/messages.ts";
-import { theme } from "../theme/theme.ts";
+import { theme, type ThemeColor } from "../theme/theme.ts";
 import { DynamicBorder } from "./dynamic-border.ts";
 import { keyHint, keyDisplayText, rawKeyHint } from "./keybinding-hints.ts";
 
@@ -9,7 +9,7 @@ export interface Picker {
   title: string;
   prompt?: string;
   detail?: string;
-  items: readonly { label: string; detail?: string }[];
+  items: readonly { label: string; detail?: string; labelColor?: ThemeColor }[];
   selected: number;
   choose(index: number): void;
   cancel?(): void;
@@ -20,7 +20,7 @@ export class InteractionSelectorComponent {
   readonly capturesViewportInput = true;
   private selectedIndex: number;
   private readonly border = new DynamicBorder();
-  private readonly options: string[];
+  private readonly options: Picker["items"];
   private offset = 0;
   private pageSize = 1;
   private revealSelection = false;
@@ -33,7 +33,11 @@ export class InteractionSelectorComponent {
     private readonly availableRows: (width: number) => number,
   ) {
     this.selectedIndex = picker.selected;
-    this.options = picker.items.map(({ label, detail }) => safeText(detail ? `${label}  ${detail}` : label));
+    this.options = picker.items.map(({ label, detail, labelColor }) => ({
+      label: safeText(label),
+      detail: detail && safeText(detail),
+      labelColor,
+    }));
     this.content.addChild(new Text(theme.fg("accent", theme.bold(safeText(picker.title))), 1, 0));
     for (const paragraph of [picker.prompt, picker.detail]) {
       if (!paragraph) continue;
@@ -50,10 +54,15 @@ export class InteractionSelectorComponent {
     const body = this.content.render(width);
     const choices: string[] = [];
     let selectedRow = 0;
-    for (const [index, label] of this.options.entries()) {
+    for (const [index, { label, detail, labelColor }] of this.options.entries()) {
       const selected = index === this.selectedIndex;
       if (selected) selectedRow = choices.length;
-      const text = selected ? theme.fg("accent", "→ " + label) : theme.fg("text", "  " + label);
+      const color = selected ? "accent" : "text";
+      const prefix = selected ? "→ " : "  ";
+      const description = detail ? "  " + detail : "";
+      const text = labelColor
+        ? theme.fg(color, prefix) + theme.fg(labelColor, label) + theme.fg(color, description)
+        : theme.fg(color, prefix + label + description);
       choices.push(...new Text(text, 1, 0).render(width));
     }
     const rows = Math.max(3, this.availableRows(width));
@@ -106,7 +115,8 @@ export class InteractionSelectorComponent {
       this.selectedIndex = Math.min(this.options.length - 1, this.selectedIndex + 1);
       this.revealSelection = true;
     } else if (kb.matches(keyData, "tui.select.confirm") || keyData === "\n") {
-      if (this.options[this.selectedIndex]) this.onSelectCallback(this.selectedIndex);
+      const option = this.options[this.selectedIndex];
+      if (option?.label || option?.detail) this.onSelectCallback(this.selectedIndex);
     } else if (kb.matches(keyData, "tui.select.cancel")) {
       this.onCancelCallback();
     }

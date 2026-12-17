@@ -45,7 +45,7 @@ export class AgentSession {
     this.output.present();
   }
   async getSnapshot() {
-    if (!this.id) throw new Error("尚无会话历史");
+    if (!this.id) throw new Error("No session history yet.");
     return (await this.connection()).call<LocalSessionSnapshot>("get", { id: this.id });
   }
   async navigate(destination: Exclude<SessionDestination, { type: "new" }>) {
@@ -70,7 +70,7 @@ export class AgentSession {
     this.output.refresh(await this.getSnapshot());
   }
   async send(draft: DraftPart[], target: string | null, mode: LocalPendingInput["mode"] = "follow-up") {
-    if (!target && mode === "next-turn") throw new Error("当前轮次已经结束，请重新发送");
+    if (!target && mode === "next-turn") throw new Error("The turn has ended. Send the message again.");
     const { output } = this;
     const materialize = await prepareDraft(draft);
     const client = await this.connection();
@@ -96,7 +96,7 @@ export class AgentSession {
         output.mode.onAccepted?.();
       } else {
         const segment = await client.call<string | null>("send", { id, messageId, parts });
-        if (!segment) throw new Error("消息未取得执行权，请重新打开会话");
+        if (!segment) throw new Error("The message could not start a turn. Reopen the session.");
         if (fresh) {
           output.mode.session?.(id);
           if (output.snapshot) output.snapshot.id = id;

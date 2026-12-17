@@ -87,6 +87,10 @@ export class CustomEditor extends Editor {
     return super.getPaddingX() - PROMPT_WIDTH;
   }
 
+  get textInset(): number {
+    return super.getPaddingX();
+  }
+
   override render(width: number): string[] {
     // Use the editor's own padding so wrapping, mouse hits and IME placement share one layout.
     const rows = super.render(width);

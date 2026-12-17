@@ -91,7 +91,7 @@ export class RetryStatusIndicator extends StatusIndicator {
 
 export class CompactionStatusIndicator extends StatusIndicator {
   constructor(ui: TUI, colorFn?: (text: string) => string) {
-    const label = "Auto-compacting..." + cancelHint();
+    const label = "Compacting context..." + cancelHint();
     super(
       "compaction",
       ui,

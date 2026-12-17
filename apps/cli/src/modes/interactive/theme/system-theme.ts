@@ -98,6 +98,9 @@ const TOKEN_FAMILIES: Record<ThemeToken, FamilyName> = {
 
   accent: "violet",
   editorAttachment: "calamine",
+  footerModel: "yellow",
+  footerWorkspace: "green",
+  footerUsage: "orange",
   borderAccent: "violet",
   customMessageLabel: "violet",
   mdCode: "violet",
@@ -128,7 +131,12 @@ const TOKEN_FAMILIES: Record<ThemeToken, FamilyName> = {
 };
 
 /** Palette slots for tokens that would otherwise share a hue with a similar token. */
-const TOKEN_SLOTS: Partial<Record<ThemeToken, number>> = { syntaxString: 2, syntaxNumber: 5, searchMatchBg: 3 };
+const TOKEN_SLOTS: Partial<Record<ThemeToken, number>> = {
+  syntaxString: 2,
+  syntaxNumber: 5,
+  searchMatchBg: 3,
+  footerUsage: 6,
+};
 
 // ============================================================================
 // Contrast levels and rules
@@ -292,7 +300,7 @@ const each = (tokens: ThemeToken[], on: Surface[], level: Level): Rule[] =>
 const RULES: Rule[] = [
   ...each(PANELS, ["background"], "panel"),
   { token: "text", on: ["background"], level: "text" },
-  { token: "editorAttachment", on: ["background"], level: "emphasis" },
+  ...each(["editorAttachment", "footerModel", "footerWorkspace", "footerUsage"], ["background"], "emphasis"),
   { token: "text", on: ["selectedBg"], level: "textOnPanel" },
   { token: "userMessageText", on: ["userMessageBg"], level: "textOnPanel" },
   { token: "toolTitle", on: TOOL_PANELS, level: "textOnPanel" },

@@ -3,6 +3,9 @@ import { parseArgs } from "node:util";
 
 import { configuredPlatform, defaultPlatform } from "@repo/runtime-local/platform-url";
 import { z } from "zod";
+
+import { BUILTIN_SLASH_COMMANDS } from "../core/slash-commands.ts";
+
 export const help = [
   "Comer",
   "",
@@ -10,17 +13,26 @@ export const help = [
   "comer login | logout",
   "comer list",
   "comer resume [SESSION] [--tui-mode fullscreen|regular]",
-  'comer exec [--session SESSION | --provider ID [--workspace DIR]] "消息"',
+  'comer exec [--session SESSION | --provider ID [--workspace DIR]] "message"',
   "comer stop SESSION --turn TURN",
   "",
-  "在系统浏览器登录 Comer，与桌面应用共享本机凭据。脚本请先执行 comer login。--json 输出 JSON Lines。",
-  "首次发送时默认授权读写启动目录，--workspace DIR 可改选项目。继续会话沿用原项目。",
-  "模型请求会发送到平台。新会话使用审批模式。",
-  "输入 / 查看命令，Tab 补全，Enter 选择。支持 /settings、/model、/scoped-models、/thinking、/permissions、/respond、/steer、/stop、/session、/copy、/hotkeys、/reload、/resume、/new、/fork、/clone、/tree 和 /quit。",
-  "交互式新会话自动使用默认对话模型和中等推理强度，输入 /model 或 /thinking 可以调整。",
-  "交互模式默认全屏。点击执行过程切换当前轮次，Ctrl+O 切换全部。/settings 可切换终端原生滚动。",
-  "按 Ctrl+V 粘贴图片，或拖入文件、输入 @./路径。Ctrl+J 换行。运行中 Enter 追加指令，Alt+Enter 排到下一轮。",
-  "非终端可用 /choose 交互ID 选项ID、/answer 交互ID 文本。",
+  "Sign in through your browser. Comer shares credentials with the desktop app.",
+  "Run comer login before using scripts. Use --json for JSON Lines output.",
+  "Your first message grants read and write access to the current directory.",
+  "Use --workspace DIR to choose another directory. Resuming keeps the original workspace.",
+  "Model requests go to the platform. New sessions start in Request approval mode.",
+  "",
+  "Interactive sessions start with the default chat model and medium reasoning.",
+  "Type / to browse commands, Tab to complete, and Enter to select.",
+  BUILTIN_SLASH_COMMANDS.map(({ name }) => "/" + name).join("  "),
+  "",
+  "Fullscreen is the default. Use /settings to switch to native terminal scrolling.",
+  "Click Steps to toggle one turn or press Ctrl+O to toggle all turns.",
+  "Paste an image with Ctrl+V, drop files, or type @./path. Ctrl+J inserts a newline.",
+  "While working, Enter adds instructions and Alt+Enter queues the next turn.",
+  "With an empty draft, Ctrl+C offers to cancel, run in the background, or cancel and exit.",
+  "When idle, press Ctrl+C twice to exit.",
+  "In a pipe, use /choose INTERACTION_ID OPTION_ID or /answer INTERACTION_ID TEXT.",
 ].join("\n");
 
 export async function parseCliArgs(argv: string[]) {
@@ -41,7 +53,7 @@ export async function parseCliArgs(argv: string[]) {
     console.log(help);
     return;
   }
-  if (process.platform !== "darwin") throw new Error("本地执行目前仅支持 macOS");
+  if (process.platform !== "darwin") throw new Error("Local execution requires macOS.");
   const [command = "chat", ...args] = positionals;
   const interactive = command === "resume" || command === "chat";
   const terminal = !!process.stdin.isTTY;
@@ -68,7 +80,7 @@ export async function parseCliArgs(argv: string[]) {
   const url = configuredPlatform();
   const origin = url.origin;
   if (url.protocol === "http:" && origin === defaultPlatform)
-    process.stderr.write("警告：正在使用未加密的 HTTP 测试平台 " + origin + "，请勿使用正式账号。\n");
+    process.stderr.write("Warning: " + origin + " uses unencrypted HTTP. Use a test account only.\n");
   const workspace = creating ? await realpath(values.workspace ?? process.cwd()) : null;
 
   return {

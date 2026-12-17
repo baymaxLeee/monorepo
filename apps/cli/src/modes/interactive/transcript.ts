@@ -105,7 +105,7 @@ export class Transcript extends Container {
     const path = safeText(data.workspace_path).replace(/\s+/gu, " ").trim();
     if (!path) return;
     this.streamingMessage = undefined;
-    this.turn().file(id ?? path, new ThemedText(() => accent("文件  ") + path, 1, 0));
+    this.turn().file(id ?? path, new ThemedText(() => accent("File  ") + path, 1, 0));
     this.refresh();
   }
 
@@ -383,7 +383,7 @@ export class Transcript extends Container {
         ? hyperlink(label, target)
         : label;
     this.streamingMessage = undefined;
-    this.turn().file("source:" + part.sourceId, new ThemedText(() => accent("来源  ") + text, 1, 0));
+    this.turn().file("source:" + part.sourceId, new ThemedText(() => accent("Source  ") + text, 1, 0));
     this.refresh();
   }
 

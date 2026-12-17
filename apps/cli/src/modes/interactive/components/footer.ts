@@ -1,11 +1,14 @@
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { basename, isAbsolute, relative, resolve, sep } from "node:path";
 
 import { type Component, truncateToWidth, visibleWidth } from "#tui";
 
 import { safeText } from "../../../core/messages.ts";
 import type { SessionView } from "../../../core/settings.ts";
 import { statusLabels } from "../../../core/settings.ts";
+import { policyColors } from "../settings.ts";
 import { theme } from "../theme/theme.ts";
+import { keyDisplayText } from "./keybinding-hints.ts";
+
 /**
  * Sanitize text for display in a single-line status.
  * Removes newlines, tabs, carriage returns, and other control characters.
@@ -44,111 +47,132 @@ export function formatCwdForFooter(cwd: string, home: string | undefined): strin
 }
 
 const categoryNames = {
-  system: "系统提示",
-  tools: "工具定义",
-  rules: "项目规则",
-  skills: "技能",
+  system: "System prompt",
+  tools: "Tool definitions",
+  rules: "Project rules",
+  skills: "Skills",
   mcp: "MCP",
-  memory: "记忆",
-  conversation: "对话",
+  memory: "Memory",
+  conversation: "Conversation",
 };
-export function contextLabel({ contextUsage: u }: SessionView) {
-  if (!u || u.contextWindow <= 0) return "尚无上下文统计";
-  const ratio = u.usedTokens / u.contextWindow;
-  const label = "上下文 " + (u.estimated ? "约 " : "") + Math.round(100 * ratio) + "%";
-  const filled = Math.max(0, Math.min(20, Math.round(20 * ratio)));
+const initialUsage = "0% used";
+const initialContext = { full: `Context ${initialUsage}`, compact: "0%", used: "0%", color: "footerUsage" } as const;
+
+export function contextLabel({ contextUsage: u }: SessionView, newChat: boolean) {
+  if (!u || u.contextWindow <= 0) return newChat ? initialUsage : "No usage data yet";
+  const percent = (100 * u.usedTokens) / u.contextWindow;
+  const label = (u.estimated ? "~" : "") + percent.toFixed(1) + "% used";
+  const filled = Math.max(0, Math.min(20, Math.round(percent / 5)));
   return [
     label + "  " + u.usedTokens + " / " + u.contextWindow + " tokens",
     "█".repeat(filled) + "░".repeat(20 - filled),
-    "自动压缩阈值 " + u.autoCompactAt,
+    "Compaction threshold  " + u.autoCompactAt + " tokens",
     ...u.categories.map(
       (c) => categoryNames[c.id] + "  " + c.tokens + "  " + ((100 * c.tokens) / u.contextWindow).toFixed(1) + "%",
     ),
-    ...(u.compacted ? ["已压缩"] : []),
+    ...(u.compacted ? ["History compacted"] : []),
   ].join("\n");
 }
 
+interface FooterData {
+  state: SessionView;
+  newChat: boolean;
+  model: string;
+  branch: string | null | undefined;
+  inset: number;
+  quitPending: boolean;
+}
+
+const separator = " • ";
+const gap = visibleWidth(separator);
+function joinGroups(...groups: string[]) {
+  return groups.filter(Boolean).join(theme.fg("dim", separator));
+}
+
+function workspaceLabel({ state, branch }: FooterData, width: number) {
+  if (width <= 0) return "";
+  const pwd = sanitizeStatusText(
+    safeText(formatCwdForFooter(state.workspace, process.env.HOME || process.env.USERPROFILE)),
+  );
+  const suffix = branch ? ` (${sanitizeStatusText(safeText(branch))})` : "";
+  const project = basename(pwd) || pwd;
+  const path = [pwd + suffix, project + suffix, project].find((text) => visibleWidth(text) <= width);
+  return path ? theme.fg("footerWorkspace", path) : "";
+}
+
+function usageLabels({ state, newChat }: FooterData) {
+  const usage = state.contextUsage;
+  if (!usage || usage.contextWindow <= 0) return newChat ? initialContext : undefined;
+  const percent = (100 * usage.usedTokens) / usage.contextWindow;
+  const used = `${percent.toFixed(1)}%`;
+  const capacity = formatTokens(usage.contextWindow);
+  const full = `Context ${capacity} used ${used}`;
+  const compact = `${capacity} ${used}`;
+  const color = percent > 90 ? "error" : percent > 70 ? "warning" : "footerUsage";
+  return { full, compact, used, color } as const;
+}
+
+function footerLine(data: FooterData, width: number) {
+  const { state, quitPending } = data;
+  if (quitPending) {
+    const key = theme.bold(theme.fg("accent", keyDisplayText("app.clear")));
+    const running = state.status === "running";
+    const hint =
+      theme.fg("muted", "Press ") + key + theme.fg("muted", running ? " again for task options" : " again to exit");
+    return visibleWidth(hint) <= width ? hint : key + theme.fg("muted", running ? " menu" : " to exit");
+  }
+
+  const labels = statusLabels(state);
+  const policy = theme.fg(policyColors[state.authorizationMode], labels.policy);
+  const status = labels.state && theme.fg("dim", labels.state);
+  const available = width - (status ? visibleWidth(labels.state) + gap : 0);
+  if (available <= 0) return status;
+
+  const name = sanitizeStatusText(safeText(data.model));
+  const effort = state.reasoningEffort === "none" ? " thinking off" : " " + state.reasoningEffort;
+  const model = name + effort;
+  const room = available - visibleWidth(labels.policy) - gap;
+  // Keep a non-default permission visible even when the model no longer fits.
+  if (room < visibleWidth(effort) + 3 && state.authorizationMode === "ask-for-approval") {
+    return joinGroups(theme.fg("footerModel", truncateToWidth(model, available, "…")), status);
+  }
+  if (room <= 0) return status && visibleWidth(labels.policy) > available ? status : joinGroups(policy, status);
+
+  const usage = usageLabels(data);
+  const usageRoom = room - visibleWidth(model) - gap;
+  const pathRoom = usageRoom - (usage ? visibleWidth(usage.full) + gap : 0);
+  let usageText = usage?.full ?? "";
+  if (usage && visibleWidth(usage.full) > usageRoom) {
+    usageText = visibleWidth(usage.compact) <= usageRoom ? usage.compact : usage.used;
+    if (visibleWidth(usageText) > room) return joinGroups(policy, status);
+  }
+  const modelRoom = room - (usage ? visibleWidth(usageText) + gap : 0);
+  const nameRoom = modelRoom - visibleWidth(effort);
+  const modelLabel =
+    nameRoom >= 3
+      ? truncateToWidth(name, nameRoom, "…") + effort
+      : modelRoom > 1
+        ? truncateToWidth(name, modelRoom, "…")
+        : "";
+  return joinGroups(
+    modelLabel && theme.fg("footerModel", modelLabel),
+    policy,
+    usage ? theme.fg(usage.color, usageText) : "",
+    workspaceLabel(data, pathRoom),
+    status,
+  );
+}
+
 export class FooterComponent implements Component {
-  constructor(
-    private readonly status: () => SessionView | undefined,
-    private readonly modelName: (id: string) => string,
-    private readonly getGitBranch: () => string | null | undefined,
-  ) {}
+  constructor(private readonly read: () => FooterData | { inset: number } | undefined) {}
   invalidate(): void {}
   render(width: number): string[] {
-    const state = this.status();
-    if (!state) return [];
-    const { contextUsage } = state;
-    let pwd = sanitizeStatusText(
-      safeText(formatCwdForFooter(state.workspace, process.env.HOME || process.env.USERPROFILE)),
-    );
-    const branch = this.getGitBranch();
-    if (branch) pwd = `${pwd} (${sanitizeStatusText(safeText(branch))})`;
-    if (state.title) pwd = `${pwd} • ${sanitizeStatusText(safeText(state.title))}`;
-    const statsParts = [];
-    if (contextUsage && contextUsage.contextWindow > 0) {
-      const { contextWindow, usedTokens, autoCompactAt } = contextUsage;
-      const contextPercentValue = (100 * usedTokens) / contextWindow;
-      const autoIndicator = autoCompactAt ? " (auto)" : "";
-      const display = `${contextPercentValue.toFixed(1)}%/${formatTokens(contextWindow)}${autoIndicator}`;
-      if (contextPercentValue > 90) statsParts.push(theme.fg("error", display));
-      else if (contextPercentValue > 70) statsParts.push(theme.fg("warning", display));
-      else statsParts.push(display);
-    }
-
-    const labels = statusLabels(state);
-    if (state.status !== "idle") statsParts.push(labels.state);
-    statsParts.push(state.authorizationMode === "full-access" ? theme.fg("warning", labels.policy) : labels.policy);
-    let statsLeft = statsParts.join(" ");
-
-    // Add model name on the right side, plus thinking level if model supports it
-    const modelName = sanitizeStatusText(safeText(this.modelName(state.providerId)));
-
-    let statsLeftWidth = visibleWidth(statsLeft);
-
-    // If statsLeft is too wide, truncate it
-    if (statsLeftWidth > width) {
-      statsLeft = truncateToWidth(statsLeft, width, "...");
-      statsLeftWidth = visibleWidth(statsLeft);
-    }
-
-    // Calculate available space for padding (minimum 2 spaces between stats and model)
-    const minPadding = 2;
-
-    const thinkingLevel = state.reasoningEffort;
-    const rightSide = thinkingLevel === "none" ? `${modelName} • thinking off` : `${modelName} • ${thinkingLevel}`;
-    const rightSideWidth = visibleWidth(rightSide);
-    const totalNeeded = statsLeftWidth + minPadding + rightSideWidth;
-
-    let statsLine: string;
-    if (totalNeeded <= width) {
-      // Both fit - add padding to right-align model
-      const padding = " ".repeat(width - statsLeftWidth - rightSideWidth);
-      statsLine = statsLeft + padding + rightSide;
-    } else {
-      // Need to truncate right side
-      const availableForRight = width - statsLeftWidth - minPadding;
-      if (availableForRight > 0) {
-        const truncatedRight = truncateToWidth(rightSide, availableForRight, "");
-        const truncatedRightWidth = visibleWidth(truncatedRight);
-        const padding = " ".repeat(Math.max(0, width - statsLeftWidth - truncatedRightWidth));
-        statsLine = statsLeft + padding + truncatedRight;
-      } else {
-        // Not enough space for right side at all
-        statsLine = statsLeft;
-      }
-    }
-
-    // Apply dim to each part separately. statsLeft may contain color codes (for context %)
-    // that end with a reset, which would clear an outer dim wrapper. So we dim the parts
-    // before and after the colored section independently.
-    const dimStatsLeft = theme.fg("dim", statsLeft);
-    const remainder = statsLine.slice(statsLeft.length); // padding + rightSide
-    const dimRemainder = theme.fg("dim", remainder);
-
-    const pwdLine = truncateToWidth(theme.fg("dim", pwd), width, theme.fg("dim", "..."));
-    const lines = [pwdLine, dimStatsLeft + dimRemainder];
-
-    return lines;
+    const data = this.read();
+    if (!data) return [];
+    const inset = Math.min(data.inset, Math.max(0, width - 1));
+    const available = width - inset;
+    const pad = " ".repeat(inset);
+    const line = "state" in data ? footerLine(data, available) : theme.fg(initialContext.color, initialContext.full);
+    return [visibleWidth(line) > available ? truncateToWidth(line, width, "…") : pad + line];
   }
 }

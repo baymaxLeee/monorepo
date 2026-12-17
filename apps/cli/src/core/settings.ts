@@ -11,18 +11,22 @@ export const effortLabels: Record<LocalReasoningEffort, string> = {
 };
 export const efforts = Object.keys(effortLabels) as LocalReasoningEffort[];
 export const policies = [
-  { id: "ask-for-approval", label: "请求批准", detail: "需要授权的操作由你决定" },
-  { id: "risk-based-approval", label: "帮我批准", detail: "自动审核常规操作，必要时仍会询问你" },
-  { id: "full-access", label: "完全访问", detail: "允许访问项目以外的文件和运行命令" },
+  { id: "ask-for-approval", label: "Request approval", detail: "Ask me before taking actions that require approval" },
+  {
+    id: "risk-based-approval",
+    label: "Auto-review",
+    detail: "Review routine actions automatically and ask me when needed",
+  },
+  { id: "full-access", label: "Full access", detail: "Allow file access and commands outside the workspace" },
 ] as const satisfies readonly { id: LocalAuthorizationMode; label: string; detail: string }[];
 
 const states = {
-  idle: "就绪",
-  running: "运行中",
-  waiting: "等待处理",
-  interrupted: "已中断",
-  cancelled: "已停止",
-  error: "执行失败",
+  idle: "",
+  running: "",
+  waiting: "Needs input",
+  interrupted: "Interrupted",
+  cancelled: "Cancelled",
+  error: "Failed",
 } satisfies Record<LocalSessionState["status"], string>;
 
 export type SessionView = Omit<LocalSessionState, "id" | "updatedAt"> & { id?: string; updatedAt?: string };

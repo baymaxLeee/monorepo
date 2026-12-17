@@ -13,10 +13,10 @@ export class PrintMode implements SessionMode {
     else (diagnostic ? process.stderr : process.stdout).write(safeText(text));
   }
   onAccepted() {
-    this.notice("追加指令已接纳，等待投递");
+    this.notice("Instructions queued for delivery.");
   }
   session(id: string) {
-    this.print({ type: "session", id }, "会话 " + id + "\n", true);
+    this.print({ type: "session", id }, "Session " + id + "\n", true);
   }
   summary(item: LocalSessionSummary) {
     this.print({ type: "summary", item }, [item.id, item.title, item.workspace].join("\t") + "\n");
@@ -41,7 +41,7 @@ export class PrintMode implements SessionMode {
     );
   }
   onWorkspace(workspace: string | null) {
-    this.print({ type: "workspace", workspace }, "项目 " + workspace + "\n", true);
+    this.print({ type: "workspace", workspace }, "Workspace " + workspace + "\n", true);
   }
   onHistory(message: SessionMessage) {
     const text = messageText(message.parts, false);
@@ -55,8 +55,8 @@ export class PrintMode implements SessionMode {
     const items = questions(input);
     const commands = interactionChoices(binding).map((o) => "/choose " + id + " " + o.id + "  " + o.label);
     if (items) commands.push("/answer " + id + " " + items.map((q) => q.question).join(" | "));
-    else if (allowFreeform || display === "text") commands.push("/answer " + id + " 文本");
-    if (!commands.length) commands.push("请在桌面端处理此交互");
+    else if (allowFreeform || display === "text") commands.push("/answer " + id + " TEXT");
+    if (!commands.length) commands.push("Respond in the desktop app.");
     this.print(
       { type: "interaction", binding, questions: items },
       "\n" + prompt + "\n" + commands.join("\n") + "\n",
@@ -64,21 +64,23 @@ export class PrintMode implements SessionMode {
     );
   }
   onChunk(chunk: SessionChunk) {
-    if (chunk.type === "tool-input-start") this.print(chunk, "\n工具 " + chunk.toolName + "\n", true);
+    if (chunk.type === "tool-input-start") this.print(chunk, "\nTool " + chunk.toolName + "\n", true);
     else if (chunk.type === "text-delta") this.print(chunk, chunk.delta);
     else if (chunk.type === "data-context-compaction") {
       const { state } = chunk.data as { state: string };
-      this.print(chunk, state === "started" ? "正在压缩上下文\n" : "上下文压缩完成\n", true);
+      this.print(chunk, state === "started" ? "Compacting context\n" : "Context compacted\n", true);
     } else if (chunk.type === "data-session-settings") {
       const { effectiveAt } = chunk.data as { effectiveAt: string };
-      this.print(chunk, effectiveAt === "next-step" ? "配置已更新，将在下次模型调用时生效\n" : "", true);
+      this.print(chunk, effectiveAt === "next-step" ? "Settings will apply on the next model call\n" : "", true);
     } else if (chunk.type === "data-model-retry") {
       const { state, attempt, maxAttempts } = chunk.data as { state: string; attempt: number; maxAttempts: number };
-      this.print(chunk, state === "retrying" ? `正在重试模型请求（${attempt}/${maxAttempts}）\n` : "", true);
+      this.print(chunk, state === "retrying" ? `Retrying model request (${attempt}/${maxAttempts})\n` : "", true);
     } else if (chunk.type === "steering-message")
       this.print(
         chunk,
-        "\n已投递 · " + chunk.parts.map((part) => (part.type === "text" ? part.text : "[附件]")).join("") + "\n",
+        "\nDelivered · " +
+          chunk.parts.map((part) => (part.type === "text" ? part.text : "[Attachment]")).join("") +
+          "\n",
         true,
       );
   }

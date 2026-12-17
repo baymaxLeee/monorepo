@@ -41,6 +41,9 @@ describe("fullscreen theme colors", () => {
     ["scrollbarTrack", "muted"],
     ["scrollbarThumb", "text"],
     ["editorAttachment", "syntaxVariable"],
+    ["footerModel", "syntaxType"],
+    ["footerWorkspace", "syntaxString"],
+    ["footerUsage", "syntaxNumber"],
   ] as const)("falls back to %s when omitted", (token, fallback) => {
     const themeJson = loadDarkTheme();
     themeJson.name = `missing-${token}-theme`;

@@ -18,7 +18,7 @@ export async function selectSession(
   const items: LocalSessionPage["items"] = [];
   for await (const item of listSessions(connection, signal)) items.push(item);
   if (signal.aborted) return;
-  if (!items.length) throw new Error("没有可恢复的本地会话");
+  if (!items.length) throw new Error("No local sessions to resume.");
   ui.selectSession({
     items,
     query,
@@ -38,12 +38,12 @@ export function openSessionSelector(
   enqueue: (destination: SessionDestination) => void,
 ) {
   const navigate = (destination: SessionDestination) => {
-    ui.loading("正在切换会话…");
+    ui.loading("Switching sessions…");
     enqueue(destination);
   };
   if (line === "/new") return navigate({ type: "new" });
   ui.selectors.load(
-    "正在加载会话…",
+    "Loading sessions…",
     async (signal) => {
       if (line.startsWith("/resume")) {
         await selectSession(await connection(), signal, ui, session.output.snapshot?.id, line.slice(7).trim(), (id) =>
@@ -53,10 +53,11 @@ export function openSessionSelector(
       }
       const snapshot = await session.getSnapshot();
       if (signal.aborted) return;
-      if (snapshot.status === "running" || snapshot.status === "waiting") throw new Error("请先结束当前轮次");
+      if (snapshot.status === "running" || snapshot.status === "waiting")
+        throw new Error("Finish the current turn first.");
       if (line === "/clone") {
         const leaf = snapshot.messages.at(-1);
-        if (leaf?.role !== "assistant") throw new Error("没有可复制的回答");
+        if (leaf?.role !== "assistant") throw new Error("No reply to clone.");
         return navigate({ type: "fork", target: leaf.id });
       }
       ui.dismiss();
@@ -64,6 +65,6 @@ export function openSessionSelector(
       if (line === "/fork") ui.showUserMessageSelector(tree, navigate);
       else ui.showTreeSelector(tree, navigate);
     },
-    (error) => ui.restore(line, error instanceof Error ? error.message : "无法加载会话"),
+    (error) => ui.restore(line, error instanceof Error ? error.message : "Could not load sessions."),
   );
 }

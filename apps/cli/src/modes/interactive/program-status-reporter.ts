@@ -38,7 +38,7 @@ export class ProgramStatusReporter {
   }
   private writeTitle() {
     const prefix =
-      this.reported === "running" ? frames[this.frame] + " " : this.reported === "waiting" ? "[!] 等待处理 " : "";
+      this.reported === "running" ? frames[this.frame] + " " : this.reported === "waiting" ? "[!] Needs input " : "";
     this.getTerminal().setTitle(prefix + this.title);
   }
   report(session?: TerminalSession) {

@@ -5,16 +5,20 @@ import { resolveRuntimeHome } from "@repo/runtime-local/home";
 
 import { providers } from "../core/model-registry.ts";
 import { platformLogin, type CliLogin } from "./auth-login.ts";
+import { runInBackground } from "./background.ts";
 
 export function sessionConnection(
   origin: string,
   signal: AbortSignal,
   needsConnection: boolean,
   emit: (event: LocalEvent & { source?: symbol }) => void,
+  expectedScope?: string,
 ) {
   const grant = ({ accessToken, expiresAt }: CliLogin) => ({ origin, accessToken, expiresAt });
   // Ignore late frames from the previous socket when navigating.
   async function open(auth: CliLogin) {
+    if (expectedScope && expectedScope !== auth.expectedScope)
+      throw new Error("The signed-in account or team changed. Sign in again.");
     const source = Symbol();
     const opened = await LocalClient.open(
       __dirname,
@@ -56,7 +60,10 @@ export function sessionConnection(
         if (error instanceof TransientAuthError && Date.parse(login.expiresAt) > Date.now()) return schedule();
         emit({
           type: "runtime-error",
-          message: error instanceof Error ? error.message : "登录续期失败，请重新登录并恢复会话",
+          message:
+            error instanceof Error
+              ? error.message
+              : "Could not refresh your login. Sign in again and resume the session.",
         });
       });
     });
@@ -96,10 +103,10 @@ export function sessionConnection(
       await renewal;
       signal.throwIfAborted();
       await syncAuthorization(candidate, login);
-      if (!next.connected || signal.aborted) throw new Error("本地连接已关闭");
+      if (!next.connected || signal.aborted) throw new Error("The local connection is closed.");
       const previous = active?.opened;
       active = candidate;
-      await previous?.close().catch(() => notice?.("旧会话连接已断开"));
+      await previous?.close().catch(() => notice?.("The previous session disconnected."));
       return { client: next, stream };
     } catch (error) {
       await next.close().catch(() => {});
@@ -123,12 +130,17 @@ export function sessionConnection(
     await Promise.allSettled([opening, renewal]);
     await active?.opened.close();
   }
+  function background(id: string, turnId: string) {
+    if (!active?.opened.connected) throw new Error("The local connection is closed.");
+    return runInBackground({ origin, scope: active.auth.expectedScope, id, turnId }, signal);
+  }
   return {
     start,
     logout,
     load,
     connection,
     replace,
+    background,
     close,
     get source() {
       return active?.source;

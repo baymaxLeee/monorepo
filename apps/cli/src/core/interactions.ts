@@ -30,12 +30,14 @@ export function interactionChoices({ request, approvalOptions }: LocalInteractio
     if (approvalOptions) {
       const grant = request.kind === "permission-grant";
       if (grant && id === "approve-for-session") {
-        label = "允许本会话";
         value.optionId = approvalOptions.acceptOptionId;
         value.data = { scope: "session" };
-      } else if (id === approvalOptions.acceptOptionId && label === "Allow") label = grant ? "允许本轮" : "允许一次";
-      else if (id === approvalOptions.declineOptionId && label === "Deny") label = "拒绝";
-      else if (id === approvalOptions.sessionOptionId && label === "Allow for session") label = "本会话允许";
+      } else if (id === approvalOptions.acceptOptionId && label === "Allow") {
+        label = grant ? "Allow for this turn" : "Allow once";
+      } else if (id === "approve-execpolicy-amendment") {
+        label = "Allow similar commands";
+        detail = "All agents in this session can reuse approval for commands with this prefix.";
+      }
     }
     return { id, label, detail, value };
   });
@@ -48,7 +50,7 @@ export function questions(input: unknown) {
 export function answerQuestions(binding: LocalInteractionBinding, input: unknown, values: string[]) {
   const items = questions(input);
   if (!items || values.length !== items.length || values.some((value) => !value.trim()))
-    throw new Error("请完整回答每一道题");
+    throw new Error("Answer every question before submitting.");
   const answers = Object.fromEntries(items.map(({ id }, i) => [id, { answers: [values[i]!.trim()] }]));
   return answerCommand(binding, { data: { answers } });
 }

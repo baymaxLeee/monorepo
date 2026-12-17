@@ -13,30 +13,31 @@ export class Clipboard {
   private count = 0;
 
   async read(clipboard: NativeClipboard | undefined) {
-    if (!clipboard) throw new Error("无法访问剪贴板，请拖入文件或使用终端粘贴");
+    if (!clipboard) throw new Error("Could not access the clipboard. Drop a file or paste from the terminal.");
     const files = await clipboard.getFilePaths?.();
     if (files?.length) {
-      if (files.some((path) => /\p{Cc}/u.test(path))) throw new Error("文件路径含有控制字符，请重命名后重试");
+      if (files.some((path) => /\p{Cc}/u.test(path)))
+        throw new Error("The file path contains control characters. Rename the file and try again.");
       return { files };
     }
     const image = await clipboard.getImage();
     if (image?.length) {
-      if (image.length > MAX_FILE_BYTES) throw new Error("本地附件不能超过 10 MiB");
+      if (image.length > MAX_FILE_BYTES) throw new Error("Attachments cannot exceed 10 MiB.");
       return { image };
     }
     const text = await clipboard.getText();
     if (text) return { text };
-    throw new Error("剪贴板中没有可粘贴的内容");
+    throw new Error("Nothing to paste from the clipboard.");
   }
 
   save(image: Uint8Array) {
     try {
       this.directory ??= mkdtempSync(join(tmpdir(), "comer-"));
-      const path = join(this.directory, "截图-" + ++this.count + ".png");
+      const path = join(this.directory, "screenshot-" + ++this.count + ".png");
       writeFileSync(path, image, { mode: 0o600, flag: "wx" });
       return path;
     } catch (cause) {
-      throw new Error("无法暂存图片，请检查临时目录权限和可用空间", { cause });
+      throw new Error("Could not save the image. Check the temporary directory permissions and free space.", { cause });
     }
   }
 
@@ -47,7 +48,7 @@ export class Clipboard {
       this.directory = undefined;
     } catch {
       // Cleanup must not leave the terminal in raw mode.
-      process.stderr.write("临时图片未能清理，请检查 " + this.directory + "\n");
+      process.stderr.write("Could not remove temporary images. Check " + this.directory + "\n");
     }
   }
 }

@@ -1,5 +1,6 @@
 import { Container, Spacer, MouseRegion, type Component, type TuiMouseEvent } from "#tui";
 
+import { formatToolDuration } from "../../../core/tools/render-utils.ts";
 import { muted } from "../theme/theme.ts";
 import type { AssistantMessageComponent } from "./assistant-message.ts";
 import { ExpandableText, isExpandable, type Expandable } from "./expandable-text.ts";
@@ -9,11 +10,8 @@ import { ToolExecutionComponent } from "./tool-execution.ts";
 
 function duration(ms: unknown) {
   if (typeof ms !== "number" || !Number.isSafeInteger(ms) || ms < 0) return "";
-  const seconds = Math.floor(ms / 1000);
-  if (!seconds) return "用时不到 1 秒";
-  if (seconds < 60) return "用时 " + seconds + " 秒";
-  const minutes = Math.floor(seconds / 60);
-  return "用时 " + minutes + (seconds % 60 ? " 分 " + (seconds % 60) + " 秒" : " 分钟");
+  if (ms < 1000) return "Took <1s";
+  return "Took " + (ms < 60_000 ? Math.floor(ms / 1000) + "s" : formatToolDuration(ms));
 }
 
 export function turnSummary(metadata: unknown) {
@@ -112,7 +110,7 @@ export class TurnView extends Container implements Expandable {
     this.replacedFiles.clear();
     if (status !== "completed") {
       for (const child of this.full.children) if (child instanceof ToolExecutionComponent) child.stop(status);
-      const label = status === "failed" ? "失败" : "已停止";
+      const label = status === "failed" ? "Failed" : "Cancelled";
       this.full.children.unshift(
         new Spacer(1),
         new ThemedText(() => muted("  " + label + (time ? " · " + time : "")), 0, 0),
@@ -129,15 +127,15 @@ export class TurnView extends Container implements Expandable {
       if (visible.has(child)) this.summary.addChild(child);
     }
 
-    const label = "执行过程" + (time ? " · " + time : "");
+    const label = "Steps" + (time ? " · " + time : "");
     const hint = (action: string) => {
       const shortcut = keyDisplayText("app.tools.expand");
-      if (!shortcut) return this.fullscreen() ? "点击" + action : "";
-      return this.fullscreen() ? `点击${action} · ${shortcut} 全部` : `${shortcut} ${action}`;
+      if (!shortcut) return this.fullscreen() ? "Click to " + action : "";
+      return this.fullscreen() ? `Click to ${action} · ${shortcut} toggle all` : `${shortcut} to ${action}`;
     };
     const header = new ExpandableText(
-      () => muted(`▸ ${label}  ${hint("展开")}`),
-      () => muted(`▾ ${label}  ${hint("收起")}`),
+      () => muted(`▸ ${label}  ${hint("expand")}`),
+      () => muted(`▾ ${label}  ${hint("collapse")}`),
       this.expanded,
     );
     this.header = header;

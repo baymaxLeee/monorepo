@@ -14,10 +14,17 @@ import { sessionTree } from "../src/core/session-manager.ts";
 import { SessionStream, type SessionChunk } from "../src/core/session-stream.ts";
 import { SETTINGS_DEFAULTS } from "../src/core/settings-defaults.ts";
 import { handleCommand } from "../src/modes/commands.ts";
+import { FooterComponent } from "../src/modes/interactive/components/footer.ts";
 import { EditorAttachments } from "../src/modes/interactive/editor-attachments.ts";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.ts";
 import { cycleSetting, settings } from "../src/modes/interactive/settings.ts";
-import { theme, setTheme, colorEnabled } from "../src/modes/interactive/theme/theme.ts";
+import {
+  theme,
+  setTheme,
+  setTerminalColors,
+  markTerminalColorsPending,
+  colorEnabled,
+} from "../src/modes/interactive/theme/theme.ts";
 
 beforeEach(() => {
   vi.stubEnv("COMER_HOME", join(tmpdir(), "comer-ui-" + crypto.randomUUID()));
@@ -254,8 +261,18 @@ it("keeps consecutive calls distinct and expands all results across live updates
   expect(replay.read()).toBe(read().replace(/\n\n Tool output: collapsed/, ""));
 });
 
-it("keeps one blank dock row above the editor and applies live usage before the session settles", () => {
+it("shows zero context from the new chat through the first turn until usage arrives", () => {
   const { output, ui, read } = display();
+  const connect = vi.fn();
+  new AgentSession(connect, undefined, output).prepare({ ...snapshot, providerId: snapshot.model });
+  const footer = () => read().split("\n").at(-1);
+  expect(footer()).toBe("  test-model medium • Request approval • Context 0% used • /tmp/旅行计划");
+  expect(read(44).split("\n").at(-1)).toBe("  test-model medium • Request approval • 0%");
+  ui.command("/session");
+  expect(read()).toMatch(/Context\n\s*0% used\n/);
+  expect(read()).not.toContain("Compaction threshold");
+  expect(output.snapshot?.contextUsage).toBeNull();
+  expect(connect).not.toHaveBeenCalled();
   const usage = {
     usedTokens: 37,
     contextWindow: 100,
@@ -268,7 +285,7 @@ it("keeps one blank dock row above the editor and applies live usage before the 
     sessionSnapshot: { ...snapshot, status: "running", turnId: "r" },
     segment: { id: "s", chunks: [], nextIndex: 0 },
   });
-  expect(read()).not.toContain("?/0");
+  expect(footer()).toContain("Context 0% used");
   output.receive({
     type: "stream",
     sessionId: snapshot.id,
@@ -276,25 +293,103 @@ it("keeps one blank dock row above the editor and applies live usage before the 
     index: 0,
     chunk: { type: "data-context-usage", transient: true, data: usage },
   });
-  expect(read()).toContain("37.0%/100 (auto)");
+  expect(footer()).toBe("  test-model medium • Request approval • Context 100 used 37.0% • /tmp/旅行计划");
+  expect(read(64).split("\n").at(-1)).toBe("  test-model medium • Request approval • Context 100 used 37.0%");
+  expect(read(60).split("\n").at(-1)).toBe("  test-model medium • Request approval • 100 37.0%");
   ui.chatContainer.assistant("final line");
   expect(read()).toMatch(/final line\n\n─/);
   ui.command("/session");
-  expect(read()).toContain("37 / 100 tokens");
+  expect(read()).toContain("~37.0% used  37 / 100 tokens");
+  expect(read()).toContain("Compaction threshold  80 tokens");
+  expect(read()).not.toMatch(/auto-?compac|\(auto\)|自动压缩/i);
+  output.state(snapshot);
+  expect(footer()).not.toContain("0% used");
 });
 
-it("uses the two-line footer and fits the composer in split panes", () => {
-  const { output, read, key } = display();
-  output.state(snapshot);
+it("keeps permissions next to the model without duplicating the title or inventing usage", () => {
+  const { ui, output, read, key } = display();
+  output.state({ ...snapshot, title: "你好" });
   expect(read()).toMatch(/^>$/m);
+  expect(read().split("\n").at(-1)).toBe("  test-model medium • Request approval • /tmp/旅行计划");
   key("草稿");
   for (const width of [80, 36, 24, 60, 100, 18, 16, 32]) {
     const view = read(width);
     expect(view).toMatch(/^> 草稿$/m);
-    expect(view).toContain("旅行计划");
-    expect(view).toContain("请求批准");
-    if (width >= 80) expect(view).toContain(snapshot.providerId + " • medium");
-    expect(view.slice(view.indexOf("─")).trim().split("\n")).toHaveLength(5);
+    expect(view).not.toContain("你好");
+    if (width >= 36) expect(view.split("\n").at(-1)).toContain("medium • Request approval");
+    expect(view.slice(view.indexOf("─")).trim().split("\n")).toHaveLength(4);
+  }
+  ui["editor"].setPaddingX(2);
+  expect(read()).toMatch(/^>   草稿$/m);
+  expect(read().split("\n").at(-1)).toMatch(/^    test-model medium •/);
+});
+
+it("keeps the workspace, model and live usage legible across pane widths and theme changes", () => {
+  const usage = {
+    usedTokens: 13312,
+    contextWindow: 512000,
+    autoCompactAt: 400000,
+    estimated: false,
+    compacted: false,
+    categories: [],
+  };
+  const state = {
+    ...snapshot,
+    model: "kimi-k3-1-pro-261024",
+    workspace: join(process.env.HOME!, "projects", "monorepo"),
+    contextUsage: usage,
+    authorizationMode: "full-access" as const,
+  };
+  let branch = "main";
+  const footer = new FooterComponent(() => ({
+    state,
+    newChat: false,
+    model: state.model,
+    branch,
+    inset: 2,
+    quitPending: false,
+  }));
+  const line = (width: number) => stripTerminalSequences(footer.render(width)[0]!);
+  expect(line(120)).toBe(
+    "  kimi-k3-1-pro-261024 medium • Full access • Context 512k used 2.6% • ~/projects/monorepo (main)",
+  );
+  expect(line(80)).toBe("  kimi-k3-1-pro-261024 medium • Full access • Context 512k used 2.6% • monorepo");
+  expect(line(70)).toBe("  kimi-k3-1-pro-261024 medium • Full access • Context 512k used 2.6%");
+  expect(line(60)).toBe("  kimi-k3-1-pro-261024 medium • Full access • 512k 2.6%");
+  for (const width of [16, 20, 32, 40, 55, 80, 100]) {
+    if (width >= 20) expect(line(width)).toContain("2.6%");
+    expect(line(width)).toContain("Full access");
+  }
+  branch = "feature/很长的分支名";
+  state.workspace = "/很长的上级目录/临时文件夹/旅行计划";
+  expect(line(80)).toContain("旅行计划");
+  for (let width = 1; width <= 140; width++) {
+    const rows = footer.render(width);
+    expect(rows).toHaveLength(1);
+    expect(visibleWidth(rows[0]!)).toBeLessThanOrEqual(width);
+    expect(line(width).trim()).not.toMatch(/^•|•$|•\s*•/);
+  }
+  const previous = theme.name;
+  try {
+    for (const name of ["light", "dark"]) {
+      setTheme(name);
+      const [primary] = footer.render(140);
+      expect(primary).toContain(theme.fg("footerModel", "kimi-k3-1-pro-261024 medium"));
+      expect(primary).toContain(
+        theme.fg("footerWorkspace", "/很长的上级目录/临时文件夹/旅行计划 (feature/很长的分支名)"),
+      );
+      expect(primary).toContain(theme.fg("footerUsage", "Context 512k used 2.6%"));
+      expect(primary).toContain(theme.fg("error", "Full access"));
+    }
+    for (const [percent, token] of [
+      [71, "warning"],
+      [91, "error"],
+    ] as const) {
+      state.contextUsage = { ...usage, usedTokens: percent * 5120 };
+      expect(footer.render(140)[0]).toContain(theme.fg(token, "Context 512k used " + percent + ".0%"));
+    }
+  } finally {
+    setTheme(previous);
   }
 });
 
@@ -326,14 +421,61 @@ it("keeps long model names and identifiers available on focus, including after a
   expect(choose).toHaveBeenCalledExactlyOnceWith(id);
 });
 
+it("keeps approval mode colors consistent across the footer, session info and permission picker", async () => {
+  const { ui, output, read, key } = display();
+  const screen = ui["renderer"];
+  const modes = [
+    ["ask-for-approval", "Request approval", "success"],
+    ["risk-based-approval", "Auto-review", "warning"],
+    ["full-access", "Full access", "error"],
+  ] as const;
+  const previous = theme.name;
+  const apply = vi.fn();
+  try {
+    for (const [authorizationMode] of modes) {
+      output.state({ ...snapshot, authorizationMode });
+      ui.command("/session");
+    }
+    await settings("/permissions", snapshot, ui, async () => [], apply);
+    setTerminalColors({});
+    for (const name of ["system", "dark", "light"]) {
+      setTheme(name);
+      screen.invalidate();
+      if (colorEnabled) expect(new Set(modes.map(([, , token]) => theme.getFgAnsi(token))).size).toBe(3);
+      const picker = ui.selectors.dock.render(120).join("\n");
+      for (const [authorizationMode, label, color] of modes) {
+        const styled = theme.fg(color, label);
+        expect(picker).toContain(styled);
+        output.state({ ...snapshot, authorizationMode });
+        const rows = screen.render(120);
+        expect(rows.at(-1)).toContain(styled);
+        const info = rows.filter((row) => stripTerminalSequences(row).includes("Permissions: " + label));
+        expect(info).toHaveLength(1);
+        expect(info[0]).toContain(styled);
+      }
+    }
+    key("j");
+    expect(read()).toContain("→ Auto-review");
+    key("j");
+    key("\r");
+    expect(read()).toContain("Allow full access to this computer?");
+    key("\x1b");
+    expect(apply).not.toHaveBeenCalled();
+  } finally {
+    markTerminalColorsPending();
+    setTheme(previous);
+    ui.close();
+  }
+});
+
 it("clears a dismissed full-access warning and returns to the unchanged draft", async () => {
   const { ui, read, key } = display();
   key("保留草稿");
   const apply = vi.fn();
   await settings("/permissions full-access", snapshot, ui, async () => [], apply);
-  expect(read()).toContain("项目以外");
+  expect(read().replace(/\s+/g, " ")).toContain("read, edit, or delete files outside this workspace");
   key("\x1b");
-  expect(read()).not.toContain("项目以外");
+  expect(read()).not.toContain("Enable full access");
   expect(read()).toContain("保留草稿");
   expect(apply).not.toHaveBeenCalled();
 });
@@ -389,7 +531,7 @@ it("refreshes a rejected selection without replaying the live transcript or resu
   expect(read().match(/先检查环境/g)).toHaveLength(1);
   expect(read().match(/request_permissions/g)).toHaveLength(1);
   expect(read()).toContain("选择提交失败");
-  expect(read()).toContain("等待处理");
+  expect(read()).toContain("Needs input");
   expect(read()).toContain("文件权限申请");
   expect(respond).toHaveBeenCalledTimes(1);
   key("j");
@@ -433,8 +575,8 @@ it.each([
   };
   expect(respond).toHaveBeenCalledExactlyOnceWith(command);
   expect(output.response("/choose request " + id)).toEqual(command);
-  expect(menu).toContain("允许本轮");
-  expect(menu).toContain("允许本会话");
+  expect(menu).toContain("Allow for this turn");
+  expect(menu).toContain("Allow for session");
   expect(read()).not.toContain("文件权限申请");
 });
 
@@ -456,6 +598,36 @@ it("preserves the session option ID for ordinary approvals", () => {
   expect(respond).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ value: { optionId: "approve-for-session" } }),
   );
+});
+
+it("explains command-prefix approval in English and preserves its distinct option ID", () => {
+  const { output, read, key, respond } = display();
+  const id = "approve-execpolicy-amendment";
+  const approval: LocalInteractionBinding = {
+    ...permission,
+    request: {
+      kind: "approval",
+      prompt: "读取项目文件",
+      options: [
+        { id: "accept", label: "Allow" },
+        { id, label: "允许类似命令" },
+        { id: "decline", label: "Deny" },
+      ],
+    },
+  };
+  output.attach({
+    sessionSnapshot: { ...snapshot, status: "waiting", turnId: "turn", interactionBindings: [approval] },
+    segment: null,
+  });
+  output.present();
+  expect(read()).toContain("读取项目文件");
+  expect(read()).toContain("Allow once");
+  expect(read()).toContain("Allow similar commands");
+  expect(read()).not.toContain("允许类似命令");
+  key("j");
+  key("j");
+  key("\r");
+  expect(respond).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ value: { optionId: id } }));
 });
 
 it("shows the full selected explanation and a way back after deferring a question", () => {
@@ -480,14 +652,14 @@ it("shows the full selected explanation and a way back after deferring a questio
   output.present();
   expect(read(36).replace(/\s/g, "")).toContain(description);
   key("\x1b");
-  expect(read(36)).toContain("等待处理");
+  expect(read(36)).toContain("Needs input");
   output.present(true);
-  expect(read()).toContain("选择回答");
+  expect(read()).toContain("Choose an answer");
   key("\x1b[B");
   key("\r");
   expect(read()).toContain(question);
   key("\x1b");
-  expect(read()).not.toContain("输入回答");
+  expect(read()).not.toContain("Enter your answer");
   expect(respond).not.toHaveBeenCalled();
 });
 
@@ -608,9 +780,9 @@ it("keeps an excessive attachment list editable after the host limit rejects it"
   const line = Array(9).fill("@/tmp/图.png").join(" ");
   key("\x1b[200~" + line + "\x1b[201~");
   key("\r");
-  expect(() => draftParts(submit.mock.calls[0]![0])).toThrow("最多添加 8 个附件");
-  ui.restore(line, "最多添加 8 个附件");
-  expect(read()).toContain("最多添加 8 个附件");
+  expect(() => draftParts(submit.mock.calls[0]![0])).toThrow("A message can have up to 8 attachments.");
+  ui.restore(line, "A message can have up to 8 attachments.");
+  expect(read()).toContain("A message can have up to 8 attachments.");
   key("\x17");
   key("\r");
   expect(submit.mock.calls[1]![0].length).toBeLessThan(line.length);
@@ -845,7 +1017,8 @@ it("pages by the selector window, filters names with IDs and maps a result to it
 });
 
 it("protects a draft from Ctrl+D, clears on Ctrl+C and exits only on a second press", () => {
-  const { quit, key, read } = display();
+  const { output, quit, key, read } = display();
+  output.state(snapshot);
   key("hello");
   key("\x01");
   key("\x04");
@@ -853,8 +1026,100 @@ it("protects a draft from Ctrl+D, clears on Ctrl+C and exits only on a second pr
   expect(quit).not.toHaveBeenCalled();
   key("\x03");
   expect(read()).not.toContain("ello");
+  expect(read().split("\n").at(-1)).toContain("Press Ctrl+C again to exit");
+  expect(quit).not.toHaveBeenCalled();
   key("\x03");
   expect(quit).toHaveBeenCalledTimes(1);
+  expect(read()).not.toContain("Press Ctrl+C again");
+});
+
+it("uses the configured clear shortcut and ignores key repeats when confirming exit", () => {
+  const { ui, output, quit, key, read } = display();
+  ui["keybindings"].setUserBindings({ "app.clear": "ctrl+e" });
+  output.state(snapshot);
+  key("\x05");
+  expect(read()).toContain("Press Ctrl+E again to exit");
+  key("\x1b[101;5:2u");
+  expect(quit).not.toHaveBeenCalled();
+  key("\x05");
+  expect(quit).toHaveBeenCalledOnce();
+});
+
+it("expires the exit hint with the shortcut and disarms it on input, focus change or close", () => {
+  const { ui, output, quit, key, read } = display();
+  output.state(snapshot);
+  vi.useFakeTimers();
+  try {
+    const normal = read();
+    key("\x03");
+    expect(read(16)).toContain("Ctrl+C to exit");
+    vi.advanceTimersByTime(999);
+    expect(read()).toContain("Press Ctrl+C again to exit");
+    vi.advanceTimersByTime(1);
+    expect(read()).toBe(normal);
+    key("\x03");
+    key("继续");
+    expect(read()).not.toContain("Press Ctrl+C again");
+    key("\x03");
+    expect(read()).toContain("Press Ctrl+C again to exit");
+    ui.command("/settings");
+    expect(read()).not.toContain("Press Ctrl+C again");
+    key("\x1b");
+    key("\x03");
+    expect(quit).not.toHaveBeenCalled();
+    expect(read()).toContain("Press Ctrl+C again to exit");
+    ui.close();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("clears the draft before offering task actions and never exits a running turn on double Ctrl+C", () => {
+  const { ui, output, submit, quit, key, read } = display();
+  const choose = vi.fn();
+  ui.onRunningTask = choose;
+  output.state({ ...snapshot, status: "running", turnId: "first" });
+  key("草稿");
+  key("\x03");
+  expect(read()).not.toContain("草稿");
+  expect(read()).toContain("Press Ctrl+C again for task options");
+  key("\x03");
+  expect(read()).toContain("Task is still running");
+  expect(read()).toContain("→ 1. Cancel task");
+  expect(read()).toContain("2. Run in background");
+  expect(read()).toContain("3. Cancel and exit");
+  key("\x1b");
+  expect(ui.busy).toBe(false);
+  key("\x03");
+  key("\x03");
+  expect(quit).not.toHaveBeenCalled();
+  expect(choose).not.toHaveBeenCalled();
+  expect(submit).not.toHaveBeenCalled();
+  expect(ui.busy).toBe(false);
+  key("\x03");
+  output.state({ ...snapshot, status: "running", turnId: "next" });
+  expect(ui.busy).toBe(false);
+  key("\x03");
+  output.state({ ...snapshot, status: "waiting", turnId: "next" });
+  expect(ui.busy).toBe(false);
+  expect(choose).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["cancel", ["\r"]],
+  ["background", ["\x1b[B", "\r"]],
+  ["exit", ["3"]],
+] as const)("binds the %s action to the displayed turn without quitting prematurely", (action, keys) => {
+  const { ui, output, quit, key, read } = display();
+  const choose = vi.fn();
+  ui.onRunningTask = choose;
+  output.state({ ...snapshot, status: "running", turnId: "turn" });
+  key("\x03");
+  expect(read(37)).toContain("Task is still running");
+  for (const data of keys) key(data);
+  expect(choose).toHaveBeenCalledExactlyOnceWith(action, "turn");
+  expect(quit).not.toHaveBeenCalled();
 });
 
 it("uses host usage and copies only assistant source, even when public reasoning is visible", async () => {
@@ -864,9 +1129,9 @@ it("uses host usage and copies only assistant source, even when public reasoning
     sessionSnapshot: {
       ...snapshot,
       contextUsage: {
-        usedTokens: 42,
-        contextWindow: 100,
-        autoCompactAt: 80,
+        usedTokens: 13405,
+        contextWindow: 512000,
+        autoCompactAt: 460800,
         estimated: true,
         compacted: false,
         categories: [{ id: "tools", tokens: 10 }],
@@ -888,11 +1153,14 @@ it("uses host usage and copies only assistant source, even when public reasoning
   key("\x18");
   await setImmediate();
   expect(setText).toHaveBeenCalledExactlyOnceWith("**答案**");
-  expect(read()).toContain("42.0%/100 (auto)");
+  expect(read()).toContain("Context 512k used 2.6%");
+  expect(read()).not.toContain("460800");
   ui.command("/session");
   expect(read()).toContain("Session Info");
-  expect(read()).toContain("自动压缩阈值 80");
-  expect(read()).toContain("工具定义  10");
+  expect(read()).toContain("Permissions: Request approval");
+  expect(read()).toContain("~2.6% used  13405 / 512000 tokens");
+  expect(read()).toContain("Compaction threshold  460800 tokens");
+  expect(read()).toContain("Tool definitions  10");
 });
 
 it("times Working from the host start across steps, waits and replay, then uses only the recorded duration", () => {
@@ -930,8 +1198,8 @@ it("times Working from the host start across steps, waits and replay, then uses 
     expect(read()).not.toContain("1m 50s");
     output.state(snapshot);
     vi.advanceTimersByTime(3000);
-    expect(read().match(/用时 1 分 24 秒/g)).toHaveLength(1);
-    expect(read()).not.toMatch(/Working|执行过程/);
+    expect(read().match(/Took 1m 24s/g)).toHaveLength(1);
+    expect(read()).not.toMatch(/Working|Steps/);
     expect(vi.getTimerCount()).toBe(0);
     output.attach({ sessionSnapshot: running, segment: { id: "other", nextIndex: 0, chunks: [] } });
     ui.onChunk({ type: "start", messageMetadata: { startedAt: "not a date" } });
@@ -957,8 +1225,8 @@ it("shows recorded time without a disclosure for plain replies and never infers 
     },
     segment: null,
   });
-  expect(read().match(/用时.*$/gm)).toEqual(["用时 7 秒"]);
-  expect(read()).not.toContain("执行过程");
+  expect(read().match(/Took .*$/gm)).toEqual(["Took 7s"]);
+  expect(read()).not.toContain("Steps");
 });
 
 it("shows the host duration for cancelled and failed turns and stops unfinished tools", () => {
@@ -975,12 +1243,12 @@ it("shows the host duration for cancelled and failed turns and stops unfinished 
         ],
       },
     });
-    expect(read()).toContain("用时 1 分 5 秒");
+    expect(read()).toContain("Took 1m 5s");
     expect(read()).toContain(status === "failed" ? "Failed" : "Cancelled");
-    expect(read()).not.toContain("执行过程");
+    expect(read()).not.toContain("Steps");
   }
 });
-it("restores auto-compaction after a retry and clears transient indicators on segment and session changes", () => {
+it("restores compaction progress after a retry and clears transient indicators on segment and session changes", () => {
   const { output, ui, read } = display();
   vi.spyOn(ui["renderer"], "stop").mockImplementation(() => {});
   vi.spyOn(ui["renderer"].terminal, "setProgramStatus").mockImplementation(() => {});
@@ -1004,13 +1272,13 @@ it("restores auto-compaction after a retry and clears transient indicators on se
     });
     ui.onChunk({ type: "start", messageMetadata: { startedAt: new Date(Date.now() - 75_000).toISOString() } });
     compact("started");
-    expect(read()).toContain("Auto-compacting...");
+    expect(read()).toContain("Compacting context...");
     retry("retrying");
     expect(read()).toContain("Retrying (2/5)");
-    expect(read()).toContain("正在压缩上下文");
+    expect(read()).toContain("Compacting context");
     expect(read()).not.toContain("Working");
     retry("recovered");
-    expect(read()).toContain("Auto-compacting...");
+    expect(read()).toContain("Compacting context...");
     compact("completed");
     expect(read()).toContain("Working (1m ");
     retry("retrying");
@@ -1053,7 +1321,7 @@ it("animates the title on attach without a new event, follows renames and clears
     expect(status).toHaveBeenCalledTimes(2);
     expect(progress).not.toHaveBeenCalled();
     output.state({ ...running, status: "waiting" });
-    expect(title).toHaveBeenLastCalledWith("[!] 等待处理 审查 CLI | 旅行计划");
+    expect(title).toHaveBeenLastCalledWith("[!] Needs input 审查 CLI | 旅行计划");
     expect(vi.getTimerCount()).toBe(0);
     output.state(running);
     output.state({ ...running, status: "idle", turnId: null });
@@ -1086,7 +1354,7 @@ it("reports state transitions without user content and stops the spinner and pro
     expect(read(36)).toMatch(/── .*Working/);
     ui.update({ ...snapshot, status: "waiting" });
     expect(read(36)).not.toContain("Working");
-    expect(read(36)).toContain("等待处理");
+    expect(read(36)).toContain("Needs input");
     ui.update({ ...snapshot, status: "running" });
   } finally {
     ui["snapshot"] = undefined;
@@ -1136,7 +1404,7 @@ it("folds the completed turn once across steps and keeps the result and its file
   });
   expect(read()).toContain("先查看目录");
   expect(read()).toContain("pwd");
-  expect(read()).not.toContain("执行过程");
+  expect(read()).not.toContain("Steps");
   output.receive({
     type: "stream",
     sessionId: snapshot.id,
@@ -1145,8 +1413,8 @@ it("folds the completed turn once across steps and keeps the result and its file
     chunk: { type: "finish", messageMetadata: metadata },
   });
   const folded = read();
-  expect(folded.match(/执行过程/g)).toHaveLength(1);
-  expect(folded).toContain("用时 1 分 5 秒");
+  expect(folded.match(/Steps/g)).toHaveLength(1);
+  expect(folded).toContain("Took 1m 5s");
   expect(folded).toContain("Ctrl+O");
   expect(folded).toContain("整理出行清单");
   expect(folded).toContain("清单已完成");
@@ -1384,7 +1652,7 @@ it("rolls back only the superseded step and its copy target, retaining previous 
   output.receive({ ...event, index: 44, chunk });
   expect(read().match(/当前答复/g)).toHaveLength(1);
   expect(ui.chatContainer.lastReply).toBe("当前答复");
-  expect(() => output.receive({ ...event, index: 46, chunk })).toThrow("不连续");
+  expect(() => output.receive({ ...event, index: 46, chunk })).toThrow("Missing session events");
 });
 
 it.each(["cancelled", "failed"])(
@@ -1398,8 +1666,8 @@ it.each(["cancelled", "failed"])(
     ];
     output.attach({ sessionSnapshot: snapshot, segment: { id: "last", chunks, nextIndex: chunks.length } });
     expect(read()).toContain("保留部分结果");
-    expect(read()).toContain("用时 4 秒");
-    expect(read()).not.toMatch(/执行中|执行过程/);
+    expect(read()).toContain("Took 4s");
+    expect(read()).not.toMatch(/Working|Steps/);
   },
 );
 
@@ -1458,7 +1726,7 @@ it("updates settings on existing rows without losing the draft or toggling a fol
   expect(ui["editor"].getPaddingX()).toBe(1);
   adjust("hide thinking");
   expect(chat.showThinking).toBe(false);
-  expect(read()).toContain("执行过程");
+  expect(read()).toContain("Steps");
   expect(read()).not.toContain("private preview");
   key("\x0f");
   expect(read()).toContain("Thinking...");
@@ -1625,20 +1893,20 @@ it("keeps settings pending beside steering until the matching capture", () => {
     transient: true,
     data: { state: "retrying", attempt: 1, maxAttempts: 5, reason: "timeout" },
   });
-  expect(read()).toContain("正在压缩上下文");
+  expect(read()).toContain("Compacting context");
   settings("current-step", "9");
   settings("current-step", "10", "low");
-  expect(read()).toContain("配置已更新，将在下次模型调用时生效");
-  expect(read()).toMatch(/Steering: 纠正[\s\S]*\n\n 配置已更新，将在下次模型调用时生效\n 正在压缩上下文\n/);
+  expect(read()).toContain("Settings will apply on the next model call");
+  expect(read()).toMatch(/Steering: 纠正[\s\S]*\n\n Settings will apply on the next model call\n Compacting context\n/);
   settings("current-step", "10");
   settings("next-step", "9");
-  expect(read()).not.toContain("配置已更新");
+  expect(read()).not.toContain("Settings will apply");
   settings("next-step", "11");
   output.state({ ...snapshot, status: "waiting", turnId: "t" });
-  expect(read()).toContain("配置已更新");
-  expect(read()).not.toContain("正在压缩上下文");
+  expect(read()).toContain("Settings will apply");
+  expect(read()).not.toContain("Compacting context");
   ui.onChunk({ type: "finish", messageMetadata: { status: "completed" } });
-  expect(read()).not.toContain("配置已更新");
+  expect(read()).not.toContain("Settings will apply");
 });
 
 it("displays a committed error once and keeps standalone host failures visible", () => {
@@ -1750,7 +2018,7 @@ it("keeps screenshots atomic through edits, undo, failed sends, and history with
   const parts = draftParts(line, snapshot.workspace, draft.images);
   expect(parts).toEqual([
     { type: "text", text: "前" },
-    { type: "file", path: expect.stringMatching(/截图-2\.png$/) },
+    { type: "file", path: expect.stringMatching(/screenshot-2\.png$/) },
     { type: "text", text: "后" },
   ]);
   ui.restore(draft.raw, "失败");
@@ -1788,7 +2056,7 @@ it("keeps literal labels and folded text separate from a screenshot queued with 
   expect(line).toBe(paragraph + "[Image #1]后 @./test.ts");
   expect(draftParts(line, snapshot.workspace, draft.images)).toEqual([
     { type: "text", text: paragraph },
-    { type: "file", path: expect.stringMatching(/截图-1\.png$/) },
+    { type: "file", path: expect.stringMatching(/screenshot-1\.png$/) },
     { type: "text", text: "后 " },
     { type: "file", path: expect.stringMatching(/\/test\.ts$/) },
   ]);
@@ -1820,7 +2088,7 @@ it("keeps screenshot positions when stripping the steering command", async ({ on
   expect(send).toHaveBeenCalledExactlyOnceWith(
     [
       { type: "text", text: "示例 [Image #1] 对比" },
-      { type: "file", path: expect.stringMatching(/截图-1\.png$/) },
+      { type: "file", path: expect.stringMatching(/screenshot-1\.png$/) },
       { type: "text", text: "。" },
     ],
     "t",

@@ -77,7 +77,7 @@ function parseDraft(text: string, cwd: string): DraftPart[] {
 }
 
 export function validateFiles(count: number) {
-  if (count > MAX_FILE_PARTS) throw new Error("本地消息最多添加 " + MAX_FILE_PARTS + " 个附件");
+  if (count > MAX_FILE_PARTS) throw new Error("A message can have up to " + MAX_FILE_PARTS + " attachments.");
 }
 
 export function draftParts(text: string, cwd = process.cwd(), images: DraftImage[] = []) {
@@ -99,9 +99,9 @@ async function fileOperation<T>(path: string, operation: Promise<T>) {
     const code = (error as NodeJS.ErrnoException).code;
     const name = basename(path);
     if (code === "ENOENT" || code === "ENOTDIR")
-      throw new Error("找不到附件「" + name + "」，请检查路径或重新拖入文件。", { cause: error });
+      throw new Error("Attachment not found: " + name + ". Check the path or drop the file again.", { cause: error });
     if (code === "EACCES" || code === "EPERM")
-      throw new Error("无法读取附件「" + name + "」，请检查文件权限。", { cause: error });
+      throw new Error("Could not read " + name + ". Check the file permissions.", { cause: error });
     throw error;
   }
 }
@@ -120,7 +120,7 @@ export async function prepareDraft(draft: DraftPart[]) {
     const parts: LocalUserMessagePart[] = [];
     for (const part of prepared) parts.push(typeof part === "function" ? await part(client, id) : part);
     if (!parts.some((part) => part.type === "text" && part.text.trim())) {
-      parts.push({ type: "text", text: "请阅读并处理我附加的文件。" });
+      parts.push({ type: "text", text: "Please review the attached files." });
     }
     return parts;
   };

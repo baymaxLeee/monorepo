@@ -70,7 +70,7 @@ it("shows the complete approval scope and command without duplicating the reason
   );
   expect(detail).toContain("$ printf test &&\n    ls -la");
   expect(detail).toContain("/my folder");
-  expect(detail).toContain("沙箱外执行");
+  expect(detail).toContain("Run outside the sandbox");
   expect(detail).toContain("network");
   expect(detail).not.toContain("读取目录");
   expect(approvalDetail({ path: "other" }, "确认")).toContain("other");

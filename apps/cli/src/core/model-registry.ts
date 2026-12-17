@@ -15,12 +15,12 @@ export async function providers(origin: string, token: string, signal: AbortSign
     headers: { Authorization: "Bearer " + token },
   });
   if (response.status === 401) throw new AccessTokenRejected();
-  if (!response.ok) throw new Error("无法加载当前工作区的模型");
+  if (!response.ok) throw new Error("Could not load models for this workspace.");
   const items = z
     .array(providerSchema)
     .parse(await response.json())
     .filter((item) => item.provider_kind === "chat" && item.is_enabled);
-  if (!items.length) throw new Error("当前工作区没有已启用的对话模型");
+  if (!items.length) throw new Error("No chat models are enabled for this workspace.");
   return items;
 }
 export type Provider = z.infer<typeof providerSchema>;

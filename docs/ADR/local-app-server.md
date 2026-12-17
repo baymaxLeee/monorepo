@@ -22,6 +22,8 @@ flowchart TB
     UI[Platform / Chat] -->|受限 preload| Main[apps/desktop]
     Main --> Client[runtime-local/client]
     CLI[apps/cli] --> Client
+    CLI -->|用户选择后台运行| Background[后台 CLI 客户端]
+    Background --> Client
     Client -->|Unix 域套接字| Server[本机 App Server]
     Server -->|身份分区 A| A[本机 worker A]
     Server -->|身份分区 B| B[本机 worker B]
@@ -84,9 +86,12 @@ flowchart TB
 
 ## 断开与恢复
 
+用户明确选择后台运行时，[前台 CLI](../../apps/cli/src/cli/background.ts)启动一个脱离终端的[后台客户端](../../apps/cli/src/cli/background-client.ts)。通过进程间通道传递平台地址、身份分区、Session 和 Turn 标识。后台使用同一运行目录的原生登录与续期，先校验分区，再用 `get` 核对目标仍在运行，确认后前台才释放连接。后台只观察会话状态，不订阅正文、不提交输入、不领取执行权。交接中断时释放候选连接。宿主仍只在有已授权客户端的分区内执行。
+
 | 场景 | 动作 |
 | --- | --- |
 | 重载窗口、退出 CLI、断开一个连接 | 移除本端观察与目录授权，释放委派订阅。还有同分区连接时原任务继续 |
+| 后台客户端观察到目标轮次结束、等待人工处理、换轮、会话删除或运行时错误 | 关闭连接并停止续期。待处理交互留给用户重新加入处理，不自动应答或重试 |
 | 分区最后一个客户端退出 | 停止接纳、走 `host-shutdown`，关闭工作区与数据库。等待中的持久交互按内核恢复规则处理。各分区互不影响 |
 | 所有客户端都退出 | App Server 在最后一个连接完成清理后关闭监听、删除本次运行文件并释放目录锁。首次握手失败、续期要求切换身份或主动断开时，先完成本端清理，再发终结响应，收到响应即可重新连接。冷启动后从未接入客户端的候选也会退出 |
 | worker 崩溃 | 拒绝在途请求，取消 HTTP 传输。服务尝试替换并重开分区，恢复事件通知客户端重读。替换失败停止，不循环启动 |

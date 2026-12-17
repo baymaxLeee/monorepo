@@ -32,7 +32,7 @@ export class EditorAttachments {
       const seed = randomInt(range);
       let offset = 0;
       while (used.has(String.fromCharCode(base + ((seed + offset) % range)))) {
-        if (++offset === range) throw new Error("无法插入图片，请另起一条消息");
+        if (++offset === range) throw new Error("Could not insert another image. Start a new message.");
       }
       id += String.fromCharCode(base + ((seed + offset) % range));
     }

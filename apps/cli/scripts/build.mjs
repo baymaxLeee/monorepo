@@ -7,6 +7,7 @@ const root = resolve(import.meta.dirname, "..");
 const output = process.argv[2] ? resolve(process.argv[2]) : resolve(root, "dist");
 await buildLocalApp(output, {
   cli: resolve(root, "src/cli.ts"),
+  "background-client": resolve(root, "src/cli/background-client.ts"),
 });
 for (const [name, source] of [
   ["THIRD-PARTY-LICENSE", resolve(root, "THIRD-PARTY-LICENSE")],

@@ -10,6 +10,7 @@ import { stripVTControlCharacters } from "node:util";
 
 import type { LocalSessionPage, LocalSessionSnapshot } from "@repo/runtime-local/bridge";
 import { LocalClient } from "@repo/runtime-local/client";
+import { holdRuntimeDirectory } from "@repo/runtime-local/home";
 import { expect, it } from "vitest";
 
 const bundle = join(import.meta.dirname, "../dist");
@@ -38,11 +39,15 @@ it.skipIf(process.platform !== "darwin")(
     const expiresAt = "2099-01-01T00:00:00Z";
     const release = Promise.withResolvers<void>();
     const finishQueued = Promise.withResolvers<void>();
+    const finishBackground = Promise.withResolvers<void>();
+    const cancelled: number[] = [];
+    let rejectHandshake = false;
     const prompts: string[] = [];
     let modelIds = ["disabled", "image", "other", "base"];
     let defaultId: string | undefined = "base";
     let listRequests = 0;
-    let holdCatalog: Promise<void> | undefined;
+    const startupCatalog = Promise.withResolvers<void>();
+    let holdCatalog: Promise<void> | undefined = startupCatalog.promise;
     const tool = (toolName: string, input: unknown) => ({
       type: "function_call",
       status: "completed",
@@ -78,7 +83,7 @@ it.skipIf(process.platform !== "darwin")(
         res.setHeader("Set-Cookie", "refresh_token=private-pass" + ++rotations + "; HttpOnly");
         return json({ user, accessToken: "renewed", expiresAt });
       }
-      if (url.pathname === "/api/iam-server/me") return json(user);
+      if (url.pathname === "/api/iam-server/me") return rejectHandshake ? res.writeHead(503).end() : json(user);
       if (url.pathname === "/api/ai-gateway-server/providers") {
         if (rejectAccess && req.headers.authorization === "Bearer test") return res.writeHead(401).end();
         if (req.headers.authorization !== (rejectAccess ? "Bearer renewed" : "Bearer test"))
@@ -158,6 +163,25 @@ it.skipIf(process.platform !== "darwin")(
           call(
             tool("request_permissions", { permissions: { file_system: { read: [outside] } }, reason: "读取测试资料" }),
           );
+        } else if (prompts.length > 7) {
+          const turn = prompts.length;
+          res.on("close", () => {
+            if (!res.writableEnded) cancelled.push(turn);
+          });
+          send({ type: "response.output_item.added", output_index: 0, item });
+          const delta = (text: string) =>
+            send({
+              type: "response.output_text.delta",
+              item_id: "msg",
+              output_index: 0,
+              content_index: 0,
+              delta: text,
+            });
+          delta("执行中 " + turn);
+          await Promise.race([finishBackground.promise, once(res, "close")]);
+          if (res.destroyed) return;
+          delta("后台完成");
+          send({ type: "response.output_item.done", output_index: 0, item });
         } else {
           send({ type: "response.output_item.added", output_index: 0, item });
           send({
@@ -224,6 +248,7 @@ sys.exit(child.wait())`,
             EDITOR: "/bin/sh " + editor,
             COMER_HOME: home,
             COMER_PLATFORM_URL: origin,
+            LANG: "zh_CN.UTF-8",
             PATH: root + ":" + process.env.PATH,
             TERM: "xterm-256color",
           },
@@ -275,7 +300,11 @@ sys.exit(child.wait())`,
       const callback = redirect + "?code=" + "a".repeat(43) + "&state=";
       expect((await fetch(callback + "wrong")).status).toBe(400);
       expect((await fetch(callback + params.get("state"))).ok).toBe(true);
-      await wait("Model base • medium");
+      await wait("Context 0% used");
+      expect(screen).not.toContain("Model base");
+      startupCatalog.resolve();
+      holdCatalog = undefined;
+      await wait("Model base medium • Request approval • Context 0% used");
       const titles = () => [...screen.matchAll(/\x1b\]0;([^\x07]*)\x07/g)].map((match) => match[1]!);
       expect(titles().at(-1)).toBe("comer | 项目 with spaces");
       await expect(realpath(join(home, "sessions"))).rejects.toMatchObject({ code: "ENOENT" });
@@ -292,7 +321,7 @@ sys.exit(child.wait())`,
       terminal.stdin.write("\x1b]10;rgb:ffff/ffff/ffff\x07\x1b]11;rgb:1818/1818/1818\x07\x1b[?62;22c");
       expect(screen).not.toMatch(/private-pass|Model disabled|Model image/);
       enter("先读 @./不存在.md");
-      await wait("找不到附件");
+      await wait("Attachment not found");
       expect(stripVTControlCharacters(screen)).toContain("comer v");
       expect(screen).toContain("escape");
       expect(screen).not.toContain("ENOENT");
@@ -309,7 +338,7 @@ sys.exit(child.wait())`,
       enter();
       await wait("Model other");
       enter("\x1b[A");
-      await wait("Model other • medium");
+      await wait("Model other medium • ");
       terminal.stdin.write("/thin");
       await wait("Set thinking level");
       terminal.stdin.write("\t");
@@ -319,20 +348,20 @@ sys.exit(child.wait())`,
       enter("\x1b[B");
       await wait("─");
       enter("/permissions");
-      await wait("审批模式");
+      await wait("Approval mode");
       enter("jj");
-      await wait("确认开启完全访问");
+      await wait("Enable full access");
       enter();
       await wait("─");
       enter("/permissions");
-      await wait("审批模式");
+      await wait("Approval mode");
       enter("j");
-      await wait("帮我批准");
+      await wait("Auto-review");
       await expect(realpath(join(home, "sessions"))).rejects.toMatchObject({ code: "ENOENT" });
       peer = await LocalClient.open(bundle, home, { origin, accessToken: "peer", expiresAt }, () => {});
       expect((await peer.call<LocalSessionPage>("list", {})).items).toHaveLength(0);
       enter("/permissions ask-for-approval");
-      await wait("请求批准");
+      await wait("Request approval");
       const drop = (text: string) => "\x1b[200~" + text + "\x1b[201~";
       terminal.stdin.write(drop(image));
       // The quoted absolute path can wrap anywhere in the filename.
@@ -353,7 +382,7 @@ sys.exit(child.wait())`,
         .toMatch(/Working \([1-9]\d*s • esc to interrupt\)/);
       expect(screen).not.toMatch(/附带文件发送|仅发送原文|\*\*正在检查文件\*\*|`notes.md`|## 进度/);
       expect(screen).toContain("notes.md");
-      expect(screen).toContain("看一下 [附件 业务 note.md] 再看 [附件 外部资料.md] 最后总结");
+      expect(screen).toContain("看一下 [Attachment 业务 note.md] 再看 [Attachment 外部资料.md] 最后总结");
       expect(screen).toContain("\x1b[1m正在检查文件");
       expect(prompts).toHaveLength(1);
       const { items } = await peer.call<LocalSessionPage>("list", {});
@@ -376,10 +405,10 @@ sys.exit(child.wait())`,
       holdCatalog = catalog.promise;
       const beforeRefresh = listRequests;
       terminal.stdin.write("\x0c");
-      await wait("正在刷新模型");
+      await wait("Refreshing models");
       await expect.poll(() => listRequests).toBe(beforeRefresh + 1);
       await peer.call("setModelBinding", { id, providerId: "other", reasoningEffort: "medium" });
-      await wait("配置已更新，将在下次模型调用时生效");
+      await wait("Settings will apply on the next model call");
       terminal.stdin.write("\x1b");
       await wait("─");
       catalog.resolve();
@@ -390,15 +419,15 @@ sys.exit(child.wait())`,
       expect((await get()).turnId).toBe(active.turnId);
       release.resolve();
       await wait("请选择 region");
-      await expect.poll(() => titles().at(-1)).toBe("[!] 等待处理 " + sessionTitle);
+      await expect.poll(() => titles().at(-1)).toBe("[!] Needs input " + sessionTitle);
       expect(prompts[1]).toContain("附加指令-721");
       enter();
       await wait("请选择 label");
       enter("\x1b[B");
-      await wait("输入回答");
+      await wait("Enter your answer");
       enter("自定义回答");
       // The tool call can render a frame before its approval prompt.
-      await wait("沙箱外执行");
+      await wait("Run outside the sandbox");
       expect(screen).toContain("printf x >> approved.txt");
       expect(screen).toMatch(/\x1b\[48;(?:5|2);/);
       expect(screen).toContain("navigate");
@@ -412,14 +441,14 @@ sys.exit(child.wait())`,
       enter();
       await expect(readFile(join(workspace, "approved.txt"))).rejects.toThrow();
       enter("j".repeat(index + 1));
-      await wait("允许本会话");
+      await wait("Allow for session");
       terminal.stdin.write("\x1b[B\x1b[B");
-      await wait("→ 允许本会话");
+      await wait("→ Allow for session");
       enter();
       await wait("执行完毕");
       await expect.poll(() => titles().at(-1)).toBe(sessionTitle);
       expect(stripVTControlCharacters(screen)).not.toContain("交互已处理");
-      await expect.poll(() => stripVTControlCharacters(screen)).toMatch(/用时(?:不到 1 秒| \d+ 秒)/);
+      await expect.poll(() => stripVTControlCharacters(screen)).toMatch(/Took (?:<1|\d+)s/);
       expect((await get()).contextUsage?.contextWindow).toBe(100000);
       expect(prompts[4]?.replaceAll('\\"', '"')).toContain('"scope":"session"');
       expect(await readFile(join(workspace, "approved.txt"), "utf8")).toBe("x");
@@ -446,6 +475,11 @@ sys.exit(child.wait())`,
       enter();
       await wait("执行完毕");
       expect(titles()).toEqual([sessionTitle]);
+      await expect
+        .poll(() => stripVTControlCharacters(screen))
+        .toMatch(/Model other high • Request approval • Context 100k used \d+\.\d+% • 项目 with spaces/);
+      expect(stripVTControlCharacters(screen)).not.toContain("Context 0% used");
+      expect(stripVTControlCharacters(screen)).not.toContain("项目 with spaces • " + active.title);
       terminal.stdin.write("\x1b[102;6u执行完毕");
       await wait("1/1");
       terminal.stdin.write("\x1b");
@@ -456,24 +490,29 @@ sys.exit(child.wait())`,
       const tempPath = () => readFile(editor + ".path", "utf8");
       await expect(readFile(await tempPath())).rejects.toMatchObject({ code: "ENOENT" });
       terminal.stdin.write("\x07");
-      await wait("保留原稿");
+      await wait("Draft preserved");
       await expect(readFile(await tempPath())).rejects.toMatchObject({ code: "ENOENT" });
       terminal.stdin.write("\x03");
+      await wait("Press Ctrl+C again to exit");
       enter("/hotkeys");
       await wait("Keyboard Shortcuts");
       terminal.stdin.write("\x1b[1;5F");
       await wait("Edit message in external editor");
+      expect(stripVTControlCharacters(screen)).not.toContain("Compaction threshold");
+      enter("/session");
+      await wait("Compaction threshold  " + (await get()).contextUsage!.autoCompactAt + " tokens");
+      expect(stripVTControlCharacters(screen)).not.toMatch(/auto-?compac|\(auto\)|自动压缩/i);
       enter("/settings");
       await wait("Show hardware cursor");
       enter("tui mode");
-      await wait("• high");
+      await wait("other high • ");
       terminal.stdin.write("\x1b");
       await wait("─");
       expect(screen).toContain("\x1b[?1049l");
       enter("/settings");
       await wait("Show hardware cursor");
       enter("tui mode");
-      await wait("• high");
+      await wait("other high • ");
       terminal.stdin.write("\x1b");
       await wait("─");
       terminal.stdin.write("保留模型草稿");
@@ -504,7 +543,7 @@ sys.exit(child.wait())`,
       await wait("re:<pattern>");
       await peer.call("remove", stale.id);
       enter();
-      await wait("切换会话失败");
+      await wait("Could not switch sessions");
       expect(titles().at(-1)).toBe(sessionTitle);
       enter("/resume " + id);
       await wait("re:<pattern>");
@@ -514,18 +553,18 @@ sys.exit(child.wait())`,
       enter("/resume " + other.id);
       await wait("re:<pattern>");
       enter();
-      await wait("• medium");
+      await wait("Model base medium • ");
       terminal.stdin.write("\x10");
       await wait("Model other");
       terminal.stdin.write("\x1b[Z");
-      await wait("• high");
+      await wait("other high • ");
       expect(await peer.call("get", { id: other.id })).toMatchObject({ providerId: "other", reasoningEffort: "high" });
       enter("/resume " + id);
       await wait("re:<pattern>");
       terminal.stdin.write("\x10");
       await wait(id.slice(-8));
       enter();
-      await wait("• high");
+      await wait("other high • ");
       enter("/tree");
       await wait("Session Tree");
       enter();
@@ -538,7 +577,7 @@ sys.exit(child.wait())`,
       await wait("最后总结");
       terminal.stdin.write("\x15");
       enter("/new");
-      await wait("• high");
+      await wait("other high • Request approval • Context 0% used");
       expect(titles().at(-1)).toBe("comer | 项目 with spaces");
       expect(prompts).toHaveLength(5);
       enter("按顺序做第一项");
@@ -561,6 +600,71 @@ sys.exit(child.wait())`,
       expect(prompts).toHaveLength(7);
       expect(stripVTControlCharacters(screen)).not.toContain("comer v");
 
+      const resume = () => {
+        terminal = openTerminal("resume", id);
+        screen = "";
+        offset = 0;
+        record();
+        return once(terminal, "close");
+      };
+      const taskMenu = async () => {
+        terminal.stdin.write("\x03");
+        await wait("Task is still running");
+      };
+      const stopped = resume();
+      await wait("执行完毕");
+      enter("取消以后继续聊天");
+      await wait("执行中 8");
+      await taskMenu();
+      enter();
+      await wait("Cancelled");
+      expect((await get()).status).toBe("cancelled");
+      enter("取消以后退出");
+      await wait("执行中 9");
+      await taskMenu();
+      terminal.stdin.write("3");
+      expect((await stopped)[0]).toBe(0);
+      expect((await get()).status).toBe("cancelled");
+      await expect.poll(() => cancelled).toEqual([8, 9]);
+
+      // A second foreground client would mask an interrupted handoff.
+      await peer.close();
+      const detached = resume();
+      await wait("Cancelled");
+      enter("留在后台执行");
+      await wait("执行中 10");
+      rejectHandshake = true;
+      await taskMenu();
+      terminal.stdin.write("2");
+      await wait("Could not move the task to the background");
+      rejectHandshake = false;
+      await taskMenu();
+      enter("\x1b[B");
+      expect((await detached)[0]).toBe(0);
+      expect(screen).toContain("Task running in the background");
+      expect(screen).toContain("comer resume " + id);
+      expect(() => holdRuntimeDirectory(home)).toThrow("占用");
+      finishBackground.resolve();
+      await expect
+        .poll(
+          () => {
+            try {
+              holdRuntimeDirectory(home)();
+              return true;
+            } catch {
+              return false;
+            }
+          },
+          { timeout: 6000 },
+        )
+        .toBe(true);
+      peer = await LocalClient.open(bundle, home, { origin, accessToken: "peer", expiresAt }, () => {});
+      const result = await get();
+      expect(result.status).toBe("idle");
+      expect(JSON.stringify(result.messages.at(-1))).toContain("后台完成");
+      expect(prompts).toHaveLength(10);
+      expect(cancelled).toEqual([8, 9]);
+
       // Without a designated default use the first enabled chat model. An explicit
       // provider bypasses discovery entirely.
       defaultId = undefined;
@@ -571,7 +675,7 @@ sys.exit(child.wait())`,
         screen = "";
         offset = 0;
         record();
-        await wait(explicit ? "base • medium" : "Model other • medium");
+        await wait((explicit ? "base" : "Model other") + " medium • Request approval • Context 0% used");
         expect(listRequests).toBe(requests + 1);
         expect(screen).not.toContain("Only showing models from configured providers");
         enter("/quit");
@@ -585,12 +689,14 @@ sys.exit(child.wait())`,
       screen = "";
       offset = 0;
       record();
-      await wait("当前工作区没有已启用的对话模型");
+      await wait("No chat models are enabled for this workspace.");
       expect((await failed)[0]).toBe(1);
       expect(rotations).toBe(1);
       expect(screen).not.toContain("正在打开项目");
       expect(await readFile(join(workspace, "approved.txt"), "utf8")).toBe("x");
     } finally {
+      startupCatalog.resolve();
+      finishBackground.resolve();
       finishQueued.resolve();
       release.resolve();
       if (terminal.exitCode === null) terminal.kill();

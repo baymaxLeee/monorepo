@@ -308,7 +308,7 @@ it.skipIf(process.platform !== "darwin")(
       expect(list.stdout).toContain(id);
       const resumed = await cli("resume", id).done;
       expect(resumed.code).toBe(0);
-      expect(resumed.stderr).toContain("项目 " + (await realpath(workspace)));
+      expect(resumed.stderr).toContain("Workspace " + (await realpath(workspace)));
       expect((await cli("resume", id, "--workspace", ".").done).code).toBe(1);
       expect((await cli("exec", "--workspace", "", "--provider", "provider", "hello").done).code).toBe(1);
       expect(calls).toBe(2);
@@ -320,7 +320,7 @@ it.skipIf(process.platform !== "darwin")(
         "GET /api/ai-gateway-server/models/provider",
         "POST /api/ai-gateway-server/models/provider/responses",
       ]);
-      const localId = local.stderr.match(/会话 ([\da-f-]+)/)?.[1];
+      const localId = local.stderr.match(/Session ([\da-f-]+)/)?.[1];
       expect(localId).toBeDefined();
       requests.length = 0;
       const replay = await cli("resume", localId!, "--json").done;
@@ -333,7 +333,7 @@ it.skipIf(process.platform !== "darwin")(
           .map((line) => JSON.parse(line)),
       ).toContainEqual(expect.objectContaining({ type: "history", role: "assistant", text: "开始**完成**" }));
       const pipe = await withInput("/model unavailable\n", "resume", localId!, "--json").done;
-      expect(pipe.stdout).toContain("可用模型 provider");
+      expect(pipe.stdout).toContain("Available models: provider");
       expect(pipe.stdout).not.toContain("\x1b");
       expect((await cli("list").done).stdout).toContain("\t" + (await realpath(root)) + "\n");
       expect(calls).toBe(3);
@@ -341,7 +341,7 @@ it.skipIf(process.platform !== "darwin")(
       expect(refused.code).toBe(1);
       expect(refused.stdout.trim()).toBe("");
       expect(refused.stderr.match(/Warning: 当前可用 AI token 额度不足/g)).toHaveLength(1);
-      const refusedId = refused.stderr.match(/会话 ([\da-f-]+)/)?.[1];
+      const refusedId = refused.stderr.match(/Session ([\da-f-]+)/)?.[1];
       expect(refusedId).toBeDefined();
       const restored = await cli("resume", refusedId!, "--json").done;
       expect(

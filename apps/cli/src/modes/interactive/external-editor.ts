@@ -30,12 +30,12 @@ export async function editInExternalEditor(options: ExternalEditorOptions): Prom
     });
 
     if (exit === null) {
-      return { status: "failed", message: `无法启动编辑器 ${options.command}` };
+      return { status: "failed", message: `Could not start editor ${options.command}` };
     }
     if (exit !== 0) {
       return {
         status: "failed",
-        message: `编辑器退出 ${typeof exit === "number" ? `code ${exit}` : exit}，保留原稿`,
+        message: `Editor exited with ${typeof exit === "number" ? `code ${exit}` : exit}. Draft preserved.`,
       };
     }
 
@@ -43,7 +43,7 @@ export async function editInExternalEditor(options: ExternalEditorOptions): Prom
   } catch (error) {
     return {
       status: "failed",
-      message: `编辑失败 ${error instanceof Error ? error.message : String(error)}，保留原稿`,
+      message: `Editing failed. ${error instanceof Error ? error.message : String(error)}. Draft preserved.`,
     };
   } finally {
     try {

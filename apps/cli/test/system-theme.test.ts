@@ -39,7 +39,9 @@ function resolved(input: SystemThemeInput, token: ThemeToken): RgbColor {
 describe("generateSystemThemeColors", () => {
   it("keeps body text readable (WCAG 4.5:1) on the background and its panels", () => {
     for (const [name, input] of Object.entries(TERMINALS)) {
-      expect(wcagContrast(resolved(input, "editorAttachment"), input.background!), name).toBeGreaterThanOrEqual(4.5);
+      for (const role of ["editorAttachment", "footerModel", "footerWorkspace", "footerUsage"] as const) {
+        expect(wcagContrast(resolved(input, role), input.background!), name + " " + role).toBeGreaterThanOrEqual(4.5);
+      }
       const text = resolved(input, "text");
       for (const surface of [input.background!, resolved(input, "selectedBg")]) {
         expect(wcagContrast(text, surface), name).toBeGreaterThanOrEqual(4.5);
