@@ -12,14 +12,14 @@ export const bashArgs = z
       .enum(["use_default", "require_escalated"])
       .optional()
       .describe(
-        "Per-command sandbox override. Request require_escalated when the command needs to run outside the command sandbox, including access to a local service socket.",
+        "Per-command sandbox override. Defaults to use_default. Use require_escalated for unsandboxed execution only when the approval policy permits it.",
       ),
     justification: z
       .string()
       .trim()
       .min(1)
       .optional()
-      .describe("User-facing approval question explaining why the command needs escalated execution."),
+      .describe("User-facing approval question for require_escalated. Omit otherwise."),
     prefix_rule: z
       .array(z.string().min(1))
       .min(1)
@@ -146,7 +146,7 @@ export function createBashTool(
     "bash",
     tool({
       description:
-        "Run a Bash command under the active permission profile. If a necessary command is blocked by the sandbox, request require_escalated with a justification for the specific command. workdir may be any directory granted by that profile. If it returns a session_id, call bash again with that session_id and optional stdin to interact with or poll the same process. Truncated output includes a host-owned full-output path that can be read with ordinary Bash tools.",
+        "Run a Bash command under the active permission profile. workdir may be any directory granted by that profile. If it returns a session_id, call bash again with that session_id and optional stdin to interact with or poll the same process. Truncated output includes a host-owned full-output path that can be read with ordinary Bash tools.",
       inputSchema: bashArgs,
       toModelOutput,
       execute: async (input, options) => response(await execute(input, options)),

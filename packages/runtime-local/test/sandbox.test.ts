@@ -213,7 +213,8 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
           text += chunk;
         },
         retainOutput() {},
-        stdin(write) {
+        started(write) {
+          if (!write) throw new Error("interactive command did not register stdin");
           void write("hello\n", "request");
         },
       },
@@ -244,8 +245,8 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
         retainOutput({ path }) {
           retainedPath = path;
         },
-        stdin() {
-          throw new Error("non-interactive command registered stdin");
+        started(write) {
+          expect(write).toBeUndefined();
         },
       },
     );

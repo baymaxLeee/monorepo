@@ -5,10 +5,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import type { RemoteMediaRequest, RemoteMediaResult } from "@repo/platform-client/tools";
 import {
   buildAgentToolRouter,
-  buildInstructionPlan,
   prepareTurnInstructions,
   TurnPreparationRejectedError,
-  type TurnInstructionSnapshot,
   canonicalDigest,
   compilePermissionProfile,
   createMediaToolManifests,
@@ -17,12 +15,10 @@ import {
   permissionProfileIdForAuthorizationMode,
   modelAttachmentProjection,
   resolveContextWindow,
-  resolveAgentInstructionRole,
   toPersistedTurnPluginSnapshot,
   type AgentPluginContext,
   type AgentToolPort,
   type ContextCompactionEvent,
-  type InstructionContributions,
   type ResolvedPluginSet,
   type ResolvedTurnPluginSnapshot,
   type PersistedTurnPluginSnapshot,
@@ -136,11 +132,9 @@ export class LocalKernelHost implements SessionRuntimeHost {
   readonly #resources = new AsyncDisposableStack();
   readonly #tools: ReturnType<typeof buildAgentToolRouter>;
   readonly #frozenSettings: SessionRuntimeFrozenSettings;
-  readonly #instructionSkills: NonNullable<InstructionContributions["skills"]>;
   #model: ReturnType<typeof localModel>;
   readonly #persistedPlugins: PersistedTurnPluginSnapshot;
-  #instructions: string;
-  readonly #instructionSnapshot: TurnInstructionSnapshot;
+  #instructions: ReturnType<typeof prepareTurnInstructions>;
   readonly #workspaceGeneration: string;
   #config: InferenceConfig;
   #settings: ReturnType<LocalJournal["settings"]>;
@@ -152,7 +146,6 @@ export class LocalKernelHost implements SessionRuntimeHost {
     config: InferenceConfig,
     settings: ReturnType<LocalJournal["settings"]>,
     instructions: ReturnType<typeof prepareTurnInstructions>,
-    instructionSkills: NonNullable<InstructionContributions["skills"]>,
     recoveryCapabilities: LocalRecoveryCapabilities,
   ) {
     this.#input = input;
@@ -160,9 +153,7 @@ export class LocalKernelHost implements SessionRuntimeHost {
     this.#frozenSettings = frozenSettings;
     this.#config = config;
     this.#settings = settings;
-    this.#instructions = instructions.text;
-    this.#instructionSnapshot = instructions.snapshot;
-    this.#instructionSkills = instructionSkills;
+    this.#instructions = instructions;
     this.#model = localModel(config, input.call);
     this.#persistedPlugins = recoveryCapabilities.plugins;
     this.#workspaceGeneration = canonicalDigest(input.sessionSnapshot.workspace);
@@ -274,9 +265,9 @@ export class LocalKernelHost implements SessionRuntimeHost {
     const initialView = input.initial;
     const instructions = prepareTurnInstructions(
       {
-        modelInstructions: config.instructions,
-        input: { memories: [], agentRole: resolveAgentInstructionRole(initialView) },
-        contributions: { skills: portable.skills },
+        view: initialView,
+        memories: [],
+        skills: portable.skills,
         environment,
       },
       initialView.turns[turnId]!.startedAt,
@@ -289,7 +280,6 @@ export class LocalKernelHost implements SessionRuntimeHost {
       config,
       settings,
       instructions,
-      portable.skills,
       recoveryCapabilities,
     );
     host.#resources.use(acquired.move());
@@ -329,13 +319,13 @@ export class LocalKernelHost implements SessionRuntimeHost {
       providerId: this.#settings.providerId,
       reasoningEffort: this.#settings.reasoningEffort ?? "none",
       limits: this.#config,
-      instructions: this.#instructions,
+      instructions: this.#instructions.text,
       settingsRevision: this.#settings.revision,
       authorizationMode: this.#settings.authorizationMode,
     };
   }
 
-  async prepareModel(view: SessionView, revision: number, runSignal: AbortSignal) {
+  async prepareModel(revision: number, runSignal: AbortSignal) {
     const cached = this.#input.latestSettings();
     const settings =
       cached.revision === revision ? cached : this.#input.journal.settings(this.#input.sessionSnapshot.id, revision);
@@ -353,14 +343,9 @@ export class LocalKernelHost implements SessionRuntimeHost {
       this.#config = config;
       this.#model = localModel(this.#config, this.#input.call);
     }
+    const modeChanged = settings.authorizationMode !== this.#settings.authorizationMode;
     this.#settings = settings;
-    const environment = this.environment(settings.revision);
-    this.#instructions = buildInstructionPlan({
-      modelInstructions: this.#config.instructions,
-      input: { memories: [], agentRole: resolveAgentInstructionRole(view) },
-      contributions: { skills: this.#instructionSkills },
-      environment,
-    }).render(this.#instructionSnapshot);
+    if (modeChanged) this.#instructions = this.#instructions.withEnvironment(this.environment(revision));
   }
 
   loadCheckpoint() {
@@ -423,7 +408,7 @@ export class LocalKernelHost implements SessionRuntimeHost {
           provider: this.#config,
           plugins: this.#persistedPlugins,
         },
-        this.#instructionSnapshot,
+        this.#instructions.snapshot,
       ),
     });
   }

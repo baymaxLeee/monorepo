@@ -84,7 +84,7 @@ Cloud 与 Desktop 使用同一套权限、审批和执行协议。权限决策�
 
 共享 Agent 核心消费结构化 `ExecutionEnvironment` 和由 `ExecutionHost` 生成的工具 manifests；sandbox manager 另行消费 签发 Call 的 ModelRun 捕获的 `AuthorizationMode`、由该 mode 派生的内部 `PermissionProfile` 与 `ExecPolicy`。模型可见的环境描述只包含据此行动的事实：执行位置、工作区根与持久化、外部 source、网络可用性、进程寿命、交付方式和授权摘要；它不是权限 authority。Docker 网络、Squid、Unix socket、Kubernetes Service、Electron IPC、Seatbelt profile、Storage claim 和文件代际均属于宿主实现，不进入模型契约。
 
-本地与云端都通过 `createToolManifests` 绑定同名 `bash`、`read_file`、`apply_patch` 与 `write_file`，云端按已声明的只读外部 source 能力追加 `refresh_session_sources`，再由 Cloud adapter 注册 `upload_artifacts`。工厂拒绝宿主回调与环境声明不一致。shared instruction renderer 在 Turn 开始时注入固定 `<execution_environment>`；运行中变化以 transcript runtime fact 进入，宿主不能在每个 step 重写 system prompt。Runtime contract 不按 local/cloud 维护两套执行说明。
+本地与云端都通过 `createToolManifests` 绑定同名 `bash`、`read_file`、`apply_patch` 与 `write_file`，云端按已声明的只读外部 source 能力追加 `refresh_session_sources`，再由 Cloud adapter 注册 `upload_artifacts`。工厂拒绝宿主回调与环境声明不一致。共享内核在 Turn 开始时渲染一份 `<execution_environment>`。设置生效时，下一次采样用当前权限替换该段，保留稳定前缀。审批提示与执行策略使用同一个授权模式编译结果。工作区文件变化仍以 transcript runtime fact 进入。
 
 环境拥有仓库与依赖准备、工具和服务、文件与网络访问策略；Thread/Task 选择执行位置并在该边界内运行；Agent 决定任务步骤并观察工具结果。当前云端仍只有部署级默认环境，尚未提供可发布、共享和按会话选择的环境资源；后续增加环境产品能力时必须扩展环境 owner 与绑定关系，不能把 setup script、域名、凭据或镜像选择塞回 Agent 提示词或 Bash 工具 schema。
 
@@ -96,11 +96,14 @@ Cloud 与 Desktop 使用同一套权限、审批和执行协议。权限决策�
 
 ```mermaid
 flowchart LR
-    I[Tool input] --> C[Canonical command]
+    I[Tool input] --> G{Escalation permitted?}
+    G -->|never + require_escalated| R[Rejected without Attempt]
+    G -->|default or on-request| C[Canonical command]
     C --> E[ExecPolicy evaluation]
     P[PermissionProfile snapshot] --> E
     E --> A[ApprovalRequirement]
-    A --> S[Sandbox selection]
+    A -->|denied| R
+    A -->|authorized| S[Sandbox selection]
     P --> S
     S --> X[First SandboxAttempt]
     X -->|success / ordinary failure| O[Terminal result]
@@ -125,7 +128,9 @@ flowchart LR
 
 ### ExecPolicy 取代命令正则
 
-所有 shell 调用先规范化为 argv，拆解 pipeline、chain、控制流和命令替换；策略对 token prefix 匹配，不对原始字符串做关键词正则。规则决策为 `allow | prompt | prompt-user | forbidden`，多段命令及多条匹配取最严格结果。`bash | sh | zsh -c/-lc`、`sudo`、`env`、`trap`、`case`、`select` 和 shell function 包装继续递归分类；嵌套危险命令仍取最严格结果。普通复合脚本（包括通过变量调用 CLI）以原始文本交给宿主，在当前权限下执行。共享策略按未匹配命令的决策执行：静态提取的片段可触发限制，只有完整的字面命令才能通过 allow 前缀获得沙箱豁免或产生可复用规则。显式提权仍单独审批。产品保留更严格的边界：动态 eval 或无法核实的审查规则要求人工审查，无法核实禁止规则时拒绝，无法判明目标程序的强制删除选项仍触发审查。
+[ExecPolicy](../../packages/runtime-core/src/exec-policy.ts) 首先检查显式提权请求。审批策略为 `never` 时，带 `sandbox_permissions=require_escalated` 的命令直接被拒绝，即使匹配允许前缀也一样。执行器不会删除参数后重试。两种受管模式均使用 `on-request`，按原审批流程处理提权。
+
+通过上述检查的 shell 调用规范化为 argv，拆解 pipeline、chain、控制流和命令替换；策略对 token prefix 匹配，不对原始字符串做关键词正则。规则决策为 `allow | prompt | prompt-user | forbidden`，多段命令及多条匹配取最严格结果。`bash | sh | zsh -c/-lc`、`sudo`、`env`、`trap`、`case`、`select` 和 shell function 包装继续递归分类；嵌套危险命令仍取最严格结果。普通复合脚本（包括通过变量调用 CLI）以原始文本交给宿主，在当前权限下执行。共享策略按未匹配命令的决策执行：静态提取的片段可触发限制，只有完整的字面命令才能通过 allow 前缀获得沙箱豁免或产生可复用规则。显式提权仍单独审批。产品保留更严格的边界：动态 eval 或无法核实的审查规则要求人工审查，无法核实禁止规则时拒绝，无法判明目标程序的强制删除选项仍触发审查。
 
 宿主选择实际 shell，Runtime 冻结原始脚本与权限。审批恢复原 Call，命令执行器接收原始脚本并返回退出状态，取消信号沿同一调用传递。
 
@@ -135,7 +140,7 @@ flowchart LR
 
 - `ask-for-approval`（「请求批准」）派生 workspace sandbox；普通 sandbox 内操作直接执行，所有被分类为 review 的动作都请求用户。
 - `risk-based-approval`（「帮我批准」）派生同一个 workspace sandbox；普通 review 交给独立 reviewer 批准或拒绝，`humanOnly` 风险仍直接请求用户，reviewer 失败时拒绝。
-- `full-access`（「完全访问权限」）派生 `Disabled` profile；Desktop 命令与当前用户 shell 共享本机资源和副作用，Cloud 命令共享其既有 guest 的资源，但不能越过部署级 Docker/gVisor/Pod 边界。需要强制审批的命令被拒绝，普通命令直接执行，显式 `forbidden`、journal 和取消/恢复仍保留。
+- `full-access`（「完全访问权限」）派生 `Disabled` profile 和 `never` 审批策略。省略 `sandbox_permissions` 或传入 `use_default` 时，本地命令与当前用户 shell 共享本机资源和副作用，Cloud 命令共享其既有 guest 的资源，但不能越过部署级 Docker/gVisor/Pod 边界。需要强制审批的命令被拒绝，普通命令直接执行，显式 `forbidden`、journal 和取消/恢复仍保留。
 
 review kind 只用于 admission 分类和 reviewer 证据，不是可独立开关的产品配置。内部 `PermissionProfile` 仍是 host enforcement 输入，但只能由 `AuthorizationMode` 在 shared owning compiler 一次派生；不能作为第二个产品字段、会话设置或 transport 参数。
 
@@ -170,7 +175,7 @@ reviewer 先判断证据来源，再分别给出四级 `userAuthorization` 与�
 
 Desktop 的本地隔离后端是 macOS Seatbelt。Cloud 在租户 guest 中使用 Linux namespaces、bubblewrap 与 seccomp。当前产品只承载 HTTP 和 CONNECT 代理。Windows 沙箱、旧版 Landlock 后端、SOCKS/UDP 代理、透明转发和 TLS 拦截均未接入；本地 Docker/runc 的验证范围也不包含生产 gVisor 和 Kubernetes。
 
-单次 Bash 升级先审查冻结的命令与权限，再选择首次启动的隔离边界。共享 Session journal 持有冻结 Action、审批结果与 Effect。显式升级经过本次审查后，包含 mandatory deny-read 的 profile 派生扩大写范围的 managed profile，保留 deny、宿主只读根和网络边界，再由两端原有 executor 强制执行；external profile 不能解除外部隔离。已返回的拒绝遵循 OnRequest 语义，由模型在新的 Bash 调用中显式申请所需权限。用户主动创建的命令规则与单次批准、Session cache、permission grants 分离，作用域见[工具执行与交互](tool-execution-and-interactions.md#独立审批入口与授权作用域)。
+单次 Bash 升级先审查冻结的命令与权限，再选择首次启动的隔离边界。共享 Session journal 持有冻结 Action、审批结果与 Effect。显式升级经过本次审查后，包含 mandatory deny-read 的 profile 派生扩大写范围的 managed profile，保留 deny、宿主只读根和网络边界，再由两端原有 executor 强制执行；external profile 不能解除外部隔离。只有在按需审批模式下，遇到受管沙箱限制时，模型才可为必要且仍在授权范围内的操作单独提出提权申请。用户或审查者明确拒绝的操作不得换路径规避。用户主动创建的命令规则与单次批准、Session cache、permission grants 分离，作用域见[工具执行与交互](tool-execution-and-interactions.md#独立审批入口与授权作用域)。
 
 `execution plane` 是所有可执行工具的唯一入口，严格执行以下顺序：
 
@@ -180,8 +185,9 @@ Desktop 的本地隔离后端是 macOS Seatbelt。Cloud 在租户 guest 中使�
 4. 共享 `firstAttemptPermissionProfile` 冻结首次执行权限。命令前缀授权在存在 mandatory deny-read 时保留整个原 profile。显式升级且获本次批准才可扩大写范围，并继续实施读拒绝、只读根和网络约束。Desktop 与 Cloud 只消费冻结的 profile，分别在本机和 guest 内执行；只有 `disabled` 选择原生执行，不能实施的 profile 直接返回失败。
 5. executor 用 typed result 区分普通非零退出、启动错误、timeout、filesystem denial、network denial 与 sandbox unavailable。平台 adapter 可以用 OS violation 事件或有界 exit/output signature 归类，但必须集中实现并测试后返回统一类型；executor、工具和业务层不得各自用任意 stderr regex 猜测升级。
 6. 已经返回的 sandbox 拒绝按失败结算。命令可能在拒绝前写过文件；新授权不能证明重跑安全。
-7. HTTP 或 CONNECT 绑定执行环境、协议、主机、端口和仍然有效的 Attempt。同一 Attempt 与目标的并发连接共享一次裁决，最后一个等待者取消后撤回请求。保留进程在两次调用之间的连接由 `DeferredNetworkApproval` 等待有效的 poll 或 stdin，再用启动命令和当前许可审查。进程退出时取消等待。人工决定和自动审查使用同一目标，只有明确的会话授权才可跨调用复用。
-8. [`stdinRequirement`](../../packages/runtime-core/src/unified-exec/stdin-approval.ts) 对照进程启动权限与当前权限逐次判定终端输入。空输入只轮询输出。需要审查的输入只允许单次决定，含 NUL 或转义后的输入、权限详情与理由合计超过 8,000 字节时直接拒绝。
+7. [命令会话](../../packages/runtime-core/src/unified-exec/command-sessions.ts)先绑定当前调用的网络审查权限。[本地](../../packages/runtime-local/src/sandbox.ts)在 supervisor 发出启动事件后、[云端](../../apps/backend/services/runtime/src/application/agent/adapters/cloud-sandbox.ts)在收到 guest 启动回执后调用 `ProcessIO.started`，交互命令同时注册输入通道。此时才开始首次输出等待。启动前若已失败或终止，直接返回失败或终态，不暴露运行中的会话。
+8. HTTP 或 CONNECT 绑定执行环境、协议、主机、端口和仍然有效的 Attempt。同一 Attempt 与目标的并发连接共享一次裁决，最后一个等待者取消后撤回请求。保留进程在两次调用之间的连接由 `DeferredNetworkApproval` 等待有效的 poll 或 stdin，再用启动命令和当前许可审查。进程退出时取消等待。人工决定和自动审查使用同一目标，只有明确的会话授权才可跨调用复用。
+9. [`stdinRequirement`](../../packages/runtime-core/src/unified-exec/stdin-approval.ts) 对照进程启动权限与当前权限逐次判定终端输入。空输入只轮询输出。需要审查的输入只允许单次决定，含 NUL 或转义后的输入、权限详情与理由合计超过 8,000 字节时直接拒绝。
 
 ### 统一 ProcessManager 与执行协议
 
@@ -260,8 +266,8 @@ sequenceDiagram
     G->>A: 已验证主体与作用域
     A-->>G: 非敏感模型绑定与限制
     G-->>H: 公开能力
-    H-->>W: 配置
-    W->>W: 组装指令并提交本地执行事实
+    H-->>W: 模型绑定与能力
+    W->>W: 共享内核生成一份系统指令并提交本地执行事实
     W->>H: 受限模型请求与取消信号
     H->>G: 固定模型入口
     G->>A: 可信归因及单次请求

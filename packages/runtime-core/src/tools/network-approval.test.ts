@@ -354,7 +354,7 @@ test("retained commands review the original launch under the live stdin attempt 
       async (_command, attempt, io) => {
         const callback = attempt.reviewNetwork!;
         early = await callback(endpoint, io.signal);
-        io.stdin(async () => {
+        io.started(async () => {
           runningStdin = (await session.load()).view.attempts[execution.attemptId("stdin")]?.status;
           duringStdin = await callback({ ...endpoint, host: "late.example.com" }, io.signal);
           stopped();

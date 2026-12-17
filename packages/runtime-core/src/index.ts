@@ -31,19 +31,8 @@ export type { SessionContextSnapshot } from "./context/usage.js";
 export { isContextWindowExceeded, requestTooLarge } from "./context/overflow.js";
 export { estimateTextTokens } from "./context/token-estimate.js";
 export type { ExecutionEnvironment } from "./context/environment.js";
-export {
-  assembleInstructions,
-  buildInstructionPlan,
-  type TurnInstructionSnapshot,
-  type InstructionPlanInput,
-  resolveAgentInstructionRole,
-  type InstructionContributions,
-  type InstructionInput,
-  type MemoryDatum,
-  type SkillListing,
-  prepareTurnInstructions,
-  type InstructionRecoveryBoundary,
-} from "./context/instructions/index.js";
+export type { MemoryDatum, SkillListing, TurnInstructionSnapshot } from "./context/instructions/types.js";
+export { prepareTurnInstructions, type InstructionRecoveryBoundary } from "./context/instructions/turn.js";
 export { buildAgentToolRouter, createPortableToolRegistry } from "./tools/core/catalog.js";
 export type { AgentToolManifest } from "./tools/core/types.js";
 export { ToolBlockedError, isToolOutcome, toolOutcomeData } from "./tools/core/outcome.js";

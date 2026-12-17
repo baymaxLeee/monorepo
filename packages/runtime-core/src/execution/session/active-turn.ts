@@ -230,7 +230,7 @@ export class ActiveTurn implements SessionHostPorts {
     const stepNumber = action.type === "resume-model" ? previous?.ordinal : action.stepNumber;
     if (stepNumber === undefined) throw new Error("Cannot resume a missing ModelRun");
     const revision = previous?.settingsRevision ?? scope.currentSettingsRevision;
-    if (this.host.currentModel.settingsRevision !== revision) await this.host.prepareModel(view, revision, signal);
+    if (this.host.currentModel.settingsRevision !== revision) await this.host.prepareModel(revision, signal);
     const current = this.host.currentModel;
     if (current.settingsRevision !== revision || (previous?.modelId && previous.modelId !== current.modelId))
       throw new Error("Provider does not match the captured ModelRun settings");

@@ -4,7 +4,6 @@ import { mkdirSync, realpathSync } from "node:fs";
 import { remoteMediaResultSchema } from "@repo/platform-client/tools";
 import {
   classifyModelNetworkFailure,
-  assembleInstructions,
   modelTransportFailure,
   TurnPreparationRejectedError,
   type ResolvedTurnPluginSnapshot,
@@ -157,7 +156,7 @@ async function dispatch(method: string, payload: unknown) {
       config: async (providerId, reasoningEffort, signal) => {
         const config = modelConfigSchema.safeParse(await request("config", { providerId }, signal));
         if (!config.success) throw new TurnPreparationRejectedError("本地推理配置无效");
-        return { ...config.data, reasoningEffort, instructions: assembleInstructions({ memories: [] }) };
+        return { ...config.data, reasoningEffort };
       },
       resolvePlugins: async (activations, signal) => {
         const snapshot = (await request("plugins", { activations }, signal)) as ResolvedTurnPluginSnapshot;

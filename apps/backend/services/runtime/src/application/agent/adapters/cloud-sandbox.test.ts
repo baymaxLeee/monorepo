@@ -567,7 +567,7 @@ test("interactive commands omit a process deadline", async () => {
       tty: false,
       output() {},
       retainOutput() {},
-      stdin() {},
+      started() {},
     },
   });
 
@@ -671,7 +671,7 @@ test("streamed commands register the guest supervisor's host-owned full-output r
       retainOutput: ({ path }) => {
         retainedPath = path;
       },
-      stdin: () => assert.fail("non-interactive commands must not register stdin"),
+      started: (writer) => assert.equal(writer, undefined),
     },
   });
 

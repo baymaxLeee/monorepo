@@ -48,7 +48,6 @@ const capabilities = {
     model: "model",
     contextWindow: 128_000,
     maxOutputTokens: 8_000,
-    instructions: "system instructions",
   },
   plugins,
 } as const;
@@ -65,12 +64,12 @@ describe("Local provisional recovery snapshot", () => {
     expect(stale.clientCapabilities).toEqual({ uiAgent: "ui-sdk" });
   });
 
-  it("fails closed when the resolved plugin or model instructions drift", () => {
+  it("fails closed when the gateway binding changes even for the same model", () => {
     const admitted = session();
     const snapshot = localRecoverySnapshot(admitted, "delivery", capabilities);
     const changed = {
       ...capabilities,
-      provider: { ...capabilities.provider, instructions: "changed instructions" },
+      provider: { ...capabilities.provider, binding: "b".repeat(64) },
     };
 
     expect(() => validateLocalRecoverySnapshot(admitted, snapshot, changed)).toThrow("context capabilities changed");

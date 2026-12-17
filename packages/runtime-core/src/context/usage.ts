@@ -39,7 +39,6 @@ export interface SessionContextSnapshot {
 type ProviderTool = LanguageModelV4FunctionTool | LanguageModelV4ProviderTool;
 
 const SYSTEM_TAGS = [
-  "model_instructions",
   INSTRUCTION_SECTION_TAGS.identity,
   INSTRUCTION_SECTION_TAGS.environment,
   INSTRUCTION_SECTION_TAGS.executionEnvironment,

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { ExecutionEnvironment } from "./environment.js";
-import { attachExecutionEnvironment } from "./environment.js";
+import { renderExecutionEnvironment } from "./environment.js";
+import { prepareTurnInstructions } from "./instructions/turn.js";
 
 const environment = {
   id: "cloud",
@@ -20,18 +21,10 @@ const environment = {
   permissions: { profileId: ":workspace", enforcement: "managed", authorizationMode: "ask-for-approval" },
 } as const satisfies ExecutionEnvironment;
 
-test("execution environment is inserted inside assembled instructions exactly once", () => {
-  const once = attachExecutionEnvironment("<agent_instructions>\ncore\n</agent_instructions>", environment);
-  const twice = attachExecutionEnvironment(once, environment);
-  assert.equal((twice.match(/<execution_environment>/g) ?? []).length, 1);
-  assert.match(twice, /"root":"\/workspace"/);
-  assert.ok(twice.indexOf("<execution_environment>") < twice.indexOf("</agent_instructions>"));
-});
-
 test("invalid environment facts fail before a model call", () => {
   assert.throws(
     () =>
-      attachExecutionEnvironment("core", {
+      renderExecutionEnvironment({
         ...environment,
         network: { access: "disabled", protocols: ["https"] },
       }),
@@ -53,8 +46,8 @@ const local = {
 } as const satisfies ExecutionEnvironment;
 
 test("execution guidance describes each host’s file delivery boundary", () => {
-  const desktop = attachExecutionEnvironment("core", local);
-  const cloud = attachExecutionEnvironment("core", environment);
+  const desktop = renderExecutionEnvironment(local);
+  const cloud = renderExecutionEnvironment(environment);
   for (const rendered of [desktop, cloud]) {
     assert.match(rendered, /Markdown link/u);
     assert.match(rendered, /workspace_path/u);
@@ -71,19 +64,27 @@ test("execution guidance describes each host’s file delivery boundary", () => 
   assert.match(cloud, /\[.*?\]\(\/workspace\/[^)]+\)/u);
 });
 
-test("local on-request guidance follows the active policy across both approval reviewers", () => {
-  const native = {
-    ...local,
-    permissions: { profileId: ":danger-full-access", enforcement: "disabled", authorizationMode: "full-access" },
-  } as const satisfies ExecutionEnvironment;
-  for (const authorizationMode of ["ask-for-approval", "risk-based-approval"] as const) {
-    const rendered = attachExecutionEnvironment("core", {
-      ...local,
-      permissions: { ...local.permissions, authorizationMode },
-    });
-    assert.match(rendered, /GUI app.*--headless.*require_escalated.*justification/u);
-    for (const target of [native, environment]) {
-      assert.doesNotMatch(attachExecutionEnvironment(rendered, target), /require_escalated/u);
+test("settings changes replace only the execution environment on both hosts", () => {
+  for (const host of [local, environment]) {
+    for (const authorizationMode of ["ask-for-approval", "risk-based-approval"] as const) {
+      const managed = { ...host, permissions: { ...host.permissions, authorizationMode } };
+      const initial = prepareTurnInstructions(
+        { view: { deliveries: {} }, memories: [], skills: [], environment: managed },
+        "2026-12-06T12:00:00Z",
+      );
+      assert.match(initial.text, /on-request.*require_escalated.*justification/u);
+      assert.equal(initial.text.includes("GUI app"), host.location === "local");
+      const full = initial.withEnvironment({
+        ...host,
+        permissions: { profileId: ":danger-full-access", enforcement: "disabled", authorizationMode: "full-access" },
+      });
+      assert.match(full.text, /never.*require_escalated.*rejected/u);
+      assert.doesNotMatch(full.text, /on-request|GUI app/u);
+      assert.equal(full.snapshot, initial.snapshot);
+      assert.equal(full.text.split("<execution_environment>")[0], initial.text.split("<execution_environment>")[0]);
+      assert.equal(full.text.match(/<execution_environment>/g)?.length, 1);
+      assert.ok(full.text.indexOf("</execution_environment>") < full.text.indexOf("</agent_instructions>"));
+      assert.equal(full.withEnvironment(managed).text, initial.text);
     }
   }
 });

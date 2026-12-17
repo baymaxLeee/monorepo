@@ -15,5 +15,4 @@ export const modelConfigSchema = z.strictObject({
 });
 export type InferenceConfig = z.infer<typeof modelConfigSchema> & {
   reasoningEffort: ReasoningEffort;
-  instructions: string;
 };

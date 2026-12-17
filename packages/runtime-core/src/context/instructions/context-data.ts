@@ -3,7 +3,7 @@ import { INSTRUCTION_SECTION_TAGS } from "./section-tags.js";
 import type { MemoryDatum } from "./types.js";
 import { escapeXmlText, xmlSection } from "./xml.js";
 
-export function renderMemory(memories: MemoryDatum[]): string | null {
+export function renderMemory(memories: readonly MemoryDatum[]): string | null {
   const lines: string[] = [];
   let chars = 0;
   for (const memory of memories.slice(0, MAX_INJECTED_MEMORIES)) {

@@ -79,6 +79,7 @@ it.skipIf(process.platform !== "darwin")(
       exchanges = 0;
     const unexpected: string[] = [];
     const requests: string[] = [];
+    let firstRequest = "";
     let identity: "valid" | "changed" | "revoked" = "valid";
     const server = createServer(async (req, res) => {
       requests.push(req.method + " " + req.url);
@@ -129,6 +130,7 @@ it.skipIf(process.platform !== "darwin")(
         let raw = "";
         for await (const chunk of req) raw += chunk;
         const request = JSON.parse(raw);
+        firstRequest ||= raw;
         expect(request).toMatchObject({ model: "fixture", stream: true, store: false });
         expect(req.headers["if-match"]).toBe('"' + "a".repeat(64) + '"');
         ++calls;
@@ -277,6 +279,14 @@ it.skipIf(process.platform !== "darwin")(
         ),
       ).toBe(true);
       expect(calls).toBe(1);
+      for (const marker of [
+        "You are Comer,",
+        "The user's request defines",
+        "Today's date is",
+        "You are the primary agent",
+      ]) {
+        expect(firstRequest.split(marker).length - 1, marker).toBe(1);
+      }
       const settled = await app.call<LocalSessionSnapshot>("get", { id });
       const metadata = settled.messages.at(-1)?.metadata;
       expect(metadata).toMatchObject({ durationMs: expect.any(Number), status: "completed" });

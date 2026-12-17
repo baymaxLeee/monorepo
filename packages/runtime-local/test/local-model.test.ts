@@ -25,7 +25,6 @@ describe("Local model", () => {
     model: "fixture",
     contextWindow: 10000,
     maxOutputTokens: 2000,
-    instructions: "",
   };
   const prompt = [{ role: "user" as const, content: [{ type: "text" as const, text: "hello" }] }];
   it("reports premature EOF through the SDK without completing a partial tool", async () => {
@@ -99,7 +98,6 @@ describe("Local model", () => {
         model: "model",
         contextWindow: 10_000,
         maxOutputTokens: 1_000,
-        instructions: "",
       },
       async (request) => {
         requests.push(request);

@@ -1,4 +1,4 @@
-import type { TurnInstructionSnapshot } from "../../context/instructions/plan.js";
+import type { TurnInstructionSnapshot } from "../../context/instructions/types.js";
 import type { PluginActivation } from "../../plugins/types.js";
 
 /** Durable inputs needed to re-enter the same Kernel after ownership changes. */

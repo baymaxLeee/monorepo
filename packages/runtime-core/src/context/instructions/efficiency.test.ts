@@ -6,18 +6,53 @@ import { z } from "zod";
 
 import { canonicalDigest } from "../../protocol/canonical.js";
 import { defineAgentTool } from "../../tools/core/manifest.js";
-import { assembleInstructions } from "./assembler.js";
 import { resolveAgentInstructionRole } from "./multi-agent.js";
-import { buildInstructionPlan } from "./plan.js";
 import { prepareTurnInstructions } from "./turn.js";
 
+const startedAt = "2026-12-06T12:00:00Z";
+const input = {
+  view: { deliveries: {} },
+  memories: [],
+  skills: [],
+  environment: {
+    id: "test",
+    location: "local",
+    workspace: {
+      root: "/project",
+      access: "read-write",
+      isolation: "direct",
+      persistence: "host",
+      externalSources: "unavailable",
+    },
+    network: { access: "restricted", protocols: ["https"] },
+    process: { shell: true, lifetime: "turn", backgroundServices: "turn-scoped" },
+    deliverables: "workspace-reference",
+    permissions: { profileId: ":workspace", enforcement: "managed", authorizationMode: "ask-for-approval" },
+  },
+} satisfies Parameters<typeof prepareTurnInstructions>[0];
+const childView = {
+  deliveries: {
+    assignment: {
+      deliveryId: "assignment",
+      introducedAt: 1,
+      introducedIndex: 0,
+      startedAt: "2026-12-06T00:00:00.000Z",
+      status: "admitted",
+      principal: { type: "agent", id: "parent" },
+      source: { channel: "delegation", onBehalfOf: { type: "user", id: "user" } },
+    },
+  },
+} as const;
+
 test("run-level instructions are modular invariants instead of one legacy policy", () => {
-  const instructions = assembleInstructions({ memories: [] });
+  const instructions = prepareTurnInstructions(input, startedAt).snapshot.policy;
 
   assert.match(instructions, /<agent_identity>\s*You are Comer,/);
   assert.match(instructions, /<work_policy>/);
   assert.match(instructions, /<communication_policy>/);
   assert.match(instructions, /<authority_policy>/);
+  assert.match(instructions, /verification alone does not authorize installing.*host tools.*bypassing checks/i);
+  assert.match(instructions, /do not circumvent a denial/i);
   assert.match(instructions, /<multi_agent_role>/);
   assert.match(instructions, /own the user's outcome end to end/i);
   assert.match(instructions, /tool declarations are the operational contract/i);
@@ -28,13 +63,13 @@ test("run-level instructions are modular invariants instead of one legacy policy
 });
 
 test("blocking user choices use the question tool and resume the same turn", () => {
-  const instructions = assembleInstructions({ memories: [] });
+  const instructions = prepareTurnInstructions(input, startedAt).snapshot.policy;
   assert.match(instructions, /use the .*question tool/i);
   assert.doesNotMatch(instructions, /questions that block progress in the final response/i);
 });
 
 test("multi-step turns receive user update instructions", () => {
-  const instructions = assembleInstructions({ memories: [] });
+  const instructions = prepareTurnInstructions(input, startedAt).snapshot.policy;
 
   assert.match(instructions, /Before tool work, give a short commentary update/i);
   assert.match(instructions, /evidence, scope or direction materially changes/i);
@@ -43,55 +78,37 @@ test("multi-step turns receive user update instructions", () => {
 });
 
 test("root and child roles replace one stable multi-agent section", () => {
-  const root = buildInstructionPlan({ input: { memories: [], agentRole: "root" } });
-  const child = buildInstructionPlan({ input: { memories: [], agentRole: "child" } });
-  const rootRole = root.sections.find(({ id }) => id === "multi-agent-role");
-  const childRole = child.sections.find(({ id }) => id === "multi-agent-role");
-
-  assert.match(rootRole?.content ?? "", /primary agent/);
-  assert.match(rootRole?.content ?? "", /report results through send_message/);
-  for (const plan of [root, child]) {
-    assert.doesNotMatch(plan.sections.map((section) => section.content).join("\n"), /Do not spawn sub-agents unless/i);
-  }
+  const rootRole = prepareTurnInstructions(input, startedAt).text;
+  const childRole = prepareTurnInstructions({ ...input, view: childView }, startedAt).text;
+  assert.match(rootRole, /primary agent/);
+  assert.match(rootRole, /report results through send_message/);
   for (const role of [rootRole, childRole]) {
-    assert.match(role?.content ?? "", /4 available concurrency slots.*including you/i);
-    assert.match(role?.content ?? "", /prefer longer waits/);
+    assert.doesNotMatch(role, /Do not spawn sub-agents unless/i);
+    assert.equal(role.match(/<multi_agent_role>/g)?.length, 1);
+    assert.match(role, /4 available concurrency slots.*including you/i);
+    assert.match(role, /prefer longer waits/);
   }
-  assert.match(rootRole?.content ?? "", /if you need a report.*initial assignment.*send_message/i);
+  assert.match(rootRole, /if you need a report.*initial assignment.*send_message/i);
   assert.match(
-    rootRole?.content ?? "",
+    rootRole,
     /proactively use spawn_agent whenever.*protect your working context, improve the quality.*or.*finish sooner/i,
   );
-  assert.doesNotMatch(childRole?.content ?? "", /proactively|delegate before reading|spawn_agent/i);
-  assert.match(rootRole?.content ?? "", /delegate before reading.*fork_turns=none/i);
-  assert.match(childRole?.content ?? "", /keep raw logs.*in your own context/i);
-  assert.match(rootRole?.content ?? "", /expected deliverable/);
-  assert.match(childRole?.content ?? "", /send_message.*finish your current assignment and become idle/i);
-  assert.match(childRole?.content ?? "", /followup_task.*new Turn/i);
-  assert.match(childRole?.content ?? "", /child agent working for a parent agent/);
-  assert.match(childRole?.content ?? "", /report your result with send_message/);
-  assert.match(childRole?.content ?? "", /Successful final text is not forwarded automatically/);
-  assert.deepEqual(child.diff(root), { added: [], replaced: [childRole!], removed: [] });
+  assert.doesNotMatch(childRole, /proactively|delegate before reading|spawn_agent/i);
+  assert.match(rootRole, /delegate before reading.*fork_turns=none/i);
+  assert.match(childRole, /keep raw logs.*in your own context/i);
+  assert.match(rootRole, /expected deliverable/);
+  assert.match(childRole, /send_message.*finish your current assignment and become idle/i);
+  assert.match(childRole, /followup_task.*new Turn/i);
+  assert.match(childRole, /child agent working for a parent agent/);
+  assert.match(childRole, /report your result with send_message/);
+  assert.match(childRole, /Successful final text is not forwarded automatically/);
+  const withoutRole = (text: string) => text.replace(/<multi_agent_role>.*?<\/multi_agent_role>/s, "");
+  assert.equal(withoutRole(childRole), withoutRole(rootRole));
 });
 
 test("agent role is derived from durable delegation provenance", () => {
-  assert.equal(resolveAgentInstructionRole({ deliveries: {} }), "root");
-  assert.equal(
-    resolveAgentInstructionRole({
-      deliveries: {
-        assignment: {
-          deliveryId: "assignment",
-          introducedAt: 1,
-          introducedIndex: 0,
-          startedAt: "2026-12-06T00:00:00.000Z",
-          status: "admitted",
-          principal: { type: "agent", id: "parent" },
-          source: { channel: "delegation", onBehalfOf: { type: "user", id: "user" } },
-        },
-      },
-    }),
-    "child",
-  );
+  assert.equal(resolveAgentInstructionRole(input.view), "root");
+  assert.equal(resolveAgentInstructionRole(childView), "child");
 });
 
 test("tool-specific prerequisites and constraints ship with the tool declaration", () => {
@@ -113,67 +130,78 @@ test("tool-specific prerequisites and constraints ship with the tool declaration
   }
   assert.match(description, /Prerequisite: Validate the file first/);
   assert.match(description, /Constraint: Publish only requested deliverables/);
-  assert.doesNotMatch(assembleInstructions({ memories: [] }), /Validate the file first/);
+  assert.doesNotMatch(prepareTurnInstructions(input, startedAt).snapshot.policy, /Validate the file first/);
 });
 
-test("instruction plans keep stable policy before replaceable world-state sections", () => {
-  const first = buildInstructionPlan({
-    modelInstructions: "Model baseline",
-    input: { memories: [], now: new Date("2026-11-28T00:00:00Z") },
-    contributions: { skills: [{ name: "research", description: "Search sources" }] },
-  });
-  const second = buildInstructionPlan({
-    modelInstructions: "Model baseline",
-    input: { memories: [], now: new Date("2026-11-29T00:00:00Z") },
-    contributions: { skills: [{ name: "research", description: "Search sources" }] },
-  });
-  assert.deepEqual(
-    first.sections.slice(0, 6).map(({ id }) => id),
-    ["model", "identity", "work-policy", "communication-policy", "authority-policy", "multi-agent-role"],
+test("product policy precedes skills, memory, calendar and environment exactly once", () => {
+  const prepared = prepareTurnInstructions(
+    {
+      ...input,
+      memories: [{ id: "one", category: "notes", confidence: 1, content: "private memory" }],
+      skills: [{ name: "review", description: "private description" }],
+      activatedSkill: { name: "review", body: "private skill body" },
+    },
+    startedAt,
   );
-  assert.deepEqual(second.diff(first), {
-    added: [],
-    replaced: [second.sections.find(({ id }) => id === "temporal-environment")!],
-    removed: [],
-  });
-  assert.equal(first.digest(), first.digest());
-  assert.notEqual(first.digest(), second.digest());
+  assert.deepEqual(
+    Array.from(prepared.text.matchAll(/<([a-z_]+)(?:\s[^>]*)?>/g), (match) => match[1]),
+    [
+      "agent_instructions",
+      "agent_identity",
+      "work_policy",
+      "communication_policy",
+      "authority_policy",
+      "multi_agent_role",
+      "available_skills",
+      "activated_skill",
+      "user_memory_data",
+      "environment",
+      "execution_environment",
+    ],
+  );
+  assert.match(prepared.text, /private skill body/);
+  assert.match(prepared.text, /private memory/);
+  assert.doesNotMatch(JSON.stringify(prepared.snapshot), /private|\/project/);
 });
 
-test("recovery uses only the durable instruction snapshot and rejects missing snapshots or provider drift", () => {
-  const startedAt = "2026-12-06T12:00:00Z";
-  for (const role of ["root", "child"] as const) {
-    const input = { input: { memories: [], agentRole: role } };
-    const prepared = prepareTurnInstructions(input, startedAt);
+test("recovery reuses the original policy and date and rejects missing or inconsistent instructions", () => {
+  for (const view of [input.view, childView]) {
+    const source = { ...input, view };
+    const prepared = prepareTurnInstructions(source, startedAt);
     const stored = {
       instructionDigest: canonicalDigest(prepared.text),
       snapshot: { execution: { instructions: prepared.snapshot } },
     };
-    assert.deepEqual(prepareTurnInstructions(input, startedAt, stored), prepared);
+    const recovered = prepareTurnInstructions(source, "2026-12-08T12:00:00Z", stored);
+    assert.equal(recovered.text, prepared.text);
+    assert.deepEqual(recovered.snapshot, prepared.snapshot);
     assert.throws(
       () =>
-        prepareTurnInstructions(input, startedAt, {
-          instructionDigest:
-            role === "root"
-              ? "6094ea7b562bd64019e42c792744377e8ab0b2110b20e5e62a8b4c73caa60204"
-              : "b4834648e93ea36950417d6163aa68c53614878a9242b48a6ce67479a46181cf",
+        prepareTurnInstructions(source, startedAt, {
+          ...stored,
           snapshot: { execution: { instructions: null } },
         }),
       /durable boundary/,
     );
-    assert.throws(() =>
-      prepareTurnInstructions({ ...input, modelInstructions: "different provider" }, startedAt, stored),
+    assert.throws(
+      () =>
+        prepareTurnInstructions(
+          {
+            ...source,
+            skills: [{ name: "unexpected", description: "changed" }],
+          },
+          startedAt,
+          stored,
+        ),
+      /durable boundary/,
+    );
+    assert.throws(
+      () =>
+        prepareTurnInstructions(source, startedAt, {
+          ...stored,
+          instructionDigest: canonicalDigest("different instructions"),
+        }),
+      /durable boundary/,
     );
   }
-});
-
-test("only product policy and calendar facts enter the instruction recovery snapshot", () => {
-  const input = {
-    input: { memories: [], activatedSkill: { name: "review", body: "private skill body" } },
-    modelInstructions: "private provider instructions",
-  };
-  const prepared = prepareTurnInstructions(input, "2026-12-06T12:00:00Z");
-  assert.match(prepared.text, /private skill body/);
-  assert.match(prepared.text, /private provider instructions/);
-  assert.doesNotMatch(JSON.stringify(prepared.snapshot), /private/);
 });

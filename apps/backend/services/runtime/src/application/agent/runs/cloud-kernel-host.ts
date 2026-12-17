@@ -1,19 +1,15 @@
 import {
   prepareTurnInstructions,
-  buildInstructionPlan,
-  type InstructionPlanInput,
   type TurnInstructionSnapshot,
   type InstructionRecoveryBoundary,
   type SessionView,
   type ContextProjectionBinding,
-  resolveAgentInstructionRole,
   modelAttachmentProjection,
   type ContextCompactionEvent,
   type ModelRetryEvent,
   type SessionRuntimeHost,
   type ProcessManager,
 } from "@repo/runtime-core";
-import type { InstructionInput } from "@repo/runtime-core";
 import type { UIMessageChunk } from "ai";
 
 import { resolveStepProvider } from "../../../infrastructure/clients/step-provider.js";
@@ -45,7 +41,6 @@ export interface CloudKernelHostInput {
   readonly initialSettings: ModelRunSettings;
   latestSettings(): ModelRunSettings;
   readonly pluginSnapshot: Parameters<ToolCatalog["resolve"]>[2];
-  readonly instructionInput: InstructionInput;
   readonly activeSkillName?: string | null;
   readonly delegation: Parameters<ToolCatalog["resolve"]>[1]["delegation"];
   readonly toolCatalog: ToolCatalog;
@@ -72,29 +67,24 @@ export class CloudKernelHost implements SessionRuntimeHost {
   readonly #input: CloudKernelHostInput;
   readonly #catalog: ResolvedCatalog;
   readonly #sandbox: RunSandbox;
-  readonly #instructionPlanInput: InstructionPlanInput;
-  readonly instructionSnapshot: TurnInstructionSnapshot;
   readonly #toolContext: CloudToolContext;
   #provider: RuntimeProviderCapability;
   #binding: ReturnType<typeof createInferenceModel>;
   #preparedSettings: ModelRunSettings;
-  #instructions: string;
+  #instructions: ReturnType<typeof prepareTurnInstructions>;
   #disposed = false;
 
   private constructor(
     input: CloudKernelHostInput,
     catalog: ResolvedCatalog,
     sandbox: RunSandbox,
-    instructionPlanInput: InstructionPlanInput,
     instructions: ReturnType<typeof prepareTurnInstructions>,
     toolContext: CloudToolContext,
   ) {
     this.#input = input;
     this.#catalog = catalog;
     this.#sandbox = sandbox;
-    this.#instructionPlanInput = instructionPlanInput;
-    this.instructionSnapshot = instructions.snapshot;
-    this.#instructions = instructions.text;
+    this.#instructions = instructions;
     this.#toolContext = toolContext;
     this.#provider = input.capabilities.provider;
     this.#preparedSettings = input.initialSettings;
@@ -154,21 +144,18 @@ export class CloudKernelHost implements SessionRuntimeHost {
       if (Object.values(initialView.tasks).some((task) => task.status === "running")) {
         await sandbox.ensure(input.signal);
       }
-      const instructionPlanInput = {
-        input: {
-          ...input.instructionInput,
-          activatedSkill: catalog.activatedSkill,
-          agentRole: resolveAgentInstructionRole(initialView),
-        },
-        contributions: catalog.contributions,
-        environment: catalog.environment,
-      };
       const instructions = prepareTurnInstructions(
-        instructionPlanInput,
+        {
+          view: initialView,
+          memories: input.capabilities.memories,
+          activatedSkill: catalog.activatedSkill,
+          skills: catalog.skills,
+          environment: catalog.environment,
+        },
         initialView.turns[input.lease.runId]!.startedAt,
         input.expectedContextGeneration,
       );
-      return new CloudKernelHost(input, catalog, sandbox, instructionPlanInput, instructions, toolContext);
+      return new CloudKernelHost(input, catalog, sandbox, instructions, toolContext);
     } catch (error) {
       await Promise.allSettled([sandbox.dispose(), catalog.dispose()]);
       throw error;
@@ -227,7 +214,7 @@ export class CloudKernelHost implements SessionRuntimeHost {
     return this.#input.persistModelRunBoundary({
       ...input,
       provider: this.#provider,
-      instructions: this.instructionSnapshot,
+      instructions: this.#instructions.snapshot,
     });
   }
 
@@ -245,11 +232,11 @@ export class CloudKernelHost implements SessionRuntimeHost {
       settingsRevision: Number(this.#preparedSettings.revision),
       authorizationMode: this.#preparedSettings.authorizationMode,
       limits: this.#provider,
-      instructions: this.#instructions,
+      instructions: this.#instructions.text,
     };
   }
 
-  async prepareModel(_view: SessionView, revision: number, signal: AbortSignal) {
+  async prepareModel(revision: number, signal: AbortSignal) {
     const cached = this.#input.latestSettings();
     const selected = cached.revision === BigInt(revision) ? cached : await this.#settingsAt(revision);
     const { sessionId, runId } = this.#input.lease;
@@ -266,7 +253,7 @@ export class CloudKernelHost implements SessionRuntimeHost {
       this.#sandbox.setHelperPermissionProfile(
         await this.#catalog.activateAuthorizationMode(selected.authorizationMode),
       );
-      this.#instructions = buildInstructionPlan(this.#instructionPlanInput).render(this.instructionSnapshot);
+      this.#instructions = this.#instructions.withEnvironment(this.#catalog.environment);
     }
     if (provider !== this.#provider || selected.reasoningEffort !== this.#preparedSettings.reasoningEffort) {
       this.#binding = createInferenceModel(provider, selected.reasoningEffort);

@@ -145,7 +145,7 @@ void test("plugin skills use the host immutable loader through progressive discl
   const resolved = await catalog.resolve(context, providers, snapshot);
   try {
     assert.equal(loaded, 0);
-    assert.deepEqual(resolved.contributions.skills, [
+    assert.deepEqual(resolved.skills, [
       { name: "knowledge@platform:Research", description: "Research workspace knowledge." },
     ]);
     const output = await resolved.tools.load_skill.execute?.({ name: "knowledge@platform:Research" }, {

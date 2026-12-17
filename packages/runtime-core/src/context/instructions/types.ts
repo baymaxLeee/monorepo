@@ -1,5 +1,3 @@
-import type { AgentInstructionRole } from "./multi-agent.js";
-
 export interface MemoryDatum {
   id: string;
   category: string;
@@ -12,14 +10,6 @@ export interface ActivatedSkillInstruction {
   body: string;
 }
 
-/** Non-tool-derived inputs to the instruction assembler, gathered per run. */
-export interface InstructionInput {
-  memories: MemoryDatum[];
-  agentRole?: AgentInstructionRole;
-  activatedSkill?: ActivatedSkillInstruction | null;
-  now?: Date;
-}
-
 /** A skill advertised to the model in `<available_skills>`. The renderer owns
  * the markup; a contributor only supplies the structured name/description, so it
  * can never inject raw system instructions through this channel. */
@@ -28,7 +18,8 @@ export interface SkillListing {
   description: string;
 }
 
-/** Structured run-level contributions; tool behavior remains in tool definitions. */
-export interface InstructionContributions {
-  skills?: SkillListing[];
+/** Only the built-in policy and the Turn's calendar date enter recovery storage. */
+export interface TurnInstructionSnapshot {
+  readonly policy: string;
+  readonly temporalEnvironment: string;
 }

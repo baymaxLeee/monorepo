@@ -26,10 +26,10 @@ export interface ProcessIO {
   readonly signal: AbortSignal;
   readonly tty: boolean;
   reviewNetwork?: SandboxAttempt["reviewNetwork"];
-  holdForLaunch?<T>(launch: Promise<T>): Promise<T>;
+  /** Start the first output wait only once the host has a process. */
+  started(writer?: (chars: string, requestId: string) => Promise<void>): void;
   output(chunk: string, source?: CommandOutputStreamMetadata): void;
   retainOutput(reference: RetainedOutputReference): void;
-  stdin(writer: (chars: string, requestId: string) => Promise<void>): void;
 }
 
 export interface ExecCommandOutput {
@@ -67,14 +67,6 @@ class DeferredNetworkApproval {
   readonly #closed = new AbortController();
   readonly #available = new EventTarget();
   readonly pending = new Set<Promise<unknown>>();
-  readonly track = async <T>(work: Promise<T>) => {
-    this.pending.add(work);
-    try {
-      return await work;
-    } finally {
-      this.pending.delete(work);
-    }
-  };
   #review?: Review;
   constructor(private readonly lifetime: AbortSignal) {}
   attach(review: Review | undefined) {
@@ -87,7 +79,13 @@ class DeferredNetworkApproval {
     try {
       while (!this.#review) await once(this.#available, "attached", { signal });
       if (signal.aborted) return false;
-      return (await this.track(this.#review(target, signal))) && !signal.aborted;
+      const review = this.#review(target, signal);
+      this.pending.add(review);
+      try {
+        return (await review) && !signal.aborted;
+      } finally {
+        this.pending.delete(review);
+      }
     } catch (error) {
       if (signal.aborted) return false;
       throw error;
@@ -152,6 +150,7 @@ export class CommandSessions {
     };
     if (options.reviewNetwork) entry.network = new DeferredNetworkApproval(entry.controller.signal);
     this.entries.set(id, entry);
+    const started = Promise.withResolvers<void>();
     entry.done = Promise.resolve()
       .then(() => {
         entry.controller.signal.throwIfAborted();
@@ -159,7 +158,10 @@ export class CommandSessions {
           signal: entry.controller.signal,
           tty: options.tty,
           reviewNetwork: entry.network?.request,
-          holdForLaunch: entry.network?.track,
+          started: (writer) => {
+            entry.write = writer;
+            started.resolve();
+          },
           output: (text, source) => {
             if (text || source?.truncated) {
               entry.streamed = true;
@@ -172,9 +174,6 @@ export class CommandSessions {
               throw new Error("Process retained output path changed");
             }
             entry.retainedOutput = { path: reference.path };
-          },
-          stdin: (writer) => {
-            entry.write = writer;
           },
         });
       })
@@ -197,6 +196,7 @@ export class CommandSessions {
       options.tokens,
       undefined,
       options.reviewNetwork,
+      started.promise,
     );
   }
 
@@ -231,6 +231,7 @@ export class CommandSessions {
     tokens: number,
     signal?: AbortSignal,
     reviewNetwork?: Review,
+    started?: Promise<void>,
   ): Promise<{ output: ExecCommandOutput; termination?: CommandResult["termination"] }> {
     const previous = entry.interaction;
     let release!: () => void;
@@ -239,7 +240,6 @@ export class CommandSessions {
     });
     entry.interactions++;
     const timer = new AbortController();
-    const start = performance.now();
     let entered = false;
     try {
       await abortable(previous, signal);
@@ -247,6 +247,8 @@ export class CommandSessions {
       signal?.throwIfAborted();
       if (this.entries.get(entry.id) !== entry) throw new Error(`Unknown process session ${entry.id}`);
       entry.network?.attach(reviewNetwork);
+      if (started) await Promise.race([started, entry.done]);
+      const start = performance.now();
       if (chars && !entry.result && !entry.error) {
         if (!entry.tty || !entry.write) throw new Error("Process stdin is closed");
         await entry.write(chars, requestId);

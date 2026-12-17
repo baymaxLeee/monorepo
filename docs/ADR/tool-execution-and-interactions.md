@@ -40,6 +40,8 @@ Call 固定 `callId`、owner、tool 名称、canonical input/digest、catalog re
 
 运行中的设置变更在下一次模型采样生效。新 Call 按签发它的 ModelRun 的设置规划。已进入审批的 Call 在恢复时重新核对当前执行权限。只切换模型、provider 或推理强度，同一份批准仍然有效。改变执行权限后，旧批准不能启动工具。Cloud 与 Desktop 使用共享 Runtime 的同一个选择规则。
 
+[命令策略](sandbox-execution-modes.md#execpolicy-取代命令正则)拒绝 `never` 下的显式提权时，原 Call 直接以 `call.settled` 结算，向模型返回 `execution-denied`。不创建审批、Attempt 或 Effect，也不启动进程。[执行契约版本](../../packages/runtime-core/src/execution/contract.ts)参与策略摘要，旧版本的冻结批准不能在新策略下启动命令。
+
 一次策略计算将本次调用的执行计划冻结到 journal，供审批与恢复读取。
 
 - action、requested authority 及其 digest；
@@ -129,7 +131,7 @@ Context Engine 在采样前校验历史前缀、工具目录、工作区、投�
 
 - 执行前审批待定或拒绝时，工具执行 Attempt 和物理执行次数都为零。运行中网络审批不得新增工具执行 Attempt。
 - accepted approval 只恢复 frozen plan，execution contract 漂移 fail closed；
-- full-access 仍保留 hard denial；
+- full-access 拒绝显式提权和禁止规则命中的调用，默认权限的普通命令仍可执行；
 - claim→dispatch 崩溃不永久 park；Host 已完成但 Call 未结算时，恢复仍只执行一次，保留业务失败和原 `modelOutput`；
 - fresh-vs-existing operation admission 与 terminal owner fencing；
 - sandbox denial 不自动重放；retained stdin/poll 及时观察 cancellation；

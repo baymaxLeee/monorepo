@@ -1,7 +1,7 @@
 import { getToolName, isToolUIPart, tool, type UIMessage } from "ai";
 import { z } from "zod";
 
-import type { SkillListing } from "../../context/instructions/index.js";
+import type { SkillListing } from "../../context/instructions/types.js";
 import { defineAgentTool } from "../core/manifest.js";
 import { ToolBlockedError, toolOutcomeData } from "../core/outcome.js";
 import type { AgentToolManifest } from "../core/types.js";

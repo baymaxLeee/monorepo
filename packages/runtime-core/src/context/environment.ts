@@ -8,7 +8,7 @@ import { escapeXmlText, xmlSection } from "./instructions/xml.js";
 
 export type NetworkAccess = "disabled" | "restricted" | "environment" | "public";
 
-/** Immutable host facts exposed to the model for one turn. */
+/** Host facts for the settings revision captured by one model run. */
 export interface ExecutionEnvironment {
   /** Stable host-owned identity used to scope physical filesystem and network authority. */
   id: string;
@@ -76,12 +76,14 @@ export function appendWorkspaceChangeEvent(
 export function renderExecutionEnvironment(environment: ExecutionEnvironment): string {
   assertEnvironment(environment);
   const { permissions } = environment;
+  const { approvalPolicy } = compileAuthorizationMode(permissions.authorizationMode);
   const localOnRequest =
-    environment.location === "local" &&
-    permissions.enforcement === "managed" &&
-    compileAuthorizationMode(permissions.authorizationMode).approvalPolicy === "on-request";
+    environment.location === "local" && permissions.enforcement === "managed" && approvalPolicy === "on-request";
   const body = [
     escapeXmlText(JSON.stringify(environment)),
+    approvalPolicy === "never"
+      ? "Approval policy is currently never. Omit sandbox_permissions. Commands with require_escalated are rejected without prompting."
+      : 'Approval policy is on-request. For necessary unsandboxed execution, set sandbox_permissions to "require_escalated" and give a brief justification for the specific command.',
     ...(localOnRequest ? [LOCAL_ON_REQUEST_GUIDANCE] : []),
     "Use short, descriptive Markdown links for requested deliverables, including images. Place each link next to the relevant text or in a list at the end. Use the exact workspace_path returned by the tool, URL-encoding special characters. Generated media is already published in the turn that produced it.",
     environment.deliverables === "workspace-reference"
@@ -89,14 +91,4 @@ export function renderExecutionEnvironment(environment: ExecutionEnvironment): s
       : "Use upload_artifacts for deliverables you link in this reply, including requested unchanged files from earlier turns. Skip unchanged files already published in this turn. Only link successful results, e.g. [Report](/workspace/work/final%20report.md).",
   ].join("\n");
   return xmlSection(INSTRUCTION_SECTION_TAGS.executionEnvironment, body)!;
-}
-
-export function attachExecutionEnvironment(instructions: string, environment: ExecutionEnvironment): string {
-  const section = renderExecutionEnvironment(environment);
-  const existing = /<execution_environment>.*?<\/execution_environment>/s;
-  if (existing.test(instructions)) return instructions.replace(existing, section);
-  const closing = "</agent_instructions>";
-  const index = instructions.lastIndexOf(closing);
-  if (index < 0) return `${instructions}\n\n${section}`;
-  return `${instructions.slice(0, index)}${section}\n\n${instructions.slice(index)}`;
 }

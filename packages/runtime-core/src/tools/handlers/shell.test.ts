@@ -237,7 +237,7 @@ test("bash starts and resumes one retained terminal without a second model tool"
     environment,
     run: async (_input, _attempt, _options, io) => {
       const stdin = new Promise<string>((resolve) => {
-        io.stdin(async (value) => resolve(value));
+        io.started(async (value) => resolve(value));
       });
       io.output("ready\n");
       io.output(await stdin);

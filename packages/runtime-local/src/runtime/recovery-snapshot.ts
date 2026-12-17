@@ -17,7 +17,7 @@ import type { InferenceConfig } from "../../contracts/inference.generated";
 export type LocalRecoveryOperation = "delivery" | "regenerate";
 type RecoveryProvider = Pick<
   InferenceConfig,
-  "providerId" | "model" | "contextWindow" | "maxOutputTokens" | "instructions" | "supportsImageInput" | "binding"
+  "providerId" | "model" | "contextWindow" | "maxOutputTokens" | "supportsImageInput" | "binding"
 >;
 
 export interface LocalRecoveryCapabilities {
@@ -32,7 +32,6 @@ function contextSourceDigest(input: {
 }) {
   return canonicalDigest({
     clientCapabilities: input.clientCapabilities ?? null,
-    instructions: input.provider.instructions,
     binding: input.provider.binding,
     plugins: normalizePersistedTurnPluginSnapshot(input.plugins).plugins,
   });

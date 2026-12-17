@@ -6,6 +6,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
@@ -19,6 +20,7 @@ import type { LocalEvent, LocalContextUsage, LocalPluginActivation } from "../co
 import type { ModelCallInput } from "../src/runtime/local-model";
 import { importLocalPlugin, listLocalPlugins } from "../src/runtime/local-plugins";
 import { LocalSessionManager, type LocalSessionOptions } from "../src/runtime/session-manager";
+import { LocalSandbox } from "../src/sandbox";
 
 const finish: LanguageModelV4StreamPart = {
   type: "finish",
@@ -79,7 +81,6 @@ async function fixture(
       model: providerId === "provider" ? "test" : providerId,
       contextWindow: 100_000,
       maxOutputTokens: 4000,
-      instructions: "",
     })),
     resolvePlugins: async () => ({
       schemaVersion: 1,
@@ -211,6 +212,44 @@ function docsSnapshot(): ResolvedTurnPluginSnapshot {
 }
 
 describe.skipIf(process.platform !== "darwin")("local assistant owns execution and recovery", () => {
+  it("returns a full-access escalation denial to the model without starting a command or opening approval", async () => {
+    const call = vi
+      .fn<LocalSessionOptions["call"]>()
+      .mockImplementationOnce(async () =>
+        reply([
+          {
+            type: "tool-call",
+            toolName: "bash",
+            toolCallId: "escalated",
+            input: JSON.stringify({
+              command: "printf unexpected > marker",
+              sandbox_permissions: "require_escalated",
+              justification: "Allow writing a marker?",
+            }),
+          },
+        ]),
+      )
+      .mockImplementation(async () => reply(text()));
+    const {
+      runtime,
+      sessionSnapshot: { id, workspace },
+    } = await fixture(call);
+    await runtime.setAuthorizationMode(id, "full-access");
+    await runtime.send(id, user("check permissions"), randomUUID());
+    expect((await done(runtime, id)).status).toBe("idle");
+    const { calls, interactions, attempts, effects } = runtime.journal.loadProjection(id).view;
+    expect(existsSync(join(workspace, "marker"))).toBe(false);
+    expect(calls.escalated).toMatchObject({
+      outcome: "rejected",
+      error: { code: "TOOL_EXECUTION_DENIED" },
+      modelOutput: { type: "execution-denied", reason: expect.stringMatching(/never.*escalated/i) },
+    });
+    for (const table of [interactions, attempts, effects]) expect(Object.keys(table)).toHaveLength(0);
+    expect(call).toHaveBeenCalledTimes(2);
+    const results = call.mock.calls[1]![0].options.prompt.filter((message) => message.role === "tool");
+    expect(JSON.stringify(results)).toMatch(/never.*escalated/i);
+  });
+
   const chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
   it.skipIf(!existsSync(chrome))(
     "renders a local page with variable-invoked Chrome after one escalation",
@@ -255,7 +294,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       } = await fixture(call);
       await runtime.send(id, user("render the local page"), randomUUID());
       await expect.poll(() => runtime.get(id).status, { timeout: 10_000 }).toBe("waiting");
-      expect(JSON.stringify(call.mock.calls[0]![0].options.prompt)).toMatch(/Chrome.*--headless.*require_escalated/u);
+      expect(JSON.stringify(call.mock.calls[0]![0].options.prompt)).toMatch(/require_escalated.*Chrome.*--headless/u);
       expect(interactionFor(runtime.get(id), (b) => b.status === "open").toolCallId).toBe("screenshot");
       expect(await readFile(join(workspace, "preview.html"), "utf8")).toBe("<body>Local preview</body>");
       expect(existsSync(join(workspace, "shot.png"))).toBe(false);
@@ -884,7 +923,6 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
           model: "test",
           contextWindow: window,
           maxOutputTokens: ceiling,
-          instructions: "",
         }),
       },
     );
@@ -1007,7 +1045,6 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
           contextWindow: 48_000,
           maxOutputTokens: 1_000,
           autoCompactTokenLimit: 2_000,
-          instructions: "",
         }),
         emit: (event) => events.push(event),
         waitForModelRetry: async () => {},
@@ -1081,7 +1118,6 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
         model: "test",
         contextWindow: 100_000,
         maxOutputTokens: 4_000,
-        instructions: "",
       })
       .mockResolvedValue({
         providerId: "provider",
@@ -1091,7 +1127,6 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
         model: "drifted-model",
         contextWindow: 100_000,
         maxOutputTokens: 4_000,
-        instructions: "",
       });
     const f = await fixture(call, { config });
     await f.runtime.send(f.sessionSnapshot.id, user("first"), randomUUID());
@@ -1221,6 +1256,17 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       effectiveAt: "current-step",
     });
     expect(JSON.stringify(requests[1]?.options.prompt)).toContain("original");
+    const systems = requests.map(({ options }) =>
+      options.prompt
+        .filter((message) => message.role === "system")
+        .map((message) => message.content)
+        .join("\n"),
+    );
+    expect(systems[0]).toContain("GUI app");
+    expect(systems[1]).toMatch(/never.*require_escalated.*rejected/);
+    expect(systems[1]).not.toContain("GUI app");
+    expect(systems[1]).toBe(systems[2]);
+    expect(systems[1]!.split("<execution_environment>")[0]).toBe(systems[0]!.split("<execution_environment>")[0]);
     expect(await readFile(join(workspace, "blocked.txt"), "utf8")).toBe("blocked");
     const toolResults = JSON.stringify(requests[2]?.options.prompt.filter((message) => message.role === "tool"));
     expect(toolResults).toContain("blocked.txt");
@@ -1507,7 +1553,6 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
             model: drifted ? "changed" : "test",
             contextWindow: 100_000,
             maxOutputTokens: 4000,
-            instructions: "",
           }),
         },
       );
@@ -2714,6 +2759,17 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     "asks about a live network connection without replaying Bash (%s)",
     async (decision) => {
       const allow = decision === "once" || decision === "session";
+      if (decision === "once") {
+        // A cold login shell can take longer than the first output yield.
+        const prepare = LocalSandbox.prototype.prepareShell;
+        const cold = vi
+          .spyOn(LocalSandbox.prototype, "prepareShell")
+          .mockImplementationOnce(async function (this: LocalSandbox, signal) {
+            await delay(300);
+            return prepare.call(this, signal);
+          });
+        onTestFinished(() => cold.mockRestore());
+      }
       // Capture the actual proxy dial locally. The sandbox still executes the real curl binary.
       let hits = 0;
       const server = http.createServer((_req, res) => {

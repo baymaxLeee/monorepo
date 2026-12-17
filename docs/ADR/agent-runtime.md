@@ -118,15 +118,16 @@ Turn 受理事务同时写入 Delivery、Turn、首次 physical attempt 和去�
 
 canonical journal 与 bounded model projection 分离。每次 ModelRun 从权威历史构造请求，不能修改原 journal 以适配某个 provider。上下文顺序稳定，系统指令与动态 world state 分层：
 
-1. provider/model base instructions；
-2. 稳定且可独立替换的 identity、work、communication 与 authority policy，云端和本地共用 [Comer 身份指令](../../packages/runtime-core/src/context/instructions/identity.ts)；
-3. 从当前 Session journal view 派生的 root/child multi-agent role；
-4. skills、memory、时间与 execution environment 等动态 world state；
-5. journal 投影、附件、当前 Turn 输入与必要的 compaction replacement。
+1. [Comer 身份](../../packages/runtime-core/src/context/instructions/identity.ts)、工作、沟通与[授权范围](../../packages/runtime-core/src/context/instructions/authority-policy.ts)；
+2. 从当前 Session journal view 派生的 root/child 角色；
+3. 可用技能、已激活技能、记忆、Turn 开始日期与执行环境；
+4. journal 投影、附件、当前 Turn 输入与必要的 compaction replacement。
 
-这些 section 只由 shared Runtime 的 `InstructionPlan` 排序、渲染、diff 和 digest。Cloud 与 Desktop 只提交结构化输入和当前 `SessionView`，不得复制 policy、拼接 host-private prompt 或维护第二套 role 判定。新 Turn 按当时发布的策略和 Turn 开始日期生成指令；首个完整 boundary 及后续 boundary 的 `snapshot.execution.instructions` 只存内置策略段和日期段。恢复从这些冻结段与重新授权的模型、技能、memory 和执行环境重建文本，再核对完整指令摘要；切换模型或授权模式时，下一次模型调用更新对应动态段。只有 root 可为自己的 `ask_user` Call 创建 question Interaction；child 的普通语义问题走 agent mailbox，并在后续新 Turn 获得答案。
+Cloud 与本地宿主向共享的 [prepareTurnInstructions](../../packages/runtime-core/src/context/instructions/turn.ts) 提交结构化数据。它按顺序生成前三项，作为唯一的系统指令交给模型。模型配置只提供绑定与能力。宿主和 worker 不拼接指令。新 Turn 在 `snapshot.execution.instructions` 中冻结内置策略、角色和日期。同一 Turn 切换设置时，下一次采样只替换执行环境段，已签发的 Call 继续使用签发时的权限。
 
-恢复已有完整边界时，[prepareTurnInstructions](../../packages/runtime-core/src/context/instructions/turn.ts) 要求指令快照存在且渲染后的摘要一致。任一条件不满足即拒绝恢复。[恢复测试](../../packages/runtime-core/src/context/instructions/efficiency.test.ts)覆盖快照缺失与模型指令漂移。工具的参数、使用条件与生命周期由唯一 manifest 维护。工作区内容、工具输出、记忆和检索结果都作为数据处理。
+恢复完整边界时，共享内核用冻结段和重新核准的技能、记忆与执行环境重建指令。缺少快照或完整指令摘要不符就拒绝恢复。[恢复测试](../../packages/runtime-core/src/context/instructions/efficiency.test.ts)覆盖这两种失败和日期冻结。模型绑定由宿主独立校验。
+
+用户请求界定任务范围。执行项目验证前要检查命令的副作用。验证本身不授权安装或升级主机工具、改变机器设置、下载无关资产或绕过检查。遭到拒绝后不得换工具规避。具体执行限制见[执行策略](sandbox-execution-modes.md#execpolicy-取代命令正则)。工具参数、使用条件与生命周期由唯一 manifest 维护。工作区内容、工具输出、记忆和检索结果都作为数据处理。只有 root 可为自己的 `ask_user` Call 创建 question Interaction。child 的普通语义问题走 agent mailbox，并在后续新 Turn 获得答案。
 
 共享 Runtime 按消费顺序从 Session journal 生成模型历史。每条 Delivery 和每次 ModelRun 都有独立的历史位置，同一次 ModelRun 的工具调用与冻结的模型结果一起进入历史。尚未结算的服务端工具按 journal 的 Call 身份跨多轮本地工具执行保持开放。混合调用只拆分同一响应内已返回的结果。跨审批或跨步骤返回的服务端结果保留原调用的执行方、回执位置与顺序。未结算的调用保护其签发步骤。已结算的跨步骤调用从签发到回执构成一个整体，重叠区间合并。压缩切点落在区间内时退回开头，禁止补造工具结果。正常采样、崩溃恢复和压缩都读这份历史。检查点记录实际覆盖的最后一项、前缀摘要和生成配置。写入与恢复时都核对前缀，追加在后面的输入继续保留。Cloud 和 Desktop 提供附件读取与存储。`ContextEngine` 为同一 ModelRun 的工具保留一次选定的消息。接管者从签发前的 journal 前缀和同一检查点只读重建，不触发新压缩。审批审查从尚未被检查点覆盖的原始记录确定发言者，历史摘要不能证明用户授权。
 

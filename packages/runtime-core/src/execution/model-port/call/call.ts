@@ -6,7 +6,7 @@ import { appendWorkspaceChangeEvent } from "../../../context/environment.js";
 import type { ModelCatalog } from "../../../tools/core/loadout.js";
 import { compileAuthorizationMode, type AuthorizationMode } from "../../policy/authorization-mode.js";
 import { assertContextGeneration, type ContextProjectionBinding } from "../../session/checkpoint.js";
-import type { SessionModelHostPorts, SessionProgramScope } from "../../session/turn-step-types.js";
+import type { SessionModelHostPorts } from "../../session/turn-step-types.js";
 import type { ModelFileChunk } from "../stream/emission.js";
 import { createModelStreamRetryPolicy, type ModelRetryEvent } from "./retry.js";
 import { executeSessionModelRun } from "./run.js";
@@ -24,7 +24,7 @@ export interface PreparedModel extends Pick<
 
 export interface ModelProvider {
   readonly currentModel: PreparedModel;
-  prepareModel(view: SessionProgramScope["view"], revision: number, signal: AbortSignal): Promise<void>;
+  prepareModel(revision: number, signal: AbortSignal): Promise<void>;
   loadCheckpoint: SessionModelContext["loadCheckpoint"];
   fileOptions(signal: AbortSignal): SessionModelContext["fileOptions"];
   onUsage?: SessionModelContext["onUsage"];

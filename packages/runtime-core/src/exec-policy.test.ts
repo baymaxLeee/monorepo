@@ -262,6 +262,21 @@ test("forced deletion inside valid shell control flow remains a hard denial", ()
   });
 });
 
+test("never rejects an explicit sandbox override even for a safe command with an approved prefix", () => {
+  const command = "echo hi";
+  const trusted = new ExecPolicy([{ prefix: ["echo", "hi"], decision: "allow", bypassSandbox: true }]);
+  for (const policy of [new ExecPolicy(), trusted]) {
+    for (const permissionProfile of [workspace, fullAccess]) {
+      const request = { command, permissionProfile, approvalPolicy: "never" } as const;
+      assert.equal(policy.requirement(request).type, "skip");
+      assert.equal(policy.requirement({ ...request, sandboxPermissions: "use_default" }).type, "skip");
+      const denied = policy.requirement({ ...request, sandboxPermissions: "require_escalated" });
+      assert.equal(denied.type, "forbidden");
+      assert.match(denied.reason, /never.*escalated/i);
+    }
+  }
+});
+
 test("ordinary compound bash runs with its current authority and escalation is a separate decision", () => {
   const policy = new ExecPolicy([{ prefix: ["printf"], decision: "allow", bypassSandbox: true }]);
   const screenshot = [

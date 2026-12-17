@@ -293,13 +293,17 @@ export class LocalSandbox {
         });
         const cancel = () => stop();
         this.active.add(cancel);
-        if (io?.tty)
-          io.stdin(
-            (chars) =>
-              new Promise<void>((accept, fail) => {
-                child.stdin.write(chars, (error) => (error ? fail(error) : accept()));
-              }),
-          );
+        if (io)
+          child.once("spawn", () => {
+            io.started(
+              io.tty
+                ? (chars) =>
+                    new Promise<void>((accept, fail) => {
+                      child.stdin.write(chars, (error) => (error ? fail(error) : accept()));
+                    })
+                : undefined,
+            );
+          });
         const timeout =
           timeoutMs === undefined
             ? undefined

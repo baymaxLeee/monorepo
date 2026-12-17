@@ -103,7 +103,7 @@ export class ToolCatalog {
     return {
       ...catalog,
       activatedSkill,
-      contributions: { skills: [...portableTools.skills] },
+      skills: portableTools.skills,
       environment: cloudAdapters.environment,
       executionEnvironment: cloudAdapters.executionEnvironment,
       runtimeSettings: cloudAdapters.runtimeSettings,

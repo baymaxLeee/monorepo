@@ -689,12 +689,12 @@ test("MCP auto policy reviews unknown, destructive and open-world writes but adm
   }
 });
 
-test("explicit escalation reviews the native authority under each authorization mode", async () => {
+test("explicit escalation reviews native authority only when approvals are enabled", async () => {
   const input = { command: "docker version", sandbox_permissions: "require_escalated" };
   for (const [mode, decision] of [
     ["ask-for-approval", "approval"],
     ["risk-based-approval", "deny"],
-    ["full-access", "allow"],
+    ["full-access", "deny"],
   ] as const) {
     const requests: Parameters<ApprovalReviewer["review"]>[0][] = [];
     const executor = createTestExecutor(mode, {
@@ -711,7 +711,13 @@ test("explicit escalation reviews the native authority under each authorization 
     const { session } = await callFixture(input);
     const plan = await executor.freezePlan((await session.load()).view, "call", "policy");
     assert.equal(plan.decision.type, decision);
-    assert.deepEqual(plan.authority, { toolName: "bash", permissionProfile: { type: "disabled" } });
+    if (mode === "full-access") {
+      assert.equal(plan.authority, null);
+      assert.ok(plan.decision.type === "deny");
+      assert.match(plan.decision.reason, /never.*escalated/i);
+    } else {
+      assert.deepEqual(plan.authority, { toolName: "bash", permissionProfile: { type: "disabled" } });
+    }
     assert.equal(requests.length, mode === "risk-based-approval" ? 1 : 0);
     if (requests.length) assert.deepEqual(requests[0]?.action.authority, plan.authority);
     await executor.close();
@@ -905,6 +911,7 @@ test("terminal stdin reviews the actual launch, while polling and denied-read dr
   const process = await runtime.tools.services.commands.start(
     { tty: true, launch, tokens: 50, yieldMs: 250 },
     async (io) => {
+      io.started();
       await new Promise<void>((resolve) => {
         io.signal.addEventListener("abort", () => resolve(), { once: true });
       });

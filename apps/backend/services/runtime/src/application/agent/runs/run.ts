@@ -51,7 +51,6 @@ import {
   sessionFileIdFromUrl,
   sessionFileUrl,
 } from "../context/file-parts.js";
-import { loadInstructionContext } from "../context/instruction-loader.js";
 import {
   activeRunStreamResponse,
   detachedActiveRunResponse,
@@ -480,7 +479,6 @@ function startClaimedAgentRun(execution: ClaimedAgentRunExecution) {
               providers.set(Number(settings.revision), settings.providerId);
             },
             pluginSnapshot,
-            instructionInput: loadInstructionContext(capabilities.memories),
             activeSkillName,
             delegation,
             toolCatalog,

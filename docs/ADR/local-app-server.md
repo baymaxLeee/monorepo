@@ -66,7 +66,7 @@ flowchart TB
 - [本地协议](../../schemas/desktop/app-server.ts)区分临时核验失败与访问令牌被拒。首次握手失败即关闭连接。握手成功但分区与客户端预期不符时，客户端先按协议断开，再报告身份改变。续期核验遇到临时故障时，原连接可使用仍然有效的凭据。收到 401 立即停用对应令牌，允许在该连接上重新核验同一分区的新令牌。续期不能在原连接上更换分区。登录失效后停止该端请求和事件投递。另一端仍有有效凭据时，可以继续为同一分区的执行请求平台能力。令牌和刷新 Cookie 不写进 journal，不通过启动参数传递。
 - Desktop 通过原生选择器授权项目。CLI 首次发送新会话消息时授权启动目录或 `--workspace` 指定的目录，按实际路径提交，不向上查找仓库根目录。待使用授权只属于发起连接。创建时宿主复核实际路径。加入已有会话沿用分区内的项目记录，不为启动目录发放新授权。个人插件通过原生选择器授权导入。模型、文件和工具权限分别校验，目录授权不会替代工具审批。
 - [RuntimeHost](../../packages/runtime-local/src/host-runtime.ts)按[允许的操作](../../packages/runtime-local/src/auth.ts)选择平台路径与请求头。IAM 登录凭据只留在可信宿主。分区 worker 通过受限 IPC 请求配置、采样或工具操作，不获得通用网络代理。刷新凭据不进入命令环境、preload、renderer 或 journal。
-- 模型配置来自 AI Gateway 的公开能力，worker 在本地组装指令，冻结去密绑定并对客户端发布设置。发送前核算最终请求 UTF-8 字节数，平台独立校验。每条流将请求 ID 绑定到 worker 实例和取消信号，按消费速度读取。取消、替换、失败和正常终态都释放 reader、定时器和映射，迟到结果不能投递到新实例。详见[模型传输设计](sandbox-execution-modes.md#本地推理与-provider-凭据)。
+- 模型配置来自 AI Gateway 的公开能力。worker 冻结去密绑定并发布设置，系统指令由[共享内核](agent-runtime.md#contextinstructions-与-compaction)生成一次。[本地恢复](../../packages/runtime-local/src/runtime/recovery-snapshot.ts)的上下文来源摘要覆盖模型绑定、客户端能力和插件，完整指令另行校验。旧摘要不匹配的待恢复 Turn 拒绝继续执行，历史记录保留。发送前核算最终请求 UTF-8 字节数，平台独立校验。每条流将请求 ID 绑定到 worker 实例和取消信号，按消费速度读取。取消、替换、失败和正常终态都释放 reader、定时器和映射，迟到结果不能投递到新实例。详见[模型传输设计](sandbox-execution-modes.md#本地推理与-provider-凭据)。
 - 空插件选择与个人插件在本机完成。显式[平台插件](agent-plugins.md)经 Admin 解析。网络搜索与[媒体任务](durable-execution.md)由 Tools 执行。本机持有 Call、工作区发布和取消权。
 
 ## 持久化基线

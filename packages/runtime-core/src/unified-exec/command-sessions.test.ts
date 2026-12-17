@@ -15,12 +15,27 @@ const launch = {
   escalated: false,
 };
 
+test("a slow failed launch never publishes a running session", async () => {
+  const sessions = new CommandSessions();
+  try {
+    await assert.rejects(
+      sessions.start({ tty: false, launch, yieldMs: 250, tokens: 100 }, async () => {
+        await delay(300);
+        throw new Error("launch failed");
+      }),
+      /launch failed/,
+    );
+  } finally {
+    await sessions.close();
+  }
+});
+
 test("yield, interactive input and incremental output share one process until exit", async () => {
   const sessions = new CommandSessions();
   const first = await sessions.start({ tty: true, launch, yieldMs: 1, tokens: 100 }, async (io) => {
     io.output("ready");
     const input = await new Promise<string>((resolve) => {
-      io.stdin(async (chars) => resolve(chars));
+      io.started(async (chars) => resolve(chars));
     });
     io.output(input);
     return { stdout: "", stderr: "", termination: { type: "exit", exitCode: 0 } };
@@ -42,7 +57,7 @@ test("cancelled input after remote exit preserves the final drain and skips stal
   });
   let writes = 0;
   const first = await sessions.start({ tty: true, launch, yieldMs: 1, tokens: 100 }, async (io) => {
-    io.stdin(async () => {
+    io.started(async () => {
       writes++;
     });
     await exit;
@@ -64,6 +79,7 @@ test("closing a store terminates its running process and revokes the handle", as
   const sessions = new CommandSessions();
   let stopped = false;
   const first = await sessions.start({ tty: false, launch, yieldMs: 1, tokens: 100 }, async (io) => {
+    io.started();
     await new Promise<void>((resolve) => {
       io.signal.addEventListener(
         "abort",
@@ -87,7 +103,7 @@ test("concurrent terminal writes acquire the original process in FIFO order", as
   const received: string[] = [];
   const first = await sessions.start({ tty: true, launch, yieldMs: 1, tokens: 100 }, async (io) => {
     await new Promise<void>((resolve) => {
-      io.stdin(async (text) => {
+      io.started(async (text) => {
         received.push(text);
         io.output(text);
         if (received.length === 2) resolve();
@@ -109,6 +125,7 @@ test("concurrent terminal writes acquire the original process in FIFO order", as
 test("a long retained-process poll stops immediately when its Call is cancelled", async () => {
   const sessions = new CommandSessions();
   const first = await sessions.start({ tty: false, launch, yieldMs: 1, tokens: 100 }, async (io) => {
+    io.started();
     await new Promise<void>((resolve) => {
       io.signal.addEventListener("abort", () => resolve(), { once: true });
     });
@@ -125,7 +142,7 @@ test("a cancelled queued interaction cannot poison later terminal input", async 
   const sessions = new CommandSessions();
   let releaseFirst!: () => void;
   const first = await sessions.start({ tty: true, launch, yieldMs: 1, tokens: 100 }, async (io) => {
-    io.stdin(async (text) => {
+    io.started(async (text) => {
       if (text === "first")
         await new Promise<void>((resolve) => {
           releaseFirst = resolve;
@@ -207,7 +224,7 @@ test("a socket between reads waits for a live terminal owner and cannot outlast 
     { launch, tty: true, tokens: 100, yieldMs: 1, reviewNetwork: async () => assert.fail("previous owner") },
     async (io) => {
       review = io.reviewNetwork!;
-      io.stdin(async () => {});
+      io.started(async () => {});
       await exit;
       return { stdout: "", stderr: "", termination: { type: "exit", exitCode: 0 } };
     },

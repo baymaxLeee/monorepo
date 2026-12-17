@@ -16,7 +16,7 @@ The App Server owns worker replacement. Interrupted calls fail. A runtime-ready 
 
 ## Model transport
 
-[inference.ts](inference.ts) owns the public model configuration and byte limits. The App Server fetches the binding from AI Gateway and supplies the quoted digest in `If-Match` on the stateless Responses request. The SDK runs in the partition worker. The host attaches platform credentials and reads the SSE transport on demand. Cancellation closes the upstream reader. Authentication and provider credentials never cross preload.
+[inference.ts](inference.ts) owns the public model configuration and byte limits. `InferenceConfig` carries the public model binding, capabilities and reasoning settings. The shared runtime prepares system instructions once per Turn and refreshes the execution environment when settings change. The App Server fetches the binding from AI Gateway and supplies the quoted digest in `If-Match` on the stateless Responses request. The SDK runs in the partition worker. The host attaches platform credentials and reads the SSE transport on demand. Cancellation closes the upstream reader. Authentication and provider credentials never cross preload.
 
 The serialized request limit is 28,027,563 UTF-8 bytes including encoded images, history, JSON and tools. The host measures the final body. AI Gateway also checks bodies without Content-Length and bounds SSE event data at 8 MiB. [Model events](../../docs/ADR/sandbox-execution-modes.md#本地推理与-provider-凭据), connection frames and UI messages have distinct consumers.
 

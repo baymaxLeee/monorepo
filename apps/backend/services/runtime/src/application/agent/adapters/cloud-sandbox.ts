@@ -425,33 +425,24 @@ export class RunSandbox implements Experimental_SandboxSession {
       : attempt.abortSignal;
     const signal = this.operationSignal(attemptSignal);
     const client = this.deps.sandbox();
-    const launch = (async () => {
-      const session = await this.ensure(attemptSignal);
-      const process = await client.start(
-        session.id,
-        {
-          ...wrapLinuxCommand(attempt, operation, options),
-          tty: options.io?.tty ?? false,
-          retain_output: Boolean(options.io),
-          yield_time_ms: options.io ? (attempt.reviewNetwork ? 250 : 0) : 10_000,
-          ...(options.timeoutMs !== undefined
-            ? { timeout_ms: options.timeoutMs }
-            : options.io
-              ? {}
-              : { timeout_ms: 120_000 }),
-          scope: this.scope,
-          request_id: randomBytes(16).toString("hex"),
-        },
-        signal,
-      );
-      return { session, process };
-    })();
-    // A cold guest can take longer to start than the model's output yield.
-    const started = await (attempt.reviewNetwork && options.io?.holdForLaunch
-      ? options.io.holdForLaunch(launch)
-      : launch);
-    const { session } = started;
-    let { process } = started;
+    const session = await this.ensure(attemptSignal);
+    let process = await client.start(
+      session.id,
+      {
+        ...wrapLinuxCommand(attempt, operation, options),
+        tty: options.io?.tty ?? false,
+        retain_output: Boolean(options.io),
+        yield_time_ms: options.io ? (attempt.reviewNetwork ? 250 : 0) : 10_000,
+        ...(options.timeoutMs !== undefined
+          ? { timeout_ms: options.timeoutMs }
+          : options.io
+            ? {}
+            : { timeout_ms: 120_000 }),
+        scope: this.scope,
+        request_id: randomBytes(16).toString("hex"),
+      },
+      signal,
+    );
     const output = {
       stdout: "",
       stderr: "",
@@ -472,23 +463,26 @@ export class RunSandbox implements Experimental_SandboxSession {
     };
     capture(process);
     const processId = process.session_id;
-    if (options.io?.tty)
-      options.io.stdin(async (chars, requestId) => {
-        signal.throwIfAborted();
-        await client.write(
-          session.id,
-          processId,
-          {
-            scope: this.scope,
-            request_id: requestId,
-            chars,
-            yield_time_ms: 0,
-            stdout_offset: process.stdout_offset,
-            stderr_offset: process.stderr_offset,
-          },
-          signal,
-        );
-      });
+    options.io?.started(
+      options.io.tty
+        ? async (chars, requestId) => {
+            signal.throwIfAborted();
+            await client.write(
+              session.id,
+              processId,
+              {
+                scope: this.scope,
+                request_id: requestId,
+                chars,
+                yield_time_ms: 0,
+                stdout_offset: process.stdout_offset,
+                stderr_offset: process.stderr_offset,
+              },
+              signal,
+            );
+          }
+        : undefined,
+    );
     let pending: { id: string; stop: AbortController; done: Promise<void>; allow?: boolean } | undefined;
     try {
       while (process.termination === null) {

@@ -292,6 +292,10 @@ export class ExecPolicy {
     permissionProfile: PermissionProfile;
   }): ExecApprovalRequirement {
     const { approvalPolicy } = input;
+    // An explicit override must be admissible before a prefix or the base profile can allow a launch.
+    if (approvalPolicy === "never" && input.sandboxPermissions === "require_escalated") {
+      return { type: "forbidden", reason: "Approval policy is never. You cannot request escalated permissions." };
+    }
     const canonical = canonicalizeShellCommand(input.command);
     const literal = canonical.analyzable && canonical.classificationComplete && canonical.commands.length > 0;
     // The host receives the original script. Words extracted from an opaque
