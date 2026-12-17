@@ -78,6 +78,7 @@ interface FooterData {
   state: SessionView;
   newChat: boolean;
   model: string;
+  modelContextWindow?: number;
   branch: string | null | undefined;
   inset: number;
   quitPending: boolean;
@@ -100,9 +101,14 @@ function workspaceLabel({ state, branch }: FooterData, width: number) {
   return path ? theme.fg("footerWorkspace", path) : "";
 }
 
-function usageLabels({ state, newChat }: FooterData) {
+function usageLabels({ state, newChat, modelContextWindow }: FooterData) {
   const usage = state.contextUsage;
-  if (!usage || usage.contextWindow <= 0) return newChat ? initialContext : undefined;
+  if (!usage || usage.contextWindow <= 0) {
+    if (!newChat) return undefined;
+    if (!modelContextWindow) return initialContext;
+    const capacity = formatTokens(modelContextWindow);
+    return { ...initialContext, full: `Context ${capacity} ${initialUsage}`, compact: `${capacity} 0%` };
+  }
   const percent = (100 * usage.usedTokens) / usage.contextWindow;
   const used = `${percent.toFixed(1)}%`;
   const capacity = formatTokens(usage.contextWindow);

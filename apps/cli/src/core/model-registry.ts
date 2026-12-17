@@ -4,6 +4,7 @@ import { z } from "zod";
 const providerSchema = z.object({
   id: z.string().min(1),
   model: z.string(),
+  context_window_k: z.number().positive().nullable(),
   provider_kind: z.string(),
   is_enabled: z.boolean(),
   is_default: z.boolean(),

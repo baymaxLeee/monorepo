@@ -185,8 +185,10 @@ export async function main(argv: string[]) {
           output.present();
           continue;
         }
+        const models = ui.models;
         ui.leaveSession();
         ui = new Interactive(submit, quit, undefined, terminalSettings);
+        ui.models = models;
         ui.start(stream?.sessionSnapshot.workspace ?? previousView.workspace);
         output = createSessionStream(ui);
         session = new AgentSession(connection, nextId, output);

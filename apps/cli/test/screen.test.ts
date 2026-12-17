@@ -264,9 +264,20 @@ it("keeps consecutive calls distinct and expands all results across live updates
 it("shows zero context from the new chat through the first turn until usage arrives", () => {
   const { output, ui, read } = display();
   const connect = vi.fn();
-  new AgentSession(connect, undefined, output).prepare({ ...snapshot, providerId: snapshot.model });
+  ui.models = [
+    {
+      id: snapshot.providerId,
+      model: snapshot.model,
+      context_window_k: 500,
+      is_default: true,
+      is_enabled: true,
+      provider_kind: "chat",
+    },
+  ];
+  new AgentSession(connect, undefined, output).prepare(snapshot);
   const footer = () => read().split("\n").at(-1);
-  expect(footer()).toBe("  test-model medium • Request approval • Context 0% used • /tmp/旅行计划");
+  expect(footer()).toBe("  test-model medium • Request approval • Context 512k 0% used • /tmp/旅行计划");
+  expect(read(52).split("\n").at(-1)).toBe("  test-model medium • Request approval • 512k 0%");
   expect(read(44).split("\n").at(-1)).toBe("  test-model medium • Request approval • 0%");
   ui.command("/session");
   expect(read()).toMatch(/Context\n\s*0% used\n/);
@@ -285,7 +296,7 @@ it("shows zero context from the new chat through the first turn until usage arri
     sessionSnapshot: { ...snapshot, status: "running", turnId: "r" },
     segment: { id: "s", chunks: [], nextIndex: 0 },
   });
-  expect(footer()).toContain("Context 0% used");
+  expect(footer()).toContain("Context 512k 0% used");
   output.receive({
     type: "stream",
     sessionId: snapshot.id,
@@ -405,6 +416,7 @@ it("keeps long model names and identifiers available on focus, including after a
       is_default: !i,
       is_enabled: true,
       provider_kind: "chat",
+      context_window_k: 500,
     })),
     "base",
     choose,
@@ -1002,6 +1014,7 @@ it("pages by the selector window, filters names with IDs and maps a result to it
       is_default: false,
       is_enabled: true,
       provider_kind: "chat",
+      context_window_k: 500,
     })),
     "ark-1",
     choose,
@@ -1743,6 +1756,7 @@ it("keeps a session model scope for cycling, allows Tab to select from all model
     model: "Model " + id,
     is_enabled: true,
     provider_kind: "chat",
+    context_window_k: 500,
     is_default: id === "a",
   }));
   ui.showModelsSelector(items);
@@ -1966,7 +1980,14 @@ it("pages through an approval without implicitly selecting or accepting it", () 
 });
 it("shows the model snapshot during refresh, preserves search and ignores dismissed work", async () => {
   const { ui, key, read } = display();
-  const item = { id: "a", model: "alpha", is_default: false, is_enabled: true, provider_kind: "chat" };
+  const item = {
+    id: "a",
+    model: "alpha",
+    context_window_k: 500,
+    is_default: false,
+    is_enabled: true,
+    provider_kind: "chat",
+  };
   ui.models = [item];
   const pending = Promise.withResolvers<typeof ui.models>();
   const apply = vi.fn();

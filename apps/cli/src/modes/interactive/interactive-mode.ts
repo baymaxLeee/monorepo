@@ -166,8 +166,12 @@ export class InteractiveMode implements SessionMode {
   private footerData?: FooterDataProvider;
   private readonly fdPath = getToolPath("fd");
   models: Provider[] = [];
-  private modelName({ id, model, providerId }: SessionView) {
-    return id ? model : this.models.find((item) => item.id === providerId)?.model || providerId;
+  private modelInfo({ id, model, providerId }: SessionView) {
+    const provider = this.models.find((item) => item.id === providerId);
+    return {
+      model: id ? model : provider?.model || providerId,
+      modelContextWindow: provider?.context_window_k ? provider.context_window_k * 1024 : undefined,
+    };
   }
   private readonly lifetime = new AbortController();
   private readonly onRightClickPaste = (): void => {
@@ -229,7 +233,7 @@ export class InteractiveMode implements SessionMode {
       return {
         state: this.snapshot,
         newChat: this.newChat,
-        model: this.modelName(this.snapshot),
+        ...this.modelInfo(this.snapshot),
         branch: this.footerData?.getGitBranch(),
         inset,
         quitPending: this.quitPending,
@@ -1074,7 +1078,7 @@ export class InteractiveMode implements SessionMode {
     });
   }
   private handleSessionCommand(stats: SessionView): void {
-    const model = this.modelName(stats);
+    const { model } = this.modelInfo(stats);
     const context = contextLabel(stats, this.newChat);
     const policy = statusLabels(stats).policy;
     const renderInfo = (): string => {

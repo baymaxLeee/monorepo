@@ -112,7 +112,16 @@ it.skipIf(process.platform !== "darwin")(
       }
       if (req.url === "/api/iam-server/refresh" && identity === "revoked") return void res.writeHead(401).end();
       if (req.url === "/api/ai-gateway-server/providers") {
-        json([{ id: "provider", model: "fixture", provider_kind: "chat", is_enabled: true, is_default: true }]);
+        json([
+          {
+            id: "provider",
+            model: "fixture",
+            context_window_k: 500,
+            provider_kind: "chat",
+            is_enabled: true,
+            is_default: true,
+          },
+        ]);
         return;
       }
       if (req.url === "/api/ai-gateway-server/models/provider") {

@@ -94,6 +94,7 @@ it.skipIf(process.platform !== "darwin")(
           modelIds.map((id) => ({
             id,
             model: "Model " + id,
+            context_window_k: id === "image" ? null : id === "base" ? 500 : 125,
             provider_kind: id === "image" ? "image" : "chat",
             is_enabled: id !== "disabled",
             is_default: id === defaultId,
@@ -304,7 +305,7 @@ sys.exit(child.wait())`,
       expect(screen).not.toContain("Model base");
       startupCatalog.resolve();
       holdCatalog = undefined;
-      await wait("Model base medium • Request approval • Context 0% used");
+      await wait("Model base medium • Request approval • Context 512k 0% used");
       const titles = () => [...screen.matchAll(/\x1b\]0;([^\x07]*)\x07/g)].map((match) => match[1]!);
       expect(titles().at(-1)).toBe("comer | 项目 with spaces");
       await expect(realpath(join(home, "sessions"))).rejects.toMatchObject({ code: "ENOENT" });
@@ -338,7 +339,7 @@ sys.exit(child.wait())`,
       enter();
       await wait("Model other");
       enter("\x1b[A");
-      await wait("Model other medium • ");
+      await wait("Model other medium • Request approval • Context 128k 0% used");
       terminal.stdin.write("/thin");
       await wait("Set thinking level");
       terminal.stdin.write("\t");
@@ -577,7 +578,7 @@ sys.exit(child.wait())`,
       await wait("最后总结");
       terminal.stdin.write("\x15");
       enter("/new");
-      await wait("other high • Request approval • Context 0% used");
+      await wait("Model other high • Request approval • Context 128k 0% used");
       expect(titles().at(-1)).toBe("comer | 项目 with spaces");
       expect(prompts).toHaveLength(5);
       enter("按顺序做第一项");
@@ -675,7 +676,11 @@ sys.exit(child.wait())`,
         screen = "";
         offset = 0;
         record();
-        await wait((explicit ? "base" : "Model other") + " medium • Request approval • Context 0% used");
+        await wait(
+          explicit
+            ? "base medium • Request approval • Context 0% used"
+            : "Model other medium • Request approval • Context 128k 0% used",
+        );
         expect(listRequests).toBe(requests + 1);
         expect(screen).not.toContain("Only showing models from configured providers");
         enter("/quit");

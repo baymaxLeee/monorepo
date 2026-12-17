@@ -77,7 +77,7 @@ CLI 的菜单、快捷键提示、帮助和内置诊断使用英文。用户输�
 
 用户消息和回复随生成进度排版，相邻公开思考片段合并显示，支持 Markdown 标题、粗体、列表、语法高亮、链接和表格。Mermaid 默认随生成渲染成字符图，宽度不足或无法排版时保留源码。
 
-底栏只占一行，从左到右依次显示模型和推理强度、审批模式、上下文窗口和已用比例、工作目录和 Git 分支，例如 `my-model high • Request approval • Context 512k used 2.6% • ~/projects/demo (main)`。新会话首屏就显示 `Context 0% used`，首次收到统计后补上窗口大小并更新比例。恢复会话使用已保存的统计，缺少统计时省略用量。窗口变窄时先缩短或隐藏工作目录和分支，再精简用量。优先保留 `Full access` 等非默认审批模式和 `Needs input` 等状态。主题的 `colors.footerModel`、`colors.footerUsage` 和 `colors.footerWorkspace` 分别控制模型、用量和工作区的颜色。
+底栏只占一行，从左到右依次显示模型和推理强度、审批模式、上下文窗口和已用比例、工作目录和 Git 分支，例如 `my-model high • Request approval • Context 512k used 2.6% • ~/projects/demo (main)`。新会话按当前模型显示窗口大小，例如 `Context 512k 0% used`。模型列表仍在加载或没有该模型的窗口信息时显示 `Context 0% used`。收到宿主统计后，窗口大小和已用比例都以统计为准。恢复会话使用已保存的统计，缺少统计时省略用量。窗口变窄时先缩短或隐藏工作目录和分支，再精简用量。优先保留 `Full access` 等非默认审批模式和 `Needs input` 等状态。主题的 `colors.footerModel`、`colors.footerUsage` 和 `colors.footerWorkspace` 分别控制模型、用量和工作区的颜色。
 
 编辑器上边框显示本轮已用时间，例如 `Working (1m 47s • esc to interrupt)`。窄窗口优先保留时间。等待处理时隐藏工作指示，恢复后计时包含等待时间。压缩时显示 `Compacting context`，模型重试时显示 `Retrying` 和重试次数。宿主未提供开始时间时省略计时。
 
