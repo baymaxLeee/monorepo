@@ -50,10 +50,10 @@ describe("Local model", () => {
     );
     const { stream } = await model.doStream({ prompt });
     const events = await collect(stream);
-    expect(events.some((event) => event.type === "tool-call" || event.type === "finish")).toBe(false);
+    expect(events.some((event) => event.type === "tool-call")).toBe(false);
     expect(events.at(-1)).toMatchObject({
-      type: "error",
-      error: { code: "model_connection_failed", reason: "incomplete_stream" },
+      type: "finish",
+      finishReason: { unified: "interrupted" },
     });
   });
   it("does not publish provider diagnostics when a frame is invalid", async () => {

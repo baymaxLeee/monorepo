@@ -34,15 +34,8 @@ export function localModel(config: InferenceConfig, call: ModelCall): LanguageMo
           new TransformStream<LanguageModelV4StreamPart, LanguageModelV4StreamPart>({
             transform(part, controller) {
               if (part.type === "raw" || part.type === "response-metadata") return;
-              if (
-                part.type === "error" ||
-                (part.type === "finish" && part.finishReason.unified === "interrupted") ||
-                ("providerExecuted" in part && part.providerExecuted)
-              ) {
-                const failure =
-                  part.type === "error"
-                    ? part.error
-                    : modelTransportFailure(part.type === "finish" ? "incomplete_stream" : null);
+              if (part.type === "error" || ("providerExecuted" in part && part.providerExecuted)) {
+                const failure = part.type === "error" ? part.error : modelTransportFailure(null);
                 controller.enqueue({
                   type: "error",
                   error:

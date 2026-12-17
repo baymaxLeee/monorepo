@@ -54,6 +54,8 @@ The assistant message metadata contract is:
 
 Quota refusals settle the Turn as failed. The stream sends the warning on the native `finish` chunk with `finishReason: "other"`. The SDK stays ready for the next explicit submission. A real failure sends `message-metadata` before the native `error` with the same public `errorText`, then `finish` with reason `error`. Readers that stop at the first error already have the diagnosis. Clients render by level and never infer meaning from localized text.
 
+Only a transient failure after the fifth retry yields `model_retry_exhausted`. Its message gives the last cause and retry count. A plain HTTP 429 indicates rate limiting. An explicit platform quota refusal always keeps its quota warning, including on the last retry. A transport failure after semantic output yields `model_connection_failed` and explains why the request was not replayed. The transient `data-model-retry` state `failed` alone cannot establish the terminal cause.
+
 ### 1c. `data-*` parts (the escape hatch) — two flavors
 
 - **Persistent** `data-<name>` (optionally with a stable `id`): added to `message.parts`, survives reload. Writing the **same `id`** again _reconciles_ (updates in place) — this is the official mechanism for progressive/live updates (progress bars, collaborative artifacts).

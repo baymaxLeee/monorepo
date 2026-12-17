@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { LanguageModelV4, LanguageModelV4Middleware, LanguageModelV4StreamPart } from "@ai-sdk/provider";
-import { streamText, tool } from "ai";
+import { createEventSourceResponseHandler, createJsonResponseHandler } from "@ai-sdk/provider-utils";
+import { APICallError, streamText, tool } from "ai";
 import { z } from "zod";
 
 import { modelRequest } from "./model.js";
@@ -11,6 +12,8 @@ import {
   classifyModelNetworkFailure,
   createModelStreamRetryPolicy,
   isRetryableNetworkError,
+  modelProviderFailure,
+  modelTransportFailure,
   retryTransientNetwork,
   waitForTransientRetry,
 } from "./retry.js";
@@ -40,6 +43,53 @@ test("classifies transient network failures without replaying terminal HTTP fail
   assert.equal(isRetryableNetworkError({ retryable: true, statusCode: 400, message: "input is invalid" }), false);
   assert.equal(isRetryableNetworkError({ retryable: false, statusCode: 503 }), false);
   assert.equal(isRetryableNetworkError({ retryable: false, statusCode: 429 }), false);
+});
+
+test("the SDK body reader preserves network and relay failures without retrying aborts or refusals", async () => {
+  const request = { url: "https://provider.invalid", requestBodyValues: {} };
+  const bodyError = async (cause: Error) => {
+    const body = new ReadableStream<Uint8Array>({ start: (controller) => controller.error(cause) });
+    const { value } = await createEventSourceResponseHandler(z.unknown())({ ...request, response: new Response(body) });
+    return value
+      .getReader()
+      .read()
+      .then(
+        () => assert.fail("expected a failed body read"),
+        (error: unknown) => error,
+      );
+  };
+  const reset = await bodyError(Object.assign(new Error("private failure"), { code: "ECONNRESET" }));
+  assert.ok(APICallError.isInstance(reset) && reset.isRetryable);
+  assert.equal(classifyModelNetworkFailure(reset), "connection_reset");
+  const relay = Object.assign(new Error("private failure"), modelTransportFailure("timeout"));
+  const timeout = await bodyError(relay);
+  assert.equal(classifyModelNetworkFailure(timeout), "timeout");
+  assert.equal(modelProviderFailure(timeout)?.code, "model_connection_failed");
+  assert.equal(classifyModelNetworkFailure(await bodyError(new DOMException("stop", "AbortError"))), null);
+  const denied = new APICallError({ ...request, statusCode: 403, cause: relay, message: "private diagnosis" });
+  assert.equal(classifyModelNetworkFailure(denied), null);
+  assert.equal(modelProviderFailure(denied)?.code, "model_request_rejected");
+  assert.equal(classifyModelNetworkFailure(await bodyError(new TypeError("invalid field"))), null);
+});
+
+test("a provider validation error mentioning timeout is not evidence of a transient failure", async () => {
+  const parse = createJsonResponseHandler(z.object({ required: z.string() }));
+  await assert.rejects(
+    async () =>
+      parse({
+        url: "https://provider.invalid",
+        requestBodyValues: {},
+        response: Response.json({ timeout: "private diagnosis" }),
+      }),
+    (error) => {
+      assert.ok(APICallError.isInstance(error) && error.statusCode === 200 && !error.isRetryable);
+      assert.equal(classifyModelNetworkFailure(error), null);
+      const failure = modelProviderFailure(error);
+      assert.equal(failure?.code, "model_stream_interrupted");
+      assert.doesNotMatch(JSON.stringify(failure), /private/);
+      return true;
+    },
+  );
 });
 
 test("retry policy owns pre-semantic retries and reports recovery", async () => {
@@ -140,7 +190,7 @@ test("retry policy exhausts only streamed pre-semantic failures", async () => {
   ]);
 });
 
-test("premature EOF before semantic output retries the same frozen request", async () => {
+test("both premature EOF and an SDK interrupted finish retry before semantic output", async () => {
   let calls = 0;
   const events: unknown[] = [];
   const policy = createModelStreamRetryPolicy({ emit: (event) => events.push(event), wait: async () => {} });
@@ -158,7 +208,9 @@ test("premature EOF before semantic output retries the same frozen request", asy
         stream: new ReadableStream<LanguageModelV4StreamPart>({
           start(controller) {
             controller.enqueue({ type: "stream-start", warnings: [] });
-            if (calls === 1) {
+            if (calls <= 2) {
+              if (calls === 2)
+                controller.enqueue({ ...finish, finishReason: { unified: "interrupted", raw: undefined } });
               controller.close();
               return;
             }
@@ -175,10 +227,11 @@ test("premature EOF before semantic output retries the same frozen request", asy
   const request = modelRequest({ model, tools: {}, middleware: [policy.middleware] });
   const result = streamText({ ...request, messages: [{ role: "user", content: "hello" }] });
   await result.consumeStream();
-  assert.equal(calls, 2);
+  assert.equal(calls, 3);
   assert.deepEqual(events, [
     { state: "retrying", attempt: 1, maxAttempts: 5, reason: "incomplete_stream" },
-    { state: "recovered", attempt: 1, maxAttempts: 5, reason: "incomplete_stream" },
+    { state: "retrying", attempt: 2, maxAttempts: 5, reason: "incomplete_stream" },
+    { state: "recovered", attempt: 2, maxAttempts: 5, reason: "incomplete_stream" },
   ]);
 });
 
@@ -236,6 +289,7 @@ test("cancellation interrupts retry backoff and closes the failed stream", async
 
 test("the shared loop never retries after semantic output", async () => {
   let calls = 0;
+  let cancellations = 0;
   const events: unknown[] = [];
   const policy = createModelStreamRetryPolicy({ emit: (event) => events.push(event), wait: async () => {} });
   const model: LanguageModelV4 = {
@@ -266,7 +320,9 @@ test("the shared loop never retries after semantic output", async () => {
           start(controller) {
             controller.enqueue({ type: "stream-start", warnings: [] });
             for (const part of parts) controller.enqueue(part);
-            controller.close();
+          },
+          cancel() {
+            cancellations++;
           },
         }),
       };
@@ -284,6 +340,7 @@ test("the shared loop never retries after semantic output", async () => {
     // The committed partial response makes the transport failure terminal.
   }
   assert.equal(calls, 1);
+  assert.equal(cancellations, 1);
   assert.deepEqual(events, []);
 });
 

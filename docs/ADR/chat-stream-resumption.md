@@ -24,7 +24,9 @@ GET 返回 `204` 时按物理 attempt 判断。最新 Turn 仍在执行且 attem
 
 [页面工具会话](../../apps/frontend/packages/ai-elements/src/Conversation/lib/page-tools.ts)只从发起请求的 POST 流记录本轮 assistant message ID。一次物理执行可能在两次 GET 探测之间开始并再次挂起。原页面通过续流或 `204 idle` 后的详情补读获得同一轮的待处理调用时，统一核对当前开放的 `client-result` 绑定和对应的 SDK 工具 part。仅执行由客户端执行且标记为 `agent-ui` 的非 provider 调用。工具状态须为 `input-available` 或已批准的 `approval-responded`。批准响应本身不能派发动作。缺少 `write` 效果声明的 `act` 返回失败，避免旧服务绕过审批。执行前即记录本轮已处理的调用 ID，等待确认、执行失败或重复回放时都不会再次操作页面。执行期间若会话详情重新读取了同一条开放的 `client-result`，以来源会话、Interaction、版本、幂等键、消息与调用标识及请求内容匹配，重新解码不会丢弃结果。版本变化或已结算时拒绝旧回执。续流和读取详情均不授予执行资格。刷新后的页面和其他标签页只展示已有调用。发现等待原页面回传的画布请求时，提示用户回到原页面，或在原页面已失效时停止本轮后续作。停止或卸载时取消待确认操作与续流探测，并清除执行资格。
 
-Chat 和 Canvas 在 SSE 结束后读取一次会话详情，通过 schema 校验并核对版本与当前订阅后，只更新 revision、运行状态和 Interaction bindings，不替换已增量渲染的消息，也不以临时 transport metadata 与持久 metadata 的差异阻断后续执行。若下一轮已启动，只追加该轮已持久化的用户输入，再订阅该轮完整 replay；此前消息保留原对象。同一 Turn 已进入更高的 attempt epoch 时也重新订阅，避免漏掉交接后的输出。同一执行仍活动且流未报错却缺少原生 finishReason 时，沿用断线后的 GET 退避探测。正常的 tool-calls 结束允许页面等待交互。服务端接受补充输入或处理交互回执后，若 SDK 没有正在接收的流，当前页面重新订阅。以上路径都不重发原始 POST。已切换会话或开始新操作时丢弃迟到的读取结果。首次加载、显式历史选择以及断线/失败后的终态恢复仍可从 journal hydration。
+Chat 和 Canvas 在 SSE 正常结束后读取一次会话详情，通过 schema 校验并核对版本与当前订阅后，只更新 revision、运行状态和 Interaction bindings，不替换已增量渲染的消息，也不以临时 transport metadata 与持久 metadata 的差异阻断后续执行。若下一轮已启动，只追加该轮已持久化的用户输入，再订阅该轮完整 replay；此前消息保留原对象。同一 Turn 已进入更高的 attempt epoch 时也重新订阅，避免漏掉交接后的输出。同一执行仍活动且流未报错却缺少原生 finishReason 时，沿用断线后的 GET 退避探测。正常的 tool-calls 结束允许页面等待交互。服务端接受补充输入或处理交互回执后，若 SDK 没有正在接收的流，当前页面重新订阅。以上路径都不重发原始 POST。已切换会话或开始新操作时丢弃迟到的读取结果。首次加载、显式历史选择以及失败后的终态恢复可读取 journal。
+
+断线后若已无活动执行，且详情通过版本、订阅和消息校验，最后一条失败消息与断线前的 assistant 消息 ID 一致并带有 `metadata.notice`，页面恢复已提交消息并按级别展示原因。无法确认该轮提示时保留流式内容，提示用户重新同步。
 
 精确重复 POST 按[准入结果](../../apps/backend/services/runtime/src/application/agent/runs/physical.ts)处理。已有执行仍可订阅且本进程有 hub 时接入同一 Run。可订阅但本进程无 hub 时返回 `409 active_run_detached` 和 run headers，客户端转入 GET 探测。已接受的请求没有可订阅执行时返回 `409 run_settled`，客户端读取 journal。
 

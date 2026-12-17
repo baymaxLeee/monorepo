@@ -291,6 +291,37 @@ test("a warning before any output restores the draft without surfacing a session
   expect(f.bridge.send).toHaveBeenCalledOnce();
 });
 
+test("the terminal retry diagnosis replaces the progress hint without replaying the prompt", async () => {
+  const notice = {
+    level: "error",
+    code: "model_retry_exhausted",
+    message: "模型连接超时。已达到自动重试上限（5 次），请稍后再试。",
+  };
+  const f = fixture("idle", {
+    id: "segment",
+    nextIndex: 4,
+    chunks: [
+      { type: "start", messageId: "turn" },
+      {
+        type: "data-model-retry",
+        data: { state: "failed", attempt: 5, maxAttempts: 5, reason: "timeout" },
+        transient: true,
+      },
+      { type: "message-metadata", messageMetadata: { notice } },
+      { type: "error", errorText: notice.message },
+    ],
+  });
+  render(<LocalSession bridge={f.bridge} initial={f.sessionSnapshot} transport={f.transport} />);
+  fireEvent.click(screen.getByText("发送测试"));
+  await screen.findByText(notice.message);
+  const { messages: _messages, branches: _branches, historyCursor: _cursor, ...shell } = f.sessionSnapshot;
+  act(() => f.emit({ type: "session-updated", sessionSnapshot: { ...shell, status: "error", error: notice.message } }));
+  expect(screen.getByRole("alert").textContent).toBe("本次生成失败" + notice.message);
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(sessionViewApi.chat?.messages.at(-1)).toMatchObject({ metadata: { notice } });
+  expect(f.bridge.send).toHaveBeenCalledOnce();
+});
+
 test("shows each model reconnect attempt and clears the hint after recovery", async () => {
   const f = fixture("running", {
     id: "segment",

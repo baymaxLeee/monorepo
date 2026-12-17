@@ -10,14 +10,19 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
-import { type AgentPluginManifest, type ResolvedTurnPluginSnapshot, estimateTextTokens } from "@repo/runtime-core";
+import {
+  type AgentPluginManifest,
+  type ResolvedTurnPluginSnapshot,
+  estimateTextTokens,
+  modelTransportFailure,
+} from "@repo/runtime-core";
 import { estimateModelContextTokens, defineAgentTool } from "@repo/runtime-core/testing";
 import { isToolUIPart, readUIMessageStream, tool, type UIMessage, type UIMessageChunk } from "ai";
 import { afterEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 
 import type { LocalEvent, LocalContextUsage, LocalPluginActivation } from "../contracts/bridge.generated";
-import type { ModelCallInput } from "../src/runtime/local-model";
+import { type ModelCallInput, platformModelCall } from "../src/runtime/local-model";
 import { importLocalPlugin, listLocalPlugins } from "../src/runtime/local-plugins";
 import { LocalSessionManager, type LocalSessionOptions } from "../src/runtime/session-manager";
 import { LocalSandbox } from "../src/sandbox";
@@ -770,37 +775,63 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(call).toHaveBeenCalledTimes(2);
   });
 
-  it("does not retry the current model step after partial text", async () => {
-    let calls = 0;
-    const events: LocalEvent[] = [];
-    const f = await fixture(
-      async () => {
-        calls++;
-        if (calls > 1) return reply(text());
-        return new ReadableStream<LanguageModelV4StreamPart>({
-          start(controller) {
-            controller.enqueue({ type: "text-start", id: "partial" });
-            controller.enqueue({ type: "text-delta", id: "partial", delta: "partial" });
-            controller.enqueue({
-              type: "error",
-              error: {
-                code: "model_connection_failed",
-                message: "模型连接被重置",
-                retryable: true,
-                reason: "connection_reset",
-              },
-            });
-            controller.close();
-          },
-        });
-      },
-      { emit: (event) => events.push(event), waitForModelRetry: async () => {} },
+  it("keeps a quota refusal on the last retry distinct from a rate limit", async () => {
+    const send = vi.fn(async () =>
+      Response.json(
+        {
+          code: "USER_TOKEN_QUOTA_EXCEEDED",
+          balance: { usedTokens: 100, limitTokens: 100 },
+          message: "private diagnosis",
+        },
+        { status: 429 },
+      ),
     );
+    for (let n = 0; n < 5; n++) {
+      send.mockResolvedValueOnce(Response.json({ error: { message: "private diagnosis" } }, { status: 429 }));
+    }
+    const f = await fixture(platformModelCall(send), { waitForModelRetry: async () => {} });
+    await f.runtime.send(f.sessionSnapshot.id, user("first"), randomUUID());
+    const snapshot = await done(f.runtime, f.sessionSnapshot.id);
+    expect(send).toHaveBeenCalledTimes(6);
+    expect(snapshot).toMatchObject({ status: "idle", error: null });
+    expect(snapshot.messages.at(-1)?.metadata).toMatchObject({
+      notice: { level: "warning", code: "USER_TOKEN_QUOTA_EXHAUSTED", message: expect.stringContaining("本月") },
+    });
+    expect(JSON.stringify(snapshot.messages)).not.toMatch(/private diagnosis|重试上限/);
+  });
+
+  it.each(["reset", "eof"])("reports %s after HTTP 200 and partial SDK text without replay", async (end) => {
+    const events: LocalEvent[] = [];
+    const body = new TransformStream<Uint8Array>();
+    const writer = body.writable.getWriter();
+    const send = vi.fn(async () => new Response(body.readable, { headers: { "content-type": "text/event-stream" } }));
+    const f = await fixture(platformModelCall(send), {
+      emit: (event) => events.push(event),
+      waitForModelRetry: async () => {},
+    });
 
     await f.runtime.send(f.sessionSnapshot.id, user("first"), randomUUID());
+    for (const frame of [
+      {
+        type: "response.output_item.added",
+        output_index: 0,
+        item: { type: "message", id: "msg_1", role: "assistant", content: [] },
+      },
+      { type: "response.output_text.delta", output_index: 0, item_id: "msg_1", delta: "partial" },
+    ])
+      await writer.write(new TextEncoder().encode("data: " + JSON.stringify(frame) + "\n\n"));
+    await expect
+      .poll(() => events.some((event) => event.type === "stream" && event.chunk?.type === "text-delta"))
+      .toBe(true);
+    if (end === "eof") await writer.close();
+    else {
+      const failure = modelTransportFailure("connection_reset");
+      await writer.abort(Object.assign(new Error(failure.message), failure));
+    }
     const completed = await done(f.runtime, f.sessionSnapshot.id);
     expect(completed.status).toBe("error");
-    expect(completed.error).toContain("模型连接被重置");
+    expect(completed.error).toContain(end === "eof" ? "响应流提前中断" : "模型连接被重置");
+    expect(completed.error).toContain("未自动重试");
     expect(events).toContainEqual(
       expect.objectContaining({
         type: "stream",
@@ -810,7 +841,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(completed.messages.at(-1)?.metadata).toMatchObject({
       notice: { level: "error", code: "model_connection_failed", message: completed.error },
     });
-    expect(calls).toBe(1);
+    expect(send).toHaveBeenCalledOnce();
     expect(completed.messages.filter((message) => message.role === "user")).toHaveLength(1);
     expect(events.filter((event) => event.type === "stream" && event.chunk?.type === "data-model-retry")).toHaveLength(
       0,
@@ -846,6 +877,20 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const failed = await done(f.runtime, f.sessionSnapshot.id);
     expect(failed.status).toBe("error");
     expect(failed.error).toContain("模型连接被重置");
+    expect(failed.error).toContain("已达到自动重试上限（5 次）");
+    const notice = { level: "error", code: "model_retry_exhausted", message: failed.error };
+    expect(failed.messages.at(-1)?.metadata).toMatchObject({ notice });
+    expect(
+      events.flatMap((event) =>
+        event.type === "stream" && event.chunk?.type === "error" ? [event.chunk.errorText] : [],
+      ),
+    ).toEqual([failed.error]);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "stream",
+        chunk: expect.objectContaining({ type: "finish", messageMetadata: expect.objectContaining({ notice }) }),
+      }),
+    );
     expect(calls).toBe(6);
     expect(
       events.flatMap((event) => {
@@ -859,6 +904,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(recovered.status).toBe("idle");
     expect(calls).toBe(7);
     expect(recovered.messages.filter((message) => message.role === "user")).toHaveLength(2);
+    expect(recovered.messages.find((message) => message.id === failed.turnId)?.metadata).toMatchObject({ notice });
   });
 
   it("does not retry an explicit terminal provider error after model output has started", async () => {

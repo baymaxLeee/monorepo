@@ -220,7 +220,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
           }
           applyRuntimeTitle(id, title);
         },
-        onFinish: ({ isDisconnect, isError, isAbort, finishReason }) => {
+        onFinish: ({ message, isDisconnect, isError, isAbort, finishReason }) => {
           if (connectedChatRef.current !== chat) return;
           setModelRetry(null);
           setContextCompaction(null);
@@ -235,6 +235,10 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
           if (finishReason !== undefined) probeDelayRef.current = 2000;
           if (isError || isDisconnect) {
             const snapshot = chat.messages;
+            const streamedNotice = message.metadata?.notice;
+            if (streamedNotice?.level === "error") {
+              setIssue({ kind: "session", message: streamedNotice.message });
+            }
             void api
               .getConversation(id, { skipErrorNotify: true })
               .then(async (next) => {
@@ -254,21 +258,25 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
                 historyRevisionRef.current = next.revision;
                 setActiveRunId(next.active_run_id);
                 setDetail(chatDetail(next));
-                if (terminal && isDisconnect) {
+                if (terminal) {
                   transport.clearPendingRequest?.();
                   chat.clearError();
-                  setIssue({
-                    kind: "connection",
-                    message: "连接中断时任务已结束。已保留当前流式内容，请重新同步以加载完整结果。",
-                  });
-                } else if (terminal) {
+                  const notice = failedTurn ? terminal.at(-1)?.metadata?.notice : undefined;
+                  if (isDisconnect && !notice) {
+                    setIssue({
+                      kind: "connection",
+                      message: "连接中断时任务已结束。已保留当前流式内容，请重新同步以加载完整结果。",
+                    });
+                    return;
+                  }
                   chat.messages = terminal;
-                  transport.clearPendingRequest?.();
-                  chat.clearError();
-                  // The committed failure ends recovery. Keep the stream's message verbatim.
-                  setIssue((current) =>
-                    current?.kind === "connection" ? { kind: "session", message: current.message } : current,
-                  );
+                  if (notice) {
+                    setIssue(notice.level === "error" ? { kind: "session", message: notice.message } : null);
+                  } else {
+                    setIssue((current) =>
+                      current?.kind === "connection" ? { kind: "session", message: current.message } : current,
+                    );
+                  }
                 }
                 if (isDisconnect && next.active_run_id) {
                   setStreamProbe({ runId: next.active_run_id, sequence: ++streamProbeSequenceRef.current });

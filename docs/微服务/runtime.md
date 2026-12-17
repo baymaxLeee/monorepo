@@ -18,7 +18,11 @@ Cloud PostgreSQL 与 Desktop SQLite 以 [`persistence-core.json`](../../schemas/
 
 升级共享 Runtime 的上下文投影版本前，先让已建立完整恢复边界的 Turn 在原版本结束，包括等待审批、客户端回执或用户输入的 Turn。跨版本接管会触发[恢复冲突](../ADR/session-runtime.md#messages-查询与交互恢复)。新 Turn 可从原 journal 重新投影，无需清空会话或迁移数据库。
 
-排查模型请求被拒时，先查看 Turn 的错误码和[消息提示](../ADR/chat-ui-protocol.md)。[额度处理](../../packages/platform-client/src/quota.ts)区分本月用尽、其他请求正在预占、剩余不足和额度不可用。剩余量为拒绝当时的快照。普通 HTTP 429 不能单独证明平台额度不足。模型服务明确拒绝访问时保留 HTTP 状态，避免把权限问题当作断流重试。
+排查模型请求被拒时，先查看 Turn 的错误码和[消息提示](../ADR/chat-ui-protocol.md)。[额度处理](../../packages/platform-client/src/quota.ts)区分本月用尽、其他请求正在预占、剩余不足和额度不可用。剩余量为拒绝当时的快照。普通 HTTP 429 表示限流，不能单独证明平台额度不足。
+
+- `model_retry_exhausted` 表示首次请求和五次自动重试均未取得有效输出。查看提示里的最后原因及可用的 HTTP 状态。
+- `model_connection_failed` 表示模型连接故障。若已开始输出，本次请求不会自动重放。HTTP 2xx 只确认响应已开始。
+- `model_request_rejected` 表示模型服务拒绝请求。优先按 HTTP 状态排查认证、权限或模型配置。
 
 排查 `model_request_too_large` 时区分上下文估计与实际请求大小。自动审核失败时检查同一 Turn 的 policy-review ContextChange 和所属 ModelRun。只读调查后可以出现多个 ModelRun，前一步的 `tool-calls` 不代表已批准。调查结果超窗时不会再发起模型请求，审核失败时操作保持拒绝。本机的[采样请求](../ADR/sandbox-execution-modes.md#本地推理与-provider-凭据)不经过云端 Runtime。
 

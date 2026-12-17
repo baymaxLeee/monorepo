@@ -20,7 +20,7 @@ export interface RetryableShape {
   retryAfterMs?: unknown;
 }
 
-const NETWORK_FAILURE_REASONS = new Set<ModelNetworkFailureReason>([
+const NETWORK_FAILURE_REASONS: ReadonlySet<string> = new Set<ModelNetworkFailureReason>([
   "dns",
   "timeout",
   "connection_reset",
@@ -33,9 +33,14 @@ const TIMEOUT_ERROR_CODES = new Set([
   "ETIMEDOUT",
   "UND_ERR_CONNECT_TIMEOUT",
   "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
 ]);
 const RESET_ERROR_CODES = new Set(["ECONNRESET", "ENETRESET", "EPIPE", "UND_ERR_SOCKET"]);
 const UNAVAILABLE_ERROR_CODES = new Set(["ECONNREFUSED", "EHOSTUNREACH", "ENETDOWN", "ENETUNREACH"]);
+
+function isNetworkReason(value: unknown): value is ModelNetworkFailureReason {
+  return typeof value === "string" && NETWORK_FAILURE_REASONS.has(value);
+}
 
 function statusFailure(status: unknown): ModelNetworkFailureReason | null {
   if (status === 408) return "timeout";
@@ -65,7 +70,21 @@ export function classifyModelNetworkFailure(
         : typeof candidate.isRetryable === "boolean"
           ? candidate.isRetryable
           : undefined;
-  if (explicitRetryable === false) return null;
+  if (explicitRetryable === false) {
+    // The relay replaces native socket codes before the SDK wraps a failed body read.
+    // Only its typed diagnosis survives this boundary. A validation error may quote arbitrary input.
+    if (
+      APICallError.isInstance(error) &&
+      error.statusCode != null &&
+      error.statusCode >= 200 &&
+      error.statusCode < 300
+    ) {
+      const relay = error.cause as RetryableShape | undefined;
+      if (relay?.code === "model_connection_failed" && relay.retryable === true && isNetworkReason(relay.reason))
+        return relay.reason;
+    }
+    return null;
+  }
   if (
     (typeof candidate.statusCode === "number" && candidate.statusCode >= 400) ||
     (typeof candidate.status === "number" && candidate.status >= 400)
@@ -74,11 +93,7 @@ export function classifyModelNetworkFailure(
     if (reason) return reason;
     return null;
   }
-  if (
-    typeof candidate.reason === "string" &&
-    NETWORK_FAILURE_REASONS.has(candidate.reason as ModelNetworkFailureReason)
-  )
-    return candidate.reason as ModelNetworkFailureReason;
+  if (isNetworkReason(candidate.reason)) return candidate.reason;
   const code = typeof candidate.code === "string" ? candidate.code.toUpperCase() : "";
   if (DNS_ERROR_CODES.has(code)) return "dns";
   if (TIMEOUT_ERROR_CODES.has(code)) return "timeout";

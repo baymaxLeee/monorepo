@@ -930,6 +930,58 @@ test("an SSE error for a failed Turn restores committed history and discards unc
   expect(view.result.current.issue).toBeNull();
   expect(mocks.send).toHaveBeenCalledOnce();
 });
+
+test.each([
+  { level: "error", code: "model_retry_exhausted", message: "模型连接超时。已达到自动重试上限（5 次），请稍后再试。" },
+  { level: "warning", code: "USER_TOKEN_QUOTA_RESERVED", message: "其他请求正在占用部分额度，请等它们结束后再试。" },
+] as const)("a disconnect cannot mask the committed $code notice", async (notice) => {
+  const view = await mount();
+  const chat = view.result.current.chat;
+  let sent!: Promise<void>;
+  await act(async () => {
+    sent = chat.sendMessage({ text: "hello" });
+  });
+  await chunk({ type: "start", messageId: "assistant" });
+  await chunk({ type: "start-step" });
+  const metadata = {
+    runId: "assistant",
+    providerId: "provider",
+    model: "model",
+    status: "failed",
+    historyRevision: 2,
+    notice,
+  };
+  if (notice.level === "error") {
+    await chunk({
+      type: "data-model-retry",
+      transient: true,
+      data: { state: "failed", attempt: 5, maxAttempts: 5, reason: "timeout" },
+    });
+    await chunk({ type: "message-metadata", messageMetadata: metadata });
+  }
+  mocks.fetch.mockResolvedValueOnce({
+    id: "one",
+    interaction_bindings: [],
+    revision: 2,
+    active_run_id: null,
+    messages: [
+      { id: "assistant", role: "assistant", status: "failed", content: { parts: [{ type: "step-start" }], metadata } },
+    ],
+  });
+  await act(async () => {
+    mocks.controller!.error(new TypeError("fetch failed"));
+    await sent;
+  });
+  await waitFor(() => expect(chat.status).toBe("ready"));
+  expect(view.result.current.issue).toEqual(
+    notice.level === "error" ? { kind: "session", message: notice.message } : null,
+  );
+  expect(chat.messages.at(-1)?.metadata?.notice).toEqual(notice);
+  expect(view.result.current.modelRetry).toBeNull();
+  expect(view.result.current.canRetry).toBe(false);
+  expect(mocks.send).toHaveBeenCalledOnce();
+});
+
 test("a warning finishes the stream without retry or connection recovery", async () => {
   const view = await mount();
   const chat = view.result.current.chat;

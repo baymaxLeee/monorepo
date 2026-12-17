@@ -456,6 +456,7 @@ export function turnNotice(turn: TurnRow) {
     case "USER_TOKEN_QUOTA_UNAVAILABLE":
       return { level: "warning" as const, code: error.code, message: error.message };
     case "model_connection_failed":
+    case "model_retry_exhausted":
     case "model_stream_interrupted":
     case "model_request_too_large":
     case "model_request_rejected":

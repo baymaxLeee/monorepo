@@ -50,6 +50,27 @@ export function modelTransportFailure(reason: ModelNetworkFailureReason | null) 
       } as const);
 }
 
+function httpFailureSuffix(status: unknown) {
+  return typeof status === "number" && Number.isInteger(status) && status >= 400 && status < 600
+    ? `（HTTP ${status}）`
+    : "";
+}
+
+function terminalNetworkError(reason: ModelNetworkFailureReason, error: unknown, retries?: number) {
+  const candidate = error as RetryableShape | undefined;
+  const status = candidate?.statusCode ?? candidate?.status;
+  const detail = status === 429 ? "模型服务正在限流" : NETWORK_FAILURE_MESSAGES[reason];
+  const http = httpFailureSuffix(status);
+  const message =
+    retries === undefined
+      ? `${detail}${http}。已收到部分输出，为避免重复执行，未自动重试。请核对已完成的操作后继续。`
+      : `${detail}${http}。已达到自动重试上限（${retries} 次），请稍后再试。`;
+  return Object.assign(new Error(message), {
+    code: retries === undefined ? "model_connection_failed" : "model_retry_exhausted",
+    retryable: false,
+  });
+}
+
 /** Preserve the SDK retry decision without publishing provider bodies or headers. */
 export function modelProviderFailure(error: unknown) {
   // Committed output prevents replay, but the final diagnosis still describes its cause.
@@ -66,8 +87,15 @@ export function modelProviderFailure(error: unknown) {
   if (!APICallError.isInstance(error) && !StreamProviderError.isInstance(error)) return;
   // A gateway refusal already carries its public code and message.
   if (APICallError.isInstance(error) && "code" in error) return;
-  if (error.isRetryable) return modelTransportFailure(classifyModelNetworkFailure(error) ?? "provider_unavailable");
   const status = error.statusCode;
+  if (APICallError.isInstance(error) && status != null && status >= 200 && status < 300)
+    return modelTransportFailure(classifyModelNetworkFailure(error));
+  if (error.isRetryable)
+    return {
+      ...modelTransportFailure(classifyModelNetworkFailure(error) ?? "provider_unavailable"),
+      statusCode: status,
+      retryAfterMs: retryAfterMs(error),
+    };
   const reason =
     status === 403
       ? "模型服务拒绝访问，请检查模型权限"
@@ -75,11 +103,8 @@ export function modelProviderFailure(error: unknown) {
         ? "模型服务认证失败，请检查服务配置"
         : status === 404
           ? "模型服务未找到请求的资源，请检查模型配置"
-          : "模型服务拒绝了请求";
-  const message =
-    status && Number.isInteger(status) && status >= 400 && status < 600
-      ? `${reason}（HTTP ${status}）。`
-      : reason + "。";
+          : "模型服务拒绝了请求，请检查输入或切换模型";
+  const message = `${reason}${httpFailureSuffix(status)}。`;
   return { code: "model_request_rejected", reason: "request", retryable: false, message } as const;
 }
 
@@ -158,6 +183,7 @@ export function createModelStreamRetryPolicy(options: {
           emit("failed");
         };
         const scheduleRetry = async (error: unknown): Promise<boolean> => {
+          signal.throwIfAborted();
           const failure = classifyModelNetworkFailure(error);
           if (!failure) {
             failActiveRetry();
@@ -166,7 +192,7 @@ export function createModelStreamRetryPolicy(options: {
           retryReason = failure;
           if (retryCount >= MODEL_STREAM_RETRIES) {
             failActiveRetry();
-            return false;
+            throw terminalNetworkError(failure, error, retryCount);
           }
           retryCount++;
           retryActive = true;
@@ -196,12 +222,15 @@ export function createModelStreamRetryPolicy(options: {
               let prelude: LanguageModelV4StreamPart[] = [];
               const failStream = (error: unknown) => {
                 failActiveRetry();
+                const failure = committed && classifyModelNetworkFailure(error);
                 if (committed && isContextWindowExceeded(error)) {
                   controller.error(
                     new CommittedModelStreamError(error instanceof Error ? error.message : "模型上下文超出窗口", {
                       cause: error,
                     }),
                   );
+                } else if (failure) {
+                  controller.error(terminalNetworkError(failure, error));
                 } else {
                   controller.error(error);
                 }
@@ -239,24 +268,18 @@ export function createModelStreamRetryPolicy(options: {
                   failStream(error);
                   return;
                 }
-                if (next.done) {
-                  if (!finished) {
-                    const error = {
-                      code: "INCOMPLETE_STREAM",
-                      reason: "incomplete_stream",
-                      retryable: true,
-                    };
-                    if (!committed && (await replaceAttempt(error))) continue;
-                    failActiveRetry();
-                    controller.error(error);
-                    return;
-                  }
+                signal.throwIfAborted();
+                if (next.done && finished) {
                   flushPrelude();
                   failActiveRetry();
                   controller.close();
                   return;
                 }
-                const part = next.value;
+                // SDK providers can represent a missing completion signal as an interrupted finish.
+                const part =
+                  next.done || (next.value.type === "finish" && next.value.finishReason.unified === "interrupted")
+                    ? { type: "error" as const, error: modelTransportFailure("incomplete_stream") }
+                    : next.value;
                 // Prelude can be replaced by a fresh attempt. Every other part
                 // commits the attempt and must be observable without buffering.
                 if (!committed && part.type === "ping") continue;
@@ -266,6 +289,7 @@ export function createModelStreamRetryPolicy(options: {
                 }
                 if (part.type === "error") {
                   if (!committed && (await replaceAttempt(part.error))) continue;
+                  if (committed) void reader.cancel(part.error).catch(() => undefined);
                   failStream(part.error);
                   return;
                 }
