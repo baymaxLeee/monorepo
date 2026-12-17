@@ -1,15 +1,13 @@
 ---
 name: code-review
-description: Review a pull request, working tree or specified revision range, or recheck another reviewer's findings. Use for 代码审查、架构验收、复核问题 and ADR drift. Validate each claim against the implementation. A review alone does not request implementation or publication.
+description: 审查 PR、工作区、提交范围或架构实现，复核已有发现和 ADR 偏差。仅审查时不改代码、不对外发布。日常自检用变更验证清单。
 ---
 
-# Review a change
+# 代码审查与复核
 
-1. Establish the base, head and scope. For a PR inspect its description, diff and existing comments. Skip closed, draft or previously reviewed heads only for automatic reviews. Honor explicit requests. For local work include relevant untracked files and distinguish concurrent changes.
-2. Run `just context` for changed owners and affected consumers. Read the [root rules](../../../AGENTS.md), applicable directory instructions and relevant [decisions](../../../docs/ADR/README.md). Apply the [source trace](../refactor/SKILL.md#core-runtime-源码核验) before accepting a Core Runtime design.
-3. Follow a real input through state, effects, delivery and cleanup. Check changed callers, types, tests, permissions, cancellation and recovery as applicable. Identify the earliest broken invariant and a sequence that produces observable harm.
-4. [Check current specifications](../../playbooks/change-verification.md#核对决策与实现). Compare the implementation to the owning decision, diagrams and consumer contracts. If transaction ownership moved, a valid link to a diagram that still assigns the write to the client is evidence of drift. Cite both locations.
-5. Recheck each candidate against the base and actual code. Drop duplicates, subjective preferences and contradicted claims. Separate pre-existing gaps from regressions. For a re-review, give a supported verdict for each submitted issue. Mark unrun or inconclusive checks as unverified.
-6. Return findings in severity order with file and line, triggering condition, impact and evidence. Name the inspected scope and material verification gaps even if no finding survives. Only publish externally when explicitly requested. Anchor each distinct comment to the reviewed head and changed line after checking for duplicates. Offer a committable suggestion only if it resolves the whole issue.
+1. 确认基线、目标提交和范围。本地含相关未跟踪文件，区分并行改动。PR 读说明、差异和已有评论。只有自动审查才默认跳过已关闭、草稿或已审过的版本。
+2. 按[工作入口](../../../AGENTS.md)找改动方、调用方和对应决策。涉及内核先做[源码核验](../refactor/references/core-runtime.md)。沿真实输入检查类型、权限、状态、交付、副作用与失败清理，找出最早被破坏的约束和可复现后果。
+3. [核对决策与实现](../../playbooks/change-verification.md#核对决策与实现)。图表仍把已转移的写入归给旧模块时，指出图和代码两处证据。对照基线排除重复、主观偏好与已被证据推翻的结论，区分回归与存量问题。复核逐条给依据和结论。
+4. 按严重性说明文件行号、触发条件、影响、证据。无发现也交代范围和验证缺口。明确获准发布后才在目标提交的变更行评论，先查重，只有能完整解决问题才给可提交建议。
 
-Adapted from [Anthropic’s code-review command](https://github.com/anthropics/claude-plugins-official/blob/c089d18a459b7dbe7f9bef0b72051eff412c5f80/plugins/code-review/commands/code-review.md).
+改编自 [Anthropic code-review](https://github.com/anthropics/claude-plugins-official/blob/c089d18a459b7dbe7f9bef0b72051eff412c5f80/plugins/code-review/commands/code-review.md)。

@@ -1,14 +1,5 @@
-# Comer CLI
+# CLI
 
-- The current CLI has no internationalization layer. Keep all built-in CLI
-  output and TUI interactions in English, regardless of the system locale.
-  This includes help, menus, prompts, confirmations, shortcuts, status lines,
-  terminal title indicators, notices and errors. Do not add locale detection,
-  language settings or translation catalogs.
-- Preserve the original language of user input, model replies, session names,
-  paths, tool output and host diagnostics. Keep multilingual test data to
-  exercise rendering, wrapping and editing alongside the English interface.
-- TUI styles must use the active theme's [tokens](src/modes/interactive/theme/theme-tokens.ts)
-  that match each element's role and state. Never hard-code colors or ANSI
-  styles in components. If no token fits, add one to the theme layer and
-  support it in the system, light and dark themes.
+- [内置 CLI 与交互终端](../../docs/ADR/local-session-clients.md#交互式终端)统一用英文，包括帮助、菜单、提示、标题、快捷键、状态、通知和错误。不加语言探测、设置或翻译表。
+- 保留用户输入、模型回复、会话名、路径、工具输出和宿主诊断的原文。用多语言数据测渲染、换行和编辑。
+- 按角色和状态用[主题令牌](src/modes/interactive/theme/theme-tokens.ts)，不硬编码颜色或 ANSI。缺令牌时补齐 system、light、dark。

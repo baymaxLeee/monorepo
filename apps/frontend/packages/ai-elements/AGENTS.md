@@ -1,8 +1,7 @@
-# AI interface components
+# AI 界面组件
 
-Use current shadcn AI Elements Base patterns and the existing design-system primitives. `src/AiChat` contains CLI-copied, upstream-derived elements; `src/Conversation` owns the repository's Chat session and stream compositions. The rich prompt input remains in the separate `src/PromptInput` subpath.
+`src/AiChat` 放上游组件，`src/Conversation` 负责[会话与流组合](../../../../docs/ADR/chat-ui-protocol.md#12-ai-elements-的组合边界)，`src/PromptInput` 独立导出。保留 AI SDK 原生 parts。改流先读[Chat 协议](../../../../schemas/streaming/chat-uimessage-stream.md)。
 
-- Use root `just ai-add @ai-elements/<name> --dry-run` or `--view` to inspect official Vercel registry sources. The CLI workflow and public source path are documented in [README.md](README.md). Do not recreate a registry component from memory.
-- The legacy registry can include Radix hooks and `asChild`. Adapt those sources to Base UI and public workspace imports before using them. Do not replace the current compositions or overwrite shared primitives without reviewing their complete diff. The CLI never performs that adaptation automatically.
-- Keep heavy components out of the main barrel; expose them with package subpaths. Preserve platform-owned CSS, modal layers, and official SDK parts.
-- Run relevant component tests and lint the edited code. Verify affected consumers when changing a public prop, export or package subpath.
+- 按 [CLI 流程](README.md)用 `just ai-add @ai-elements/<name> --dry-run` 或 `--view` 查官方源，不凭记忆重写。
+- 旧注册表的 Radix hooks 和 `asChild` 需人工适配到 Base UI 和公开导入。审全量差异，不覆盖共享组合、主题或弹层。
+- 改公开属性或子路径联验消费者。验证恢复、工具交互和失败状态中实际受影响的分支。

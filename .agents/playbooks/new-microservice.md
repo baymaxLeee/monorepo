@@ -1,110 +1,20 @@
-# Playbook: New microservice
+# 接入后端服务
 
-Use this checklist for `apps/backend/services/<name>/`. Reference an existing
-service with the same runtime. `services.yaml` and docs/ADR/architecture.md define composition;
-docs/ADR/architecture.md defines when backend code may be shared.
+先明确独立部署的理由、职责、运行时、公开性、出站授权、数据归属和失败恢复。仅整理目录不拆服务。对照[服务规则](../../apps/backend/services/AGENTS.md)与[架构决策](../../docs/ADR/architecture.md)选同运行时的现有服务，先用 `just check-repo` 检查依赖方向。
 
-## 1. Decide the boundary first
+## 建立项目
 
-- Name, responsibility, owners, runtime, and port
-- Public gateway route or explicit internal-only status
-- Outbound service bindings and their authentication model
-- Owned databases/schemas and migration lifecycle
-- OpenAPI, Proto, or event contracts
-- Build, rollout, rollback, cancellation, and failure behavior
+在 `apps/backend/services/<name>` 保留独立依赖清单、配置样例、Dockerfile 与 AGENTS。将脚手架说明换成本地数据归属、关键约束、决策链接与验证入口。仅在拥有数据库且任务包含结构变化时加迁移。
 
-Do not create a service merely to rearrange folders. Do not infer composition
-from directories or create a shared library for symmetry.
+- Python 用 `just new-service <name>` 建未注册骨架。`src/main.py` 暴露服务，bootstrap 装配，`api/http/routes` 做适配，application 按资源组织用例和契约。domain 只放真实领域策略，infrastructure 放存储与外部客户端。配 pytest 和离线 OpenAPI 导出。
+- Go 遵循[服务模板](../../docs/开发规范/go-services.md)与[平台决策](../../docs/ADR/go-service-platform.md)。每个进程角色独立命令。数据库服务需 pgx 池、sqlc 配置、命名 SQL 与生成代码。不要复制旧 ORM、替代路由器、手动环境解析或自建追踪。
+- Node 使用根 Oxlint、仓库锁定的 `@typescript/native/bin/tsc` 与 `node:test`。不要添加本地工具配置。
 
-## 2. Create the service skeleton
+## 注册与验证
 
-Run `./scripts/new-service.sh <name>` for the minimal Python shape. For Go, follow
-the canonical [`Go service template`](../../docs/开发规范/go-services.md) and copy
-the closest compliant Go service only after comparing its dependencies with the
-platform matrix; do not copy runtime ORM, Zap, manual-env, or local tracing code.
-
-For Python, use the repository's resource-oriented layers:
-
-```text
-src/
-  main.py
-  bootstrap/                 # config and dependency wiring
-  api/http/routes/           # transport adapters
-  application/contracts/     # transport-neutral DTOs
-  application/               # use-case orchestration by resource
-  domain/                    # only real framework-free invariants
-  infrastructure/            # persistence, cache, external clients
-  gen_openapi.py
-```
-
-For Go, start with one process role per command and one composition root:
-
-```text
-cmd/server/main.go               # signal context + bootstrap.Run only
-cmd/worker/main.go               # optional long-running worker role
-internal/bootstrap/              # config, module bindings, lifecycle
-internal/api/http/               # transport adapters
-internal/application/            # use cases and consumer-owned ports
-internal/domain/                 # optional framework-free invariants
-internal/infrastructure/         # persistence and outbound adapters
-```
-
-A database-owning Go service additionally requires `sqlc.yaml`, checked-in
-`internal/infrastructure/persistence/sql/*.sql`, generated `sqlc/`, and a
-`pgx/v5` pool. Every Go service uses typed `caarlos0/env`, `log/slog`, Chi and the
-shared OpenTelemetry bootstrap when the corresponding capability is needed.
-Introducing a second library for an existing capability is an architecture change,
-not a local implementation choice.
-
-Concrete adapters satisfy interfaces declared by their application consumer;
-do not place repository interfaces beside the Postgres implementation. Run
-`just check-repo` before copying a service skeleton so dependency-direction or
-entrypoint violations fail immediately.
-
-Required service-owned files normally include `pyproject.toml` or equivalent,
-`.env.example`, `Dockerfile`, and `AGENTS.md`. Add migrations only when the
-service owns a database and the task explicitly includes schema work.
-
-## 3. Register one composition graph
-
-Update root `services.yaml` with runtime, port, public routes, outbound
-bindings, databases, and optional OpenAPI artifact. Then align these derived
-surfaces; do not create a second catalog:
-
-- runtime workspace and `apps/backend/justfile`
-- `Procfile.dev`, root dev URLs, and relevant dev scripts
-- every service `.env.example` binding URL
-- gateway config and route only when public
-- `scripts/db-bootstrap.sh` for owned databases
-- `infra/k8s/base/<name>` and both overlays
-- `infra/single-vps/docker-compose.prod.yml` and DB-init surfaces
-- image/deploy workflows
-- `docs/微服务/<name>.md` and its index
-
-`scripts/check-services.py` must pass; it checks that the declared service
-directories, runtime groups, ports, routes, bindings, K8s, and Single-VPS agree.
-
-## 4. Contracts and boundaries
-
-- Generate OpenAPI into `schemas/openapi/<name>-server.json` when applicable,
-  then run root `just sync`.
-- Put cross-service Proto and event contracts under `schemas/`.
-- Never import another service's source or database.
-- Add or reuse a transport client based on generated contracts. A new shared
-  implementation requires the docs/ADR/architecture.md consumer matrix.
-- Internal-only does not mean unauthenticated or omitted from deployment.
-
-For Node services, lint/typecheck scripts must invoke the repository tools:
-root Oxlint and the explicit `node_modules/@typescript/native/bin/tsc` binary.
-Do not use a bare `tsc` or add nested formatter/linter configs.
-
-Every new service must include behavior tests and participate in root
-`just test backend/<name>`: pytest configuration for Python, a `test` script
-using `node:test` for Node, or colocated Go tests. No demo-phase exemption applies.
-
-## 5. Validate the migration
-
-From the repository root:
+1. 在 [services.yaml](../../services.yaml) 登记端口、角色、路由、绑定与协议、数据库和 OpenAPI。同步语言 workspace、后端 justfile、Procfile.dev、开发地址、配置样例和按需数据库初始化。仅公开服务接网关，内部接口仍须认证。
+2. 按[契约规则](../../schemas/AGENTS.md)同步 OpenAPI、Proto 或事件。复用生成客户端。按[部署规则](../../infra/AGENTS.md)更新 K8s base 与两套 overlay、单 VPS Compose 和 DB 初始化、镜像工作流、回退与排空策略。更新[服务索引](../../docs/微服务/index.md)和所属说明。
+3. 运行下列检查，实际走通适用的网关路由、绑定调用与拒绝路径。避免只有编译通过，没有行为测试。
 
 ```text
 just install
@@ -114,23 +24,12 @@ just lint
 just test backend/<name>
 just build
 just dev
-kubectl kustomize --load-restrictor=LoadRestrictionsNone infra/k8s/overlays/dev
-kubectl kustomize --load-restrictor=LoadRestrictionsNone infra/k8s/overlays/prod
-docker compose -f infra/single-vps/docker-compose.prod.yml config
 ```
 
-Run `just fmt` only when explicitly requested or generated/mechanical changes
-need it. Run the service test suite. Exercise the real gateway route and at
-least one bound internal call; a successful compile alone does not establish
-that service composition works.
+部署清单单独验证，Compose 解析结果不输出凭据。
 
-## Failure patterns to reject
-
-- Service directory exists but is missing from `services.yaml`, or vice versa
-- Public route bypasses gateway or an internal service becomes public
-- Service imports another service or reads its database
-- Local env, K8s, and Single-VPS point one binding at different targets
-- Docker build works only for the new service but breaks another workspace image
-- A speculative auth/audit/persistence/kernel package is introduced with one
-  consumer or no focused architectural decision
-- Docs claim a limitation or success that was not exercised with real commands
+```sh
+kubectl kustomize --load-restrictor=LoadRestrictionsNone infra/k8s/overlays/dev
+kubectl kustomize --load-restrictor=LoadRestrictionsNone infra/k8s/overlays/prod
+docker compose -f infra/single-vps/docker-compose.prod.yml config --quiet
+```

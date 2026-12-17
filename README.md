@@ -82,8 +82,8 @@ just test tooling
 
 先运行 `just doctor`、`just dev-preflight`，再检查具体进程日志和 health。
 remote 的端口提供 federation 资源，业务页面通过 Platform 路由打开。
-共享单例、路由和 CSS 问题见[前端规则](apps/frontend/AGENTS.md)；
-服务身份、数据库与启动问题见[后端规则](apps/backend/AGENTS.md)。
+共享单例、路由和 CSS 问题见[微前端规则](apps/frontend/apps/AGENTS.md)；
+服务身份、数据库与启动问题见[服务规则](apps/backend/services/AGENTS.md)。
 
 当前规范变化时覆盖对应章节；旧 ADR、旧实现与旧文档由 Git 历史追溯。
 不再按年代逐篇加载决策来推断今天的系统。

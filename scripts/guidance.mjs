@@ -31,13 +31,32 @@ function* links(root, file) {
   }
 }
 
-export function decisionCandidates(root, scope) {
-  return topics(root).filter((file) => {
-    for (const { target } of links(root, file)) {
-      if (target === scope || target.startsWith(scope + "/")) return true;
+export function decisionCandidates(root, path, ownerPath, instructions) {
+  const current = topics(root);
+  const local = new Set();
+  // A stack guide may link to several languages. Only the project's own
+  // instructions (or a closer scope) can nominate topics for this owner.
+  if (ownerPath) {
+    for (const file of instructions.toReversed()) {
+      if (!file.startsWith(ownerPath + "/")) continue;
+      for (const { target } of links(root, file)) {
+        if (current.includes(target)) local.add(target);
+      }
+      if (local.size) break;
     }
-    return false;
-  });
+  }
+  if (path === ownerPath && local.size) return [...local];
+
+  const direct = new Set();
+  const related = new Set();
+  for (const file of current) {
+    for (const { target } of links(root, file)) {
+      if (target === path || target.startsWith(path + "/")) direct.add(file);
+      else if (ownerPath && (target === ownerPath || target.startsWith(ownerPath + "/"))) related.add(file);
+    }
+  }
+  for (const file of local) direct.add(file);
+  return [...(direct.size ? direct : related)];
 }
 
 // Routed sections use plain ATX headings with stable, unique anchors.
@@ -129,11 +148,13 @@ export function guidanceErrors(root) {
     },
   );
   const errors = [...navigationErrors(root, new Set(files)), ...skillErrors(root)];
-  const indexed = new Set(
-    existsSync(join(root, decisionIndex)) ? Array.from(links(root, decisionIndex), ({ target }) => target) : [],
-  );
+  const indexed = new Map();
+  if (existsSync(join(root, decisionIndex))) {
+    for (const { target } of links(root, decisionIndex)) indexed.set(target, (indexed.get(target) ?? 0) + 1);
+  }
   for (const topic of topics(root)) {
     if (!indexed.has(topic)) errors.push(`${topic}: not indexed in ${decisionIndex}`);
+    if (indexed.get(topic) > 1) errors.push(`${topic}: duplicate entries in ${decisionIndex}`);
   }
   return errors;
 }

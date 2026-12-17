@@ -1,21 +1,6 @@
-# Telemetry service
+# Telemetry
 
-Telemetry owns PostgreSQL-backed RUM ingestion and dashboard queries plus
-operational trace queries through its ClickHouse adapter. The Single-VPS
-[collector configuration](../../../../infra/single-vps/otel-collector.yaml) owns
-the trace export path.
+按[观测边界](../../../../docs/ADR/operations.md#观测)区分 PostgreSQL 的 RUM 写入与看板、ClickHouse 的运维 trace 查询。保留各自的存储和留存策略。导出路径归[采集器](../../../../infra/single-vps/otel-collector.yaml)。
 
-- `/rum/*` is the write path used by `@repo/observability`; dashboard and `/ops/*`
-  reads remain authenticated and appropriately scoped.
-- Gateway verifies tokens and propagates identity. Anonymous writes are allowed
-  only on `/rum/batch`; never trust frontend `user_id`, `username`, `email` or
-  `is_admin` fields.
-- Validation, redaction, sampling and fingerprinting remain application behavior.
-  HTTP handlers do not issue SQL or ClickHouse queries directly.
-- PostgreSQL owns RUM event/dashboard data. Operational trace queries use the
-  ClickHouse adapter; do not silently merge their storage or retention semantics.
-- Frontend SDK behavior and backend tracing exporters remain with their own
-  packages/services.
-
-Run `just test backend/telemetry`; cover anonymous/authenticated scope, redaction
-and storage failure behavior. Run `just sync` when the public contract changes.
+- 仅 `/rum/batch` 允许匿名写。身份来自 Gateway，不信任前端报送的用户字段或管理员标记。看板与 `/ops/*` 必须鉴权并限制作用域。
+- 校验、脱敏、采样与指纹归应用层。HTTP 处理器不直接查询数据库。覆盖匿名与登录态、脱敏和存储故障。

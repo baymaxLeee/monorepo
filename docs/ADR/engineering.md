@@ -1,34 +1,31 @@
 # 当前决策：面向 AI 的仓库工程与文档
 
-状态：当前。仓库采用按主题覆盖的决策快照，历史通过 Git 追溯。
+当前决定要回答两个问题。任务从仓库根启动时，怎样找到目标模块的约束？实现变动后，怎样让下一次检索得到当前答案？
 
 ## 单一入口与按需上下文
 
-[根指令](../../AGENTS.md)负责全仓约束与任务路由，子目录规则只补充本地职责。
-按[项目指令加载规则](https://learn.chatgpt.com/docs/agent-configuration/agents-md)，
-会话启动目录决定自动加载的目录链。从根目录执行跨项目任务时，必须另读各目标目录的指令。
-`just context` 显示仓库中适用的文件，无法证明客户端已经读取它们。
+[根指令](../../AGENTS.md)只保留全仓底线与跨目录触发条件。栈、服务或应用集合、单个模块逐层收窄。服务和应用各守自己的业务规则，库有独有约束时才加指引。这样编辑库不会同时读到服务启动或应用路由细节。代价是跨模块任务必须补查新路径，不能假定[会话启动时](https://learn.chatgpt.com/docs/agent-configuration/agents-md)已读全。
 
-项目专项流程放在 `.agents/skills/`。按[官方技能指南](https://learn.chatgpt.com/docs/build-skills)，
-名称和描述用于发现，匹配后才加载正文。强制门禁要有显式路由。创建与维护技能
-统一使用系统内置的 `$skill-creator`，项目不再分发同名副本。触发验证见
-[项目指令与技能](../../.agents/README.md)。
+[项目发现](../../scripts/repository.mjs)从清单得到项目与声明依赖。[上下文命令](../../scripts/repo.mjs)给出所选路径的指令链与建议入口，不展开文件正文，不运行项目脚本。先用文件路径，只有项目名时先定位到项目根。
 
-`just context <path-or-target>` 从 manifests 获取 owner、依赖、消费者与测试命令。
-`just repo-map --json` 提供机器可读的项目目录。已有 ADR 中的实现链接提供从项目
-到决策的反向查询，无需另建映射表。没有直接链接的职责变化仍需按索引和语义检索。
-命令只读取导航所需的清单和指令、文档，不打开产品源码、环境变量或凭据。
+[决策查询](../../scripts/guidance.mjs)复用两类普通链接，无需维护第二份映射表。
 
-Node workspace dependency/dev/peer/optional 构成源码依赖图，应用保持叶节点。
-`just check-repo` 拒绝未解析本地依赖、循环、依赖 deployable、失效的本地链接或
-章节、漏登记的 ADR、项目技能入口缺失或命名冲突。范围与限制见[命令说明](../../scripts/README.md#repository-context)。
-前端标签边界仍由 Turbo 执行；后端网络拓扑仍由 services.yaml 管理。
+- 具体文件或目录优先匹配直接指向该路径或其下文件的 ADR。例如 CLI 的工具显示只需先查终端行为。
+- 再看项目内最近一份提供 ADR 链接的指令，按链接顺序补充遗漏的主题。例如[画布指令](../../apps/frontend/apps/canvas/AGENTS.md)能找到投影决策，即使决策没列出每个 Store 文件。栈级链接不自动成为所有项目的候选。
+- 两者都没有才回查整个项目。契约文件还可使用已解析生产者的模块规则。候选只提示阅读顺序。遗漏链接、职责迁移与旧术语仍需查[索引](README.md)和相关正文，不能据此裁掉测试或消费者。
+
+任务流程由[项目技能与手册](../../.agents/README.md)承载。强制流程有显式触发条件，避免依赖客户端是否展示[技能描述](https://learn.chatgpt.com/docs/build-skills)。专项参考只在相应任务打开。
 
 ## 验证
 
 根 just 是公共 CLI，本地、agent 和 CI 共用。项目发现、上下文与测试影响选择
 复用同一实现。共享 Node 包选择自身和传递消费者；manifest 改动、删除 owner、
 未解析依赖或未知范围保守扩大验证。不能用图优化掩盖未声明 import 或跨服务影响。
+
+Node workspace 的普通、开发、peer 和 optional 依赖共同构成源码图。应用保持叶节点。
+`just check-repo` 检查图、应用与服务的本地指引、技能入口、ADR 唯一登记和本地链接。
+[临时仓库测试](../../scripts/repository.test.mjs)覆盖同名项目、目录覆盖、候选隔离、脚手架和错误样例。
+这些检查不证明客户端触发或正文正确。[检查范围](../../scripts/README.md#repository-context)与 Turbo 标签、服务拓扑检查各有分工。
 
 多个前端 project 合并为一次带明确选择的 Vitest 调用，重叠目标去重。
 空套件与 runner 政策由[测试规范](../开发规范/testing.md)维护；缺环境/跳过不得
@@ -66,46 +63,12 @@ mypy 保持逐项目执行。工具由 backend uv workspace 锁定，不另加 B
 [Oxfmt 配置](https://oxc.rs/docs/guide/usage/formatter/config.html)、
 [pre-commit](https://pre-commit.com/)。
 
-## AI-native 决策知识层
+## 当前决策如何维护
 
-Agent instructions、ADR 和可执行事实分层维护：根/路径 AGENTS 只保存高频触发、
-路由和硬约束；topic ADR 保存独立可检索的当前决策、理由、取舍、生命周期与验证
-边界；字段/端口/版本归 schema、manifest 或配置；测试和检查拒绝错误实现。这样
-agent 先加载短指令，再按任务读取相关决策，不必把整本架构手册塞进每轮 context。
+[每个问题保留一份当前决定](AGENTS.md)。决策解释归属、原因、替代与代价，链接可验证的实现和失败路径。精确字段、端口与版本归契约和清单。实现变化时[用同一事件核对代码与图表](../../.agents/playbooks/change-verification.md#核对决策与实现)，同步替换失效描述。未落地的方案不得列作已实现。
 
-按[决策规则](AGENTS.md)维护主题。已有决定随实现原地改写，历史由 Git 保存。
-[变更验证](../../.agents/playbooks/change-verification.md#核对决策与实现)要求实现者与审查者
-按同一事件核对正文、时序图、生产者和消费者。链接与索引全部有效时，图中写入者、
-权限边界或清理顺序仍可能过时。机械检查无法替代这一步。
-
-为减少默认加载的上下文，工作树中的 ADR 只保留当前决策。旧决策、计划和进展记录
-通过 `git log -- docs` 和 `git show <commit>:<path>` 追溯。
-[基线快照](../baselines/)保留采集时的内容，`just check-repo` 跳过其中的历史链接。
-其他文档按当前路径校验链接，文件名不决定是否跳过检查。
-尚未落地的提案与当前实现分开，不能以文档“已接受”替代真实代码验证。
-
-## 仓库入口的设计依据
-
-OpenAI 的工程实践把根指令作为目录，使代理逐步发现知识。这里将命令枚举交给
-`just --list`，服务拓扑交给 manifest，文档索引负责回答“去哪查”。导航检查能发现
-文件消失，仍有效的链接也可能指向过时的说明；涉及服务归属或能力移除时，还需核对
-注册入口、消费者和测试。[OpenAI 的仓库组织实践](https://openai.com/index/harness-engineering/)
+采用 [MADR 模板](https://github.com/adr/madr/blob/develop/template/adr-template.md)中问题、取舍和验证的思路。与 [AWS 的不可变记录流程](https://docs.aws.amazon.com/prescriptive-guidance/latest/architectural-decision-records/adr-process.html)不同，这里原地更新，避免新旧答案同时进入检索。代价是追溯要用 `git log -- docs` 与 `git show <commit>:<path>`。[历史基线](../baselines/)不参与当前导航检查。
 
 ## 参考与适用边界
 
-[Claude 项目上下文](https://code.claude.com/docs/en/memory)与
-[Turborepo 结构](https://turborepo.com/docs/crafting-your-repository/structuring-a-repository)
-支持分层指导与声明依赖。OpenAI 明确从项目根到当前目录合并 instructions、越近
-越具体并设置总 context 上限；Anthropic 建议 instructions 简短具体、消除冲突，
-大型仓库使用 path-scoped rules，把任务型多步骤流程移入 skills。两者都没有发布
-通用 ADR 格式，因此本仓库只采用其 context 分层原则，不把自有 topic/Git 策略
-误称为厂商标准。
-
-[AWS](https://docs.aws.amazon.com/prescriptive-guidance/latest/architectural-decision-records/adr-process.html)
-和 [GDS](https://gds-way.digital.cabinet-office.gov.uk/standards/architecture-decisions.html)
-区分决策历史与当前架构；本仓库采用它们的职责区分，但按用户要求把历史移交 Git。
-
-实现：[guidance.mjs](../../scripts/guidance.mjs)、[repository.mjs](../../scripts/repository.mjs)、[repo.mjs](../../scripts/repo.mjs)、
-[test-affected.mjs](../../scripts/test-affected.mjs)。验证包括临时真实 workspace/Git
-仓库、错误依赖 fixture、路径继承、runner 参数与退出码；结果在交付时报告，
-不作为永久“检查已通过”声明写入本文。
+[OpenAI 的工程实践](https://openai.com/index/harness-engineering/)与 [Sentry 的任务路由](https://github.com/getsentry/sentry/blob/master/AGENTS.md#context-aware-loading)支持短入口和按任务查找。[Grafana 的存储规则](https://github.com/grafana/grafana/blob/main/pkg/storage/unified/AGENTS.md)展示局部兼容约束如何留在模块内。[Agents SDK](https://github.com/openai/openai-agents-python/blob/main/AGENTS.md#mandatory-skill-routing)把技能触发与执行步骤分开。这里用既有 CLI 和 Markdown 链接实现。指令更短不保证交付更快，仍要验证关键场景能否找到规则并拒绝错误行为。

@@ -1,29 +1,8 @@
-# Chat conversation MFE
+# Chat 微前端
 
-Chat owns `/platform/chat/*` and the product UI backed by the Chat and Runtime
-services. Web and Electron reuse the same cloud routes, history, session frame,
-composer, transcript and inspectors; do not create a second Desktop product shell.
+维护 `/platform/chat/*`。Web 与 Electron 复用云端路由、历史、会话框架、编辑器、消息与检查器。路由可注入本地或云端状态，不替换共享界面和审批行为。
 
-- Use AI SDK `useChat`, `DefaultChatTransport` and native UIMessage parts. Custom
-  `data-*`/`onData` fields must follow
-  [`schemas/streaming/chat-uimessage-stream.md`](../../../../schemas/streaming/chat-uimessage-stream.md).
-- After persisted messages load, resume only an authoritative active run.
-  `active-detached` retries lightweight stream GET; `idle` hydrates the PostgreSQL
-  journal once. Refresh/route changes detach only the subscriber; explicit Stop
-  also calls the server cancellation endpoint.
-- PostgreSQL journal is recovery authority. Do not add sessionStorage message
-  state, Redis replay or another client stream log.
-- Client tools preserve official AI SDK tool parts, but their request/result and
-  blocking Interaction are settled against the authoritative Runtime subject;
-  the client never resubmits a complete assistant snapshot or server-tool result.
-  CRUD uses generated API clients; custom fetch is limited to AI SDK stream
-  transport and response metadata.
-- Conversation stream rendering is the high-frequency SDK subscriber. Shell,
-  panels, composer and app stores consume only the smallest derived state; do not
-  lift full messages out of the transcript boundary.
-- Route controllers may inject local/cloud runtime state into the shared session
-  composition, but they do not replace its header, transcript, composer or
-  approval behavior.
-
-Run `just test frontend/chat` and `just test frontend/@repo/ai-elements`; verify
-the Chat build when routes, federation exports or shared CSS inputs change.
+- 使用 `useChat`、`DefaultChatTransport` 和[原生消息](../../../../docs/ADR/chat-ui-protocol.md#5-消息模型校验与持久化)。流传输和响应元数据才用自定义 fetch。改 `data-*` 或 `onData` 先读[流契约](../../../../schemas/streaming/chat-uimessage-stream.md)。
+- [云端恢复](../../../../docs/ADR/chat-stream-resumption.md#生命周期与故障语义)以 PostgreSQL journal 为准。持久消息加载后只续活动 run。`active-detached` 重试轻量 GET，`idle` 水合一次。不引入浏览器消息缓存、Redis 重放或第二份流日志。
+- 刷新或切路由只解订阅，主动停止才请求取消。客户端工具和阻塞交互向 Runtime 对应主体结算，不回传整条助手快照或服务端工具结果。
+- 高频消息订阅留在 transcript，外壳、面板、输入框和 Store 只读必要派生状态。联跑 `just test frontend/@repo/ai-elements` 验证恢复与取消。

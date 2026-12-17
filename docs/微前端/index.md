@@ -9,11 +9,11 @@ Platform 从 Admin 应用注册中心取得 remote 的 manifest 和挂载路径�
 
 ## 通用规则
 
-参见 `apps/frontend/AGENTS.md`。核心约束:
+应用间的约束见[微前端规则](../../apps/frontend/apps/AGENTS.md)，包依赖见[前端规则](../../apps/frontend/AGENTS.md)。
 
 - MFE 之间禁止互相 import(走 `@repo/shared/platform` 事件总线)。该约束由 `turbo boundaries`
   的 `app` tag 规则强制执行（`dependents.allow: []`），不只是文档约定
-- API 调用必须走 `@repo/api`(自动生成的类型化客户端从包入口统一导出)
+- 普通 HTTP 操作从 `@repo/api/<service>` 导入。原始协议按 [API 包规则](../../apps/frontend/packages/api/AGENTS.md)处理。
 - Platform 提供 React、Router 和跨应用共享的状态与运行时依赖。编辑器运行时由使用它的 remote 按需提供，具体分组见 [buildShared](../../apps/frontend/packages/shared/config/mf-shared.mjs)。
 - UI 包(`@repo/design-system` / `ai-elements` / `editors` / `viewers`)**不进 MF shared**,
   保持普通 workspace 依赖,让每个 app 按需 tree-shake

@@ -1,25 +1,7 @@
-# Admin service
+# Admin 服务
 
-Admin owns workspace-scoped operator configuration for skills, integrations,
-publishing and the platform application registry. AI Gateway owns providers and
-user token quotas. Admin's public APIs
-are exposed by Gateway under `/api/admin-server/*`.
+拥有工作区 Skill、集成、应用注册和[插件发布与安装](../../../../docs/ADR/agent-plugins.md)。模型供应商和额度归 AI Gateway，身份与成员归 IAM。按[配置边界](../../../../docs/ADR/identity-and-configuration.md)处理资源授权和审计。
 
-## Boundaries
-
-- IAM owns identity, tenants/workspaces, membership and roles. Resource
-  authorization and business audit remain with the resource owner.
-- Storage owns binary skill/import bytes, physical retention, signed delivery and
-  GC. Admin stores exact Asset revision references and owns editable skill-tree,
-  publication and installation semantics.
-- Skill text stays inline for precise code-agent edits. Binary files and imported
-  ZIP sources are immutable Asset revisions; published snapshots pin exact
-  revision IDs and protect them with snapshot Claims.
-- Application methods own transaction boundaries. Keep external Storage
-  IO outside database transactions and revalidate locked state before commit.
-- OpenAPI wire types remain transport-only; domain state must not depend on
-  generated API types. Return application errors through the shared problem writer,
-  never expose raw infrastructure errors.
-
-Run `just test backend/admin`; verify Storage claim/publication behavior when skill
-assets change and run `just sync` when the public contract changes.
+- Skill 文本内联可编辑。二进制与导入 ZIP 只存 Storage 精确版本引用，发布快照用 snapshot Claim 固定版本。
+- 应用层控制事务，外部 IO 放在事务外，提交前加锁复查。验证并发发布、Claim 失败及恢复。
+- OpenAPI 类型只在传输层使用。应用错误经统一 problem writer，禁止暴露基础设施错误。

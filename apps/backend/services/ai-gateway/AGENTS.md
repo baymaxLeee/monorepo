@@ -1,21 +1,7 @@
-# AI Gateway service
+# AI Gateway
 
-AI Gateway is the platform's dependency-free AI provider control plane and the only
-outbound AI provider data plane. It owns provider configuration and secrets,
-provider protocol adaptation, usage facts, and quota admission/settlement.
+独占模型供应商配置、可用密钥和上游调用，负责用量与额度准入结算。核对[两种授权主体](../../../../docs/ADR/identity-and-configuration.md#模型调用的两种主体)。
 
-## Boundaries
-
-- AI Gateway never calls another product or platform service. Callers supply trusted
-  opaque user, tenant, workspace and product attribution after authenticating
-  their own resources.
-- AI Gateway is the only service allowed to possess usable external provider
-  credentials or call configured provider base URLs.
-- Runtime retains Turn/Step, prompt, tool, retry and recovery ownership. AI Gateway
-  admits and executes one physical provider attempt; it never owns an agent loop.
-- Quota admission is fail closed. A captured provider attempt is never released
-  merely because the caller disconnected or exact usage was unavailable.
-- Provider response bodies and SSE events are forwarded without inventing a
-  second model protocol. Protocol-specific normalization belongs at this edge.
-
-Follow the parent backend rules and `docs/ADR/identity-and-configuration.md`.
+- 不回调其他平台或产品服务。归因来自鉴权后的可信调用方。每次只执行一次物理尝试，Turn、工具循环和恢复归调用方。
+- 授权或额度不明时拒绝。已捕获的尝试不能因断连或缺精确用量释放额度。
+- 协议适配集中在此，保留原始响应和 SSE 事件。用[配置与流测试](internal/api/http/models_test.go)覆盖配置漂移、半途断流与结算。

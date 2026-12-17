@@ -18,8 +18,10 @@ application → service-local port/facade → generated gRPC client
 
 - Proto 只表达 wire message、RPC、枚举和跨服务稳定语义；
 - service-local facade 负责领域映射、缓存、组合调用与 operation-specific policy；
-- `inner-api-{go,ts,py}` 只拥有生成绑定和 deadline、取消、trace、caller metadata、
-  状态码等协议能力，不包含领域模型；
+- [Go](../../apps/backend/libs/inner-api-go/runtime)、
+  [TypeScript](../../apps/backend/libs/inner-api-ts/src/client.ts) 和
+  [Python](../../apps/backend/libs/inner-api-py/src/inner_api/transport.py) 的内部 API 库负责生成绑定、
+  deadline、取消、trace、caller metadata、状态码等协议能力，不包含领域模型；
 - 服务端 adapter 负责精确 caller-method policy、wire 校验和应用错误到 gRPC status 的映射；
 - 服务不导入另一服务源码，也不读取另一服务数据库。
 

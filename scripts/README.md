@@ -36,9 +36,13 @@ just test-affected HEAD frontend --list
   `instructions` selects the first nonempty `AGENTS.override.md` or `AGENTS.md`
   per directory. Read those files explicitly. The CLI cannot see the client's
   working context, fallback configuration or global instructions.
-  `decisions` lists current ADRs with relative links to the owning project or,
-  for unowned paths, the selected path or subtree. Missing links and decisions
-  that mention only a concept require a separate [index search](../docs/ADR/README.md).
+  Use the actual file path to pick up instructions below a project root.
+  `decisions` suggests optional topics. For a project ID, prefer
+  the project's own ADR links. For a file or subdirectory, show ADRs linking
+  to that path or subtree first, then the closest project-local guide's ADR
+  links. If neither matches, use links into the owning project. Wire files
+  can use the provider's guide. No owner means path matches only.
+  Search the [index](../docs/ADR/README.md) by behavior to catch missing links.
   `routes` includes an existing service or MFE spec with a matching directory name.
 - `test-affected [base] [scope] [--list]` defaults to `HEAD` and `all`.
   Scope is `all`, `frontend`, `backend`, `client`, `shared` or `tooling`, not an individual target.
@@ -344,10 +348,11 @@ Repository commands enforce pass/fail; the agent diagnoses and repairs failures.
   `just context <path-or-target> [--json]` and `just check-repo`. Context lists
   directory rules without loading product source or environment contents.
 - [guidance.mjs](guidance.mjs) derives candidate ADRs from existing links.
+  Apps and services need a nonempty instruction file in their project directory.
+  Libraries may inherit rules without a local file.
   `just check-repo` checks relative inline links and simple Markdown heading
   fragments in guidance, current docs, schemas and app/package READMEs.
-  Use stable headings
-  and link each current ADR from [the decision index](../docs/ADR/README.md).
+  Use stable headings and link each current ADR exactly once from [the decision index](../docs/ADR/README.md).
   Project skills require a matching directory and lowercase hyphenated name,
   a nonempty description and instructions. Duplicate names and copies of the
   built-in `skill-creator` and `skill-installer` fail the check. These are project

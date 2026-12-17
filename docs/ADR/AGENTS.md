@@ -1,58 +1,18 @@
-# Current decision snapshots
+# 决策维护
 
-This directory is the searchable decision layer for agents and humans. Read
-[README.md](README.md), then only relevant topics. AGENTS routes work; ADRs record
-durable decisions and rationale; schemas, manifests, code and tests enforce them;
-Git preserves prior versions.
+**一个长期问题，一个当前答案。** [索引](README.md)用于定位，Git 保存历史。先把变化写成一句问题，例如“谁在取消后释放资源？”
 
-## Create or update
+## 找到归属
 
-Before a non-trivial architecture, lifecycle or cross-boundary change, state its
-decision key and search the index/headings for the same question.
+1. 用 `just context <实际路径>` 找候选。在索引搜责任方、行为与旧叫法。大文档先 `rg -n '^##|关键词' docs/ADR/<主题>.md`，只读命中段和必要的上下文。
+2. 同一问题已有答案，原地更新所属章节、图表和引用它的规范。普通修复沿用有效决定，不为任务、常量、进度或验收记录立项。
+3. 仅独立可检索的问题才新建，且至少符合两项条件，包括跨模块或阶段，改变归属、权限、并发、资源或恢复边界，有值得重访的取舍，或长期需要稳定入口。使用描述性文件名，不加日期或编号。在索引登记一次，相关总览只留摘要和链接。
 
-Update an existing topic when it owns that key. Create a descriptively named topic
-when the decision is independently discoverable and at least two apply:
+## 写到下一位能验证
 
-- it spans modules, stacks, services, contracts or runtime phases;
-- it changes ownership, authority, lifecycle, recovery, authorization,
-  concurrency or a resource/cost boundary;
-- credible alternatives and tradeoffs are likely to be revisited;
-- future implementation or operations need one stable entry point.
+- **问题与决定**　现状还是提案？影响谁？谁决定、谁提交、依据什么？先写结论。
+- **依据与取舍**　哪条约束排除了什么方案？代价和限制是什么？陌生能力核对安装版本与一手资料，区分项目选择与厂商要求。
+- **行为边界**　写可观察的不变量。按需说明并发、拒绝、取消、清理、恢复、授权、迁移与兼容。精确字段和操作步骤链接所属契约或手册。
+- **证据**　用相对 Markdown 链接指向关键实现、消费者和能拒绝错误行为的测试。指出未验证边界。长文用稳定小标题，模块指引可直接链接该节。
 
-Do not create ADRs for local mechanical edits, ordinary bug fixes, task plans,
-validation reports or constants with no durable architectural meaning. Do not hide
-a qualifying decision inside a catch-all merely because one exists.
-
-## Authoring
-
-1. Read the owner instructions and current contract. Use candidate topics
-   from `just context`, then search by the decision key and affected owners.
-   Include topics that describe a behavior without naming its implementation.
-2. Verify unfamiliar platform choices against installed source/types and current
-   primary sources. Separate project policy from vendor requirements.
-3. Update or create the topic with the implementation. Use a stable descriptive
-   filename, never a sequence number or date.
-4. Add one routing row to [README.md](README.md) for a new topic. Broader docs keep
-   only a concise summary and link; remove duplicated policy.
-5. Replace superseded text in place. Never append an override, changelog,
-   progress diary or “new decision supersedes above” layer.
-6. [Recheck the decision against the final implementation](../../.agents/playbooks/change-verification.md#核对决策与实现).
-   Verify ownership, consumers, failure and cleanup in text, diagrams and tables.
-   Run affected checks and `just check-repo`. Index and link validation cannot
-   establish that the descriptions are still true.
-
-## Content contract
-
-Keep a topic compact but sufficient for a fresh agent. Include when relevant:
-
-- current status, scope, owner and source-of-truth statement;
-- testable invariants and observable lifecycle/data flow;
-- non-obvious context and primary-source evidence;
-- rejected alternatives, tradeoffs and residual operational limits;
-- failure, cancellation, cleanup, compatibility and migration behavior;
-- implementation/consumer links and verification boundary.
-
-Exact wire fields belong in schemas, topology in manifests, procedures in
-runbooks/playbooks and executable rejection in tests. Mark proposals explicitly;
-documentation cannot prove implementation or passing checks. Preserve unrelated
-in-flight documentation.
+[复核](../../.agents/playbooks/change-verification.md#核对决策与实现)同一事件在实现、测试、正文和图表中的结果。删旧说法，保留仍成立的理由，不追加覆盖声明或另写后继版本。

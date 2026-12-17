@@ -1,20 +1,6 @@
-# IAM service
+# IAM
 
-IAM owns account identity, credentials, tenants/workspaces, membership, roles,
-login sessions, refresh-token rotation and user profile preferences. Gateway
-exposes its service-root auth and administration APIs under `/api/iam-server/*`.
+拥有[账号与作用域](../../../../docs/ADR/identity-and-configuration.md#身份边界)、凭据、租户与工作区、成员角色、[登录会话与续期](../../../../docs/ADR/single-sign-on.md)和用户偏好。资源授权、业务行为、运营配置、前端壳和令牌传输各归使用方。
 
-- Password hashes, session/token persistence and identity membership state are
-  authoritative here. Other services consume authenticated identity and fetch or
-  cache IAM state; they do not replicate IAM tables.
-- IAM does not own domain-specific user behavior, resource authorization,
-  operator/provider configuration, frontend route shells or transport token
-  propagation.
-- Application use cases own transaction boundaries. SQL remains named and typed
-  through the service's checked-in sqlc output; regenerate it after query changes.
-- Keep credentials and token primitives inside the security adapter. Do not return
-  hashes, raw tokens or infrastructure errors through public contracts.
-
-Run `just test backend/iam`; cover token reuse/rotation, cross-workspace rejection
-and failure cleanup for authentication or membership changes. Run `just sync` when
-the public contract changes.
+- 密码哈希、会话与成员状态在此维护。其他服务只能按授权读取或缓存。凭据和令牌操作留在安全适配器中，公开错误不泄漏敏感值。
+- 应用用例拥有事务，查询用命名 SQL 和 sqlc。修改登录或成员关系时覆盖令牌重用与轮换、跨工作区拒绝及失败清理。

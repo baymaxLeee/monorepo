@@ -5,6 +5,8 @@ on:
   pull_request:
     paths:
       - "scripts/**"
+      - "apps/backend/services/*/go.mod"
+      - "apps/backend/services/*/pyproject.toml"
       - "apps/backend/services/**/migrations/**"
       - "infra/single-vps/Dockerfile.db-init"
       - "infra/single-vps/postgres-init.sh"

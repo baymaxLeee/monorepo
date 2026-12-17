@@ -1,36 +1,8 @@
-# storage service
+# Storage
 
-Unified file storage and delivery service. It owns logical assets, immutable revisions,
-content-addressed blob metadata, cross-service claims, lifecycle jobs, and the
-exclusive local filesystem volume containing durable bytes.
+维护[逻辑 Asset、不可变版本、内容寻址字节与 Claim](../../../../docs/ADR/files-and-assets.md)。调用方决定业务语义、资源是否存在和读取权限，只持有 Asset 与 Revision 引用。
 
-## Boundaries
-
-- Product services store only `asset_id` / `revision_id`; never filesystem
-  paths, buckets, or object keys.
-- Product meaning and owner existence remain authoritative in the caller. Storage
-  stores the lifecycle claim projection and never reads another service's DB.
-- Storage protocol, persistence and production models never accept or persist
-  tenant, workspace or business-user identity. The internal RPC runtime binds
-  `x-caller-service` to that workload's deployment credential before applying
-  the exact method policy. Claim owner fields are caller-local opaque
-  identifiers rather than product identity columns.
-- Upload and download bodies are streamed. Never use `io.ReadAll` or parse a
-  complete multipart body.
-- A cached claim count is only a scan hint. Collection rechecks claim rows and
-  fails closed.
-- Filesystem deletion is an idempotent durable effect. Destructive metadata
-  cleanup happens only after byte deletion is confirmed.
-- The filesystem adapter is supported for single-VPS production and requires a
-  single writer. Future object stores implement the same application port.
-
-Follow the parent backend rules and docs/ADR/files-and-assets.md.
-
-- Resource owners authorize reads before internal capability minting. Minting
-  requires an active strong/snapshot Claim, or a lease covering the capability
-  lifetime, owned by the calling workload for the exact revision. A new Claim
-  must derive from that same authority; a completed upload creates the caller's
-  24-hour exact-revision lease as its initial authorization root. Public upload
-  and delivery accept only short-lived signed capabilities; an Asset, Revision
-  or UploadSession ID alone never grants public access.
-- Image variants are bounded derivatives; original bytes remain immutable and streamed.
+- RPC 将 `x-caller-service` 绑定到部署凭据，再按方法授权。Claim 归属是不透明标识。协议、存储与生产模型不接收租户、工作区或用户身份。
+- 签发和新增 Claim 必须有同一调用方对精确版本的强或快照 Claim，或覆盖所需期限的租约。上传完成给调用方 24 小时版本租约。公网只认短期签名能力，单独 ID 不授权。
+- 上传下载全程流式，禁 `io.ReadAll` 或整包解析 multipart。图片衍生有界，不改原件。单 VPS 文件卷单写，替代存储实现同一应用端口。
+- 引用计数只用于扫描，回收前重查 Claim，存疑拒绝。删除字节是幂等持久操作，确认后才清元数据。验证越权、过期、并发认领与删除失败恢复。

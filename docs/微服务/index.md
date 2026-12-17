@@ -5,7 +5,7 @@
 
 ## 开发入口
 
-- [后端规则](../../apps/backend/AGENTS.md)与[服务分层决策](../ADR/architecture.md)定义依赖方向和装配边界。
+- [服务规则](../../apps/backend/services/AGENTS.md)与[服务分层决策](../ADR/architecture.md)定义依赖方向和装配边界。
 - [内部 API 传输决策](../ADR/inner-api-transport.md)说明 RPC、HTTP、SSE 与 MCP 的适用边界和调用方身份。
 - [数据库迁移规范](../开发规范/database-migrations.md)说明增量升级、回退和恢复流程。
 - [新服务 playbook](../../.agents/playbooks/new-microservice.md)列出注册、部署与验证入口。

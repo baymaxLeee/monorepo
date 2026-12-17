@@ -92,23 +92,27 @@ export function contextFor(root, input, projects = discoverProjects(root)) {
   const owner = target ?? ownerOf(projects, root, path);
   const routes = ["docs/index.md", "docs/ADR/README.md"];
   if (owner?.kind === "services") routes.push("docs/微服务/" + posix.basename(owner.path) + ".md");
-  if (owner?.kind === "apps") routes.push("docs/微前端/" + posix.basename(owner.path) + ".md");
-  if (owner?.area === "frontend") routes.push("apps/frontend/AGENTS.md", "DESIGN.md");
-  if (owner?.area === "backend") routes.push("services.yaml", "apps/backend/AGENTS.md");
+  if (owner?.area === "frontend") {
+    if (owner.kind === "apps") routes.push("docs/微前端/" + posix.basename(owner.path) + ".md");
+    routes.push("DESIGN.md");
+  }
+  if (owner?.area === "backend") routes.push("services.yaml");
   const relativePath = relative(root, resolve(root, path)).split("\\").join("/") || ".";
   const wire = wireContext(root, relativePath, projects);
-  if (wire)
-    routes.push(
-      "services.yaml",
-      "schemas/codegen/README.md",
-      ...instructionChain(root, projects.find((p) => p.id === wire.owner)?.path ?? "."),
-    );
+  const provider = wire && projects.find((p) => p.id === wire.owner);
+  const providerRules = provider ? instructionChain(root, provider.path) : [];
+  if (wire) routes.push("services.yaml", "schemas/codegen/README.md", ...providerRules);
   return {
     path: relativePath,
     owner: owner?.id ?? null,
     instructions,
     routes: routes.filter((p) => existsSync(join(root, p)) && !instructions.includes(p)),
-    decisions: decisionCandidates(root, owner?.path ?? relativePath),
+    decisions: decisionCandidates(
+      root,
+      relativePath,
+      owner?.path ?? provider?.path,
+      provider ? providerRules : instructions,
+    ),
     dependencies: owner?.dependencies ?? [],
     consumers: owner ? consumersOf(projects, [owner.id]).filter((id) => id !== owner.id) : [],
     commands: owner
@@ -120,7 +124,14 @@ export function contextFor(root, input, projects = discoverProjects(root)) {
 }
 
 export function checkRepository(root) {
-  return [...graphErrors(discoverProjects(root)), ...guidanceErrors(root)];
+  const projects = discoverProjects(root);
+  const errors = graphErrors(projects);
+  for (const { path, kind } of projects) {
+    if (kind !== "apps" && kind !== "services") continue;
+    const leaf = instructionChain(root, path).at(-1);
+    if (!leaf || posix.dirname(leaf) !== path) errors.push(`${path}: add nonempty project guidance in AGENTS.md`);
+  }
+  return [...errors, ...guidanceErrors(root)];
 }
 
 export function main(args, root = ROOT) {

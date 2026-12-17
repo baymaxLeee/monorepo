@@ -21,25 +21,12 @@ ROUTE_ID="${NAME//-/_}"
 mkdir -p "$MFE_DIR/src/pages/home" "$MFE_DIR/src/router"
 
 cat > "$MFE_DIR/AGENTS.md" <<EOF
-# $NAME
+# $NAME 微前端
 
-## Boundaries
+[相对路由](src/router/index.tsx)通过 \`$REMOTE_NAME\` 的 \`./routes\` 挂载到 \`/platform/$NAME\`。
+接入业务时写清页面状态归属、关键交互与对应决策。
 
-- Owns routes below \`/platform/$NAME\`.
-- Must not import from another app under \`apps/frontend/apps/\`.
-- Exposes \`./routes\` from \`src/router/index.tsx\`.
-- The platform owns the only \`RouterProvider\`; this remote exports relative \`RouteObject[]\` only.
-
-## Verification
-
-Run root \`just test frontend/$NAME\` after behavior changes. Use Vitest and
-React Testing Library; the shared frontend config discovers this app automatically.
-
-## Module Federation
-
-- Remote name: \`$REMOTE_NAME\`
-- Shared dependencies: \`buildShared("remote")\`
-- Register the app through the admin app registry with expose key \`./routes\`.
+运行 \`just test frontend/$NAME\`，通过 Platform 验证直达与页内导航。
 EOF
 
 cat > "$MFE_DIR/package.json" <<EOF

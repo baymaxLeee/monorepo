@@ -1,28 +1,8 @@
-# Local Agent runtime
+# 本地 App Server
 
-Both CLI and Desktop connect through the public client. The App Server owns identity partitions, relay, worker recovery and all local storage. Keep Electron imports and browser globals outside this package.
+[本地宿主](../../docs/ADR/local-app-server.md)拥有身份分区、转发、worker 恢复与本地存储。CLI、Desktop 只用公开客户端，界面、Electron 和浏览器全局不进本包。
 
-- `@repo/runtime-core` is the single Turn/Step/Call/Interaction kernel shared with
-  Cloud. `src/runtime/` supplies only local journal, workspace, relay, plugin
-  and execution adapters; it must not define a second loop, local Call state
-  machine, input queue, prompt/tool protocol or approval policy.
-- A parked Turn with an attached workspace keeps its live owner, process handles and journal subscription. A replacement attempt restores the durable boundary and opens fresh handles.
-- Reuse the shared product tool manifests used by Cloud. Keep UI components in clients.
-  Local assembles its own implementation port (including cloud-backed media
-  execution and local verified-file persistence) but must preserve the same tool
-  names, schemas, deferred `tool_search` exposure, approvals, progress, terminal
-  outcomes and user interaction. Adding a Cloud product tool requires the Local
-  adapter and a parity regression test in the same change; do not ship a silent
-  local omission or a Local-only substitute contract.
-- Local reference-guided generation must accept the same uploaded image, video
-  and audio media as Cloud. Resolve handles only inside the selected workspace or
-  thread attachment root, validate regular files and MIME types, then pass bytes
-  through the injected media port; never teach the shared Runtime about Electron
-  paths or platform configuration.
-- Persist local history atomically outside workspaces. Managed shell/file
-  execution uses Seatbelt; `full-access` follows the shared
-  disabled profile and launches natively as the current user. Both paths retain
-  process ownership and clean descendants on cancellation or parent death. Linux
-  and Windows refuse local execution.
-
-Run `just test shared/runtime-local` and `just test client` on macOS.
+- `src/runtime/` 只注入日志、工作区、转发、插件和执行端口。复用[共享内核](../../docs/ADR/agent-runtime.md#所有权与模块边界)的循环、输入队列、审批与产品工具。工具改动同步云端和本地适配器，联验发现、进度、终态与交互。
+- 保持工作区连接的等待中 Turn 保留所有者、进程句柄和日志订阅。替换尝试从持久边界恢复并开新句柄。历史在工作区外原子保存。
+- 参考素材只从所选工作区或线程附件根解析。验证普通文件和 MIME 后通过媒体端口传字节。受管执行用 Seatbelt，`full-access` 按共享 disabled 配置以当前用户原生运行。两者都须在取消或父进程死亡后清理后代。Linux 和 Windows 拒绝本地执行。
+- macOS 跑 `just test shared/runtime-local` 与 `just test client`，验证[双客户端](../../docs/ADR/local-session-clients.md#双客户端验收)断开与恢复。

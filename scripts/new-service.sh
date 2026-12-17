@@ -54,12 +54,12 @@ addopts = "--strict-config --strict-markers"
 EOF
 
 cat > "$SVC_DIR/AGENTS.md" <<EOF
-# $NAME service
+# $NAME 服务
 
-Document the service responsibility, owned data, public/internal status,
-outbound bindings, and resource-specific module boundaries before adding
-business behavior. Follow the parent backend rules and ADR-0060/0061.
-After code changes run root \`just test backend/$NAME\`; add tests for changed behavior.
+从[服务入口](src/main.py)追到路由装配。当前只有健康检查。
+接入业务时将本段替换为本服务的数据归属、调用边界与最容易破坏的约束，链接对应决策。
+
+运行 \`just test backend/$NAME\`，加入业务成功和拒绝路径。
 EOF
 
 cat > "$SVC_DIR/src/bootstrap/server.py" <<EOF

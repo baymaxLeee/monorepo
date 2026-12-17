@@ -1,38 +1,8 @@
-# Design system
+# 设计系统
 
-Read root [DESIGN.md](../../../../DESIGN.md) before changing primitives, theme,
-layout, forms or overlays. It is the UI contract; this package owns its reusable
-implementation.
-
-- `src/styles.css` is the single Tailwind v4 theme and global style entry loaded by
-  Platform. Keep app/capability selectors and component-owned CSS out of it. Add a
-  new UI package to its `@source` inputs when required.
-- Align the TSX files in `src/shadcn/` with the official Base Nova component
-  structure, default props, Tailwind classes, and interaction behavior. Apply the
-  repository's normal lint and formatting rules when importing or updating them.
-  Keep local controls in `src/controls/` and shared portal integration in
-  `src/overlays/`. Business code imports public `@repo/design-system` entries.
-- Use root `just ui-add <component...>` to add Base Nova components with the
-  [official shadcn CLI](https://ui.shadcn.com/docs/cli#add). Use `--dry-run`
-  to list affected files and dependencies. For an existing component, run
-  `just ui-add accordion --view accordion.tsx` to see the source generated for
-  this package, or `just ui-add accordion --diff accordion.tsx` to compare it
-  with the local file. Use `--overwrite` when applying a reviewed update.
-  Check the corresponding public export and its integration tests after updating.
-- Keep Base Nova defaults and the Base UI `render={<Element />}` contract.
-  Compose repository-wide accessibility and portal behavior through the package's
-  public exports. Product layout, state presentation and interaction defaults
-  belong to the consuming app or capability package and its tests. Adapt the
-  component at the call site using existing props, composition or scoped styles.
-  Change shared primitive APIs, component defaults or global styles for a product
-  requirement only when the user explicitly requests a design-system change.
-- Modal and popup primitives use the existing portal-layer implementation and the
-  overlay contract in `DESIGN.md`. Do not expose business z-index tables or pass
-  numeric layering through component trees.
-- Standard forms use React Hook Form, Zod and the existing Field composition.
-  Shared page structure uses the exported Page primitives.
-- This `ui` package may depend only on `ui` and `util` packages. It must not import
-  API, runtime or application state.
-
-Run the package typecheck/tests, affected consumer typechecks and the Platform
-build when public exports, theme scanning, CSS or overlay behavior changes.
+- `src/styles.css` 是 Platform 加载的唯一 Tailwind 主题入口。按需补 `@source`，不写应用选择器或组件自有样式。本包只依赖 ui/util，不导入 API、运行时或应用状态。
+- `src/shadcn/` 跟随官方 Base Nova 的结构、属性、样式和交互，保留 Base UI 的 `render={<Element />}`。本地控件放 `src/controls/`，共享 portal 放 `src/overlays/`。通过公共导出组合无障碍与浮层能力。
+- 用 `just ui-add <component> --dry-run` 查影响。对已有组件用 `just ui-add accordion --view accordion.tsx` 或 `--diff accordion.tsx` 核对[官方源](https://ui.shadcn.com/docs/cli#add)，审阅后才用 `--overwrite`。检查格式、导出和集成。
+- 产品布局与交互在调用方用属性、组合或局部样式实现。仅用户明确要求改设计系统时才为单个产品改公共 API、默认值或全局样式。
+- 弹窗沿用[门户分层](../../../../DESIGN.md#overlay-layering)，不透传数值层级。标准表单用 React Hook Form、Zod、Field，页面结构用 Page。
+- 改公开导出、主题扫描、CSS 或浮层要跑包测试、相关消费者类型检查与 `just build platform`。
