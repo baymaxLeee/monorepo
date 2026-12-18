@@ -20,7 +20,7 @@ function connectionGrant(
   return matches[0]!;
 }
 
-/** Turn-scoped loader for an already authorized Admin/local-installer snapshot. */
+/** Turn-scoped loader for a snapshot authorized by the cloud or local host. */
 export class PluginManager {
   readonly #options: PluginRuntimeOptions;
 

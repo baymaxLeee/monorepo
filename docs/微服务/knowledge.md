@@ -87,7 +87,7 @@ fencing 决定。
 
 ## 与 Runtime 的关系
 
-- Runtime server 只在用户选择系统 Knowledge 插件时调用 `/mcp` 的 `knowledge_search`；它不读取
+- 工作区默认启用系统 Knowledge 插件，Runtime server 在模型请求检索时调用 `/mcp` 的 `knowledge_search`；它不读取
   Knowledge 数据库，也不调用旧的文档复制、会话清理或 staged-media API。
 - Runtime-owned 会话文件与 Plan 留在 Runtime/Storage；Knowledge source 文档拥有独立生命周期。
 

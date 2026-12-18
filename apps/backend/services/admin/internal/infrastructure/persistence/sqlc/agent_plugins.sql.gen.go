@@ -307,13 +307,8 @@ func (q *Queries) ListAgentPluginCatalog(ctx context.Context, arg ListAgentPlugi
 	return items, nil
 }
 
-const listPluginSelectionCandidates = `-- name: ListPluginSelectionCandidates :many
-SELECT
-    catalog.id AS plugin_id,
-    catalog.display_name,
-    catalog.description,
-    catalog.install_policy,
-    release.manifest_json
+const listEnabledAgentPluginManifests = `-- name: ListEnabledAgentPluginManifests :many
+SELECT release.manifest_json
 FROM agent_plugin_installations AS installation
 JOIN agent_plugin_catalog AS catalog
     ON catalog.id = installation.plugin_id
@@ -329,38 +324,24 @@ WHERE installation.tenant_id = $1
 ORDER BY catalog.display_name, catalog.id
 `
 
-type ListPluginSelectionCandidatesParams struct {
+type ListEnabledAgentPluginManifestsParams struct {
 	TenantID    string
 	WorkspaceID string
 }
 
-type ListPluginSelectionCandidatesRow struct {
-	PluginID      string
-	DisplayName   string
-	Description   string
-	InstallPolicy string
-	ManifestJson  []byte
-}
-
-func (q *Queries) ListPluginSelectionCandidates(ctx context.Context, arg ListPluginSelectionCandidatesParams) ([]ListPluginSelectionCandidatesRow, error) {
-	rows, err := q.db.Query(ctx, listPluginSelectionCandidates, arg.TenantID, arg.WorkspaceID)
+func (q *Queries) ListEnabledAgentPluginManifests(ctx context.Context, arg ListEnabledAgentPluginManifestsParams) ([][]byte, error) {
+	rows, err := q.db.Query(ctx, listEnabledAgentPluginManifests, arg.TenantID, arg.WorkspaceID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListPluginSelectionCandidatesRow{}
+	items := [][]byte{}
 	for rows.Next() {
-		var i ListPluginSelectionCandidatesRow
-		if err := rows.Scan(
-			&i.PluginID,
-			&i.DisplayName,
-			&i.Description,
-			&i.InstallPolicy,
-			&i.ManifestJson,
-		); err != nil {
+		var manifest_json []byte
+		if err := rows.Scan(&manifest_json); err != nil {
 			return nil, err
 		}
-		items = append(items, i)
+		items = append(items, manifest_json)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

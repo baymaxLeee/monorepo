@@ -541,6 +541,221 @@
     }
   },
   {
+    "name": "browser_mouse_click_xy",
+    "description": "Click mouse button at a given position",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number",
+          "description": "X coordinate"
+        },
+        "y": {
+          "type": "number",
+          "description": "Y coordinate"
+        },
+        "button": {
+          "description": "Button to click, defaults to left",
+          "type": "string",
+          "enum": [
+            "left",
+            "right",
+            "middle"
+          ]
+        },
+        "clickCount": {
+          "description": "Number of clicks, defaults to 1",
+          "type": "number"
+        },
+        "delay": {
+          "description": "Time to wait between mouse down and mouse up in milliseconds, defaults to 0",
+          "type": "number"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "required": [
+        "x",
+        "y"
+      ],
+      "additionalProperties": false
+    },
+    "policy": {
+      "capability": "external",
+      "effect": "unknown",
+      "trust": "open-world",
+      "execution": "inline"
+    },
+    "planning": {
+      "summary": "Click mouse button at a given position"
+    }
+  },
+  {
+    "name": "browser_mouse_down",
+    "description": "Press mouse down",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "button": {
+          "description": "Button to press, defaults to left",
+          "type": "string",
+          "enum": [
+            "left",
+            "right",
+            "middle"
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "policy": {
+      "capability": "external",
+      "effect": "unknown",
+      "trust": "open-world",
+      "execution": "inline"
+    },
+    "planning": {
+      "summary": "Press mouse down"
+    }
+  },
+  {
+    "name": "browser_mouse_drag_xy",
+    "description": "Drag left mouse button to a given position",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "startX": {
+          "type": "number",
+          "description": "Start X coordinate"
+        },
+        "startY": {
+          "type": "number",
+          "description": "Start Y coordinate"
+        },
+        "endX": {
+          "type": "number",
+          "description": "End X coordinate"
+        },
+        "endY": {
+          "type": "number",
+          "description": "End Y coordinate"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "required": [
+        "startX",
+        "startY",
+        "endX",
+        "endY"
+      ],
+      "additionalProperties": false
+    },
+    "policy": {
+      "capability": "external",
+      "effect": "unknown",
+      "trust": "open-world",
+      "execution": "inline"
+    },
+    "planning": {
+      "summary": "Drag left mouse button to a given position"
+    }
+  },
+  {
+    "name": "browser_mouse_move_xy",
+    "description": "Move mouse to a given position",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number",
+          "description": "X coordinate"
+        },
+        "y": {
+          "type": "number",
+          "description": "Y coordinate"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "required": [
+        "x",
+        "y"
+      ],
+      "additionalProperties": false
+    },
+    "policy": {
+      "capability": "external",
+      "effect": "unknown",
+      "trust": "open-world",
+      "execution": "inline"
+    },
+    "planning": {
+      "summary": "Move mouse to a given position"
+    }
+  },
+  {
+    "name": "browser_mouse_up",
+    "description": "Press mouse up",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "button": {
+          "description": "Button to press, defaults to left",
+          "type": "string",
+          "enum": [
+            "left",
+            "right",
+            "middle"
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "policy": {
+      "capability": "external",
+      "effect": "unknown",
+      "trust": "open-world",
+      "execution": "inline"
+    },
+    "planning": {
+      "summary": "Press mouse up"
+    }
+  },
+  {
+    "name": "browser_mouse_wheel",
+    "description": "Scroll mouse wheel",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "deltaX": {
+          "default": 0,
+          "description": "X delta",
+          "type": "number"
+        },
+        "deltaY": {
+          "default": 0,
+          "description": "Y delta",
+          "type": "number"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "required": [
+        "deltaX",
+        "deltaY"
+      ],
+      "additionalProperties": false
+    },
+    "policy": {
+      "capability": "external",
+      "effect": "unknown",
+      "trust": "open-world",
+      "execution": "inline"
+    },
+    "planning": {
+      "summary": "Scroll mouse wheel"
+    }
+  },
+  {
     "name": "browser_navigate",
     "description": "Navigate to a URL",
     "inputSchema": {

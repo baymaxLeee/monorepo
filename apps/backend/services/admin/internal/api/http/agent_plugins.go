@@ -206,32 +206,6 @@ func pluginInstallationDTO(value domain.AgentPluginInstallation) adminapi.AgentP
 	}
 }
 
-func pluginSelectionOptionDTO(value domain.AgentPluginSelectionOption) adminapi.AgentPluginSelectionOption {
-	return adminapi.AgentPluginSelectionOption{
-		PluginId: value.PluginID, DisplayName: value.DisplayName, Description: value.Description,
-		SelectedByDefault: value.SelectedByDefault, RequiresBindings: value.RequiresBindings, CloudOnly: value.CloudOnly,
-	}
-}
-
-func (h *Handler) ListAgentPluginOptions(c *gin.Context) {
-	w, r := c.Writer, c.Request
-	a, err := actor(r)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	values, err := h.Plugins.ListSelectionOptions(r.Context(), a)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	result := make([]adminapi.AgentPluginSelectionOption, 0, len(values))
-	for _, value := range values {
-		result = append(result, pluginSelectionOptionDTO(value))
-	}
-	writeJSON(w, http.StatusOK, result)
-}
-
 func (h *Handler) ListAgentPlugins(c *gin.Context) {
 	w, r := c.Writer, c.Request
 	a, err := actor(r)
@@ -342,29 +316,4 @@ func (h *Handler) UninstallAgentPlugin(c *gin.Context, pluginID string) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-func (h *Handler) ResolveAgentPlugins(c *gin.Context) {
-	w, r := c.Writer, c.Request
-	a, err := actor(r)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	var input struct {
-		Activations []domain.AgentPluginActivation `json:"activations"`
-	}
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-	if decoder.Decode(&input) != nil || len(input.Activations) == 0 {
-		writeError(w, application.BadRequest("plugin activations required"))
-		return
-	}
-	snapshot, err := h.Plugins.ResolveForDevice(r.Context(), a, input.Activations)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, snapshot)
 }

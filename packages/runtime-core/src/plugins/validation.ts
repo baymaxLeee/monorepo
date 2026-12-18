@@ -97,15 +97,20 @@ function validateManifest(manifest: AgentPluginManifest, activation: PluginActiv
     if (!SERVER_NAME_PATTERN.test(server.name) || server.tools.length === 0) {
       throw new Error(`agent plugin ${manifest.id} has an invalid MCP server manifest`);
     }
-    const endpoint = new URL(server.url);
-    if (
-      !["http:", "https:"].includes(endpoint.protocol) ||
-      endpoint.username ||
-      endpoint.password ||
-      endpoint.search ||
-      endpoint.hash
-    ) {
-      throw new Error(`agent plugin ${manifest.id} MCP server ${server.name} must use a fixed HTTP endpoint`);
+    if (manifest.source === "local") {
+      if (server.url !== "stdio:" + server.name)
+        throw new Error(`local MCP server ${server.name} must use its bundled stdio transport`);
+    } else {
+      const endpoint = new URL(server.url);
+      if (
+        !["http:", "https:"].includes(endpoint.protocol) ||
+        endpoint.username ||
+        endpoint.password ||
+        endpoint.search ||
+        endpoint.hash
+      ) {
+        throw new Error(`agent plugin ${manifest.id} MCP server ${server.name} must use a fixed HTTP endpoint`);
+      }
     }
     unique(
       server.tools.map((tool) => tool.name),

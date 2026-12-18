@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { copyFile, mkdir, rename, rm } from "node:fs/promises";
+import { copyFile, cp, mkdir, rename, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -54,6 +55,16 @@ export async function buildLocalApp(output, entries = {}) {
     });
   });
   if (process.platform === "darwin") {
+    // The official CLI loads playwright-core assets relative to its package. Ship its
+    // own locked dependency and licenses without consulting a project or a global npx.
+    const manifest = fileURLToPath(import.meta.resolve("@playwright/mcp/package.json"));
+    const core = path.dirname(createRequire(manifest).resolve("playwright-core/package.json"));
+    const browser = path.join(output, "playwright-mcp");
+    await rm(browser, { recursive: true, force: true });
+    await mkdir(browser);
+    for (const name of ["cli.js", "package.json", "LICENSE"])
+      await copyFile(path.join(path.dirname(manifest), name), path.join(browser, name));
+    await cp(core, path.join(browser, "node_modules/playwright-core"), { recursive: true });
     await copyFile(path.join(root, "LICENSE.local"), path.join(output, "LICENSE.local"));
     for (const name of ["NOTICE", "LICENSE"])
       await copyFile(path.resolve(root, "../runtime-core", name), path.join(output, name));

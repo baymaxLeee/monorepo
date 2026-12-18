@@ -139,16 +139,26 @@ Ctrl+V 依次尝试粘贴文件、位图和文本。全屏右键粘贴文本。m
 
 ## 内置 Playwright MCP
 
-CLI 和 Desktop 的本机会话默认提供 [Playwright MCP](../../plugins/playwright/plugin.json) 和[巡检 Skill](../../plugins/playwright/skills/i18n-inspect/SKILL.md)。普通对话无需运行 Chrome。要检查页面，在仓库根目录启动浏览器服务。
+CLI 和 Desktop 的本机会话随包提供 [Playwright MCP](../../plugins/playwright/plugin.json) 和[巡检 Skill](../../plugins/playwright/skills/i18n-inspect/SKILL.md)。在 macOS 安装 Chrome。升级后退出旧版 CLI 和桌面应用，再用 `comer chat` 或 Desktop 的「此计算机」新建会话。选择支持图片的模型，例如在 CLI 用 `/model deepseek`。保留请求批准模式，核对目标、参数和操作后再批准。直接发送网址和走查要求即可。
+
+> 帮我走查 https://qa.example.test 的英文设置页。只读检查漏翻、按钮截断、重叠和异常换行。用截图和页面快照核实，中文报告问题位置、复现步骤、预期效果和修复建议。不要保存或提交业务表单。
+
+- **当前 Chrome 已登录**　首次使用请在该 Chrome 配置中安装 [Playwright Extension](https://chromewebstore.google.com/detail/playwright-extension/mmlmfjhmonkocbjadbfplnigmagldckm)。在扩展的连接页只勾选目标标签页，点击 Allow。给出站点域名时，巡检 Skill 优先使用已授权的同源页面，保留当前路由。没有选中标签页时，扩展可提供新标签页。不要授权包含其他敏感网页的整组标签页。拒绝连接或超时后，需要重新发起走查。
+- **使用专用窗口**　没有扩展、系统限制配置目录访问或找不到唯一目标配置时，Comer 打开专用 Chrome。遇到登录、SSO、验证码或 MFA 时，Agent 通过 `ask_user` 暂停。直接在这个窗口登录，再回到原会话选「已登录，继续」。选「停止走查」会终止受保护页面的检查。
+- **下次走查**　用同一平台、账号、租户和工作区，在同一个 `COMER_HOME` 下新建会话，直接发网址即可。CLI 和 Desktop 共用专用窗口。最后一个客户端退出后，Chrome 仍会在 `sessions/<scope>/browser-profile` 保存站点数据，下次启动会尝试恢复标签页。首次使用新版专用窗口或站点凭据过期时需重新登录。要结束网站登录，请在对应浏览器退出该网站账号。删除对话不会清除浏览器数据。
+- **审批和数据**　只在浏览器输入账号密码和验证码。批准本轮浏览器访问后，读取页面快照、查找文字、等待和内联截图无需逐次批准。导航、切换标签、点击和执行脚本等仍按授权模式审批。请在批准访问前确认页面没有敏感信息。页面文字、网址、工具结果和截图会进入会话并可能发送给模型。请用低权限测试账号，不要粘贴凭据、Cookie 或带令牌的网址。结果在会话内报告，不自动创建工单。
+
+[本机宿主](../../packages/runtime-local/src/runtime/playwright.ts)通过标准输入输出按需连接内置 MCP。无需单独启动服务、选择插件、配置端口或安装 Node。同一身份分区一次只允许一个任务操作浏览器。扩展每轮重新授权，断开后保留个人标签页。专用窗口可跨轮复用。详见[官方扩展说明](https://github.com/microsoft/playwright/tree/main/packages/extension)和[插件生命周期](../../docs/ADR/agent-plugins.md)。
+
+## 用 Playwright MCP 试跑英文界面巡检
+
+这是一条开发验证命令。完成 `comer login` 后，在仓库根目录执行。使用当前团队已启用、支持图片的模型，按模型名前缀选择。每次都会发起真实模型请求。
 
 ```sh
-just playwright-mcp
+just i18n-demo deepseek preview
 ```
 
-保留服务终端，另开终端在项目目录执行 `comer chat`，也可以在 Desktop 选择「此计算机」。使用支持图片的模型，保持请求批准模式。把下面的地址换成测试页面后发送。
+[示例程序](examples/i18n/run.mts)在临时会话中使用同一套内置浏览器。若 Chrome 提示授权，请仅允许新的空白标签页。示例要求在新标签页打开指定网址，并记录截图、报告、审批与耗时。终端打印的 `Evidence` 目录保留结果。退出成功只表示完成了取证和报告流程，需人工核对截图、语言和结论。
 
-> 用浏览器打开 `https://qa.example.test/settings`。如需登录，调用 ask_user 等我在 Chrome 中手动登录后再继续。切换到 English，用快照和截图检查设置面板。只报告有证据的漏翻和翻译引起的截断、重叠、异常换行，给出中文复现步骤和修改建议。不要提交表单。
-
-- 本机宿主随包提供工具清单，首次调用浏览器工具才连接并核对实际清单。按当前会话策略审批，确认访问目标和参数。升级 CLI 与 Desktop 后，先退出旧版本客户端，让新版接管本机服务。
-- [Playwright MCP 独立服务](https://github.com/microsoft/playwright-mcp#standalone-mcp-server)通过 [Streamable HTTP](../../plugins/playwright/mcp.json) 监听本机 `127.0.0.1:8931/mcp`。需要 Chrome 和 npx。每个浏览器连接使用[独立的临时配置](https://github.com/microsoft/playwright-mcp#user-profile)，不复用日常浏览器登录。手动登录和巡检放在同一轮完成。新一轮或连接重建可能需要重新登录。结束后在服务终端按 Ctrl+C。
-- 页面文字、截图和工具结果会进入会话，并可能发给模型。仅在受控测试环境中使用，避免敏感数据。不要在消息或插件配置里填密码、验证码或 Cookie。Skill 在会话中报告问题，不自动创建工单。
+- `just i18n-demo deepseek preview` 检查[本地设置页](examples/i18n/settings.html)的两处漏翻和一处截断。把场景换成 `release` 检查修复版，模型名称换成 `kimi` 可比较模型。示例请求 1120 × 750 的视口。
+- `just i18n-demo deepseek site` 只用于登录前的公开测试页，要求每次浏览器操作都由操作者确认。将 `QA_URL` 设为无凭据和查询参数的完整地址。页面须支持从中文切换到 English。示例请求 390 × 750 的视口。涉及敏感内容时拒绝截图，不要提供账号、验证码或访问令牌。

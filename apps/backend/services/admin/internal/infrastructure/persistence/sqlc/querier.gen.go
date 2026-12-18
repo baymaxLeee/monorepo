@@ -61,7 +61,7 @@ type Querier interface {
 	ListApps(ctx context.Context, arg ListAppsParams) ([]App, error)
 	ListAssetGroupCleanups(ctx context.Context, arg ListAssetGroupCleanupsParams) ([]BenefitPackageAssetGroupCleanup, error)
 	ListBenefitPackages(ctx context.Context, arg ListBenefitPackagesParams) ([]BenefitPackage, error)
-	ListPluginSelectionCandidates(ctx context.Context, arg ListPluginSelectionCandidatesParams) ([]ListPluginSelectionCandidatesRow, error)
+	ListEnabledAgentPluginManifests(ctx context.Context, arg ListEnabledAgentPluginManifestsParams) ([][]byte, error)
 	ListPublishedSkillNodes(ctx context.Context, skillID string) ([]ListPublishedSkillNodesRow, error)
 	ListSkillNodes(ctx context.Context, skillID string) ([]ListSkillNodesRow, error)
 	ListSkills(ctx context.Context, arg ListSkillsParams) ([]ListSkillsRow, error)

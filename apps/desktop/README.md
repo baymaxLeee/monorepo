@@ -29,7 +29,7 @@ COMER_HOME=/absolute/path/to/comer just app
 
 本地会话与[独立 CLI](../cli/README.md)共用[本地 App Server](../../docs/ADR/local-app-server.md)。默认根目录为 `~/.comer`，可用 `COMER_HOME` 指定绝对路径。Electron 配置、缓存和应用日志在 `desktop/`，原生登录在 `auth/`。相同运行目录、平台、用户、租户与工作区对应一份 `sessions/<scope>/local.sqlite`。Desktop 不打开数据库。无历史格式导入或自动迁移。新建本地会话时，首条消息与会话记录一起提交，未提交的草稿不出现在历史中。
 
-选择「此计算机」后，本地会话默认提供 Playwright MCP 和国际化巡检 Skill。普通聊天无需启动浏览器。巡检前从仓库根目录执行 `just playwright-mcp`，再向会话发送测试地址与目标语言，详见 [Playwright 使用示例](../cli/README.md#内置-playwright-mcp)。请在打开的隔离 Chrome 中自行登录。
+选择「此计算机」和项目，在普通会话中发网址和走查要求。宿主自动启动随包提供的 Playwright MCP。使用个人 Chrome 时，在浏览器安装 [Playwright Extension](https://chromewebstore.google.com/detail/playwright-extension/mmlmfjhmonkocbjadbfplnigmagldckm)，每轮只授权目标标签页。检测不到扩展时使用专用 Chrome。遇到登录提示，在浏览器完成验证，再回原会话选「已登录，继续」。同一身份分区内的新会话和重启后的客户端可复用专用浏览器的登录态，网站过期后需要重新登录。批准访问后，本轮内联截图和页面快照无需逐次批准。请先确认页面没有敏感信息。详见[走查示例和数据边界](../cli/README.md#内置-playwright-mcp)。
 
 本机 worker 在每轮开始时冻结随包提供的清单，首次实际调用工具时连接浏览器服务。工具审批仍按会话授权策略执行。云端会话自动使用当前工作区启用的能力，画布上下文由画布宿主授权。升级后请退出旧版 CLI 和桌面应用再启动新版本。
 

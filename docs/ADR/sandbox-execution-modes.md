@@ -226,7 +226,7 @@ Electron 仍是现有 Platform 的宿主。Web 与 Electron 共享云端 Chat �
 - [Electron](../../apps/desktop/electron/main.ts) 只承载窗口、原生确认、预览、登录和窄桥接。[CLI](../../apps/cli/src/main.ts) 独立启动。两者经[同一客户端](../../packages/runtime-local/src/client.ts)调用本机服务。云端附件走 Conversation/Storage。本地附件由运行时核验普通文件、目录归属和大小，在项目内使用相对引用，外部文件复制到本机会话私有目录。
 - [本地 App Server](local-app-server.md) 以实际运行目录为发现和互斥边界，身份分区内只允许一个 worker 打开 SQLite、恢复会话并持有工具进程。工作目录与应用安装路径不决定分区。
 - 本地和云端共享 Session journal 语义。本地每个分区只有一个 `local.sqlite`，同一事务创建 Session、设置和本机项目元数据。
-- 本机 worker 从发行物装载 Playwright MCP，独立服务由操作者启动。浏览器工具按外部服务处理，保留原审批策略。冻结规则见[插件生命周期](agent-plugins.md)。
+- 本机 worker 按需连接内置 Playwright MCP。用户通过扩展授权个人 Chrome 标签页，或在身份分区的专用 Chrome 窗口登录。专用窗口的登录态可跨会话保留。本轮浏览器动作获准并成功后，快照、查找、等待和内联截图可直接执行，其他操作仍按外部未知副作用审批。权限和清理规则见[插件生命周期](agent-plugins.md)。
 - 原生目录授权由 main 显示确认；账户/租户/工作区和 origin 分区保存 journal，切换身份时断开该端的旧连接。本地 journal 不写入云端会话或 Storage。显式使用的媒体参考字节按[文件边界](files-and-assets.md)单独授权。Bridge 传递 `authorizationMode`。Desktop journal 持久化 FrozenExecutionPlan、Attempt action digest 与 permission binding，启动时按 `LocalJournal` 的 schema 版本校验数据库。旧库需显式重建。
 - macOS host 继续用现有强制隔离约束 managed Bash 和文件 helper，目录身份在每次调用前复核。ToolCall authority 或 Turn-scoped permission grant 只能扩大明确批准的能力，并保留其他文件与网络限制；Bash 采用 OnRequest：模型为单次启动传入 `sandbox_permissions: require_escalated` 和可选 `justification`，已有 Interaction 或 reviewer 审批同一份冻结的命令与 native authority。native supervisor 的后代识别、父进程死亡清理与目标 OS 验证要求不变。
 - 本地受管模式在[采样前](../../packages/runtime-core/src/context/environment.ts)按当前授权策略注入[按需授权提示](../../packages/runtime-core/src/context/instructions/authority-policy.ts)。模型使用图形应用打开网页或文件前应单独为启动命令申请授权。macOS 的 Chrome 和 Chromium 应用包即使传入 `--headless` 也可能需要应用注册服务。人工和自动审批共用这一提示。实际权限仍由共享执行策略裁决，宿主不按浏览器名称或路径额外拦截。

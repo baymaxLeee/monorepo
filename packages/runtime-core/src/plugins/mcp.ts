@@ -9,6 +9,7 @@ import {
   type MCPAppResource,
   type ListToolsResult,
   type MCPClient,
+  type MCPTransport,
   type ProgressNotificationParams,
 } from "@ai-sdk/mcp";
 import type { JSONSchema7, JSONValue } from "@ai-sdk/provider";
@@ -25,6 +26,7 @@ import type { RuntimeToolExecutionOptions } from "../tools/core/types.js";
 import type {
   AgentPluginContext,
   AgentPluginManifest,
+  LocalMcpConnection,
   LoadedPluginContribution,
   McpConnectionGrant,
   McpServerContribution,
@@ -124,13 +126,11 @@ async function observe(options: PluginRuntimeOptions, event: PluginRuntimeEvent)
   await options.observe?.(event);
 }
 
-function connectHttpMcp(
-  url: string,
-  headers: Readonly<Record<string, string>>,
+function connectMcp(
+  transport: Parameters<typeof createMCPClient>[0]["transport"],
   signal: AbortSignal,
   createClient: McpPluginDependencies["createClient"],
   options: PluginRuntimeOptions = {},
-  transportFetch?: GuardedFetch,
 ) {
   return createClient({
     clientName: "comer",
@@ -139,31 +139,23 @@ function connectHttpMcp(
     maxRetries: 0,
     initializationOptions: { signal, timeout: MCP_HANDSHAKE_TIMEOUT_MS },
     ...(options.onUncaughtError ? { onUncaughtError: options.onUncaughtError } : {}),
-    transport: {
-      type: "http",
-      url,
-      headers: { ...headers },
-      redirect: "error",
-      terminateSessionOnClose: true,
-      ...(transportFetch ? { fetch: transportFetch } : {}),
-    },
+    transport,
   });
 }
 
-/** Local installations have no Admin release inventory. Freeze the advertised
- * schemas before exposing tools, and keep privileges independent of server annotations. */
+/** Capture the advertised schemas for release review. Privileges are independent
+ * of upstream tool annotations. */
 export async function discoverInstalledMcpServer(
   name: string,
-  url: string,
-  headers: Record<string, string>,
+  transport: MCPTransport,
   signal: AbortSignal,
 ): Promise<McpServerContribution> {
-  const client = await connectHttpMcp(url, headers, signal, createMCPClient);
+  const client = await connectMcp(transport, signal, createMCPClient);
   try {
     const { modelVisible } = splitMCPAppTools({ tools: await listAllTools(client, signal) });
     return {
       name,
-      url,
+      url: "stdio:" + name,
       tools: modelVisible.tools
         .sort((a, b) => a.name.localeCompare(b.name))
         .map((item) => ({
@@ -195,7 +187,7 @@ type AppCallback = z.infer<typeof mcpAppCallbackSchema>;
 /**
  * Builds tools from the immutable release manifest and establishes the MCP connection lazily on
  * first use. The live server may supply results, but it cannot redefine policy, descriptions or
- * input schemas after Admin/local installation review.
+ * input schemas after release review.
  */
 export function loadMcpServer(
   resolved: ResolvedMcpServer,
@@ -209,6 +201,8 @@ export function loadMcpServer(
   const appTools = new Set<string>();
   const appUris = new Map<string, string>();
   let clientPromise: Promise<MCPClient> | undefined;
+  let local: LocalMcpConnection | undefined;
+  let localApproved = false;
   let guardedFetch: GuardedFetch | undefined;
   const lifetime = new AbortController();
   const signal = context.signal ? AbortSignal.any([context.signal, lifetime.signal]) : lifetime.signal;
@@ -254,14 +248,29 @@ export function loadMcpServer(
       try {
         checkGrant();
         if (plugin.source === "external-mcp") guardedFetch ??= createGuardedFetch();
-        const client = await connectHttpMcp(
-          server.url,
-          grant.headers,
-          signal,
-          dependencies.createClient,
-          options,
-          guardedFetch,
-        );
+        let client: MCPClient;
+        if (plugin.source === "local") {
+          if (server.url !== "stdio:" + server.name || !options.localMcp)
+            throw new Error("Bundled MCP transport is unavailable");
+          local = await options.localMcp.acquire(plugin.id, server.name, (transport) =>
+            connectMcp(transport, signal, dependencies.createClient, options),
+          );
+          client = local.client;
+        } else {
+          client = await connectMcp(
+            {
+              type: "http",
+              url: server.url,
+              headers: { ...grant.headers },
+              redirect: "error",
+              terminateSessionOnClose: true,
+              ...(guardedFetch ? { fetch: guardedFetch } : {}),
+            },
+            signal,
+            dependencies.createClient,
+            options,
+          );
+        }
         try {
           const { modelVisible, appVisible } = splitMCPAppTools({ tools: await listAllTools(client, signal) });
           for (const tool of appVisible.tools) appTools.add(tool.name);
@@ -301,7 +310,7 @@ export function loadMcpServer(
           });
           return client;
         } catch (error) {
-          await client.close().catch(() => undefined);
+          await (local ? local.release(true) : client.close()).catch(() => undefined);
           throw error;
         }
       } catch (error) {
@@ -331,6 +340,12 @@ export function loadMcpServer(
       execute: async (input, execution: RuntimeToolExecutionOptions) => {
         const callSignal = execution.abortSignal ? AbortSignal.any([signal, execution.abortSignal]) : signal;
         callSignal.throwIfAborted();
+        // A reused local process never carries a previous Turn's permission to expose its state.
+        if (plugin.source === "local" && contribution.policy.effect === "read") {
+          if (!localApproved || !local)
+            throw new Error("First open the local service with an approved action in this turn.");
+          local.validateRead(contribution.name, input);
+        }
         const client = await connect();
         callSignal.throwIfAborted();
         checkGrant();
@@ -363,6 +378,7 @@ export function loadMcpServer(
             }),
           );
         }
+        if (local && contribution.policy.effect === "unknown") localApproved = true;
         // Only the authenticated connection may supply the view for this call.
         // Preserve the successful action even when its optional view cannot load.
         const { _meta, ...payload } = result;
@@ -417,6 +433,7 @@ export function loadMcpServer(
             bindings: resolved.activation.bindings ?? {},
           }),
           session: plugin.source === "system",
+          ...(plugin.source === "local" && options.localMcp ? { notice: options.localMcp.approvalNotice } : {}),
         },
       },
       contribution.planning,
@@ -456,7 +473,8 @@ export function loadMcpServer(
       closing = (async () => {
         try {
           const client = await clientPromise?.catch(() => undefined);
-          await client?.close();
+          if (client && local) await local.release(context.signal?.aborted ?? false);
+          else await client?.close();
         } finally {
           await guardedFetch?.close();
           await observe(options, {

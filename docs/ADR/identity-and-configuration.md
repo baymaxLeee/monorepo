@@ -32,7 +32,7 @@ Gateway 不公开代理 RPC 端口；
 Runtime server 和 sandbox 都没有公共 Gateway 路由。内部 API 的解密配置不能原样返回浏览器。
 
 Runtime 是 tenant-neutral 的执行服务例外：Chat/Canvas 等云端产品宿主先完成 tenant、workspace、
-user membership、资源权限、模型与插件选择，再向 Runtime 传递冻结的 Session capability 或去密 snapshot。
+user membership、资源权限校验、模型选择与插件绑定，再向 Runtime 传递冻结的 Session capability 或去密 snapshot。
 Runtime 只校验 workload caller、Session/Turn 关联及 capability 的 audience、operation、resource、expiry 与
 attempt binding；它的 API、数据库、恢复 envelope 和 plugin context 不接收或持久化产品身份，也不承担
 上层租户隔离。Chat 到 Runtime 的 HTTP adapter 不转发任何 `X-Auth-*`。

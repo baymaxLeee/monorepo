@@ -60,7 +60,7 @@ try {
     electronVersion: "45.3.1",
     out: release,
     overwrite: true,
-    asar: { unpack: "**/dist/{supervisor,*.cjs,node,LICENSE.local}" },
+    asar: { unpack: "**/dist/{supervisor,*.cjs,node,LICENSE.local}", unpackDir: "dist/playwright-mcp" },
     osxSign: {
       identity: "-",
       identityValidation: false,

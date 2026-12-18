@@ -4,7 +4,7 @@
 Canvas 设置和权益包；模型 Provider、外部模型凭据、模型调用、usage 与用户 token quota
 统一由 [AI Gateway](../../apps/backend/services/ai-gateway/AGENTS.md) 所有。
 
-[本地插件解析](../ADR/agent-plugins.md)使用受鉴权的 `POST /agent-plugins/resolve`。只解析用户显式选择的可用平台 release，拒绝系统插件及需要工作区密钥的插件，响应禁止缓存。空选择和个人插件在本机完成。云端继续使用内部 RPC。
+[插件授权](../ADR/agent-plugins.md)由内部 RPC 提供。HTTP 管理面只负责目录发布和工作区安装管理。本机 Playwright 随客户端提供。
 
 ## Owner / 责任范围
 
@@ -32,10 +32,10 @@ Provider 管理 UI 通过 Gateway 转发到 AI Gateway 的 `/api/ai-gateway-serv
 
 - **Agent plugins** —— Admin 只拥有 catalog/release/installation/configuration authority，不执行 MCP。
   release 由 canonical manifest digest 寻址且不可变；installation 固定 workspace、release、enabled、
-  config、加密 secrets 与单调 revision。Chat/renderer 只能提交 `pluginId` 和 manifest 声明的非秘密
-  bindings；resolve 校验 scope 后返回 Turn-frozen snapshot，connection grants 只供 Runtime/Desktop
+  config、加密 secrets 与单调 revision。Chat 和 Canvas 根据工作区配置和已授权资源生成激活清单。
+  resolve 校验 scope 后返回 Turn-frozen snapshot，connection grants 只供云端 Runtime
   执行进程内存使用。本地和部署前的一次性 Admin bootstrap 使用 Admin 的发布逻辑将 Knowledge 和
-  Canvas 两个内置 release 加入目录。工作区管理员管理安装与启用，重跑同一版本保留选择。
+  Canvas 两个内置 release 加入目录。初始工作区第一次访问时自动安装启用，已有配置保留。
   详见 [Agent plugin ADR](../ADR/agent-plugins.md)。
 
 ## 不负责

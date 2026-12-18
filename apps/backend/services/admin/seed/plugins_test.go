@@ -12,7 +12,7 @@ import (
 	"github.com/example/monorepo/inner-api-go/resourcegrant"
 )
 
-func TestSystemReleasesShipTwoIndependentlySelectableReadTools(t *testing.T) {
+func TestSystemReleasesShipTwoDefaultReadTools(t *testing.T) {
 	seeds, err := systemReleases("https://knowledge.test", "https://canvas.test")
 	if err != nil {
 		t.Fatal(err)
@@ -26,7 +26,7 @@ func TestSystemReleasesShipTwoIndependentlySelectableReadTools(t *testing.T) {
 		if err := application.ValidateAgentPluginManifest(m); err != nil {
 			t.Fatal(err)
 		}
-		if !seed.Catalog.Listed || seed.Catalog.Availability != "available" || seed.Catalog.InstallPolicy != domain.AgentPluginAvailable || len(m.MCPServers) != 1 {
+		if !seed.Catalog.Listed || seed.Catalog.Availability != "available" || seed.Catalog.InstallPolicy != domain.AgentPluginInstalledByDefault || len(m.MCPServers) != 1 {
 			t.Fatalf("invalid catalog defaults for %s", m.ID)
 		}
 		srv := m.MCPServers[0]
@@ -44,7 +44,7 @@ func TestSystemReleasesShipTwoIndependentlySelectableReadTools(t *testing.T) {
 }
 
 // Run against a migrated Admin database. All test writes belong to the outer transaction.
-func TestPublishedBuiltinsInstallAndResolveFromPostgres(t *testing.T) {
+func TestPublishedBuiltinsDefaultAndResolveFromPostgres(t *testing.T) {
 	if os.Getenv("ADMIN_PLUGIN_POSTGRES_INTEGRATION") != "1" {
 		t.Skip("requires PostgreSQL")
 	}
@@ -65,20 +65,20 @@ func TestPublishedBuiltinsInstallAndResolveFromPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	actor := application.Actor{UserID: "seed-test", TenantID: "seed-test", WorkspaceID: "seed-test", WorkspaceRole: "workspace_admin"}
-	for _, id := range []string{"knowledge@platform", "canvas@platform"} {
-		if _, err := svc.Install(ctx, actor, application.InstallAgentPluginInput{PluginID: id, Enabled: true}); err != nil {
-			t.Fatal(err)
-		}
+	configuration, err := svc.RuntimeConfiguration(ctx, actor)
+	if err != nil || len(configuration.Plugins) != 2 {
+		t.Fatalf("expected both defaults in a new workspace: %+v, %v", configuration, err)
 	}
-	available, err := svc.ListSelectionOptions(ctx, actor)
-	if err != nil || len(available) != 2 {
-		t.Fatalf("workspace options: %+v, %v", available, err)
+	for _, plugin := range configuration.Plugins {
+		if plugin.RequiresBindings != (plugin.PluginID == "canvas@platform") {
+			t.Fatalf("unexpected binding policy for %+v", plugin)
+		}
 	}
 	if _, err := svc.Resolve(ctx, actor, []domain.AgentPluginActivation{{PluginID: "canvas@platform"}}); err == nil {
 		t.Fatal("unbound canvas was admitted")
 	}
 	selected := []domain.AgentPluginActivation{{PluginID: "knowledge@platform"}, {PluginID: "canvas@platform", Bindings: map[string]string{"canvas_id": "canvas", "project_id": "project"}}}
-	resolved, err := svc.Resolve(ctx, actor, selected)
+	resolved, err := svc.ResolveAtRevision(ctx, actor, selected, configuration.WorkspaceRevision, configuration.CatalogGeneration)
 	if err != nil || len(resolved.Plugins) != 2 || len(resolved.ConnectionGrants) != 2 {
 		t.Fatalf("resolve failed: %v", err)
 	}
@@ -96,5 +96,21 @@ func TestPublishedBuiltinsInstallAndResolveFromPostgres(t *testing.T) {
 		if grant.PluginID == "canvas@platform" && (claims["canvas"] != "canvas" || claims["project"] != "project") {
 			t.Fatal("missing canvas scope")
 		}
+	}
+	if _, err := svc.SetEnabled(ctx, actor, "knowledge@platform", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Uninstall(ctx, actor, "canvas@platform"); err != nil {
+		t.Fatal(err)
+	}
+	if err := PublishPlugins(ctx, svc, "http://knowledge:8010", "http://canvas:8012"); err != nil {
+		t.Fatal(err)
+	}
+	current, err := svc.RuntimeConfiguration(ctx, actor)
+	if err != nil || len(current.Plugins) != 0 || current.WorkspaceRevision <= configuration.WorkspaceRevision {
+		t.Fatalf("unexpected configuration after opt-out: %+v, %v", current, err)
+	}
+	if _, err := svc.Resolve(ctx, actor, selected[:1]); err == nil {
+		t.Fatal("disabled knowledge was resolved")
 	}
 }

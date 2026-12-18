@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { cp, realpath, rm, stat } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { RemoteMediaRequest, RemoteMediaResult } from "@repo/platform-client/tools";
@@ -59,6 +59,7 @@ import { LocalJournal } from "./journal";
 import { assertLocalProviderConfig, LocalKernelHost, type LocalPreparedCapabilities } from "./local-kernel-host";
 import type { ModelCall } from "./local-model";
 import { resolveLocalPlugins } from "./local-plugins";
+import { LocalBrowser } from "./playwright";
 import { localRecoverySnapshot } from "./recovery-snapshot";
 import { projectPendingInputs, LocalSessionStore } from "./session-store";
 import { StreamSegmentRegistry, type SegmentHandle } from "./stream-segments";
@@ -111,6 +112,7 @@ export class LocalSessionManager {
   readonly journal: LocalJournal;
   readonly store: LocalSessionStore;
   private readonly plugins: NonNullable<LocalSessionOptions["pluginLoader"]>;
+  private readonly browser: LocalBrowser;
   private readonly workspaces: LocalWorkspaces;
   private readonly active = new Map<string, ActiveRun>();
   private readonly admissions = new Map<string, Promise<unknown>>();
@@ -189,7 +191,8 @@ export class LocalSessionManager {
         }
       },
     );
-    this.plugins = options.pluginLoader ?? new PluginManager();
+    this.browser = new LocalBrowser(options.executable, dirname(options.fileWorker), this.options.directory);
+    this.plugins = options.pluginLoader ?? new PluginManager({ localMcp: this.browser });
     const entries = this.store.sessionEntries();
     const deleted = entries.filter((entry) => entry.deleted).map((entry) => entry.id);
     // A crash before the first commit can leave private attachments without
@@ -968,6 +971,7 @@ export class LocalSessionManager {
     await Promise.allSettled(this.journal.draftIds().map((id) => this.discardEmpty(id)));
     this.appCalls.abortAll();
     await Promise.all([...this.active.keys()].map((id) => this.stop(id, "host-shutdown")));
+    await this.browser.close();
     this.segments.close();
     await this.agentTree.close();
     await this.startupCleanup;

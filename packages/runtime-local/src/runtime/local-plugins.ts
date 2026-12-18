@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import mcpPackage from "@playwright/mcp/package.json";
 import {
   resolveTurnPluginSnapshot,
   type AgentPluginManifest,
@@ -11,10 +12,10 @@ import {
 import { parse } from "yaml";
 import { z } from "zod";
 
-import playwrightMcp from "../../../../plugins/playwright/mcp.json";
 import playwright from "../../../../plugins/playwright/plugin.json";
 import inspectSkill from "../../../../plugins/playwright/skills/i18n-inspect/SKILL.md?raw";
 import tools from "../../../../plugins/playwright/tools.generated.json";
+import { browserReads } from "./playwright";
 
 const digest = (data: string) => createHash("sha256").update(data).digest("hex");
 
@@ -37,16 +38,27 @@ function bundledPlaywright() {
   const release: Omit<AgentPluginManifest, "digest"> = {
     schemaVersion: 1,
     id,
-    version: playwright.version,
+    version: playwright.version + "+mcp." + mcpPackage.version,
     displayName: playwright.extensions["com.openai"].interface.displayName,
     description: playwright.description,
     source: "local",
     trust: "unverified",
     mcpServers: [
       {
-        name: "playwright",
-        url: playwrightMcp.mcpServers.playwright.url,
-        tools: tools as unknown as AgentPluginManifest["mcpServers"][number]["tools"],
+        name: playwright.name,
+        url: "stdio:" + playwright.name,
+        tools: (tools as unknown as AgentPluginManifest["mcpServers"][number]["tools"]).map((tool) =>
+          browserReads.has(tool.name)
+            ? {
+                ...tool,
+                policy: { ...tool.policy, effect: "read" },
+                planning: {
+                  ...tool.planning,
+                  prerequisites: ["First list tabs or navigate in this turn. Omit filename."],
+                },
+              }
+            : tool,
+        ),
       },
     ],
     skills: [{ name, description, id: name, assetId, revisionId: digest(JSON.stringify([sha256])), sha256 }],

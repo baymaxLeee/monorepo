@@ -130,23 +130,9 @@ type AgentPluginListItem struct {
 	StateRevision int64
 }
 
-// AgentPluginSelectionCandidate is the installed release projection used to build a
-// renderer-safe selector response. It intentionally excludes endpoint and grant data.
-type AgentPluginSelectionCandidate struct {
-	PluginID      string
-	DisplayName   string
-	Description   string
-	InstallPolicy AgentPluginInstallPolicy
-	Manifest      AgentPluginManifest
-}
-
-type AgentPluginSelectionOption struct {
-	PluginID          string
-	DisplayName       string
-	Description       string
-	SelectedByDefault bool
-	RequiresBindings  bool
-	CloudOnly         bool
+type AgentPluginRuntimeEntry struct {
+	PluginID         string
+	RequiresBindings bool
 }
 
 // AgentPluginRuntimeConfiguration is the revisioned, non-secret projection
@@ -154,10 +140,10 @@ type AgentPluginSelectionOption struct {
 type AgentPluginRuntimeConfiguration struct {
 	WorkspaceRevision int64
 	CatalogGeneration int64
-	Plugins           []AgentPluginSelectionOption
+	Plugins           []AgentPluginRuntimeEntry
 }
 
-// AgentPluginActivation is the only plugin input accepted from Chat/the renderer.
+// AgentPluginActivation is derived by an authorized product host.
 type AgentPluginActivation struct {
 	PluginID string            `json:"pluginId"`
 	Bindings map[string]string `json:"bindings,omitempty"`

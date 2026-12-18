@@ -147,7 +147,10 @@ export class ToolPolicy {
         category: "mcp-tool",
         mcpApprovalKey: policy.mcpApprovalKey,
         once: policy.mcpApprovalKey.session === false,
-        requirement: readOnly || closedWrite ? allowed : this.prompt("tool may cause an external side effect"),
+        requirement:
+          readOnly || closedWrite
+            ? allowed
+            : this.prompt(policy.mcpApprovalKey.notice ?? "tool may cause an external side effect"),
       };
     }
     if (policy?.execution === "client" && policy.effect !== "read" && policy.effect !== "none")

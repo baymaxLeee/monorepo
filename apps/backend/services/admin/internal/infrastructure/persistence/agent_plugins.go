@@ -69,23 +69,20 @@ func (r AgentPluginRepository) ListCatalog(ctx context.Context, tenantID, worksp
 	return result, nil
 }
 
-func (r AgentPluginRepository) ListPluginSelectionCandidates(ctx context.Context, tenantID, workspaceID string) ([]domain.AgentPluginSelectionCandidate, error) {
-	rows, err := sqlc.New(r.db()).ListPluginSelectionCandidates(ctx, sqlc.ListPluginSelectionCandidatesParams{
+func (r AgentPluginRepository) ListEnabledAgentPluginManifests(ctx context.Context, tenantID, workspaceID string) ([]domain.AgentPluginManifest, error) {
+	rows, err := sqlc.New(r.db()).ListEnabledAgentPluginManifests(ctx, sqlc.ListEnabledAgentPluginManifestsParams{
 		TenantID: tenantID, WorkspaceID: workspaceID,
 	})
 	if err != nil {
 		return nil, err
 	}
-	result := make([]domain.AgentPluginSelectionCandidate, 0, len(rows))
-	for _, row := range rows {
+	result := make([]domain.AgentPluginManifest, 0, len(rows))
+	for _, raw := range rows {
 		var manifest domain.AgentPluginManifest
-		if err = json.Unmarshal(row.ManifestJson, &manifest); err != nil {
-			return nil, fmt.Errorf("decode installed agent plugin release %s: %w", row.PluginID, err)
+		if err = json.Unmarshal(raw, &manifest); err != nil {
+			return nil, fmt.Errorf("decode installed agent plugin release: %w", err)
 		}
-		result = append(result, domain.AgentPluginSelectionCandidate{
-			PluginID: row.PluginID, DisplayName: row.DisplayName, Description: row.Description,
-			InstallPolicy: domain.AgentPluginInstallPolicy(row.InstallPolicy), Manifest: manifest,
-		})
+		result = append(result, manifest)
 	}
 	return result, nil
 }

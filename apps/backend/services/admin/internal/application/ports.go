@@ -37,7 +37,7 @@ type AgentPluginRepository interface {
 	Transaction(context.Context, func(AgentPluginRepository) error) error
 	GetCatalogEntry(context.Context, string) (domain.AgentPluginCatalogEntry, error)
 	ListCatalog(context.Context, string, string) ([]domain.AgentPluginListItem, error)
-	ListPluginSelectionCandidates(context.Context, string, string) ([]domain.AgentPluginSelectionCandidate, error)
+	ListEnabledAgentPluginManifests(context.Context, string, string) ([]domain.AgentPluginManifest, error)
 	UpsertCatalogEntry(context.Context, domain.AgentPluginCatalogEntry) error
 	CatalogGeneration(context.Context, bool) (int64, error)
 	BumpCatalogGeneration(context.Context, time.Time) (int64, error)

@@ -79,24 +79,20 @@ func (r *pluginTestRepository) ListCatalog(_ context.Context, tenantID, workspac
 	return result, nil
 }
 
-func (r *pluginTestRepository) ListPluginSelectionCandidates(_ context.Context, tenantID, workspaceID string) ([]domain.AgentPluginSelectionCandidate, error) {
+func (r *pluginTestRepository) ListEnabledAgentPluginManifests(_ context.Context, tenantID, workspaceID string) ([]domain.AgentPluginManifest, error) {
 	ids := make([]string, 0, len(r.catalog))
 	for id := range r.catalog {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	result := make([]domain.AgentPluginSelectionCandidate, 0, len(ids))
+	result := make([]domain.AgentPluginManifest, 0, len(ids))
 	for _, id := range ids {
 		catalog := r.catalog[id]
 		installation, installed := r.installations[installationKey(tenantID, workspaceID, id)]
 		if !installed || !installation.Enabled || !catalog.Listed || catalog.Availability != "available" || catalog.InstallPolicy == domain.AgentPluginNotAvailable {
 			continue
 		}
-		result = append(result, domain.AgentPluginSelectionCandidate{
-			PluginID: id, DisplayName: catalog.DisplayName, Description: catalog.Description,
-			InstallPolicy: catalog.InstallPolicy,
-			Manifest:      r.releases[releaseKey(id, installation.ReleaseDigest)],
-		})
+		result = append(result, r.releases[releaseKey(id, installation.ReleaseDigest)])
 	}
 	return result, nil
 }
@@ -265,7 +261,47 @@ func TestAgentPluginInstallResolveAndSecretGrantLifecycle(t *testing.T) {
 	}
 }
 
-func TestAgentPluginSelectionOptionsUseInstalledReleaseAndExposeOnlySelectionPolicy(t *testing.T) {
+func TestWorkspaceDefaultsRespectConfigurationAndScope(t *testing.T) {
+	ctx := t.Context()
+	service, repository, canvas := testAgentPluginService(t)
+	actor := Actor{UserID: "user", TenantID: "tenant", WorkspaceID: "workspace", WorkspaceRole: "workspace_admin"}
+
+	// A workspace secret is never inferred, even for a default system release.
+	catalog := repository.catalog[canvas.ID]
+	catalog.InstallPolicy = domain.AgentPluginInstalledByDefault
+	repository.catalog[canvas.ID] = catalog
+	if config, err := service.RuntimeConfiguration(ctx, actor); err != nil || len(config.Plugins) != 0 {
+		t.Fatalf("activated an unconfigured release: %+v, %v", config, err)
+	}
+	canvas.MCPServers[0].SecretHeaders = nil
+	canvas, err := SealAgentPluginManifest(canvas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.ReconcileSystemReleases(ctx, []AgentPluginReleaseSeed{{Catalog: catalog, Manifest: canvas}}); err != nil {
+		t.Fatal(err)
+	}
+	items, err := service.List(ctx, actor)
+	if err != nil || len(items) != 1 || !items[0].Installed || !items[0].Enabled {
+		t.Fatalf("default installation missing: %+v, %v", items, err)
+	}
+	config, err := service.RuntimeConfiguration(ctx, actor)
+	if err != nil || config.WorkspaceRevision != items[0].StateRevision || len(config.Plugins) != 1 || !config.Plugins[0].RequiresBindings {
+		t.Fatalf("default release drifted: %+v, %v", config, err)
+	}
+	if err := service.Uninstall(ctx, actor, canvas.ID); err != nil {
+		t.Fatal(err)
+	}
+	if config, err := service.RuntimeConfiguration(ctx, actor); err != nil || len(config.Plugins) != 0 {
+		t.Fatalf("reinstalled a removed release: %+v, %v", config, err)
+	}
+	actor.TenantID = "another-tenant"
+	if config, err := service.RuntimeConfiguration(ctx, actor); err != nil || len(config.Plugins) != 1 {
+		t.Fatalf("workspace decision crossed tenants: %+v, %v", config, err)
+	}
+}
+
+func TestAgentPluginRuntimeConfigurationUsesInstalledRelease(t *testing.T) {
 	service, _, installedRelease := testAgentPluginService(t)
 	actor := Actor{UserID: "user", TenantID: "tenant", WorkspaceID: "workspace", WorkspaceRole: "workspace_admin"}
 	installedRelease.MCPServers[0].RequiredBindings = nil
@@ -330,16 +366,9 @@ func TestAgentPluginSelectionOptionsUseInstalledReleaseAndExposeOnlySelectionPol
 	if _, err = service.ResolveAtRevision(t.Context(), actor, []domain.AgentPluginActivation{{PluginID: installedRelease.ID}}, configuration.WorkspaceRevision, configuration.CatalogGeneration+1); err == nil {
 		t.Fatal("stale agent plugin catalog generation was accepted")
 	}
-	options, err := service.ListSelectionOptions(context.Background(), actor)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []domain.AgentPluginSelectionOption{{
-		PluginID: installedRelease.ID, DisplayName: latestRelease.DisplayName, Description: latestRelease.Description,
-		SelectedByDefault: true, RequiresBindings: false, CloudOnly: true,
-	}}
-	if !reflect.DeepEqual(options, want) {
-		t.Fatalf("selection options = %#v, want %#v", options, want)
+	want := []domain.AgentPluginRuntimeEntry{{PluginID: installedRelease.ID, RequiresBindings: false}}
+	if !reflect.DeepEqual(configuration.Plugins, want) {
+		t.Fatalf("runtime plugins = %#v, want %#v", configuration.Plugins, want)
 	}
 }
 
@@ -508,9 +537,6 @@ func TestExternalAgentPluginPublicationRequiresSuperAdminAndNeverInstalls(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snapshot, deviceErr := service.ResolveForDevice(t.Context(), workspaceAdmin, []domain.AgentPluginActivation{resolved.Plugins[0].Activation}); deviceErr == nil || len(snapshot.ConnectionGrants) != 0 {
-		t.Fatal("device received installation secrets")
-	}
 	for header := range resolved.ConnectionGrants[0].Headers {
 		if strings.HasPrefix(strings.ToLower(header), "x-auth-") || strings.EqualFold(header, "X-Caller-Service") {
 			t.Fatalf("external MCP received internal identity header %s", header)
@@ -540,38 +566,5 @@ func TestImmutableReleaseSurvivesJSONBKeyReordering(t *testing.T) {
 	manifest.MCPServers[0].Tools[0].InputSchema = json.RawMessage(`{"additionalProperties": false, "type": "object", "properties": {}}`)
 	if err := ValidateAgentPluginManifest(manifest); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestDevicePluginResolution(t *testing.T) {
-	service, _, system := testAgentPluginService(t)
-	actor := Actor{UserID: "user", TenantID: "tenant", WorkspaceID: "workspace", WorkspaceRole: "workspace_admin"}
-	_, err := service.Install(t.Context(), actor, InstallAgentPluginInput{PluginID: system.ID, Enabled: true, Secrets: map[string]string{"access_token": "secret"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	activation := domain.AgentPluginActivation{PluginID: system.ID, Bindings: map[string]string{"project_id": "p", "canvas_id": "c"}}
-	if _, err = service.ResolveForDevice(t.Context(), actor, []domain.AgentPluginActivation{activation}); err == nil {
-		t.Fatal("system plugin available to device")
-	}
-	external := testAgentPluginManifest(t, "public@example", "search")
-	external.Source = domain.AgentPluginSourceExternalMCP
-	external.Trust = domain.AgentPluginTrustUnverified
-	external.Digest = ""
-	external.MCPServers[0].Tools[0].Policy.Trust = "open-world"
-	external.MCPServers[0].SecretHeaders = nil
-	_, release, err := service.PublishRelease(t.Context(), Actor{Roles: map[string]bool{"super_admin": true}}, PublishAgentPluginInput{
-		Manifest: external, InstallPolicy: domain.AgentPluginAvailable, Availability: "available", Listed: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = service.Install(t.Context(), actor, InstallAgentPluginInput{PluginID: release.ID, Enabled: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	activation.PluginID = release.ID
-	result, err := service.ResolveForDevice(t.Context(), actor, []domain.AgentPluginActivation{activation})
-	if err != nil || len(result.Plugins) != 1 || result.Plugins[0].Manifest.ID != release.ID {
-		t.Fatalf("invalid device resolution: %v", err)
 	}
 }

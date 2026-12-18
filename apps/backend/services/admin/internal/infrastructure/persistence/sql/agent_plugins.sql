@@ -32,13 +32,8 @@ LEFT JOIN agent_plugin_installations AS installation
 WHERE catalog.listed
 ORDER BY catalog.display_name, catalog.id;
 
--- name: ListPluginSelectionCandidates :many
-SELECT
-    catalog.id AS plugin_id,
-    catalog.display_name,
-    catalog.description,
-    catalog.install_policy,
-    release.manifest_json
+-- name: ListEnabledAgentPluginManifests :many
+SELECT release.manifest_json
 FROM agent_plugin_installations AS installation
 JOIN agent_plugin_catalog AS catalog
     ON catalog.id = installation.plugin_id

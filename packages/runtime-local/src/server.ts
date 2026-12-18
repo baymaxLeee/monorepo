@@ -1,6 +1,7 @@
 import {
   constants,
   copyFileSync,
+  cpSync,
   existsSync,
   linkSync,
   lstatSync,
@@ -214,6 +215,10 @@ function start() {
   }
   for (const file of ["supervisor", "runtime-worker.cjs", "file-worker.cjs"])
     copyFileSync(join(__dirname, file), join(runtime, file), constants.COPYFILE_FICLONE);
+  cpSync(join(__dirname, "playwright-mcp"), join(runtime, "playwright-mcp"), {
+    recursive: true,
+    mode: constants.COPYFILE_FICLONE,
+  });
   let connections = 0;
   function idle() {
     if (connections) return;

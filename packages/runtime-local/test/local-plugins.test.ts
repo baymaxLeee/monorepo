@@ -13,15 +13,50 @@ it("registers browser tools and the inspection skill offline, without reading us
     validateResolvedSnapshot(snapshot);
     expect(snapshot.plugins.map((p) => p.manifest.id)).toEqual(["playwright@local"]);
     const [server] = snapshot.plugins[0].manifest.mcpServers;
-    expect(server.url).toBe("http://127.0.0.1:8931/mcp");
+    expect(server.url).toBe("stdio:playwright");
     expect(server.tools.map((t) => t.name)).toEqual(
-      expect.arrayContaining(["browser_navigate", "browser_snapshot", "browser_click", "browser_take_screenshot"]),
+      expect.arrayContaining([
+        "browser_navigate",
+        "browser_snapshot",
+        "browser_click",
+        "browser_take_screenshot",
+        "browser_mouse_click_xy",
+        "browser_mouse_wheel",
+      ]),
     );
-    for (const tool of server.tools) expect(tool.policy).toMatchObject({ effect: "unknown", trust: "open-world" });
-    expect(await bodies.get("playwright@local:i18n-inspect")?.loadBody()).toContain("browser_snapshot");
+    for (const tool of server.tools) {
+      const read = ["browser_snapshot", "browser_take_screenshot", "browser_find", "browser_wait_for"].includes(
+        tool.name,
+      );
+      expect(tool.policy).toMatchObject({ effect: read ? "read" : "unknown", trust: "open-world" });
+    }
+    const skill = await bodies.get("playwright@local:i18n-inspect")?.loadBody();
+    expect(skill).toContain("browser_tabs");
+    expect(skill).toContain("ask_user");
+    expect(skill).toContain("browser_snapshot");
+    expect(skill).not.toMatch(/just playwright-mcp|COMER_PASS_/);
     expect(fetch).not.toHaveBeenCalled();
   } finally {
     fetch.mockRestore();
+  }
+});
+
+it("cannot route a bundled command through a cloud plugin or a user-provided endpoint", async () => {
+  const local = await defaultLocalPlugins(signal);
+  const manifest = local.plugins[0]!.manifest;
+  for (const source of ["external-mcp", "system"] as const) {
+    expect(() =>
+      validateResolvedSnapshot({
+        ...local,
+        plugins: [{ manifest: { ...manifest, source }, activation: { pluginId: manifest.id } }],
+      }),
+    ).toThrow(/HTTP/);
+  }
+  for (const url of ["stdio:unexpected", "http://127.0.0.1:8931/mcp"]) {
+    const unsafe = { ...manifest, mcpServers: [{ ...manifest.mcpServers[0]!, url }] };
+    expect(() =>
+      validateResolvedSnapshot({ ...local, plugins: [{ manifest: unsafe, activation: { pluginId: manifest.id } }] }),
+    ).toThrow();
   }
 });
 

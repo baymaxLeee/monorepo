@@ -1,3 +1,4 @@
+import type { MCPClient, MCPTransport } from "@ai-sdk/mcp";
 import type { JSONSchema7 } from "@ai-sdk/provider";
 
 import type { AgentToolManifest, AgentToolPlanning, AgentToolPolicy } from "../tools/core/types.js";
@@ -5,7 +6,7 @@ import type { AgentToolManifest, AgentToolPlanning, AgentToolPolicy } from "../t
 export type PluginSourceKind = "system" | "external-mcp" | "local";
 export type PluginTrustLevel = "system" | "verified" | "unverified";
 
-/** User-owned selection. Endpoints, credentials and tool policy never enter this shape. */
+/** Host-authorized activation. Endpoints, credentials and tool policy never enter this shape. */
 export interface PluginActivation {
   /** Stable `name@marketplace` identity selected by the product host. */
   pluginId: string;
@@ -45,14 +46,14 @@ export interface McpToolContribution {
 export interface McpServerContribution {
   /** Stable server namespace across plugin releases. */
   name: string;
-  /** Admin-resolved fixed endpoint. It is never accepted from Chat or the renderer. */
+  /** Fixed HTTP endpoint, or a stdio:<server name> identity owned by the local host. */
   url: string;
   requiredBindings?: readonly string[];
   optionalBindings?: readonly string[];
   tools: readonly McpToolContribution[];
 }
 
-/** Immutable, digest-addressed release manifest governed by Admin or the local installer. */
+/** Immutable, digest-addressed release manifest governed by Admin or the local host. */
 export interface AgentPluginManifest {
   schemaVersion: 1;
   id: string;
@@ -82,7 +83,7 @@ export interface ResolvedPluginActivation {
 /**
  * Trusted, Turn-frozen resolution result. Runtime persists the manifest/activation projection and
  * keeps connection grants in memory only. Every host obtains this shape through a trusted resolver;
- * Chat and browser renderers only carry PluginActivation.
+ * renderers do not supply activations or receive grants.
  */
 export interface ResolvedTurnPluginSnapshot {
   schemaVersion: 1;
@@ -123,7 +124,22 @@ export type PluginRuntimeEvent =
       tools: readonly string[];
     };
 
+export interface LocalMcpConnection {
+  client: MCPClient;
+  validateRead(name: string, input: unknown): void;
+  release(discard: boolean): Promise<void>;
+}
+
 export interface PluginRuntimeOptions {
+  /** The local host owns the process. Each Turn acquires exclusive access and verifies the inventory. */
+  localMcp?: {
+    readonly approvalNotice: string;
+    acquire(
+      pluginId: string,
+      serverName: string,
+      connect: (transport: MCPTransport) => Promise<MCPClient>,
+    ): Promise<LocalMcpConnection>;
+  };
   observe?: (event: PluginRuntimeEvent) => void | Promise<void>;
   onUncaughtError?: (error: unknown) => void;
 }

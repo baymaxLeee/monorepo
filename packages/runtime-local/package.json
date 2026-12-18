@@ -21,6 +21,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@ai-sdk/mcp": "catalog:",
     "@ai-sdk/provider": "catalog:",
     "@repo/platform-client": "workspace:*",
     "@repo/runtime-core": "workspace:*",
@@ -30,6 +31,7 @@
     "zod": "catalog:"
   },
   "devDependencies": {
+    "@playwright/mcp": "catalog:",
     "@rspack/core": "catalog:",
     "@swc/helpers": "catalog:",
     "@types/node": "^24.0.0",

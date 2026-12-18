@@ -36,7 +36,10 @@ flowchart TB
     A --> Model[模型和工具端口]
     Model --> Server
     A --> OS[原生 supervisor / 文件 helper]
-    A -->|首次调用浏览器工具| Browser[本机 Playwright MCP]
+    A -->|按轮独占 stdio 连接| Browser[Playwright MCP]
+    Browser -->|Chrome 扩展授权| Tab[用户选定的标签页]
+    Browser -->|无可用扩展配置| Window[专用 Chrome 窗口]
+    Window --> Profile[(A 的 browser-profile)]
     A -. 调用 .-> Core[packages/runtime-core]
     B -. 调用 .-> Core
     Cloud[云端 Runtime] -. 调用 .-> Core
@@ -56,7 +59,7 @@ flowchart TB
 
 [私有 IPC](../../packages/runtime-local/src/worker-protocol.ts)只在同包的宿主与 worker 间使用。`open` 和 `close` 只控制进程内资源。[会话命令表](../../packages/runtime-local/src/session-commands.ts)从同一处推导参数和返回类型，套接字入口和 worker 分别校验参数。未知命令、参数不合法、方法与响应不一致都只拒绝对应命令。平台返回的 JSON 在 worker 按能力校验。
 
-两端使用[同一构建入口](../../packages/runtime-local/scripts/build.mjs)产出私有 Node、服务、worker、文件 helper、原生监督程序及授权声明。可以分别发行，两份安装包共用同一套发现规则。客户端版本与[协议版本](../../schemas/desktop/app-server.ts)独立。变更方法或数据结构导致旧端无法正常调用时，必须提升协议版本。
+两端使用[同一构建入口](../../packages/runtime-local/scripts/build.mjs)产出私有 Node、服务、worker、文件 helper、原生监督程序、Playwright MCP 及授权声明。可以分别发行，两份安装包共用同一套发现规则。客户端版本与[协议版本](../../schemas/desktop/app-server.ts)独立。变更方法或数据结构导致旧端无法正常调用时，必须提升协议版本。
 
 ## 冷启动和排他
 
@@ -77,7 +80,7 @@ flowchart TB
 - Desktop 通过原生选择器授权项目。CLI 首次发送新会话消息时授权启动目录或 `--workspace` 指定的目录，按实际路径提交，不向上查找仓库根目录。待使用授权只属于发起连接。创建时宿主复核实际路径。加入已有会话沿用分区内的项目记录，不为启动目录发放新授权。模型、文件和工具权限分别校验，目录授权不会替代工具审批。
 - [RuntimeHost](../../packages/runtime-local/src/host-runtime.ts)按[允许的操作](../../packages/runtime-local/src/auth.ts)选择平台路径与请求头。IAM 登录凭据只留在可信宿主。分区 worker 通过受限 IPC 请求配置、采样或工具操作，不获得通用网络代理。刷新凭据不进入命令环境、preload、renderer 或 journal。
 - 模型配置来自 AI Gateway 的公开能力。worker 冻结去密绑定并发布设置，系统指令由[共享内核](agent-runtime.md#contextinstructions-与-compaction)生成一次。[本地恢复](../../packages/runtime-local/src/runtime/recovery-snapshot.ts)的上下文来源摘要覆盖模型绑定、客户端能力和插件，完整指令另行校验。旧摘要不匹配的待恢复 Turn 拒绝继续执行，历史记录保留。发送前核算最终请求 UTF-8 字节数，平台独立校验。每条流将请求 ID 绑定到 worker 实例和取消信号，按消费速度读取。取消、替换、失败和正常终态都释放 reader、定时器和映射，迟到结果不能投递到新实例。详见[模型传输设计](sandbox-execution-modes.md#本地推理与-provider-凭据)。
-- [内置 Playwright 插件](agent-plugins.md)由本机 worker 默认装载，首次调用时校验服务清单。网络搜索与[媒体任务](durable-execution.md)由 Tools 执行。本机持有 Call、工作区发布和取消权。
+- [内置 Playwright 插件](agent-plugins.md)由本机 worker 默认装载。每轮首次执行时独占连接并校验服务清单。等待人工登录时保留连接。个人 Chrome 扩展每轮授权，专用 Chrome 由分区复用，最后一个客户端退出后关闭进程，保留分区内的浏览器配置。网络搜索与[媒体任务](durable-execution.md)由 Tools 执行。本机持有 Call、工作区发布和取消权。
 
 ## 持久化基线
 

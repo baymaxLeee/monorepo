@@ -16,7 +16,7 @@ import (
 var systemPlugins []byte
 
 // PublishPlugins resolves deployment-specific endpoints before sealing both releases.
-// Workspace installations and per-conversation activations remain operator/user choices.
+// Bootstrap publishes defaults without overwriting workspace decisions.
 func PublishPlugins(ctx context.Context, service application.AgentPluginService, knowledgeURL, canvasURL string) error {
 	seeds, err := systemReleases(knowledgeURL, canvasURL)
 	if err != nil {
@@ -63,7 +63,7 @@ func systemReleases(knowledgeURL, canvasURL string) ([]application.AgentPluginRe
 		}
 		seeds = append(seeds, application.AgentPluginReleaseSeed{Manifest: release, Catalog: domain.AgentPluginCatalogEntry{
 			ID: release.ID, DisplayName: release.DisplayName, Description: release.Description, Source: release.Source, Trust: release.Trust,
-			InstallPolicy: domain.AgentPluginAvailable, Availability: "available", Listed: true,
+			InstallPolicy: domain.AgentPluginInstalledByDefault, Availability: "available", Listed: true,
 		}})
 	}
 	return seeds, nil

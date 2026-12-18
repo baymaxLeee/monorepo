@@ -209,32 +209,62 @@ func (s AgentPluginService) List(ctx context.Context, actor Actor) ([]domain.Age
 	if err := requireAgentPluginScope(actor, false); err != nil {
 		return nil, err
 	}
-	return s.Repository.ListCatalog(ctx, actor.TenantID, actor.WorkspaceID)
+	var items []domain.AgentPluginListItem
+	err := s.Repository.Transaction(ctx, func(repository AgentPluginRepository) error {
+		if _, err := s.lockWorkspace(ctx, repository, actor); err != nil {
+			return err
+		}
+		var err error
+		items, err = repository.ListCatalog(ctx, actor.TenantID, actor.WorkspaceID)
+		return err
+	})
+	return items, err
 }
 
-func (s AgentPluginService) ListSelectionOptions(ctx context.Context, actor Actor) ([]domain.AgentPluginSelectionOption, error) {
-	if err := requireAgentPluginScope(actor, false); err != nil {
-		return nil, err
+// Revision one is an untouched workspace. The row lock serializes first use
+// with explicit admin changes. Uninstall also advances the revision, so a
+// subsequent read or re-publish can never silently reinstall a removed plugin.
+func (s AgentPluginService) lockWorkspace(ctx context.Context, repository AgentPluginRepository, actor Actor) (int64, error) {
+	revision, err := repository.WorkspaceRevision(ctx, actor.TenantID, actor.WorkspaceID, true)
+	if err != nil || revision != 1 {
+		return revision, err
 	}
-	candidates, err := s.Repository.ListPluginSelectionCandidates(ctx, actor.TenantID, actor.WorkspaceID)
+	items, err := repository.ListCatalog(ctx, actor.TenantID, actor.WorkspaceID)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
-	return pluginSelectionOptions(candidates), nil
-}
-
-func pluginSelectionOptions(candidates []domain.AgentPluginSelectionCandidate) []domain.AgentPluginSelectionOption {
-	result := make([]domain.AgentPluginSelectionOption, 0, len(candidates))
-	for _, candidate := range candidates {
-		requiresBindings := requiresResourceBindings(candidate.Manifest)
-		result = append(result, domain.AgentPluginSelectionOption{
-			PluginID: candidate.PluginID, DisplayName: candidate.DisplayName, Description: candidate.Description,
-			SelectedByDefault: candidate.InstallPolicy == domain.AgentPluginInstalledByDefault && !requiresBindings,
-			RequiresBindings:  requiresBindings,
-			CloudOnly:         candidate.Manifest.Source == domain.AgentPluginSourceSystem || candidate.Manifest.Trust == domain.AgentPluginTrustSystem || len(candidate.Manifest.Skills) > 0,
-		})
+	now := s.now()
+	for _, item := range items {
+		catalog := item.Catalog
+		if item.Installed || !catalog.Listed || catalog.Availability != "available" ||
+			catalog.InstallPolicy != domain.AgentPluginInstalledByDefault ||
+			catalog.Source != domain.AgentPluginSourceSystem || catalog.Trust != domain.AgentPluginTrustSystem ||
+			validateInstallationValues(item.Manifest, nil, nil) != nil {
+			continue
+		}
+		if item.Manifest.ID != catalog.ID || item.Manifest.Digest != catalog.LatestReleaseDigest ||
+			item.Manifest.Source != catalog.Source || item.Manifest.Trust != catalog.Trust {
+			return 0, fmt.Errorf("inconsistent default release for %s", catalog.ID)
+		}
+		if err := ValidateAgentPluginManifest(item.Manifest); err != nil {
+			return 0, err
+		}
+		if revision == 1 {
+			revision, err = repository.BumpWorkspaceRevision(ctx, actor.TenantID, actor.WorkspaceID, now)
+			if err != nil {
+				return 0, err
+			}
+		}
+		if err = repository.SaveInstallation(ctx, domain.AgentPluginInstallation{
+			TenantID: actor.TenantID, WorkspaceID: actor.WorkspaceID, PluginID: catalog.ID,
+			ReleaseDigest: item.Manifest.Digest, Enabled: true, Revision: revision,
+			Config: map[string]string{}, EncryptedSecrets: map[string]string{},
+			InstalledBy: "system", UpdatedBy: "system", CreatedAt: now, UpdatedAt: now,
+		}); err != nil {
+			return 0, err
+		}
 	}
-	return result
+	return revision, nil
 }
 
 // RuntimeConfiguration returns the installed and enabled plugin IDs that a
@@ -246,7 +276,7 @@ func (s AgentPluginService) RuntimeConfiguration(ctx context.Context, actor Acto
 	}
 	var configuration domain.AgentPluginRuntimeConfiguration
 	err := s.Repository.Transaction(ctx, func(repository AgentPluginRepository) error {
-		revision, err := repository.WorkspaceRevision(ctx, actor.TenantID, actor.WorkspaceID, true)
+		revision, err := s.lockWorkspace(ctx, repository, actor)
 		if err != nil {
 			return err
 		}
@@ -254,14 +284,20 @@ func (s AgentPluginService) RuntimeConfiguration(ctx context.Context, actor Acto
 		if err != nil {
 			return err
 		}
-		candidates, err := repository.ListPluginSelectionCandidates(ctx, actor.TenantID, actor.WorkspaceID)
+		manifests, err := repository.ListEnabledAgentPluginManifests(ctx, actor.TenantID, actor.WorkspaceID)
 		if err != nil {
 			return err
+		}
+		plugins := make([]domain.AgentPluginRuntimeEntry, 0, len(manifests))
+		for _, manifest := range manifests {
+			plugins = append(plugins, domain.AgentPluginRuntimeEntry{
+				PluginID: manifest.ID, RequiresBindings: requiresResourceBindings(manifest),
+			})
 		}
 		configuration = domain.AgentPluginRuntimeConfiguration{
 			WorkspaceRevision: revision,
 			CatalogGeneration: catalogGeneration,
-			Plugins:           pluginSelectionOptions(candidates),
+			Plugins:           plugins,
 		}
 		return nil
 	})
@@ -298,7 +334,7 @@ func (s AgentPluginService) Install(ctx context.Context, actor Actor, input Inst
 		if err = validateInstallationValues(manifest, input.Config, input.Secrets); err != nil {
 			return err
 		}
-		if _, err = repository.WorkspaceRevision(ctx, actor.TenantID, actor.WorkspaceID, true); err != nil {
+		if _, err = s.lockWorkspace(ctx, repository, actor); err != nil {
 			return err
 		}
 		existing, getErr := repository.GetInstallation(ctx, actor.TenantID, actor.WorkspaceID, input.PluginID)
@@ -348,7 +384,7 @@ func (s AgentPluginService) SetEnabled(ctx context.Context, actor Actor, pluginI
 	}
 	var result domain.AgentPluginInstallation
 	err := s.Repository.Transaction(ctx, func(repository AgentPluginRepository) error {
-		if _, err := repository.WorkspaceRevision(ctx, actor.TenantID, actor.WorkspaceID, true); err != nil {
+		if _, err := s.lockWorkspace(ctx, repository, actor); err != nil {
 			return err
 		}
 		installation, err := repository.GetInstallation(ctx, actor.TenantID, actor.WorkspaceID, pluginID)
@@ -384,7 +420,7 @@ func (s AgentPluginService) Uninstall(ctx context.Context, actor Actor, pluginID
 		return err
 	}
 	return s.Repository.Transaction(ctx, func(repository AgentPluginRepository) error {
-		if _, err := repository.WorkspaceRevision(ctx, actor.TenantID, actor.WorkspaceID, true); err != nil {
+		if _, err := s.lockWorkspace(ctx, repository, actor); err != nil {
 			return err
 		}
 		deleted, err := repository.DeleteInstallation(ctx, actor.TenantID, actor.WorkspaceID, pluginID)
@@ -410,18 +446,6 @@ func (s AgentPluginService) Resolve(ctx context.Context, actor Actor, activation
 }
 
 func (s AgentPluginService) ResolveAtRevision(ctx context.Context, actor Actor, activations []domain.AgentPluginActivation, expectedWorkspaceRevision, expectedCatalogGeneration int64) (domain.ResolvedAgentPluginSnapshot, error) {
-	return s.resolve(ctx, actor, activations, expectedWorkspaceRevision, expectedCatalogGeneration, false)
-}
-
-// ResolveForDevice never materializes a workload grant or decrypts an installation secret.
-func (s AgentPluginService) ResolveForDevice(ctx context.Context, actor Actor, activations []domain.AgentPluginActivation) (domain.ResolvedAgentPluginSnapshot, error) {
-	if len(activations) == 0 {
-		return domain.ResolvedAgentPluginSnapshot{}, BadRequest("explicit plugin selection required")
-	}
-	return s.resolve(ctx, actor, activations, 0, 0, true)
-}
-
-func (s AgentPluginService) resolve(ctx context.Context, actor Actor, activations []domain.AgentPluginActivation, expectedWorkspaceRevision, expectedCatalogGeneration int64, device bool) (domain.ResolvedAgentPluginSnapshot, error) {
 	if err := requireAgentPluginScope(actor, true); err != nil {
 		return domain.ResolvedAgentPluginSnapshot{}, err
 	}
@@ -439,7 +463,7 @@ func (s AgentPluginService) resolve(ctx context.Context, actor Actor, activation
 	var catalogGeneration int64
 	err := s.Repository.Transaction(ctx, func(repository AgentPluginRepository) error {
 		var err error
-		workspaceRevision, err = repository.WorkspaceRevision(ctx, actor.TenantID, actor.WorkspaceID, true)
+		workspaceRevision, err = s.lockWorkspace(ctx, repository, actor)
 		if err != nil {
 			return err
 		}
@@ -481,16 +505,6 @@ func (s AgentPluginService) resolve(ctx context.Context, actor Actor, activation
 			}
 			if err = validateActivation(manifest, activation); err != nil {
 				return err
-			}
-			if device {
-				if manifest.Source == domain.AgentPluginSourceSystem || manifest.Trust == domain.AgentPluginTrustSystem || len(installation.EncryptedSecrets) != 0 {
-					return Forbidden("plugin requires server-side authorization")
-				}
-				for _, server := range manifest.MCPServers {
-					if len(server.SecretHeaders) != 0 {
-						return Forbidden("plugin requires server-side authorization")
-					}
-				}
 			}
 			secrets, err := s.decryptSecrets(installation.EncryptedSecrets)
 			if err != nil {
