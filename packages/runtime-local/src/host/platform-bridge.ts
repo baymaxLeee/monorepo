@@ -3,7 +3,6 @@ import { webSearchInputSchema } from "@repo/runtime-core";
 import { z } from "zod";
 
 import type { LocalEvent } from "../../contracts/bridge.generated";
-import { pluginActivation } from "../session-commands";
 import type { PlatformRequest, TransportRequest, TransportResponse } from "../worker-protocol";
 import { mediaTransport } from "./media-transport";
 import { openModelStream } from "./model-transport";
@@ -15,7 +14,6 @@ type ActiveRequest = {
   cancel?: () => Promise<unknown>;
 };
 const config = z.object({ providerId: z.string().min(1).max(32) });
-const plugins = z.strictObject({ activations: z.array(pluginActivation) });
 
 export class PlatformBridge {
   private readonly requests = new Map<string, ActiveRequest>();
@@ -69,7 +67,7 @@ export class PlatformBridge {
             type: "response",
             id,
             error: await rejectedResponseMessage(response),
-            ...((message.method === "config" || message.method === "plugins") && { capabilityStatus: response.status }),
+            ...(message.method === "config" && { capabilityStatus: response.status }),
           });
       })
       .catch((error: unknown) =>
@@ -89,13 +87,6 @@ export class PlatformBridge {
           signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
         });
       }
-      case "plugins":
-        return this.fetchApi("/api/admin-server/agent-plugins/resolve", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(plugins.parse(request.payload)),
-          signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
-        });
       case "web-search":
         return requestSearch(this.tools, webSearchInputSchema.parse(request.payload), signal);
       case "media": {

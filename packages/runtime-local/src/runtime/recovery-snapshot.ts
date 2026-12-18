@@ -7,11 +7,7 @@ import {
   type TurnInstructionSnapshot,
 } from "@repo/runtime-core";
 
-import type {
-  LocalClientCapabilities,
-  LocalPluginActivation,
-  LocalSessionSnapshot,
-} from "../../contracts/bridge.generated";
+import type { LocalClientCapabilities, LocalSessionSnapshot } from "../../contracts/bridge.generated";
 import type { InferenceConfig } from "../../contracts/inference.generated";
 
 export type LocalRecoveryOperation = "delivery" | "regenerate";
@@ -56,7 +52,10 @@ export function localRecoverySnapshot(
   return {
     execution: {
       operation,
-      pluginActivations: structuredClone(session.pluginActivations),
+      pluginActivations: capabilities.plugins.plugins.map(({ activation, manifest }) => ({
+        ...structuredClone(activation),
+        ...(manifest.source === "local" ? { origin: "local" as const } : {}),
+      })),
       contextSourceDigest: contextSourceDigest({
         clientCapabilities: session.clientCapabilities,
         ...capabilities,
@@ -73,22 +72,11 @@ export function restoreLocalRecoverySnapshot(
   session: LocalSessionSnapshot,
   snapshot: PersistedTurnRecoverySnapshot,
 ): LocalRecoveryOperation {
-  const pluginActivations: LocalPluginActivation[] = snapshot.execution.pluginActivations.map((activation) => {
-    if (activation.origin !== undefined && activation.origin !== "local") {
-      throw new Error("Local recovery contains an invalid plugin origin");
-    }
-    return {
-      pluginId: activation.pluginId,
-      ...(activation.origin ? { origin: activation.origin } : {}),
-      ...(activation.bindings ? { bindings: structuredClone(activation.bindings) } : {}),
-    };
-  });
   const capabilities = snapshot.execution.clientCapabilities;
   if (capabilities?.uiAgent !== undefined && capabilities.uiAgent !== "ui-sdk") {
     throw new Error("Local recovery contains an invalid client capability");
   }
   const clientCapabilities: LocalClientCapabilities = capabilities?.uiAgent === "ui-sdk" ? { uiAgent: "ui-sdk" } : {};
-  session.pluginActivations = pluginActivations;
   session.clientCapabilities = clientCapabilities;
   return snapshot.execution.operation;
 }

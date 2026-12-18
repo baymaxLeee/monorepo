@@ -46,7 +46,6 @@ const snapshot: LocalSessionSnapshot = {
   updatedAt: "",
   historyCursor: null,
   contextUsage: null,
-  pluginActivations: [],
   branches: [],
   interactionBindings: [],
   pendingInputs: [],

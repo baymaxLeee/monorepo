@@ -173,7 +173,6 @@ function fixture(status: LocalSessionSnapshot["status"] = "idle", segment: Local
     providerId: "provider",
     reasoningEffort: "medium",
     authorizationMode: "ask-for-approval",
-    pluginActivations: [],
     status,
     error: null,
     turnId: status === "idle" ? null : "turn",

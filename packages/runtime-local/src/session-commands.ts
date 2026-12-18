@@ -14,10 +14,7 @@ import {
 import { importAttachmentRequest, workspaceFileRequest } from "./runtime/attachments";
 import type { LocalSessionManager } from "./runtime/session-manager";
 
-type SessionMethod = Exclude<
-  LocalMethod,
-  "initialize" | "authorize" | "disconnect" | "listLocalPlugins" | "importLocalPlugin" | "grantWorkspace"
->;
+type SessionMethod = Exclude<LocalMethod, "initialize" | "authorize" | "disconnect" | "grantWorkspace">;
 const id = z.uuid();
 const workspace = z.string().min(1).max(4096);
 const authorizationMode = z.enum(["ask-for-approval", "risk-based-approval", "full-access"]);
@@ -27,24 +24,6 @@ const modelBinding = {
 };
 const file = z.strictObject({ id, path: z.string().max(4096) });
 const parts = z.unknown().transform(parseLocalUserMessageParts);
-export const pluginActivation = z.strictObject({
-  pluginId: z
-    .string()
-    .min(3)
-    .max(129)
-    .regex(/^[a-z0-9._-]+@[a-z0-9._-]+$/),
-  bindings: z
-    .record(
-      z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),
-      z
-        .string()
-        .min(1)
-        .max(256)
-        .refine((value) => !/[\u0000-\u001f\u007f]/u.test(value)),
-    )
-    .optional(),
-});
-
 function operation<P, R>(schema: z.ZodType<P>, handler: (runtime: LocalSessionManager, params: P) => R) {
   return { schema, execute: (runtime: LocalSessionManager, input: unknown) => handler(runtime, schema.parse(input)) };
 }
@@ -65,16 +44,9 @@ const commands = {
       workspace,
       ...modelBinding,
       authorizationMode,
-      pluginActivations: z.array(pluginActivation.extend({ origin: z.literal("local").optional() })).max(16),
     }),
     (runtime, input) =>
-      runtime.create(
-        input.workspace,
-        input.providerId,
-        input.reasoningEffort,
-        input.authorizationMode,
-        input.pluginActivations,
-      ),
+      runtime.create(input.workspace, input.providerId, input.reasoningEffort, input.authorizationMode),
   ),
   workspaceFilePath: operation(workspaceFileRequest, (runtime, input) =>
     runtime.workspaceFilePath(input.id, input.path),

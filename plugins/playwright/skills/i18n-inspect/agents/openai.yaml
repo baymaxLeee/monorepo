@@ -1,0 +1,3 @@
+interface:
+  display_name: "Inspect localized pages"
+  short_description: "Inspect translated UI in a Playwright browser"

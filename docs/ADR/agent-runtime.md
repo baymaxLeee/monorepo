@@ -95,7 +95,7 @@ PostgreSQL/SQLite journal 是唯一可重建事实源。Desktop 删除会话树�
 
 journal 每个位置只保存一个原子 `CommitLine<Fact>`；不存在 `ProgressLine`、`content.delta`、`call.input` 或 `call.progress` 并行协议。实时 text/reasoning/tool-input delta 由 AI SDK `UIMessageChunk` stream 和 `ActiveStreamProjection` 拥有，可以在订阅断开后从当前 materialized live snapshot 重接，但不能参与语义恢复。完成的 ContentPart、CallResult、Interaction 和 Delivery 才进入 journal。
 
-Turn 受理事务同时写入 Delivery、Turn、首次 physical attempt 和去密的 `recoverySnapshot`。快照冻结 provider binding、插件选择、客户端能力及上下文来源摘要。推理强度和授权模式由关联的设置版本确定。快照不另存技能清单。摘要涵盖 skills、memory、媒体、客户端能力与插件配置，排除 resolver 每次签发的身份及临时凭据。`session_turn_plugin_snapshots` 由首次准备宿主的 owner 写入。接管者重取凭据并核对 manifest、activation 和 binding，漂移时中止。只有受理快照时，接管者可以完成宿主准备。每个 Turn 只有一个当前完整恢复边界，记录来源 attempt、journal 前缀、上下文绑定及关联的 ModelRun。首次采样或 Effect 前必须完成边界校验。模型响应在一个提交内写入正文、Call 与结算事实，本地 Call 在宿主 I/O 前先提交 Attempt 和 Effect。
+Turn 受理事务同时写入 Delivery、Turn、首次 physical attempt 和去密的 `recoverySnapshot`。快照冻结 provider binding、宿主激活的插件、客户端能力及上下文来源摘要。推理强度和授权模式由关联的设置版本确定。快照不另存技能清单。摘要涵盖 skills、memory、媒体、客户端能力与插件配置，排除 resolver 每次签发的身份及临时凭据。`session_turn_plugin_snapshots` 由首次准备宿主的 owner 写入。接管者重取凭据并核对 manifest、activation 和 binding，漂移时中止。只有受理快照时，接管者可以完成宿主准备。每个 Turn 只有一个当前完整恢复边界，记录来源 attempt、journal 前缀、上下文绑定及关联的 ModelRun。首次采样或 Effect 前必须完成边界校验。模型响应在一个提交内写入正文、Call 与结算事实，本地 Call 在宿主 I/O 前先提交 Attempt 和 Effect。
 
 - 完整模型输入但未产生语义输出，可以显式重新采样；
 - ToolCall 已持久化但未启动，可以重新进入 policy/executor；

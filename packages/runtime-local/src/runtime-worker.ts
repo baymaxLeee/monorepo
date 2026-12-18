@@ -6,14 +6,13 @@ import {
   classifyModelNetworkFailure,
   modelTransportFailure,
   TurnPreparationRejectedError,
-  type ResolvedTurnPluginSnapshot,
-  validateResolvedSnapshot,
   webSearchOutputSchema,
 } from "@repo/runtime-core";
 
 import { modelConfigSchema } from "../contracts/inference.generated";
 import { holdRuntimeDirectory } from "./runtime-home";
 import { platformModelCall } from "./runtime/local-model";
+import { defaultLocalPlugins } from "./runtime/local-plugins";
 import { LocalSessionManager } from "./runtime/session-manager";
 import { executeSessionCommand } from "./session-commands";
 import {
@@ -161,18 +160,7 @@ async function dispatch(call: WorkerCall): Promise<WorkerResult> {
           if (!config.success) throw new TurnPreparationRejectedError("本地推理配置无效");
           return { ...config.data, reasoningEffort };
         },
-        resolvePlugins: async (activations, signal) => {
-          const snapshot = (await request(
-            { method: "plugins", payload: { activations } },
-            signal,
-          )) as ResolvedTurnPluginSnapshot;
-          try {
-            validateResolvedSnapshot(snapshot);
-          } catch {
-            throw new TurnPreparationRejectedError("平台插件配置无效");
-          }
-          return snapshot;
-        },
+        resolvePlugins: defaultLocalPlugins,
         webSearch: async (input, signal) =>
           webSearchOutputSchema.parse(await request({ method: "web-search", payload: input }, signal)),
         media: async (input, signal) =>

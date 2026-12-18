@@ -37,7 +37,6 @@ export class AgentSession {
       pendingInputs: [],
       contextUsage: null,
       error: null,
-      pluginActivations: [],
     });
   }
   async attach() {
@@ -76,14 +75,13 @@ export class AgentSession {
     const client = await this.connection();
     const fresh = !this.id;
     if (fresh) {
-      const { workspace, providerId, reasoningEffort, authorizationMode, pluginActivations } = output.snapshot!;
+      const { workspace, providerId, reasoningEffort, authorizationMode } = output.snapshot!;
       await client.call("grantWorkspace", workspace);
       const created = await client.call<LocalSessionSnapshot>("create", {
         workspace,
         providerId,
         reasoningEffort,
         authorizationMode,
-        pluginActivations,
       });
       this.id = created.id;
     }

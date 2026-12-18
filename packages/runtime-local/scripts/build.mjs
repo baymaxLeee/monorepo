@@ -31,7 +31,7 @@ export async function buildLocalApp(output, entries = {}) {
     externals: { electron: "commonjs electron", "node:sqlite": "commonjs node:sqlite" },
     module: {
       rules: [
-        { test: /\.sbpl$/, resourceQuery: /raw/, type: "asset/source" },
+        { test: /\.(?:sbpl|md)$/, resourceQuery: /raw/, type: "asset/source" },
         {
           test: /\.ts$/,
           loader: "builtin:swc-loader",

@@ -29,11 +29,11 @@ COMER_HOME=/absolute/path/to/comer just app
 
 本地会话与[独立 CLI](../cli/README.md)共用[本地 App Server](../../docs/ADR/local-app-server.md)。默认根目录为 `~/.comer`，可用 `COMER_HOME` 指定绝对路径。Electron 配置、缓存和应用日志在 `desktop/`，原生登录在 `auth/`。相同运行目录、平台、用户、租户与工作区对应一份 `sessions/<scope>/local.sqlite`。Desktop 不打开数据库。无历史格式导入或自动迁移。新建本地会话时，首条消息与会话记录一起提交，未提交的草稿不出现在历史中。
 
-在“此计算机 → 插件 → 导入本地插件…”选择插件包根目录。包根需要 `plugin.json`，其中 `$schema` 为 `https://agent-plugins.org/schemas/1.0.0/plugin.schema.json`。将 Skill 放在 `skills/<name>/SKILL.md`。如果插件提供 MCP 工具，在包根的 `mcp.json` 中用 `https://agent-plugins.org/schemas/1.0.0/mcp.schema.json` 声明 `$schema`，并在 `mcpServers` 中为每项服务设置 `type` 为 `streamable-http`、填写 `url` 和可选的 `headers`。导入会创建当前账号和工作区的本机副本。新会话可同时勾选该插件和 Admin 已开放的本机可用插件。个人插件默认未勾选，支持 Skill 正文、`references/` 文本资源和 HTTP MCP。平台系统插件及含平台 Skill 的 release 仍在云端运行。
+选择「此计算机」后，本地会话默认提供 Playwright MCP 和国际化巡检 Skill。普通聊天无需启动浏览器。巡检前从仓库根目录执行 `just playwright-mcp`，再向会话发送测试地址与目标语言，详见 [Playwright 使用示例](../cli/README.md#内置-playwright-mcp)。请在打开的隔离 Chrome 中自行登录。
 
-原生选择后，App Server 按身份分区安装个人插件，worker 解析平台选择并合并本机选择。模型调用前持久化去密的 Turn 快照，MCP 执行所需授权仅在内存中持有。
+本机 worker 在每轮开始时冻结随包提供的清单，首次实际调用工具时连接浏览器服务。工具审批仍按会话授权策略执行。云端会话自动使用当前工作区启用的能力，画布上下文由画布宿主授权。升级后请退出旧版 CLI 和桌面应用再启动新版本。
 
-本机 App Server 经 Gateway 使用 IAM 登录、AI Gateway 模型及额度、Admin 平台插件、Tools 搜索及媒体、Storage 授权上传。会话、审批与评分在本机分区保存。打开云端会话走独立的 Chat 路径。验证[双向隔离](../../docs/ADR/client-resource-boundaries.md#两条业务路径的依赖边界)时阻断另一侧业务出口，从打包客户端冷启动。
+本机 App Server 经 Gateway 使用 IAM 登录、AI Gateway 模型及额度、Tools 搜索及媒体、Storage 授权上传。会话、审批与评分在本机分区保存。打开云端会话走独立的 Chat 路径。验证[双向隔离](../../docs/ADR/client-resource-boundaries.md#两条业务路径的依赖边界)时阻断另一侧业务出口，从打包客户端冷启动。
 
 模型流断开时显示脱敏错误。只有在正文、推理与工具协议输出之前，[共享策略](../../packages/runtime-core/src/execution/model-port/call/retry.ts)才会对明确的暂时失败重试，最多五次。每次独立预占，已发送但结果未知的尝试按平台规则保守结算。已产生语义输出后不会自动重放。
 

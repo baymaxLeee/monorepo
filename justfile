@@ -97,6 +97,22 @@ build target="":
 app:
     @pnpm --dir apps/desktop launch
 
+playwright_version := "0.0.88"
+
+# Refresh the reviewed Playwright inventory when changing the pinned server version.
+gen-playwright:
+    @pnpm --package=tsx@4.23.15 --package=@playwright/mcp@{{playwright_version}} dlx tsx packages/runtime-local/scripts/generate-playwright.mts
+
+# Run the built-in browser tools' local MCP server until Ctrl+C.
+playwright-mcp:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    port="$(node -p 'new URL(require("./plugins/playwright/mcp.json").mcpServers.playwright.url).port')"
+    work="$(mktemp -d "${TMPDIR:-/tmp}/comer-playwright.XXXXXXXX")"
+    trap 'rm -r -- "$work"' EXIT
+    cd "$work"
+    npx --yes @playwright/mcp@{{playwright_version}} --host 127.0.0.1 --port "$port" --browser chrome --isolated --no-webmcp --output-dir "$work"
+
 # Install the local CLI for this user. Subsequent builds update the same executable.
 install-cli: (build "cli")
     #!/usr/bin/env bash

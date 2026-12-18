@@ -21,9 +21,9 @@ import { isToolUIPart, readUIMessageStream, tool, type UIMessage, type UIMessage
 import { afterEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 
-import type { LocalEvent, LocalContextUsage, LocalPluginActivation } from "../contracts/bridge.generated";
+import type { LocalEvent, LocalContextUsage } from "../contracts/bridge.generated";
 import { type ModelCallInput, platformModelCall } from "../src/runtime/local-model";
-import { importLocalPlugin, listLocalPlugins } from "../src/runtime/local-plugins";
+import { defaultLocalPlugins } from "../src/runtime/local-plugins";
 import { LocalSessionManager, type LocalSessionOptions } from "../src/runtime/session-manager";
 import { LocalSandbox } from "../src/sandbox";
 
@@ -65,7 +65,6 @@ async function fixture(
       "config" | "emit" | "webSearch" | "media" | "pluginLoader" | "resolvePlugins" | "waitForModelRetry"
     >
   > = {},
-  pluginActivations: LocalPluginActivation[] = [],
 ) {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "local-agent-")));
   directories.push(directory);
@@ -87,13 +86,7 @@ async function fixture(
       contextWindow: 100_000,
       maxOutputTokens: 4000,
     })),
-    resolvePlugins: async () => ({
-      schemaVersion: 1,
-      snapshotId: randomUUID(),
-      snapshotDigest: `sha256:${"0".repeat(64)}`,
-      plugins: [],
-      connectionGrants: [],
-    }),
+    resolvePlugins: defaultLocalPlugins,
     webSearch: async (input) => ({ query: input.query, untrusted: true, results: [] }),
     media: async () => {
       throw new Error("media generation was not expected");
@@ -105,7 +98,7 @@ async function fixture(
   };
   const runtime = new LocalSessionManager(options);
   runtimes.push(runtime);
-  const sessionSnapshot = await runtime.create(workspace, "provider", "medium", "ask-for-approval", pluginActivations);
+  const sessionSnapshot = await runtime.create(workspace, "provider", "medium", "ask-for-approval");
   return { runtime, sessionSnapshot, options };
 }
 function gate() {
@@ -334,7 +327,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       runtime,
       sessionSnapshot: { id, workspace },
     } = await fixture(async () => reply(text()));
-    const empty = await runtime.create(workspace, "provider", "medium", "ask-for-approval", []);
+    const empty = await runtime.create(workspace, "provider", "medium", "ask-for-approval");
     const stagedFile = await runtime.importAttachment(empty.id, "draft.txt", Buffer.from("test"));
     expect(await runtime.discardEmpty(empty.id)).toBe(true);
     expect(existsSync(stagedFile)).toBe(false);
@@ -397,7 +390,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
   it("recovers after deletion committed before attachment and metadata cleanup", async () => {
     const f = await fixture(async () => reply(text()));
     const id = f.sessionSnapshot.id;
-    const live = await f.runtime.create(f.sessionSnapshot.workspace, "provider", "medium", "ask-for-approval", []);
+    const live = await f.runtime.create(f.sessionSnapshot.workspace, "provider", "medium", "ask-for-approval");
     await f.runtime.send(id, user("delete"), randomUUID());
     await done(f.runtime, id);
     await f.runtime.send(live.id, user("keep"), randomUUID());
@@ -1366,52 +1359,80 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(f.options.config).toHaveBeenCalledTimes(2);
   });
 
-  it("loads an installed portable local skill alongside the Admin selection in one frozen turn", async () => {
-    const platform = docsSnapshot();
-    const resolvePlatform = vi.fn(async () => platform);
+  it("makes the bundled inspection skill available on the first turn without a running browser", async () => {
     const requests: ModelCallInput[] = [];
-    const f = await fixture(
-      async (request) => {
-        requests.push(request);
-        return reply(
-          requests.length === 1
-            ? [
-                {
-                  type: "tool-call",
-                  toolCallId: "skill",
-                  toolName: "load_skill",
-                  input: JSON.stringify({ name: "writing@local:proofread" }),
-                },
-              ]
-            : text(),
-        );
-      },
-      { resolvePlugins: resolvePlatform },
-      [{ pluginId: platform.plugins[0].manifest.id }, { origin: "local", pluginId: "writing@local" }],
+    const f = await fixture(async (request) => {
+      requests.push(request);
+      return reply(
+        requests.length === 1
+          ? [
+              {
+                type: "tool-call",
+                toolCallId: "skill",
+                toolName: "load_skill",
+                input: JSON.stringify({ name: "playwright@local:i18n-inspect" }),
+              },
+            ]
+          : text(),
+      );
+    });
+    await f.runtime.send(f.sessionSnapshot.id, user("inspect the page"), randomUUID());
+    expect((await done(f.runtime, f.sessionSnapshot.id)).status).toBe("idle");
+    expect(JSON.stringify(requests[0]?.options.prompt)).toContain("playwright@local:i18n-inspect");
+    expect(JSON.stringify(requests[1]?.options.prompt)).toContain("browser_navigate");
+  });
+
+  it("discovers browser interactions without server process execution", async () => {
+    const requests: ModelCallInput[] = [];
+    const f = await fixture(async (request) => {
+      requests.push(request);
+      const query = ["browser_run_code_unsafe", "browser_navigate"][requests.length - 1];
+      return reply(
+        query
+          ? [
+              {
+                type: "tool-call",
+                toolCallId: query,
+                toolName: "tool_search",
+                input: JSON.stringify({ query }),
+              },
+            ]
+          : text(),
+      );
+    });
+    await f.runtime.send(f.sessionSnapshot.id, user("find browser tools"), randomUUID());
+    expect((await done(f.runtime, f.sessionSnapshot.id)).status).toBe("idle");
+    expect(requests[2]?.options.tools?.map((t) => t.name)).toContain("mcp__playwright__browser_navigate");
+    for (const request of requests) {
+      expect(request.options.tools?.map((t) => t.name)).not.toContain("mcp__playwright__browser_run_code_unsafe");
+    }
+  });
+
+  it("preserves conversation history while dropping legacy session selections", async () => {
+    const f = await fixture(async () => reply(text()));
+    const { id } = f.sessionSnapshot;
+    await f.runtime.send(id, user("keep this history"), randomUUID());
+    const before = await done(f.runtime, id);
+    await f.runtime.close();
+    runtimes.splice(runtimes.indexOf(f.runtime), 1);
+    const db = new DatabaseSync(join(f.options.directory, "local.sqlite"));
+    db.exec(
+      "ALTER TABLE host_sessions ADD COLUMN plugin_activations_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(plugin_activations_json))",
     );
-    const root = join(f.sessionSnapshot.workspace, "writing-source");
-    await mkdir(join(root, "skills", "proofread"), { recursive: true });
-    await writeFile(
-      join(root, "plugin.json"),
-      JSON.stringify({
-        $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
-        name: "writing",
-        version: "1.0.0",
-      }),
-    );
-    await writeFile(
-      join(root, "skills/proofread/SKILL.md"),
-      "---\nname: proofread\ndescription: Review spelling\n---\nUse the local spelling guide.",
-    );
-    const installed = await importLocalPlugin(f.options.directory, root);
-    expect(await listLocalPlugins(f.options.directory)).toEqual([installed]);
-    await rm(root, { recursive: true });
-    await f.runtime.send(f.sessionSnapshot.id, user("proofread"), randomUUID());
-    const sessionSnapshot = await done(f.runtime, f.sessionSnapshot.id);
-    expect(sessionSnapshot.status).toBe("idle");
-    expect(JSON.stringify(requests[0]?.options.prompt)).toContain("writing@local:proofread");
-    expect(JSON.stringify(requests[1]?.options.prompt)).toContain("Use the local spelling guide.");
-    expect(JSON.stringify(resolvePlatform.mock.calls)).not.toContain("writing@local");
+    db.close();
+    const reopened = new LocalSessionManager(f.options);
+    runtimes.push(reopened);
+    expect(reopened.store.snapshot(id).messages).toEqual(before.messages);
+    const migrated = new DatabaseSync(join(f.options.directory, "local.sqlite"), { readOnly: true });
+    try {
+      expect(
+        migrated.prepare("SELECT 1 FROM pragma_table_info('host_sessions') WHERE name='plugin_activations_json'").get(),
+      ).toBeUndefined();
+    } finally {
+      migrated.close();
+    }
+    await reopened.send(id, user("continue"), randomUUID());
+    expect((await done(reopened, id)).status).toBe("idle");
   });
 
   it("freezes plugin tools for the Turn, persists only the audit snapshot and disposes resources", async () => {
@@ -1466,7 +1487,6 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
           }),
         },
       },
-      [{ pluginId: manifest.id }],
     );
 
     await f.runtime.send(f.sessionSnapshot.id, user("search"), randomUUID());
@@ -1972,7 +1992,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     if (!binding?.approvalOptions) throw new Error("missing delegated approval binding");
 
     expect(f.runtime.get(rootId).status).toBe("waiting");
-    const otherRoot = await f.runtime.create(f.sessionSnapshot.workspace, "provider", "medium", "ask-for-approval", []);
+    const otherRoot = await f.runtime.create(f.sessionSnapshot.workspace, "provider", "medium", "ask-for-approval");
     await expect(
       f.runtime.submitInteractionResponse(otherRoot.id, {
         ...binding,
@@ -2471,7 +2491,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     if (!opened || !isToolUIPart(opened) || opened.state !== "output-available") throw new Error("missing exec result");
     const { data } = opened.output as { data: { session_id: number } };
     expect(data.session_id).toEqual(expect.any(Number));
-    const other = await f.runtime.create(f.sessionSnapshot.workspace, "provider", "medium", "ask-for-approval", []);
+    const other = await f.runtime.create(f.sessionSnapshot.workspace, "provider", "medium", "ask-for-approval");
     const write = (id: string, stdin: string): LanguageModelV4StreamPart => ({
       type: "tool-call",
       toolCallId: id,
@@ -2647,7 +2667,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
           releases.push(() => resolve(reply(text())));
         }),
     );
-    const other = await f.runtime.create(f.sessionSnapshot.workspace, "provider", "medium", "ask-for-approval", []);
+    const other = await f.runtime.create(f.sessionSnapshot.workspace, "provider", "medium", "ask-for-approval");
 
     await f.runtime.send(f.sessionSnapshot.id, user("first"), randomUUID());
     await f.runtime.send(other.id, user("second"), randomUUID());
@@ -3106,11 +3126,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       manifests: [],
       dispose: async () => {},
     }));
-    const f = await fixture(
-      reviewedBashCall(),
-      { resolvePlugins: resolver, pluginLoader: { load } },
-      original.plugins.map((plugin) => plugin.activation),
-    );
+    const f = await fixture(reviewedBashCall(), { resolvePlugins: resolver, pluginLoader: { load } });
     await f.runtime.send(f.sessionSnapshot.id, user("run"), randomUUID());
     const waiting = await done(f.runtime, f.sessionSnapshot.id);
     if (!waiting.turnId) throw new Error("missing approval Turn");
@@ -3211,7 +3227,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     runtimes.push(reopened);
     expect(reopened.get(id).messages[0]?.parts).toEqual(user(JSON.stringify(source)));
     expect(await reopened.file(id, { operation: "read", path: source })).toMatchObject({ content: token });
-    const other = await reopened.create(workspace, "provider", "medium", "ask-for-approval", []);
+    const other = await reopened.create(workspace, "provider", "medium", "ask-for-approval");
     await expect(reopened.file(other.id, { operation: "read", path: source })).rejects.toThrow();
     const pending = reopened.importAttachment(id, "last.txt", Buffer.from("pending"));
     await Promise.allSettled([pending, reopened.remove(id)]);
@@ -3646,7 +3662,7 @@ it("binds app cancellation to its session and releases the request id on failure
   };
   const signals: AbortSignal[] = [];
   const f = await fixture(vi.fn(), {
-    resolvePlugins: (_selection, signal) =>
+    resolvePlugins: (signal) =>
       new Promise((_resolve, reject) => {
         signals.push(signal);
         signal.addEventListener("abort", () => reject(signal.reason), { once: true });
@@ -3654,7 +3670,6 @@ it("binds app cancellation to its session and releases the request id on failure
   });
   vi.spyOn(f.runtime.store, "snapshot").mockReturnValue({
     ...f.sessionSnapshot,
-    pluginActivations: [{ pluginId }],
     messages: [
       {
         id: "assistant",

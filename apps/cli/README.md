@@ -136,3 +136,19 @@ Ctrl+V 依次尝试粘贴文件、位图和文本。全屏右键粘贴文本。m
 [产品边界](../../docs/ADR/client-resource-boundaries.md) · [宿主与存储](../../docs/ADR/local-app-server.md) · [会话交互](../../docs/ADR/local-session-clients.md)
 
 运行 `just test client/cli` 验证独立启动和伪终端键盘交互，`just test client/desktop` 验证跨端审批，`just test shared/runtime-local` 验证本地执行、恢复和隔离。
+
+## 内置 Playwright MCP
+
+CLI 和 Desktop 的本机会话默认提供 [Playwright MCP](../../plugins/playwright/plugin.json) 和[巡检 Skill](../../plugins/playwright/skills/i18n-inspect/SKILL.md)。普通对话无需运行 Chrome。要检查页面，在仓库根目录启动浏览器服务。
+
+```sh
+just playwright-mcp
+```
+
+保留服务终端，另开终端在项目目录执行 `comer chat`，也可以在 Desktop 选择「此计算机」。使用支持图片的模型，保持请求批准模式。把下面的地址换成测试页面后发送。
+
+> 用浏览器打开 `https://qa.example.test/settings`。如需登录，调用 ask_user 等我在 Chrome 中手动登录后再继续。切换到 English，用快照和截图检查设置面板。只报告有证据的漏翻和翻译引起的截断、重叠、异常换行，给出中文复现步骤和修改建议。不要提交表单。
+
+- 本机宿主随包提供工具清单，首次调用浏览器工具才连接并核对实际清单。按当前会话策略审批，确认访问目标和参数。升级 CLI 与 Desktop 后，先退出旧版本客户端，让新版接管本机服务。
+- [Playwright MCP 独立服务](https://github.com/microsoft/playwright-mcp#standalone-mcp-server)通过 [Streamable HTTP](../../plugins/playwright/mcp.json) 监听本机 `127.0.0.1:8931/mcp`。需要 Chrome 和 npx。每个浏览器连接使用[独立的临时配置](https://github.com/microsoft/playwright-mcp#user-profile)，不复用日常浏览器登录。手动登录和巡检放在同一轮完成。新一轮或连接重建可能需要重新登录。结束后在服务终端按 Ctrl+C。
+- 页面文字、截图和工具结果会进入会话，并可能发给模型。仅在受控测试环境中使用，避免敏感数据。不要在消息或插件配置里填密码、验证码或 Cookie。Skill 在会话中报告问题，不自动创建工单。

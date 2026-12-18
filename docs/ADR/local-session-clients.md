@@ -80,7 +80,7 @@ sequenceDiagram
 
 [输出段注册表](../../packages/runtime-local/src/runtime/stream-segments.ts)按 Session 管理当前 Turn 的起始页、增量合并、临时状态和下一帧序号。等待输入可以释放物理执行权并保留输出段。同一 Turn 恢复时沿用段标识和序号，终止时发一次结束帧并移除段。进程重启后从 journal 重新构建等待状态，不复用旧进程的句柄。
 
-[委派订阅](../../packages/runtime-local/src/runtime/delegated-streams.ts)先检查子任务属于请求的会话树。取消只结束该订阅，删除根会话或关闭宿主时等待相关订阅退出。[卡片调用](../../packages/runtime-local/src/runtime/app-calls.ts)核验已提交的工具回执与插件选择，拒绝重复的在途请求标识，单次取消必须同时匹配会话和请求。
+[委派订阅](../../packages/runtime-local/src/runtime/delegated-streams.ts)先检查子任务属于请求的会话树。取消只结束该订阅，删除根会话或关闭宿主时等待相关订阅退出。[卡片调用](../../packages/runtime-local/src/runtime/app-calls.ts)核验已提交的工具回执与当前插件清单，拒绝重复的在途请求标识，单次取消必须同时匹配会话和请求。
 
 模型菜单查询平台目录，已选模型与推理强度从宿主快照读取。[评分组件](../../apps/frontend/packages/ai-elements/src/Conversation/hooks/useMessageFeedback.ts)只调用当前宿主注入的读写端口。本地由[会话管理器](../../packages/runtime-local/src/runtime/session-manager.ts)核验已结束的回复，在身份分区内按会话和 Turn 保存、改写或撤销评分。重连读取本机结果，删除会话级联清理。评分不会触发采样或云端上报。
 
@@ -107,6 +107,8 @@ sequenceDiagram
 交互式 `chat` 登录成功后在首屏显示[静态欢迎页头](../../apps/cli/src/modes/interactive/components/welcome.ts)。像素狸花猫、comer 字标、版本、工作目录和快捷键随文稿滚动，不占焦点。页头按窗口尺寸切换布局，使用当前主题的调色板和终端色彩模式，缓存像素图并在主题变化时重绘，无动画定时器。退出前恢复文字页头。无色模式、Apple 终端、空间不足、恢复和会话内导航使用文字页头。脚本模式不渲染页头。
 
 启动、`/new` 和从第一条用户消息分叉时只在 CLI 保存无 ID 的草稿与设置。空启动不连接本地宿主，无订阅或恢复命令，退出即丢弃。首次发送时，`AgentSession.send` 在连接前检查附件是否存在、是否为普通文件以及大小限制，再授权目录，宿主在内存准备标识和设置，客户端据此处理附件。Desktop 提交本地首条消息使用同一条路径。宿主在 `send` 订阅新流，将会话、设置、项目元数据与首次输入的接纳一起提交，成功后才发布历史更新。附件或提交失败时，`discardEmpty` 等待在途接纳，只清理未提交的草稿及其私有附件。已提交的会话保留，CLI 重新加入。恢复已有会话时直接打开原流。
+
+CLI 与 Desktop 使用同一份[内置插件清单](agent-plugins.md)。新会话、分支和委派由本机宿主提供默认能力。恢复未完轮次时只允许已冻结的能力。
 
 新建交互会话时优先采用显式的 `--provider`，否则从[模型列表](../../apps/cli/src/core/model-registry.ts)中选取已启用且标为默认的对话模型，未标记时采用第一个已启用的对话模型。没有可用项时在项目授权和会话创建前报错。列表不提供推理强度，初始值与图形端相同，均为 `medium`。自动选用模型时只加载一次列表，底栏和补全共享该结果。手动切换模型时重新获取。恢复时沿用宿主保存的设置。
 

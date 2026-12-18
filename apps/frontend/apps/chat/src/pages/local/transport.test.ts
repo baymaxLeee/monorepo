@@ -12,7 +12,6 @@ const sessionSnapshot = {
   providerId: "provider",
   reasoningEffort: "medium",
   authorizationMode: "ask-for-approval",
-  pluginActivations: [],
   status: "running",
   turnId: "turn",
   error: null,

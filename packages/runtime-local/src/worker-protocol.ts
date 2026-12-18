@@ -1,5 +1,5 @@
 import type { RemoteMediaRequest } from "@repo/platform-client/tools";
-import type { ModelNetworkFailureReason, PluginActivation, WebSearchInput } from "@repo/runtime-core";
+import type { ModelNetworkFailureReason, WebSearchInput } from "@repo/runtime-core";
 import { z } from "zod";
 
 import type { LocalEvent } from "../contracts/bridge.generated";
@@ -26,7 +26,6 @@ export type WorkerResult = { type: "result"; id: string } & (
 
 export type PlatformRequest =
   | { method: "config"; payload: { providerId: string } }
-  | { method: "plugins"; payload: { activations: readonly PluginActivation[] } }
   | { method: "media"; payload: RemoteMediaRequest }
   | { method: "web-search"; payload: WebSearchInput };
 // Platform JSON stays untrusted until the worker's capability-specific decoder.

@@ -15,7 +15,6 @@ import type {
   LocalClientCapabilities,
   LocalContextUsage,
   LocalPendingInput,
-  LocalPluginActivation,
   LocalSessionSnapshot,
   LocalSessionPage,
   SessionListQuery,
@@ -27,7 +26,6 @@ export interface HostSession {
   id: string;
   title: string;
   workspace: string;
-  pluginActivations: LocalPluginActivation[];
   clientCapabilities?: LocalClientCapabilities;
   contextUsage: LocalContextUsage | null;
   updatedAt: string;
@@ -157,11 +155,15 @@ export class LocalSessionStore {
     this.host.exec(`
       CREATE TABLE IF NOT EXISTS host_sessions (
         session_id TEXT PRIMARY KEY, title TEXT NOT NULL, workspace TEXT NOT NULL,
-        plugin_activations_json TEXT NOT NULL CHECK(json_valid(plugin_activations_json)),
         client_capabilities_json TEXT CHECK(client_capabilities_json IS NULL OR json_valid(client_capabilities_json)),
         context_usage_json TEXT CHECK(context_usage_json IS NULL OR json_valid(context_usage_json)),
         updated_at TEXT NOT NULL
       );`);
+    if (
+      this.host.prepare("SELECT 1 FROM pragma_table_info('host_sessions') WHERE name='plugin_activations_json'").get()
+    ) {
+      this.host.exec("ALTER TABLE host_sessions DROP COLUMN plugin_activations_json");
+    }
     this.host.exec(`
       CREATE TABLE IF NOT EXISTS host_feedback(
         session_id TEXT NOT NULL REFERENCES host_sessions(session_id) ON DELETE CASCADE,
@@ -204,13 +206,12 @@ export class LocalSessionStore {
   private insert(input: HostSession) {
     this.host
       .prepare(`INSERT INTO host_sessions
-      (session_id,title,workspace,plugin_activations_json,client_capabilities_json,context_usage_json,updated_at)
-      VALUES(?,?,?,?,?,?,?)`)
+      (session_id,title,workspace,client_capabilities_json,context_usage_json,updated_at)
+      VALUES(?,?,?,?,?,?)`)
       .run(
         input.id,
         input.title,
         input.workspace,
-        JSON.stringify(input.pluginActivations),
         input.clientCapabilities ? JSON.stringify(input.clientCapabilities) : null,
         input.contextUsage ? JSON.stringify(input.contextUsage) : null,
         input.updatedAt,
@@ -231,12 +232,11 @@ export class LocalSessionStore {
     const next = { ...current, ...patch, id };
     this.host
       .prepare(
-        `UPDATE host_sessions SET title=?,workspace=?,plugin_activations_json=?,client_capabilities_json=?,context_usage_json=?,updated_at=? WHERE session_id=?`,
+        `UPDATE host_sessions SET title=?,workspace=?,client_capabilities_json=?,context_usage_json=?,updated_at=? WHERE session_id=?`,
       )
       .run(
         next.title,
         next.workspace,
-        JSON.stringify(next.pluginActivations),
         next.clientCapabilities ? JSON.stringify(next.clientCapabilities) : null,
         next.contextUsage ? JSON.stringify(next.contextUsage) : null,
         next.updatedAt,
@@ -284,7 +284,6 @@ export class LocalSessionStore {
       model: settings.model,
       reasoningEffort: (settings.reasoningEffort ?? "none") as LocalSessionSnapshot["reasoningEffort"],
       authorizationMode: settings.authorizationMode,
-      pluginActivations: host.pluginActivations,
       clientCapabilities: host.clientCapabilities,
       status,
       turnId: active?.turnId ?? latest?.turnId ?? null,
@@ -364,7 +363,6 @@ export class LocalSessionStore {
       id,
       title: String(row.title),
       workspace: String(row.workspace),
-      pluginActivations: json(row.plugin_activations_json),
       clientCapabilities: row.client_capabilities_json == null ? undefined : json(row.client_capabilities_json),
       contextUsage: row.context_usage_json == null ? null : json(row.context_usage_json),
       updatedAt: String(row.updated_at),

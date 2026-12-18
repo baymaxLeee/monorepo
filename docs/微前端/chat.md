@@ -28,7 +28,7 @@
 - 右侧面板按需取得会话文件。已存储的 HTML 加载为沙箱 iframe 的 `srcDoc`，签名资源 URL 用作相对路径的基准。预览允许脚本执行，隔离宿主页面的同源权限。具体边界由[预览组件](../../apps/frontend/packages/ai-elements/src/AiChat/artifact.tsx)和[预览测试](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatArtifactPreview.test.tsx)约束。
 
 - [Tools](../ADR/durable-execution.md#媒体生成) 返回媒体结果，云端在沙箱内写入并登记会话文件，本机原子写入工作区。临时地址不进入会话，已发布文件共用展示组件。
-- [本地页面](../ADR/local-session-clients.md)的模型标签取自宿主快照，评分由本地 bridge 读写。`?location=local` 指定新会话的执行位置。本机桥不可用时保留执行位置并拒绝本地发送，只有用户主动切换才能向云端提交。配置、评分、历史与重连不向 Chat 请求本地数据。
+- [本地页面](../ADR/local-session-clients.md)的模型标签取自宿主快照，评分由本地 bridge 读写。`?location=local` 指定新会话的执行位置。[插件](../ADR/agent-plugins.md)由执行宿主默认启用，页面不收集或发送激活列表。本机桥不可用时保留执行位置并拒绝本地发送，只有用户主动切换才能向云端提交。配置、评分、历史与重连不向 Chat 请求本地数据。
 - [会话侧栏](../../apps/frontend/apps/chat/src/components/ChatConversationSidebar.tsx)在 Web 只调用云端列表。在 Desktop，云端列表和本机 `listSessions` 分别分页，先返回的先显示。「最近」按更新时间合并，使用各自路由区分相同 ID，云端记录显示云标。「项目」只包含本机记录。两边都已返回空列表才显示「暂无会话」。失败时可单独重试，切换执行位置保留两边的记录。
 
 普通 CRUD 使用 `@repo/api`；禁止跨 MFE import，跨域通信使用 `@repo/shared/platform` 事件总线。

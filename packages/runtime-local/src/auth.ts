@@ -149,7 +149,6 @@ export class LocalAuth {
       (method === "GET" && /^\/api\/ai-gateway-server\/models\/[a-zA-Z0-9_-]{1,32}$/.test(path)) ||
       (method === "POST" &&
         (/^\/api\/ai-gateway-server\/models\/[a-zA-Z0-9_-]{1,32}\/responses$/.test(path) ||
-          path === "/api/admin-server/agent-plugins/resolve" ||
           /^\/api\/tools-server\/(?:search|generations(?:\/references|\/cancel)?)$/.test(path))) ||
       (method === "PUT" &&
         /^\/api\/storage-server\/upload-sessions\/[0-9a-f-]+\/content\?expires=\d+&signature=[A-Za-z0-9_-]+$/.test(

@@ -243,6 +243,8 @@ it.skipIf(process.platform !== "darwin")(
       expect(first.segment?.chunks).toContainEqual(expect.objectContaining({ type: "text-delta", delta: "开始" }));
       expect(second.segment?.id).toBe(first.segment?.id);
       expect(first.sessionSnapshot.status).toBe("running");
+      expect(first.sessionSnapshot).not.toHaveProperty("pluginActivations");
+      expect(firstRequest).toContain("playwright@local:i18n-inspect");
       const start = first.segment?.chunks.find((chunk) => chunk.type === "start");
       expect(start).toMatchObject({
         messageId: first.sessionSnapshot.turnId,
@@ -258,7 +260,6 @@ it.skipIf(process.platform !== "darwin")(
         providerId: "provider",
         reasoningEffort: "medium",
         authorizationMode: "ask-for-approval",
-        pluginActivations: [],
       });
       expect(await app.call("discardEmpty", draft.id)).toBe(false);
       expect((await app.call<LocalSessionPage>("list", {})).items.map((item) => item.id)).toEqual([id]);

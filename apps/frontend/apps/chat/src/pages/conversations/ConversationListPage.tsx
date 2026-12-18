@@ -75,7 +75,6 @@ export function ConversationListPage() {
           selectedModelId,
           reasoningEffort,
           authorizationMode,
-          [],
         );
         try {
           const parts = await localPromptMessageParts(value, (file) => bridge.referenceFile(sessionSnapshot.id, file));

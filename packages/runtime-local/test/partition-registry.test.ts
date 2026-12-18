@@ -47,7 +47,7 @@ it("retires one generation before sharing the next, even if cleanup fails and a 
   const peers = [client(), client()];
   const connected = Promise.all(peers.map((p) => registry.attach(p.peer, scope, p.controller.signal)));
   expect(workers.open).toHaveBeenCalledTimes(1);
-  await expect(workers.requests[0]("/api/admin-server/agent-plugins/resolve")).rejects.toThrow("登录");
+  await expect(workers.requests[0]("/api/ai-gateway-server/models/provider")).rejects.toThrow("登录");
   await workers.requests[0]("/api/tools-server/generations/cancel");
   expect(first.auth.fetch).toHaveBeenCalledTimes(1);
   cleanup.reject(new Error("unconfirmed"));

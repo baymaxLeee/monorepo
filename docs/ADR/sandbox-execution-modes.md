@@ -226,7 +226,7 @@ Electron 仍是现有 Platform 的宿主。Web 与 Electron 共享云端 Chat �
 - [Electron](../../apps/desktop/electron/main.ts) 只承载窗口、原生确认、预览、登录和窄桥接。[CLI](../../apps/cli/src/main.ts) 独立启动。两者经[同一客户端](../../packages/runtime-local/src/client.ts)调用本机服务。云端附件走 Conversation/Storage。本地附件由运行时核验普通文件、目录归属和大小，在项目内使用相对引用，外部文件复制到本机会话私有目录。
 - [本地 App Server](local-app-server.md) 以实际运行目录为发现和互斥边界，身份分区内只允许一个 worker 打开 SQLite、恢复会话并持有工具进程。工作目录与应用安装路径不决定分区。
 - 本地和云端共享 Session journal 语义。本地每个分区只有一个 `local.sqlite`，同一事务创建 Session、设置和本机项目元数据。
-- 桌面端在原生选择器授权后导入插件，App Server 处理安装和枚举。运行时通过平台解析已选能力，再合并个人插件。冻结规则见[插件生命周期](agent-plugins.md)。
+- 本机 worker 从发行物装载 Playwright MCP，独立服务由操作者启动。浏览器工具按外部服务处理，保留原审批策略。冻结规则见[插件生命周期](agent-plugins.md)。
 - 原生目录授权由 main 显示确认；账户/租户/工作区和 origin 分区保存 journal，切换身份时断开该端的旧连接。本地 journal 不写入云端会话或 Storage。显式使用的媒体参考字节按[文件边界](files-and-assets.md)单独授权。Bridge 传递 `authorizationMode`。Desktop journal 持久化 FrozenExecutionPlan、Attempt action digest 与 permission binding，启动时按 `LocalJournal` 的 schema 版本校验数据库。旧库需显式重建。
 - macOS host 继续用现有强制隔离约束 managed Bash 和文件 helper，目录身份在每次调用前复核。ToolCall authority 或 Turn-scoped permission grant 只能扩大明确批准的能力，并保留其他文件与网络限制；Bash 采用 OnRequest：模型为单次启动传入 `sandbox_permissions: require_escalated` 和可选 `justification`，已有 Interaction 或 reviewer 审批同一份冻结的命令与 native authority。native supervisor 的后代识别、父进程死亡清理与目标 OS 验证要求不变。
 - 本地受管模式在[采样前](../../packages/runtime-core/src/context/environment.ts)按当前授权策略注入[按需授权提示](../../packages/runtime-core/src/context/instructions/authority-policy.ts)。模型使用图形应用打开网页或文件前应单独为启动命令申请授权。macOS 的 Chrome 和 Chromium 应用包即使传入 `--headless` 也可能需要应用注册服务。人工和自动审批共用这一提示。实际权限仍由共享执行策略裁决，宿主不按浏览器名称或路径额外拦截。
@@ -523,7 +523,7 @@ Runtime server 数据库按 [Session Runtime 的绿地模型](session-runtime.md
 
 本地 runc 真实 Docker 集成已覆盖 bubblewrap 启动、命令级 seccomp 加载、零 capabilities、文件视图、PTY、deadline、controller replacement 和逐命令出口；它不能替代 runsc/gVisor/K8s 的生产验证。云端仍待验证大目录恢复、Storage 故障、进程崩溃、TTL 丢失和节点缩容指标。当前 Docker 的 `/workspace` 使用 tmpfs，K8s 使用磁盘型 emptyDir；两者资源行为不能当作一致。
 
-本机 App Server、分区 worker、Seatbelt、SQLite 和 UI 通过[平台出口](../../packages/runtime-local/src/auth.ts)获取模型、插件、搜索和媒体能力。正式签名、真实供应商、外部 MCP 与支持的 macOS 矩阵需要分别验收。
+本机 App Server、分区 worker、Seatbelt、SQLite 和 UI 通过[平台出口](../../packages/runtime-local/src/auth.ts)获取模型、搜索和媒体能力。正式签名、真实供应商、外部 MCP 与支持的 macOS 矩阵需要分别验收。
 
 当前源码可确认的执行策略边界如下；这些实现事实用于校准本文，不以本文存在本身证明完成：
 

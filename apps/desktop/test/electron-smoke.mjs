@@ -29,16 +29,6 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
   env: {}, stdio: "inherit"
 });`,
   );
-  const plugin = join(directory, "plugin");
-  await mkdir(join(plugin, "skills", "style"), { recursive: true });
-  await writeFile(
-    join(plugin, "plugin.json"),
-    JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json", name: "style" }),
-  );
-  await writeFile(
-    join(plugin, "skills/style/SKILL.md"),
-    "---\nname: style\ndescription: Style guide\n---\nUse short sentences.",
-  );
   let calls = 0;
   let delegateNext = false;
   let reviewNext = false;
@@ -265,9 +255,9 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
   const port = server.address().port;
   process.env.COMER_HOME = join(await realpath(directory), ".comer");
   process.env.COMER_PLATFORM_URL = "http://127.0.0.1:" + port;
-  dialog.showOpenDialog = async (_window, options) => ({
+  dialog.showOpenDialog = async () => ({
     canceled: false,
-    filePaths: [options?.title === "导入本地插件" ? plugin : workspace],
+    filePaths: [workspace],
   });
   dialog.showMessageBox = async (_window, options) => {
     const message = options ?? _window;
@@ -332,15 +322,14 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
     assert.deepEqual(await window.webContents.session.cookies.get({ name: "refresh_token" }), []);
     assert.equal((await execute("desktop.refreshSession()")).session.accessToken, "fixture-token");
     await assert.rejects(
-      execute(`desktop.createSession(${JSON.stringify(workspace)}, "provider", "medium", "ask-for-approval", [])`),
+      execute(`desktop.createSession(${JSON.stringify(workspace)}, "provider", "medium", "ask-for-approval")`),
     );
-    const installed = await execute("desktop.importLocalPlugin()");
-    assert.deepEqual(installed, { pluginId: "style@local", displayName: "style" });
-    assert.deepEqual(await execute("desktop.listLocalPlugins()"), [installed]);
+    assert.equal(await execute("typeof desktop.importLocalPlugin"), "undefined");
+    assert.equal(await execute("typeof desktop.listLocalPlugins"), "undefined");
     const selectedWorkspace = await execute("desktop.selectWorkspace()");
     assert.equal(selectedWorkspace, workspace);
     const sessionSnapshot = await execute(
-      `desktop.createSession(${JSON.stringify(workspace)}, "provider", "medium", "ask-for-approval", [{pluginId: "style@local", origin: "local"}])`,
+      `desktop.createSession(${JSON.stringify(workspace)}, "provider", "medium", "ask-for-approval")`,
     );
     assert.equal(sessionSnapshot.mode, "local");
     assert.deepEqual((await execute("desktop.listSessions()")).items, []);

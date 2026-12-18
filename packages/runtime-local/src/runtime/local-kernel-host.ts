@@ -38,7 +38,7 @@ import { attachmentDirectory } from "./attachments";
 import { localExecutionEnvironment, localExecutionTools } from "./execution-tools";
 import type { LocalJournal } from "./journal";
 import { localModel, type ModelCall } from "./local-model";
-import { resolveLocalPlugins } from "./local-plugins";
+import { localPluginTools, resolveLocalPlugins } from "./local-plugins";
 import { persistRemoteMedia, resolveLocalMediaReferences } from "./media-tools";
 import {
   localRecoverySnapshot,
@@ -67,7 +67,7 @@ export interface LocalKernelHostInput {
    * including Sessions that were themselves spawned as children. */
   readonly delegation: AgentToolPort<Record<string, never>>;
   config(providerId: string, reasoningEffort: ReasoningEffort, signal: AbortSignal): Promise<InferenceConfig>;
-  readonly resolvePlugins: Parameters<typeof resolveLocalPlugins>[3];
+  readonly resolvePlugins: Parameters<typeof resolveLocalPlugins>[1];
   readonly webSearch: Parameters<typeof createPortableToolRegistry>[0]["webSearch"];
   media(input: RemoteMediaRequest, signal?: AbortSignal): Promise<RemoteMediaResult>;
   readonly call: ModelCall;
@@ -176,13 +176,7 @@ export class LocalKernelHost implements SessionRuntimeHost {
     const frozenPluginSnapshot = input.journal.turnPluginSnapshot(input.sessionSnapshot.id, turnId);
     const { snapshot, bodies } =
       input.preparedCapabilities?.plugins ??
-      (await resolveLocalPlugins(
-        input.directory,
-        frozenPluginSnapshot,
-        input.sessionSnapshot.pluginActivations,
-        input.resolvePlugins,
-        input.signal,
-      ));
+      (await resolveLocalPlugins(frozenPluginSnapshot, input.resolvePlugins, input.signal));
     const recoveryCapabilities = { provider: config, plugins: toPersistedTurnPluginSnapshot(snapshot) };
     const admitted = input.preparedCapabilities?.recoverySnapshot ?? input.recoveryBoundary?.snapshot;
     if (admitted) validateLocalRecoverySnapshot(input.sessionSnapshot, admitted, recoveryCapabilities);
@@ -261,7 +255,7 @@ export class LocalKernelHost implements SessionRuntimeHost {
       attachmentRoot,
     );
     const staticManifests = [...portable.manifests, ...media];
-    const catalog = buildAgentToolRouter([...staticManifests, ...executionManifests], pluginSet.manifests);
+    const catalog = buildAgentToolRouter([...staticManifests, ...executionManifests], localPluginTools(pluginSet));
     const initialView = input.initial;
     const instructions = prepareTurnInstructions(
       {

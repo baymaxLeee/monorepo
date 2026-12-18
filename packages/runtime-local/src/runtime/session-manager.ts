@@ -22,7 +22,6 @@ import {
   settleOwnedTurn,
   PluginManager,
   type AgentPluginContext,
-  type PluginActivation,
   type ResolvedPluginSet,
   type ResolvedTurnPluginSnapshot,
   AgentTreeController,
@@ -47,7 +46,6 @@ import type {
   LocalClientCapabilities,
   LocalInteractionResponseCommand,
   LocalPendingInput,
-  LocalPluginActivation,
   LocalStream,
   LocalSessionSnapshot,
   LocalUserMessagePart,
@@ -74,7 +72,7 @@ export interface LocalSessionOptions {
   executable: string;
   fileWorker: string;
   config(providerId: string, reasoningEffort: ReasoningEffort, signal: AbortSignal): Promise<InferenceConfig>;
-  resolvePlugins(activations: readonly PluginActivation[], signal: AbortSignal): Promise<ResolvedTurnPluginSnapshot>;
+  resolvePlugins(signal: AbortSignal): Promise<ResolvedTurnPluginSnapshot>;
   webSearch(input: WebSearchInput, signal?: AbortSignal): Promise<WebSearchOutput>;
   media(input: RemoteMediaRequest, signal?: AbortSignal): Promise<RemoteMediaResult>;
   call: ModelCall;
@@ -242,13 +240,7 @@ export class LocalSessionManager {
     const [config, plugins] = await Promise.all([
       initial ??
         this.options.config(settings.providerId, (settings.reasoningEffort ?? "none") as ReasoningEffort, signal),
-      resolveLocalPlugins(
-        this.options.directory,
-        null,
-        sessionSnapshot.pluginActivations,
-        (selection, pluginSignal) => this.options.resolvePlugins(selection, pluginSignal),
-        signal,
-      ),
+      resolveLocalPlugins(null, this.options.resolvePlugins, signal),
     ]);
     assertLocalProviderConfig(settings.providerId, config);
     if (settings.model !== config.model) {
@@ -318,7 +310,6 @@ export class LocalSessionManager {
     sessionSnapshot.updatedAt = new Date().toISOString();
     this.store.update(sessionSnapshot.id, {
       workspace: sessionSnapshot.workspace,
-      pluginActivations: sessionSnapshot.pluginActivations,
       clientCapabilities: sessionSnapshot.clientCapabilities,
       contextUsage: sessionSnapshot.contextUsage,
       updatedAt: sessionSnapshot.updatedAt,
@@ -340,7 +331,6 @@ export class LocalSessionManager {
     providerId: string,
     reasoningEffort: ReasoningEffort,
     authorizationMode: LocalAuthorizationMode,
-    pluginActivations: LocalPluginActivation[],
   ) {
     if (this.closed) throw new Error("本地运行时正在关闭");
     const config = await this.options.config(providerId, reasoningEffort, new AbortController().signal);
@@ -354,7 +344,6 @@ export class LocalSessionManager {
       model: config.model,
       reasoningEffort,
       authorizationMode,
-      pluginActivations: structuredClone(pluginActivations),
       status: "idle",
       turnId: null,
       error: null,
@@ -372,7 +361,6 @@ export class LocalSessionManager {
       id: sessionSnapshot.id,
       title: sessionSnapshot.title,
       workspace: sessionSnapshot.workspace,
-      pluginActivations: sessionSnapshot.pluginActivations,
       contextUsage: null,
       updatedAt: sessionSnapshot.updatedAt,
     });
@@ -453,7 +441,6 @@ export class LocalSessionManager {
         id: newId,
         title: source.title + " · 分支",
         workspace: source.workspace,
-        pluginActivations: source.pluginActivations,
         clientCapabilities: {},
         contextUsage: null,
         updatedAt: createdAt,
@@ -780,7 +767,6 @@ export class LocalSessionManager {
             id: work.childSessionId,
             title: `Subagent · ${parent.title}`,
             workspace: parent.workspace,
-            pluginActivations: structuredClone(parent.pluginActivations),
             clientCapabilities: structuredClone(parent.clientCapabilities ?? {}),
             contextUsage: null,
             updatedAt: createdAt,
@@ -844,7 +830,7 @@ export class LocalSessionManager {
           plugins: this.plugins,
           delegation: this.delegationPort(sessionSnapshot, storedSession, attemptEpoch),
           config: (providerId, reasoningEffort, signal) => this.options.config(providerId, reasoningEffort, signal),
-          resolvePlugins: (selection, signal) => this.options.resolvePlugins(selection, signal),
+          resolvePlugins: this.options.resolvePlugins,
           webSearch: (input, options) => this.options.webSearch(input, options.abortSignal),
           media: (input, signal) => this.options.media(input, signal),
           call: this.options.call,

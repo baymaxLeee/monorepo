@@ -9,17 +9,6 @@ export interface LocalClientCapabilities {
   uiAgent?: "ui-sdk";
 }
 
-export interface InstalledLocalPlugin {
-  pluginId: string;
-  displayName: string;
-}
-
-export interface LocalPluginActivation {
-  origin?: "local";
-  pluginId: string;
-  bindings?: Record<string, string>;
-}
-
 export type LocalUserMessagePart =
   | { type: "text"; text: string }
   | { type: "file"; mediaType: string; filename?: string; ref: string };
@@ -120,7 +109,6 @@ export interface LocalSessionSnapshot {
   model: string;
   reasoningEffort: LocalReasoningEffort;
   authorizationMode: LocalAuthorizationMode;
-  pluginActivations: LocalPluginActivation[];
   clientCapabilities?: LocalClientCapabilities;
   status: "idle" | "running" | "waiting" | "interrupted" | "cancelled" | "error";
   turnId: string | null;
@@ -216,7 +204,7 @@ export interface LocalSessionCommands {
   stop(id: string, expectedTurnId: string): Promise<void>;
 }
 
-export const desktopBridgeVersion = 18;
+export const desktopBridgeVersion = 19;
 
 export type DesktopRefreshResult = { status: "ok"; session: unknown } | { status: "transient" | "signed-out" };
 
@@ -231,8 +219,6 @@ export interface DesktopBridge extends LocalSessionCommands {
   switchWorkspace(workspaceId: string): Promise<unknown>;
   discardEmpty(id: string): Promise<boolean>;
   refreshSession(rejectedToken?: string): Promise<DesktopRefreshResult>;
-  listLocalPlugins(): Promise<InstalledLocalPlugin[]>;
-  importLocalPlugin(): Promise<InstalledLocalPlugin | null>;
   listSessions(query?: SessionListQuery): Promise<LocalSessionPage>;
   listProjects(): Promise<string[]>;
   selectWorkspace(): Promise<string | null>;
@@ -241,7 +227,6 @@ export interface DesktopBridge extends LocalSessionCommands {
     providerId: string,
     reasoningEffort: LocalReasoningEffort,
     authorizationMode: LocalAuthorizationMode,
-    pluginActivations: LocalPluginActivation[],
   ): Promise<LocalSessionSnapshot>;
   referenceFile(id: string, file: File): Promise<string>;
   removeSession(id: string): Promise<boolean>;

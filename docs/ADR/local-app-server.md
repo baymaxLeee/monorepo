@@ -36,6 +36,7 @@ flowchart TB
     A --> Model[模型和工具端口]
     Model --> Server
     A --> OS[原生 supervisor / 文件 helper]
+    A -->|首次调用浏览器工具| Browser[本机 Playwright MCP]
     A -. 调用 .-> Core[packages/runtime-core]
     B -. 调用 .-> Core
     Cloud[云端 Runtime] -. 调用 .-> Core
@@ -49,7 +50,7 @@ flowchart TB
 | [连接](../../packages/runtime-local/src/server.ts) | 握手、更新凭据、目录授权、登记本端订阅、请求分发和断开 | 客户端不能指定数据库路径、切换到未授权分区或直接控制 worker |
 | [分区注册表](../../packages/runtime-local/src/partition-registry.ts) | 按已验证身份共享宿主和打开结果，选择可用凭据，按订阅分发事件，统一处理成员退出和最后一次关闭 | 同一分区的重连必须等前一代关闭，等待期间断开的连接不能启动新 worker |
 | [分区宿主](../../packages/runtime-local/src/host-runtime.ts) | 拥有进程、在途命令、意外退出和替换，按请求 ID 和命令名关联成功结果 | 旧进程响应不能完成新进程的命令，恢复仅重新打开分区 |
-| [平台请求](../../packages/runtime-local/src/host/platform-bridge.ts) | 固定配置、插件和搜索出口，统一登记请求和取消。[模型流](../../packages/runtime-local/src/host/model-transport.ts)按需读取，[媒体传输](../../packages/runtime-local/src/host/media-transport.ts)校验并上传文件，确认远端取消 | 凭据获取和异步传输都在单个请求内处理失败，不能让异常逃出进程消息回调 |
+| [平台请求](../../packages/runtime-local/src/host/platform-bridge.ts) | 固定配置和搜索出口，统一登记请求和取消。[模型流](../../packages/runtime-local/src/host/model-transport.ts)按需读取，[媒体传输](../../packages/runtime-local/src/host/media-transport.ts)校验并上传文件，确认远端取消 | 凭据获取和异步传输都在单个请求内处理失败，不能让异常逃出进程消息回调 |
 | [worker](../../packages/runtime-local/src/runtime-worker.ts)、[会话管理器](../../packages/runtime-local/src/runtime/session-manager.ts) | worker 打开和释放目录锁，会话管理器串行接纳同一会话的请求，管理物理执行、恢复、停止与会话树清理 | 仅通过[内核公共入口](../../packages/runtime-core/src/index.ts)取得 Turn 执行权 |
 | [执行适配](../../packages/runtime-local/src/runtime/local-kernel-host.ts) | 为每次执行提供模型、上下文、工具和文件环境 | 不维护另一套 Turn、审批或调度规则 |
 
@@ -73,20 +74,20 @@ flowchart TB
 - [Desktop 主进程](../../apps/desktop/electron/platform-session.ts)完成登录与续期时不等待本机服务。首次本地操作按身份建立连接，并发操作共用正在建立的连接。已有连接在续期后异步重新授权。握手或授权失败只关闭本地连接，后续本地操作可重新连接，已发请求不自动重放。退出或身份切换成功时立即隔离旧连接、事件、预览及对话框结果，迟到的握手只能关闭。
 - CLI 空启动和修改草稿不连接宿主。显式请求历史或发送消息时按需连接。两端共用[原生登录](single-sign-on.md#原生客户端浏览器授权)，每条连接独立提供平台根地址和短期凭据。服务通过 [IAM 身份核验](../../packages/runtime-local/src/auth.ts)读取用户和 active workspace，用 origin、用户、租户、平台工作区的有序组合计算分区标识。该标识也是本地用户操作的稳定主体。两端用不同 token 登录同一个身份仍可响应同一个 Interaction。
 - [本地协议](../../schemas/desktop/app-server.ts)区分临时核验失败与访问令牌被拒。首次握手失败即关闭连接。握手成功但分区与客户端预期不符时，客户端先按协议断开，再报告身份改变。续期核验遇到临时故障时，原连接可使用仍然有效的凭据。收到 401 立即停用对应令牌，允许在该连接上重新核验同一分区的新令牌。续期不能在原连接上更换分区。登录失效后停止该端请求和事件投递。另一端仍有有效凭据时，可以继续为同一分区的执行请求平台能力。令牌和刷新 Cookie 不写进 journal，不通过启动参数传递。
-- Desktop 通过原生选择器授权项目。CLI 首次发送新会话消息时授权启动目录或 `--workspace` 指定的目录，按实际路径提交，不向上查找仓库根目录。待使用授权只属于发起连接。创建时宿主复核实际路径。加入已有会话沿用分区内的项目记录，不为启动目录发放新授权。个人插件通过原生选择器授权导入。模型、文件和工具权限分别校验，目录授权不会替代工具审批。
+- Desktop 通过原生选择器授权项目。CLI 首次发送新会话消息时授权启动目录或 `--workspace` 指定的目录，按实际路径提交，不向上查找仓库根目录。待使用授权只属于发起连接。创建时宿主复核实际路径。加入已有会话沿用分区内的项目记录，不为启动目录发放新授权。模型、文件和工具权限分别校验，目录授权不会替代工具审批。
 - [RuntimeHost](../../packages/runtime-local/src/host-runtime.ts)按[允许的操作](../../packages/runtime-local/src/auth.ts)选择平台路径与请求头。IAM 登录凭据只留在可信宿主。分区 worker 通过受限 IPC 请求配置、采样或工具操作，不获得通用网络代理。刷新凭据不进入命令环境、preload、renderer 或 journal。
 - 模型配置来自 AI Gateway 的公开能力。worker 冻结去密绑定并发布设置，系统指令由[共享内核](agent-runtime.md#contextinstructions-与-compaction)生成一次。[本地恢复](../../packages/runtime-local/src/runtime/recovery-snapshot.ts)的上下文来源摘要覆盖模型绑定、客户端能力和插件，完整指令另行校验。旧摘要不匹配的待恢复 Turn 拒绝继续执行，历史记录保留。发送前核算最终请求 UTF-8 字节数，平台独立校验。每条流将请求 ID 绑定到 worker 实例和取消信号，按消费速度读取。取消、替换、失败和正常终态都释放 reader、定时器和映射，迟到结果不能投递到新实例。详见[模型传输设计](sandbox-execution-modes.md#本地推理与-provider-凭据)。
-- 空插件选择与个人插件在本机完成。显式[平台插件](agent-plugins.md)经 Admin 解析。网络搜索与[媒体任务](durable-execution.md)由 Tools 执行。本机持有 Call、工作区发布和取消权。
+- [内置 Playwright 插件](agent-plugins.md)由本机 worker 默认装载，首次调用时校验服务清单。网络搜索与[媒体任务](durable-execution.md)由 Tools 执行。本机持有 Call、工作区发布和取消权。
 
 ## 持久化基线
 
-每个身份分区使用一个 `sessions/<scope>/local.sqlite`，同级的 `attachments/` 和 `plugins/` 分别保存会话附件和个人插件。项目文件保留在授权的工作区。首次连接从空库安装本地结构。没有旧数据库发现、迁移、双写或回退。当前格式的文件会检查应用标识和契约版本。错误文件保留原状并拒绝继续执行。
+每个身份分区使用一个 `sessions/<scope>/local.sqlite`，同级的 `attachments/` 保存会话附件。项目文件保留在授权的工作区。首次连接从空库安装本地结构。已有分区在创建视图前移除旧的会话插件选择列，保留日志和反馈。当前格式的文件会检查应用标识和契约版本。错误文件保留原状并拒绝继续执行。
 
 | 事实 | 权威写入点 | 失败边界 |
 | --- | --- | --- |
 | 新建交互会话 | 草稿在内存保存标识、项目、设置和[首次推理所需的模型配置](sandbox-execution-modes.md#本地推理与-provider-凭据)。首条消息被接纳时，持久化会话和设置与首个 Turn 一起提交，完整模型配置不写入会话表 | 提交失败整笔回滚。主动丢弃和断开连接只清理尚未提交的草稿与私有附件 |
 | Session、设置、Turn、Call、Interaction、attempt、恢复凭据 | [LocalJournal](../../packages/runtime-local/src/runtime/journal.ts) 按[共享持久化契约](../../schemas/runtime/persistence-core.json)提交 | 提交前失败回滚，重开按 journal 恢复 |
-| 项目路径、插件选择、标题和展示信息 | [LocalSessionStore](../../packages/runtime-local/src/runtime/session-store.ts) 使用同一个 SQLite 连接 | 创建与首版设置在同一事务。子会话只经父任务投影可见 |
+| 项目路径、标题和展示信息 | [LocalSessionStore](../../packages/runtime-local/src/runtime/session-store.ts) 使用同一个 SQLite 连接 | 创建与首版设置在同一事务。子会话只经父任务投影可见 |
 | 附件与工作目录文件 | [附件目录](../../packages/runtime-local/src/runtime/attachments.ts)及原项目 | 删除先终结执行和提交会话树删除，清完私有附件再删元数据。下次启动清理遗留元数据以及首条消息提交前崩溃留下的私有附件目录，保留已提交会话附件及项目本身 |
 
 单个客户端只消费状态。每次取得物理执行权才调用一次 `createSessionRuntime`。内存里的工作区、进程、订阅句柄随这次执行管理，不能从 SQLite 还原操作系统句柄。

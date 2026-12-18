@@ -182,27 +182,27 @@ it("checks request bytes before opening a connection", async () => {
   expect(fetchApi).not.toHaveBeenCalled();
 });
 
-it.each([
-  ["config", { providerId: "provider", reasoningEffort: "medium" }],
-  ["plugins", { activations: [] }],
-])("rejects a non-success %s response instead of passing its problem body to the worker", async (method, payload) => {
-  const child = new FakeWorker();
-  workers.fork.mockReturnValue(child);
-  const response = Response.json({ code: "forbidden", message: "Workspace access denied" }, { status: 403 });
-  new RuntimeHost("/app", vi.fn().mockResolvedValue(response), vi.fn());
+it.each([["config", { providerId: "provider", reasoningEffort: "medium" }]])(
+  "rejects a non-success %s response instead of passing its problem body to the worker",
+  async (method, payload) => {
+    const child = new FakeWorker();
+    workers.fork.mockReturnValue(child);
+    const response = Response.json({ code: "forbidden", message: "Workspace access denied" }, { status: 403 });
+    new RuntimeHost("/app", vi.fn().mockResolvedValue(response), vi.fn());
 
-  child.emit("message", { type: "request", id: `request-${method}`, method, payload });
+    child.emit("message", { type: "request", id: `request-${method}`, method, payload });
 
-  await vi.waitFor(() => expect(child.messages).toHaveLength(1));
-  expect(child.messages).toEqual([
-    {
-      type: "response",
-      id: `request-${method}`,
-      error: "Workspace access denied",
-      capabilityStatus: 403,
-    },
-  ]);
-});
+    await vi.waitFor(() => expect(child.messages).toHaveLength(1));
+    expect(child.messages).toEqual([
+      {
+        type: "response",
+        id: `request-${method}`,
+        error: "Workspace access denied",
+        capabilityStatus: 403,
+      },
+    ]);
+  },
+);
 
 it("does not impose the short control-plane timeout on media generation", async () => {
   const timeout = vi.spyOn(AbortSignal, "timeout");
@@ -468,10 +468,7 @@ it("reports a rejected cancellation even when the worker closed successfully", a
   expect(send).toHaveBeenCalledTimes(2);
 });
 
-it.each([
-  ["config", { providerId: "provider" }],
-  ["plugins", { activations: [] }],
-] as const)(
+it.each([["config", { providerId: "provider" }]] as const)(
   "isolates a synchronous credential failure on %s to the requesting worker call",
   async (method, payload) => {
     const child = new FakeWorker();

@@ -10,7 +10,6 @@ import {
 
 function session(): LocalSessionSnapshot {
   return {
-    pluginActivations: [{ origin: "local", pluginId: "plugin", bindings: { project: "one" } }],
     clientCapabilities: { uiAgent: "ui-sdk" },
   } as unknown as LocalSessionSnapshot;
 }
@@ -53,14 +52,16 @@ const capabilities = {
 } as const;
 
 describe("Local provisional recovery snapshot", () => {
-  it("restores the admitted plugin and client capabilities before Host preparation", () => {
+  it("records the host plugins and restores only the admitted client capabilities", () => {
     const admitted = session();
     const snapshot = localRecoverySnapshot(admitted, "delivery", capabilities);
-    const stale = { ...admitted, pluginActivations: [], clientCapabilities: {} };
+    const stale = { ...admitted, clientCapabilities: {} };
 
     restoreLocalRecoverySnapshot(stale, snapshot);
 
-    expect(stale.pluginActivations).toEqual(admitted.pluginActivations);
+    expect(snapshot.execution.pluginActivations).toEqual([
+      { origin: "local", pluginId: "plugin", bindings: { project: "one" } },
+    ]);
     expect(stale.clientCapabilities).toEqual({ uiAgent: "ui-sdk" });
   });
 

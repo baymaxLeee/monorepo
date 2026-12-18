@@ -6,7 +6,7 @@ Requests carry a UUID, a method and optional parameters. Responses correlate by 
 
 [bridge.ts](bridge.ts) owns shared session commands and event types plus the capability-only Electron preload interface. The renderer can use an approved directory picker, request a file reference, confirm removal or issue previews without gaining a raw local transport. The CLI uses the local client directly. Run `just sync` to generate bindings in `packages/runtime-local/contracts` and `@repo/shared/desktop`.
 
-The native picker installs a package in the authenticated scope. Listing and import expose only its ID and display name. Personal activations use `origin: "local"`. Empty and personal-only selections stay on the device. Only explicit platform selections are sent to [Admin](../../docs/ADR/agent-plugins.md).
+The local worker provides [bundled plugins](../../docs/ADR/agent-plugins.md) on every new turn. Clients can neither install plugins nor supply activations. The worker freezes the release set for recovery and only contacts the browser service on a tool call.
 
 Messages use AI SDK UIMessage and UIMessageChunk. Register the listener before requesting a snapshot or sending a message. The segment holds coalesced chunks, transient status and nextIndex. Ignore earlier indices in the same segment. Recover a gap by taking a fresh snapshot. A null chunk closes this segment. A session-changed notification invites other viewers to attach to a new segment or reload history. Remove invalidates the session on other clients.
 

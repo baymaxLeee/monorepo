@@ -114,7 +114,6 @@ async function start() {
     switch (method) {
       case "list":
       case "projects":
-      case "listLocalPlugins":
       case "create":
       case "discardEmpty":
       case "callAppTool":
@@ -138,14 +137,6 @@ async function start() {
       case "listFiles":
       case "writeFile":
         return scopedCall(method, payload);
-      case "importLocalPlugin": {
-        const selected = await dialog.showOpenDialog(window, {
-          title: "导入本地插件",
-          properties: ["openDirectory"],
-        });
-        if (selected.canceled || !selected.filePaths[0]) return null;
-        return scopedCall(method, selected.filePaths[0]);
-      }
       case "selectWorkspace": {
         const selected = await dialog.showOpenDialog(window, {
           title: "选择 Agent 可以修改的项目目录",

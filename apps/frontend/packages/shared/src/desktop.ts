@@ -2,7 +2,6 @@ import { desktopBridgeVersion, type DesktopBridge } from "./generated/desktop";
 export { desktopBridgeVersion };
 export type {
   DesktopBridge,
-  InstalledLocalPlugin,
   LocalEvent,
   LocalDirectoryEntry,
   LocalFile,

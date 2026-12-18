@@ -25,7 +25,6 @@ import { AccessTokenRejected, LocalAuth, TransientAuthError } from "./auth";
 import { PartitionRegistry, type PartitionClient } from "./partition-registry";
 import { platformUrl } from "./platform-url";
 import { holdRuntimeDirectory } from "./runtime-home";
-import { importLocalPlugin, listLocalPlugins } from "./runtime/local-plugins";
 import { sessionCommand } from "./session-commands";
 import { endpoint, endFrames, readFrames, writeFrame } from "./socket";
 import { WorkspaceGrants } from "./workspace-grants";
@@ -113,10 +112,6 @@ class Connection implements PartitionClient {
     if (this.closed || !this.auth?.valid()) throw new Error("本地连接已关闭或已过期");
     const host = partition.runtime;
     switch (method) {
-      case "listLocalPlugins":
-        return listLocalPlugins(partition.directory);
-      case "importLocalPlugin":
-        return importLocalPlugin(partition.directory, z.string().min(1).parse(params));
       case "grantWorkspace":
         this.grants.grant(realpathSync(z.string().min(1).parse(params)));
         return null;

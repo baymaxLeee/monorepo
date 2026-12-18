@@ -15,18 +15,15 @@ if (process.isMainFrame && expected && location.origin === decodeURIComponent(ex
     switchWorkspace: (workspaceId) => call("switchWorkspace", workspaceId),
     discardEmpty: (id) => call("discardEmpty", id),
     refreshSession: (rejectedToken) => call("refreshSession", rejectedToken),
-    importLocalPlugin: () => call("importLocalPlugin"),
-    listLocalPlugins: () => call("listLocalPlugins"),
     listSessions: (query = {}) => call("list", query),
     listProjects: () => call("projects"),
     selectWorkspace: () => call("selectWorkspace"),
-    createSession: (workspace, providerId, reasoningEffort, authorizationMode, pluginActivations) =>
+    createSession: (workspace, providerId, reasoningEffort, authorizationMode) =>
       call("create", {
         workspace,
         providerId,
         reasoningEffort,
         authorizationMode,
-        pluginActivations,
       }),
     referenceFile: async (id, file) => {
       const path = webUtils.getPathForFile(file);
