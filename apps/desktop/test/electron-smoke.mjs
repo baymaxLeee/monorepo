@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -561,12 +561,14 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
       (await execute("desktop.listSessions()")).items.map((item) => item.id),
       [sessionSnapshot.id],
     );
+    assert.deepEqual(await execute("desktop.listProjects()"), [sessionSnapshot.workspace]);
     assert.equal(exchanges, 1);
     await execute("desktop.logout()");
     assert.equal(revocations, 1);
     assert.equal((await execute("desktop.refreshSession()")).status, "signed-out");
     await assert.rejects(execute("desktop.listSessions()"));
 
+    await rename(workspace, join(directory, "moved-project"));
     // Reverse the order. Only the CLI may open a browser for this authorization.
     rejectToken = false;
     await writeFile(join(directory, "open"), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
@@ -580,6 +582,15 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
     }
     assert.equal((await signedIn)[0], 0);
     assert.equal((await execute("desktop.refreshSession()")).session.accessToken, "fixture-token");
+    // A missing project must not become the default for a new conversation on restart.
+    assert.deepEqual(await execute("desktop.listProjects()"), []);
+    await assert.rejects(
+      execute(
+        `desktop.createSession(${JSON.stringify(sessionSnapshot.workspace)}, "provider", "medium", "ask-for-approval")`,
+      ),
+      /请重新选择项目/u,
+    );
+    assert.equal((await execute(`desktop.getSession(${parentId})`)).workspace, sessionSnapshot.workspace);
     assert.deepEqual(
       (await execute("desktop.listSessions()")).items.map((item) => item.id),
       [sessionSnapshot.id],

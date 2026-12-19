@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
-import { access, cp, mkdir, mkdtemp, rename, rm } from "node:fs/promises";
+import { access, cp, mkdir, mkdtemp, realpath, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 
@@ -43,11 +43,12 @@ export const createDevelopmentElectronBundle = async ({
   if (path.extname(sourceApplication) !== ".app")
     throw new Error(`Electron executable is not inside a macOS application bundle: ${electronExecutable}`);
 
-  const application = path.join(cacheDirectory, `${productName}.app`);
+  // macOS needs the physical bundle path to issue sandbox extensions, including for /var -> /private/var.
+  await mkdir(cacheDirectory, { recursive: true });
+  const application = path.join(await realpath(cacheDirectory), `${productName}.app`);
   if (await isExpectedBundle(application, productName, bundleIdentifier))
     return path.join(application, `Contents/MacOS/${productName}`);
 
-  await mkdir(cacheDirectory, { recursive: true });
   await rm(application, { recursive: true, force: true });
   const staging = await mkdtemp(path.join(cacheDirectory, ".bundle-"));
   const stagedApplication = path.join(staging, `${productName}.app`);

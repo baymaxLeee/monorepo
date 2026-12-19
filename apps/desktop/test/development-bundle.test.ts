@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -31,14 +31,19 @@ it.skipIf(process.platform !== "darwin")("launches development through a Comer m
 </plist>`,
     );
 
-    const executable = await createDevelopmentElectronBundle({
+    const alias = path.join(fixture, "alias");
+    await symlink(fixture, alias);
+    const options = {
       electronExecutable: sourceExecutable,
       productName: "Comer",
       bundleIdentifier: "com.comer.desktop",
-      cacheDirectory: path.join(fixture, "cache"),
-    });
+      cacheDirectory: path.join(alias, "cache"),
+    };
+    const executable = await createDevelopmentElectronBundle(options);
 
-    expect(executable).toBe(path.join(fixture, "cache/Comer.app/Contents/MacOS/Comer"));
+    const physical = await realpath(path.join(fixture, "cache/Comer.app/Contents/MacOS/Comer"));
+    expect(executable).toBe(physical);
+    expect(await createDevelopmentElectronBundle(options)).toBe(physical);
     expect(await readFile(executable, "utf8")).toBe("fixture executable");
     const plist = path.join(fixture, "cache/Comer.app/Contents/Info.plist");
     for (const [key, value] of [

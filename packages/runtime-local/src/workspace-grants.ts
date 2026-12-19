@@ -1,3 +1,31 @@
+import { constants } from "node:fs";
+import { access, realpath, stat } from "node:fs/promises";
+
+async function workspaceDirectory(path: string) {
+  try {
+    const directory = await realpath(path);
+    if (!(await stat(directory)).isDirectory()) return null;
+    await access(directory, constants.R_OK | constants.X_OK);
+    return directory;
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR", "EACCES", "EPERM", "ELOOP"].includes((error as NodeJS.ErrnoException).code ?? ""))
+      return null;
+    throw error;
+  }
+}
+
+export async function availableProjects(projects: string[]) {
+  const directories = await Promise.all(projects.map(workspaceDirectory));
+  // History stores physical paths. A symlink to another project cannot replace one.
+  return projects.filter((path, index) => directories[index] === path);
+}
+
+export async function requireWorkspaceDirectory(path: string) {
+  const directory = await workspaceDirectory(path);
+  if (!directory) throw new Error("项目目录不存在或无法访问，请重新选择项目");
+  return directory;
+}
+
 export class WorkspaceGrants {
   readonly #pending = new Set<string>();
 
@@ -9,8 +37,9 @@ export class WorkspaceGrants {
     this.#pending.add(workspace);
   }
 
-  authorize(workspace: string, existingWorkspaces: Iterable<string>) {
-    if (new Set(existingWorkspaces).has(workspace)) return true;
-    return this.#pending.delete(workspace);
+  authorize(requested: string, canonical: string, projects: string[]) {
+    const redirected = requested !== canonical && projects.includes(requested);
+    if (!redirected && projects.includes(canonical)) return true;
+    return this.#pending.delete(canonical);
   }
 }

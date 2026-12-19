@@ -28,7 +28,7 @@ const executable =
     : electron;
 const child = spawn(executable, [root], {
   stdio: "inherit",
-  env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined },
+  env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, NODE_OPTIONS: undefined },
 });
 child.once("exit", (code) => {
   process.exitCode = code ?? 1;

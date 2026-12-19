@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
-import { cp, realpath, rm, stat } from "node:fs/promises";
+import { cp, rm, stat } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -52,6 +52,7 @@ import type {
 } from "../../contracts/bridge.generated";
 import type { InferenceConfig, ReasoningEffort } from "../../contracts/inference.generated";
 import { within } from "../sandboxing/path";
+import { requireWorkspaceDirectory } from "../workspace-grants";
 import { AppCalls } from "./app-calls";
 import { attachmentDirectory, resolveAttachmentReference, selectedWorkspacePath, storeAttachment } from "./attachments";
 import { DelegatedStreams } from "./delegated-streams";
@@ -338,11 +339,12 @@ export class LocalSessionManager {
     if (this.closed) throw new Error("本地运行时正在关闭");
     const config = await this.options.config(providerId, reasoningEffort, new AbortController().signal);
     assertLocalProviderConfig(providerId, config);
+    if ((await requireWorkspaceDirectory(workspace)) !== workspace) throw new Error("项目目录已变化，请重新选择项目");
     const sessionSnapshot: LocalSessionSnapshot = {
       id: randomUUID(),
       mode: "local",
       title: "本地会话",
-      workspace: await realpath(workspace),
+      workspace,
       providerId,
       model: config.model,
       reasoningEffort,

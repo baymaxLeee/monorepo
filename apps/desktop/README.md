@@ -17,13 +17,17 @@ COMER_HOME=/absolute/path/to/comer just app
 
 `just app` 只启动桌面应用。启动和退出均不影响 `just dev` 管理的开发环境。Desktop 与 CLI 默认使用 `http://124.222.245.5:8080`，仅供受控测试，连接没有传输加密，请勿使用正式账号。开发启动和打包时可用 `COMER_PLATFORM_URL` 指定 Platform 根地址，其他远程站点必须使用 HTTPS。
 
-开发和打包需要 macOS、Xcode Command Line Tools 与 `just install`。开发启动会在系统临时缓存中从当前 Electron 版本生成 `Comer.app`，窗口和 Dock 使用产品名，依赖中的 `Electron.app` 保持原样。默认 HTTP 测试包生成 `release/comer-test-darwin-<arch>/Comer.app` 和同名目录对应的 ZIP。打包输出与窗口标题标明明文 HTTP 和站点地址。使用 HTTPS 时产物名为 `comer-darwin-<arch>`。安装包内置 Platform、Chat、Admin、Canvas，从受限的 `app://platform` 协议加载 ASAR 资源，仅将 `/api/*` 流式转发给构建时固定的网关。登录和 API 使用同一站点，运行时环境变量与参数不能修改它。站点配置缺失或无效时停止启动。当前包通过 ad-hoc 签名校验，尚未使用 Developer ID、hardened runtime 或 Apple 公证，仅供内部安装验证。
+开发和打包需要 macOS、Xcode Command Line Tools 与 `just install`。`just app` 在系统临时缓存中从当前 Electron 版本生成 `Comer.app`，按实际路径启动，构建环境中的 `NODE_OPTIONS` 不传给 Electron。窗口和 Dock 使用产品名，依赖中的 `Electron.app` 保持原样。
+
+默认 HTTP 测试包生成 `release/comer-test-darwin-<arch>/Comer.app` 和同名目录对应的 ZIP。打包输出与窗口标题标明明文 HTTP 和站点地址。使用 HTTPS 时产物名为 `comer-darwin-<arch>`。安装包内置 Platform、Chat、Admin、Canvas，从受限的 `app://platform` 协议加载 ASAR 资源，仅将 `/api/*` 流式转发给构建时固定的网关。登录和 API 使用同一站点，运行时环境变量与参数不能修改它。站点配置缺失或无效时停止启动。当前包通过 ad-hoc 签名校验，尚未使用 Developer ID、hardened runtime 或 Apple 公证，仅供内部安装验证。
 
 首次登录点击“使用浏览器登录”，在系统浏览器核对账号和团队后允许本机访问。已在 Web 登录可直接确认。Desktop 和 CLI 在同一 macOS 用户、运行目录及平台地址下[共用原生凭据](../../docs/ADR/single-sign-on.md#原生客户端浏览器授权)。关闭应用保留登录。原生客户端退出会清除本机凭据。Web 或原生客户端退出都会请求撤销这次登录，关联客户端在核验或续期时发现失效。其他独立登录和会话历史保留。通过桌面菜单退出时，若平台撤销请求失败，页面会提示检查登录状态。
 
 主动续期遇到临时网络故障时，仍有效且未被拒绝的令牌可以继续使用。团队切换被拒后，原团队的有效登录仍可查看历史、发送消息和停止执行。
 
 登录后，Desktop App 与 Web 共享云端会话、历史、Artifact/视频 inspector 和 `/conversations/*` 路由。桌面端新会话 editor 通过上下文栏选择“此计算机”或“云端”，本地模式再选择经过 native 授权的项目。云端继续使用统一 Conversation/Storage 上传；本地 `+` 选择的文件作为受限 AI SDK `file` parts 进入本地 Session，不创建云端 conversation 或 Storage 文档。
+
+新建本地会话默认选中最近使用的可用项目。项目目录被移走或删除后，重新加载项目列表会跳过它，原有会话仍可从“最近”打开。若发送前目录已失效，请重新选择项目。
 
 本机 App Server 依据 journal 中的父子归属向客户端发布交互会话。委派任务的进度通过父会话与任务标识读取，子会话的独立消息流和状态留在宿主内部。Chat 侧栏在“最近”上方按项目分组展示本地会话，“最近”按更新时间合并本地与云端会话。同一本地会话在两处共用路由、操作菜单和删除结果。会话通过 `/local/:id` controller 打开，但复用 `ConversationSessionView`、`ChatStream`、`ChatPrompt` 与 composer controls；不恢复工作区/文件侧栏、第二套会话 UI 或 Desktop inspector。
 

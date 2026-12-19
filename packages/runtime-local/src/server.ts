@@ -6,7 +6,6 @@ import {
   linkSync,
   lstatSync,
   mkdirSync,
-  realpathSync,
   rmSync,
   unlinkSync,
 } from "node:fs";
@@ -28,7 +27,7 @@ import { platformUrl } from "./platform-url";
 import { holdRuntimeDirectory } from "./runtime-home";
 import { sessionCommand } from "./session-commands";
 import { endpoint, endFrames, readFrames, writeFrame } from "./socket";
-import { WorkspaceGrants } from "./workspace-grants";
+import { availableProjects, requireWorkspaceDirectory, WorkspaceGrants } from "./workspace-grants";
 
 const target = endpoint(process.argv[2]);
 const controls = [target.directory, target.control];
@@ -113,14 +112,17 @@ class Connection implements PartitionClient {
     if (this.closed || !this.auth?.valid()) throw new Error("本地连接已关闭或已过期");
     const host = partition.runtime;
     switch (method) {
+      case "projects":
+        return availableProjects(await host.call(sessionCommand(method, params)));
       case "grantWorkspace":
-        this.grants.grant(realpathSync(z.string().min(1).parse(params)));
+        this.grants.grant(await requireWorkspaceDirectory(z.string().min(1).parse(params)));
         return null;
       case "create": {
         const input = sessionCommand(method, params).payload;
-        const canonical = realpathSync(input.workspace);
-        if (!this.grants.authorize(canonical, await host.call({ method: "projects", payload: undefined })))
-          throw new Error("项目未获得授权，请重新选择");
+        const canonical = await requireWorkspaceDirectory(input.workspace);
+        const projects = await host.call({ method: "projects", payload: undefined });
+        if (!this.grants.authorize(input.workspace, canonical, projects))
+          throw new Error("项目未获得授权，请重新选择项目");
         const draft = await host.call({ method, payload: { ...input, workspace: canonical } });
         if (this.closed) await host.call({ method: "discardEmpty", payload: draft.id });
         else this.drafts.add(draft.id);

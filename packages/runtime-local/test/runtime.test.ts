@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -320,6 +320,17 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(events.filter((event) => event.type === "session-updated")).toMatchObject([
       { sessionSnapshot: { id: sessionSnapshot.id, authorizationMode: "risk-based-approval" } },
     ]);
+  });
+
+  it("refuses to bind a draft to a missing or redirected project after authorization", async () => {
+    const { runtime, sessionSnapshot, options } = await fixture(async () => reply(text()));
+    const { workspace } = sessionSnapshot;
+    const create = () => runtime.create(workspace, "provider", "medium", "ask-for-approval");
+    await rm(workspace, { recursive: true });
+    await expect(create()).rejects.toThrow("请重新选择项目");
+    await symlink(options.directory, workspace);
+    await expect(create()).rejects.toThrow("请重新选择项目");
+    expect(runtime.store.list().items).toEqual([]);
   });
 
   it("discards only untouched sessions and protects concurrent first input", async () => {
