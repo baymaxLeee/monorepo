@@ -201,7 +201,7 @@ export function defineAgentTool(
     source: resolvedPolicy.source,
     trust: resolvedPolicy.trust,
     ...(resolvedPolicy.pluginId ? { pluginId: resolvedPolicy.pluginId } : {}),
-    ...(resolvedPolicy.mcpApprovalKey ? { mcpApprovalKey: resolvedPolicy.mcpApprovalKey } : {}),
+    ...(resolvedPolicy.pluginApprovalKey ? { pluginApprovalKey: resolvedPolicy.pluginApprovalKey } : {}),
     ...(resolvedPolicy.sourceProjection ? { sourceProjection: resolvedPolicy.sourceProjection } : {}),
     ...(resolvedPolicy.streaming ? { streaming: true } : {}),
     ...(resolvedPolicy.uiKind ? { uiKind: resolvedPolicy.uiKind } : {}),
@@ -210,7 +210,8 @@ export function defineAgentTool(
   const described = attachPlanningGuidance(definition, planning);
   const wrapped = wrapToolDefinition(described, {
     strictByDefault: resolvedPolicy.source === "builtin",
-    retryReadNetwork: resolvedPolicy.effect === "read" && resolvedPolicy.streaming !== true,
+    retryReadNetwork:
+      resolvedPolicy.source !== "extension" && resolvedPolicy.effect === "read" && resolvedPolicy.streaming !== true,
   });
   const wrappedWithMetadata = transformToolPreservingCaller(wrapped, (candidate) => ({
     ...candidate,

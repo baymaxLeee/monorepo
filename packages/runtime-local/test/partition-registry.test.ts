@@ -34,6 +34,25 @@ beforeEach(() => {
   for (const fn of [workers.open, workers.close, workers.call]) fn.mockReset().mockResolvedValue(undefined);
 });
 
+it("sends permission prompts only to authenticated subscribers of the live session", async () => {
+  const registry = new PartitionRegistry("/home", "/app", ["/home"]);
+  const [owner, other, expired] = [client(), client(), client()];
+  for (const p of [owner, other, expired]) await registry.attach(p.peer, scope, p.controller.signal);
+  owner.peer.sessions.add("active");
+  other.peer.sessions.add("unrelated");
+  expired.peer.sessions.add("active");
+  expired.auth.valid.mockReturnValue(false);
+  const event = { type: "desktop-permission-required", sessionId: "active", permission: "accessibility" } as const;
+  workers.events[0](event);
+  expect(owner.peer.notify).toHaveBeenCalledWith(event);
+  expect(other.peer.notify).not.toHaveBeenCalled();
+  expect(expired.peer.notify).not.toHaveBeenCalled();
+  workers.events[0]({ type: "stream", sessionId: "active", segmentId: "segment", chunk: null, index: 0 });
+  workers.events[0](event);
+  expect(owner.peer.notify).toHaveBeenCalledTimes(2);
+  for (const p of [owner, other, expired]) await registry.detach(p.peer);
+});
+
 it("retires one generation before sharing the next, even if cleanup fails and a waiter disconnects", async () => {
   const registry = new PartitionRegistry("/home", "/app", ["/home"]);
   const first = client();

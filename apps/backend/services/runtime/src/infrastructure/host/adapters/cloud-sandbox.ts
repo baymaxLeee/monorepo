@@ -117,6 +117,7 @@ function wrapLinuxCommand(
     login?: boolean;
     env?: Record<string, string>;
   },
+  command?: string[],
 ) {
   const shell = options.shell ?? "/bin/bash";
   const argv =
@@ -125,7 +126,7 @@ function wrapLinuxCommand(
       : [shell, "--noprofile", "--norc", "-c", options.command];
   const wrapped = sandboxManager.transform(attempt.permissionProfile, {
     operation,
-    command: argv,
+    command: command ?? argv,
     env: options.env ?? {},
     cwd: options.workingDirectory ?? "/workspace/work",
   });
@@ -910,6 +911,57 @@ rm -- ${shellQuote(absolute)}`,
   spawn(options: SpawnOptions & { stdin: true }): Promise<WritableProcess>;
   spawn(options: SpawnOptions): Promise<Experimental_SandboxProcess>;
   async spawn(options: SpawnOptions): Promise<Experimental_SandboxProcess | WritableProcess> {
+    return this.spawnHelper(options);
+  }
+
+  async browserUploads(files: string[], signal: AbortSignal) {
+    const session = await this.ensure(signal);
+    return Promise.all(
+      files.map(async (file) => {
+        const relative = sandboxRelativePath(file);
+        const path = "/workspace/" + relative;
+        if (!isValidWorkspacePath(path) || !path.startsWith("/workspace/work/"))
+          throw new Error("Select a workspace file");
+        this.checkFileAccess(relative, "read");
+        // The same runner file endpoint enforces regular files and rejects symlink traversal.
+        const body = await this.deps.sandbox().download(session.id, this.scope, relative, this.operationSignal(signal));
+        await body.cancel();
+        return path;
+      }),
+    );
+  }
+
+  async startBrowser(signal: AbortSignal) {
+    await this.ensure(signal);
+    // This command has no shell and no model-controlled argv, environment or permission override.
+    const process = await this.spawnHelper(
+      { command: "/opt/sandbox/browser", stdin: true },
+      {
+        type: "managed",
+        fileSystem: {
+          type: "restricted",
+          entries: [
+            { path: "/", access: "read" },
+            { path: "/workspace/.home", access: "deny" },
+          ],
+        },
+        network: { type: "public" },
+      },
+    );
+    if (!("stdin" in process)) throw new Error("Missing browser input stream");
+    await process.stderr.cancel();
+    return {
+      ...process,
+      kill: async () => {
+        await process.kill();
+      },
+    };
+  }
+
+  private async spawnHelper(
+    options: SpawnOptions,
+    browserProfile?: PermissionProfile,
+  ): Promise<Experimental_SandboxProcess | WritableProcess> {
     const session = await this.ensure(options.abortSignal);
     const identity = this.helperProcesses.reserve();
     const controller = new AbortController();
@@ -917,7 +969,7 @@ rm -- ${shellQuote(absolute)}`,
     const attempt: SandboxAttempt = {
       attempt: 1,
       environmentId: "cloud",
-      permissionProfile: this.helperPermissionProfile,
+      permissionProfile: browserProfile ?? this.helperPermissionProfile,
       process: identity,
       abortSignal: controller.signal,
     };
@@ -931,12 +983,12 @@ rm -- ${shellQuote(absolute)}`,
       process = await client.start(
         session.id,
         {
-          ...wrapLinuxCommand(attempt, "command", options),
+          ...wrapLinuxCommand(attempt, "command", options, browserProfile ? [options.command] : undefined),
           tty: false,
           binary_io: true,
           pipe_stdin: options.stdin === true,
           yield_time_ms: 0,
-          timeout_ms: 120_000,
+          timeout_ms: browserProfile ? 1_800_000 : 120_000,
           scope: this.scope,
           request_id: randomBytes(16).toString("hex"),
         },
@@ -1050,7 +1102,13 @@ rm -- ${shellQuote(absolute)}`,
       wait: () => completion,
       kill: async () => {
         if (!process.termination) await terminate();
-        await completion;
+        // Once the guest has confirmed termination, cancellation of the
+        // owner's polling request is not a second cleanup failure.
+        await completion.catch((error: unknown) => {
+          if (signal.aborted && (error === signal.reason || (error instanceof Error && error.name === "AbortError")))
+            return;
+          throw error;
+        });
       },
     };
     if (!options.stdin) return handle;

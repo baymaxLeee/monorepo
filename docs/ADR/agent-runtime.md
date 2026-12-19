@@ -63,7 +63,7 @@ Turn 是一次用户需求到最终回复的逻辑边界；它在审批、客户
 
 一次 ModelRun 对应一次模型采样和由它签发的 Call。各项输入有不同的生效边界。
 
-- Turn 持有产品策略快照、插件与技能绑定。恢复时校验执行环境和已授权能力。
+- Turn 持有产品策略快照、[插件与随包扩展](agent-plugins.md)以及技能绑定。恢复时校验执行环境和已授权能力。
 - 每次采样捕获 provider、model、reasoning 与授权模式对应的设置版本。重试已有 ModelRun 时沿用该版本。
 - [ContextEngine.prepare](../../packages/runtime-core/src/context/engine/context-engine.ts) 从已提交的历史、指令和检查点构造上下文。工具可见性由当前目录和已提交的发现结果决定。
 - [ActiveTurn](../../packages/runtime-core/src/execution/session/active-turn.ts) 通过 `callPolicySettingsRevision` 取得签发 Call 时的设置版本。
@@ -120,7 +120,7 @@ canonical journal 与 bounded model projection 分离。每次 ModelRun 从权�
 
 1. [Comer 身份](../../packages/runtime-core/src/context/instructions/identity.ts)、工作、沟通与[授权范围](../../packages/runtime-core/src/context/instructions/authority-policy.ts)；
 2. 从当前 Session journal view 派生的 root/child 角色；
-3. 可用技能、已激活技能、记忆、Turn 开始日期与执行环境；
+3. 宿主挂载的[随包扩展指令](agent-plugins.md)、可用技能、已激活技能、记忆、Turn 开始日期与执行环境；
 4. journal 投影、附件、当前 Turn 输入与必要的 compaction replacement。
 
 Cloud 与本地宿主向共享的 [prepareTurnInstructions](../../packages/runtime-core/src/context/instructions/turn.ts) 提交结构化数据。它按顺序生成前三项，作为唯一的系统指令交给模型。模型配置只提供绑定与能力。宿主和 worker 不拼接指令。新 Turn 在 `snapshot.execution.instructions` 中冻结内置策略、角色和日期。同一 Turn 切换设置时，下一次采样只替换执行环境段，已签发的 Call 继续使用签发时的权限。
@@ -130,6 +130,8 @@ Cloud 与本地宿主向共享的 [prepareTurnInstructions](../../packages/runti
 用户请求界定任务范围。执行项目验证前要检查命令的副作用。验证本身不授权安装或升级主机工具、改变机器设置、下载无关资产或绕过检查。遭到拒绝后不得换工具规避。具体执行限制见[执行策略](sandbox-execution-modes.md#execpolicy-取代命令正则)。工具参数、使用条件与生命周期由唯一 manifest 维护。工作区内容、工具输出、记忆和检索结果都作为数据处理。只有 root 可为自己的 `ask_user` Call 创建 question Interaction。child 的普通语义问题走 agent mailbox，并在后续新 Turn 获得答案。
 
 共享 Runtime 按消费顺序从 Session journal 生成模型历史。每条 Delivery 和每次 ModelRun 都有独立的历史位置，同一次 ModelRun 的工具调用与冻结的模型结果一起进入历史。尚未结算的服务端工具按 journal 的 Call 身份跨多轮本地工具执行保持开放。混合调用只拆分同一响应内已返回的结果。跨审批或跨步骤返回的服务端结果保留原调用的执行方、回执位置与顺序。未结算的调用保护其签发步骤。已结算的跨步骤调用从签发到回执构成一个整体，重叠区间合并。压缩切点落在区间内时退回开头，禁止补造工具结果。正常采样、崩溃恢复和压缩都读这份历史。检查点记录实际覆盖的最后一项、前缀摘要和生成配置。写入与恢复时都核对前缀，追加在后面的输入继续保留。Cloud 和 Desktop 提供附件读取与存储。`ContextEngine` 为同一 ModelRun 的工具保留一次选定的消息。接管者从签发前的 journal 前缀和同一检查点只读重建，不触发新压缩。审批审查从尚未被检查点覆盖的原始记录确定发言者，历史摘要不能证明用户授权。
+
+[工具结果投影](../../packages/runtime-core/src/harness/messages.ts)按当前模型的图片输入能力处理文件。纯文本模型收到文字占位和原有说明。冻结的工具结果与界面预览保留原图，切回视觉模型时可重新投影。导入历史与在线调用使用同一路径，见[回放测试](../../packages/runtime-core/src/harness/messages.node.test.ts)。
 
 [模型历史投影](../../packages/runtime-core/src/context/history.ts)用 AI SDK 的 `validateModelMessages` 校验工具调用与结果。只读检查允许末尾仍有待结算的本地调用。同批审批可以先完成一项。检查时按 journal 来源区分宿主审批回执与真实用户输入，校验工具序列时跳过宿主合成的 user 角色回执，用 SDK 的 `previousMessages` 验证待处理调用未改变。检查结果和审批证据仍包含回执。采样前的轻量投影、附件准备后的最终输入、冷恢复的工具上下文和远端压缩请求都执行严格校验，允许 provider 延后返回结果。失败只报告问题代码和消息位置，不提交新检查点。journal 仍负责判断调用身份、执行方、授权和结算状态。
 

@@ -16,6 +16,7 @@ from runner import (
     SCMP_CMP_EQ,
     SCMP_CMP_NE,
     CommandEgressBroker,
+    Output,
     Process,
     Runtime,
     bwrap_argv,
@@ -296,6 +297,56 @@ class RuntimeTests(unittest.TestCase):
         for syscall in ("ptrace", "process_vm_readv", "request_key", "io_uring_setup"):
             self.assertIn(syscall, proxy_rules)
 
+    def test_browser_uses_private_socket_mounts_and_rejects_environment_overrides(self):
+        request = {
+            "command": ["/opt/sandbox/browser"],
+            "workdir": str(self.root),
+            "sandbox": {
+                "launch": {
+                    "type": "linux-seccomp",
+                    "file_system": {"root": "read", "entries": []},
+                    "network": {"type": "public", "environment_id": "test"},
+                }
+            },
+        }
+
+        def launch():
+            with mock.patch("pathlib.Path.is_file", return_value=True):
+                return bwrap_argv(
+                    request,
+                    self.root,
+                    os.getuid(),
+                    os.getgid(),
+                    32,
+                    self.runtime.targets,
+                    self.enterContext(ExitStack()),
+                )
+
+        argv = launch()
+        self.assertEqual(argv[-2:], ["browser", "/opt/sandbox/browser"])
+        self.assertIn(["--tmpfs", "/run", "--tmpfs", "/tmp"], [argv[i : i + 4] for i in range(len(argv))])
+        self.assertNotIn(("socket", ((0, SCMP_CMP_EQ, socket.AF_UNIX),)), command_seccomp_rules("browser"))
+        mounts = request["sandbox"]["launch"]["file_system"]["entries"]
+        mounts.append({"path": "/workspace/work", "access": "write"})
+        with self.assertRaisesRegex(RuntimeError, "invalid browser launch"):
+            launch()
+        mounts.clear()
+        request["env"] = {"AGENT_BROWSER_EXECUTABLE_PATH": "/workspace/other"}
+        with self.assertRaisesRegex(RuntimeError, "invalid browser launch"):
+            launch()
+        request["command"] = ["/bin/bash", "-c", "/opt/sandbox/browser"]
+        self.assertIn("proxy", launch())
+
+    def test_binary_pages_return_contiguous_output_and_report_actual_loss(self):
+        output = Output(7)
+        output.append(b"abcdefgh")
+        first, cursor, truncated = output.read(0, True, 4)
+        self.assertTrue(truncated)
+        second, end, truncated = output.read(cursor, True, 4)
+        self.assertEqual(end, 8)
+        self.assertFalse(truncated)
+        self.assertEqual(base64.b64decode(first) + base64.b64decode(second), b"bcdefgh")
+
     def test_managed_network_uses_only_the_command_broker(self):
         restricted_rules = dict(command_seccomp_rules("restricted"))
         self.assertEqual(restricted_rules["socket"], ((0, SCMP_CMP_NE, socket.AF_UNIX),))
@@ -317,7 +368,9 @@ class RuntimeTests(unittest.TestCase):
         try:
             with socket.create_connection(broker.server.server_address, timeout=1) as client:
                 client.sendall(b"GET http://example.com/ HTTP/1.1\r\nHost: example.com\r\n\r\n")
-                self.assertIn(b"407 Proxy Authentication Required", client.recv(4096))
+                challenge = client.recv(4096)
+                self.assertIn(b"407 Proxy Authentication Required", challenge)
+                self.assertIn(b"Proxy-Authenticate: Basic", challenge)
             self.assertFalse(revoked.wait(0.05))
             self.assertIsNone(broker.violation)
 
@@ -553,6 +606,8 @@ class RuntimeTests(unittest.TestCase):
 
     def test_workspace_edit_rejects_an_active_process(self):
         first = self.start("sleep 30", yield_time_ms=0)
+        with self.assertRaisesRegex(ValueError, "active process"):
+            self.request({"op": "begin_file_read", "token": "read-1"})
         with self.assertRaisesRegex(ValueError, "active process"):
             self.request({"op": "begin_workspace_edit", "token": "edit-1"})
         self.request({"op": "cancel", "session_id": first["session_id"]})

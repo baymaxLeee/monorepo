@@ -21,21 +21,21 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@ai-sdk/mcp": "catalog:",
     "@ai-sdk/provider": "catalog:",
+    "@repo/browser": "workspace:*",
+    "@repo/desktop": "workspace:*",
     "@repo/platform-client": "workspace:*",
     "@repo/runtime-core": "workspace:*",
     "ai": "catalog:",
     "guarded-fetch": "catalog:",
-    "yaml": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {
-    "@playwright/mcp": "catalog:",
     "@rspack/core": "catalog:",
     "@swc/helpers": "catalog:",
     "@types/node": "^24.0.0",
     "@typescript/native": "catalog:",
+    "agent-browser": "catalog:",
     "vitest": "catalog:"
   }
 }

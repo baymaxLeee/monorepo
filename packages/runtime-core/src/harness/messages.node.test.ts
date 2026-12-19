@@ -148,6 +148,49 @@ test("replays interrupted and superseded Calls from their durable closure reason
   }
 });
 
+test("projects tool images for the current model without mutating the journal", async () => {
+  const view = emptySessionView();
+  const input = {};
+  apply(view, [
+    fact("session.started", {}),
+    fact("turn.started", { cause: { policy: "test" }, follows: null, turnId: "turn" }),
+    fact("model.requested", { modelRunId: "model", owner: { turnId: "turn" }, settingsRevision: 1 }),
+    fact("model.started", { attempt: 0, modelId: "model", modelRunId: "model" }),
+    fact("call.requested", {
+      callId: "call",
+      capability: { kind: "tool", name: "capture" },
+      catalogRevision: "catalog",
+      executionOwner: "runtime",
+      input,
+      inputDigest: canonicalDigest(input),
+      ordinal: 0,
+      owner: { modelRunId: "model" },
+    }),
+    fact("model.settled", { modelRunId: "model", outcome: "completed" }),
+    fact("call.settled", {
+      callId: "call",
+      outcome: "completed",
+      modelOutput: {
+        type: "content",
+        value: [
+          { type: "text", text: "Captured a window" },
+          { type: "file", mediaType: "image/png", data: { type: "data", data: "cGl4ZWxz" } },
+          { type: "image-url", url: "https://example.com/preview" },
+        ],
+      },
+    }),
+  ]);
+  const replay = async (supportsImageInput: boolean) =>
+    JSON.stringify(await projectSessionModelMessages(view, { supportsImageInput }));
+  const text = await replay(false);
+  assert.match(text, /Captured a window/);
+  assert.match(text, /Image omitted/);
+  assert.doesNotMatch(text, /cGl4ZWxz|preview/);
+  const vision = await replay(true);
+  assert.match(vision, /cGl4ZWxz/);
+  assert.match(vision, /preview/);
+});
+
 test("local approval acceptance blocks the next model until Runtime settles the Call", async () => {
   const view = emptySessionView();
   const input = { url: "https://example.com" };

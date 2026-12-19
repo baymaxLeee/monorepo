@@ -18,6 +18,7 @@ export interface InstructionRecoveryBoundary {
 
 interface TurnInstructionInput {
   readonly view: Pick<SessionView, "deliveries">;
+  readonly extensionInstructions?: readonly string[];
   readonly memories: readonly MemoryDatum[];
   readonly skills: readonly SkillListing[];
   readonly activatedSkill?: ActivatedSkillInstruction | null;
@@ -79,6 +80,7 @@ export function prepareTurnInstructions(
   const prefix = [
     "<agent_instructions>",
     snapshot.policy,
+    ...(input.extensionInstructions ?? []),
     renderSkills(input.skills),
     activatedSkill
       ? xmlSection(INSTRUCTION_SECTION_TAGS.activatedSkill, escapeXmlText(activatedSkill.body), {

@@ -159,11 +159,6 @@ export class LocalSessionStore {
         context_usage_json TEXT CHECK(context_usage_json IS NULL OR json_valid(context_usage_json)),
         updated_at TEXT NOT NULL
       );`);
-    if (
-      this.host.prepare("SELECT 1 FROM pragma_table_info('host_sessions') WHERE name='plugin_activations_json'").get()
-    ) {
-      this.host.exec("ALTER TABLE host_sessions DROP COLUMN plugin_activations_json");
-    }
     this.host.exec(`
       CREATE TABLE IF NOT EXISTS host_feedback(
         session_id TEXT NOT NULL REFERENCES host_sessions(session_id) ON DELETE CASCADE,

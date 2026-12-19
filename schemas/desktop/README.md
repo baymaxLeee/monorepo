@@ -12,6 +12,8 @@ Messages use AI SDK UIMessage and UIMessageChunk. Register the listener before r
 
 Stop requires the session ID and expectedTurnId. The worker rechecks it after admission completes. Interaction responses include the authorized root session, source session, interaction ID, subject revision, idempotency key and explicit answer. The source journal settles and wakes the operation. A session list page contains at most 50 rows, ordered by update time and ID.
 
+The transient `desktop-permission-required` notification goes only to authenticated subscribers of that local session. The Electron main process handles it without forwarding it to the renderer. It carries the session ID and the missing permission, never an application path or settings URL. The notification has no reply and is not replayed. Only a new native permission check can establish access.
+
 The App Server owns worker replacement. Interrupted calls fail. A runtime-ready event tells connected clients to reload state after a worker reopens its partition. Losing the server connection requires a new handshake.
 
 ## Model transport

@@ -68,10 +68,10 @@ function propose(call: ToolPlanInput, input: unknown, policy: ToolPolicy, comman
   }
   if (toolName === "read_file" || toolName === "write_file" || toolName === "apply_patch")
     return { action: input, ...policy.file(toolName, input), category: "file-authority" };
-  const { mcpApprovalKey, ...manifest } = policy.manifest(call.toolMetadata);
+  const { pluginApprovalKey, ...manifest } = policy.manifest(call.toolMetadata);
   return {
     action: input,
-    authority: { toolName, input, ...(mcpApprovalKey && { registration: mcpApprovalKey.digest }) },
+    authority: { toolName, input, ...(pluginApprovalKey && { registration: pluginApprovalKey.digest }) },
     ...manifest,
   };
 }

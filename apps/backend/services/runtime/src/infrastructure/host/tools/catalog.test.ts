@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { withExtensions } from "@repo/runtime-core";
 import type { AgentToolPort, ResolvedPluginSet, ResolvedTurnPluginSnapshot } from "@repo/runtime-core";
 
 import type { DelegationToolContext } from "../../../application/agent/tools/context.js";
-import { ToolCatalog, type HostPluginContext, type PluginSkillAssetLoader, type TurnPluginLoader } from "./catalog.js";
+import {
+  browser,
+  ToolCatalog,
+  type HostPluginContext,
+  type PluginSkillAssetLoader,
+  type TurnPluginLoader,
+} from "./catalog.js";
 
 const context: HostPluginContext = {
   turnId: "turn",
@@ -191,4 +198,60 @@ void test("catalog reports cleanup failures and releases each acquired resource 
   await assert.rejects(resolved.dispose(), /plugin disconnect failed/);
   await resolved.dispose();
   assert.equal(releases, 1);
+});
+
+void test("cloud mounts the same bundled browser tools and reads the inspection skill offline", async () => {
+  const mounted = browser.mount({
+    async start() {
+      throw new Error("Unexpected process");
+    },
+    async uploadFiles() {
+      throw new Error("Unexpected upload");
+    },
+  });
+  const catalog = await new ToolCatalog().resolve(
+    { ...context, extensions: [mounted] },
+    providers,
+    withExtensions(snapshot, [browser]),
+  );
+  try {
+    assert.ok(catalog.extensionInstructions?.some((text) => text.includes("browser__open")));
+    assert.equal(
+      catalog.manifests.some((tool) => tool.name.startsWith("desktop__")),
+      false,
+    );
+    assert.equal(
+      catalog.extensionInstructions?.some((text) => text.includes("desktop__")),
+      false,
+    );
+    const tools = catalog.manifests.filter((tool) => tool.policy.pluginId === "browser@builtin");
+    assert.deepEqual(
+      tools
+        .filter((tool) => tool.exposure === "direct")
+        .map((tool) => tool.name)
+        .sort(),
+      [
+        "browser__close",
+        "browser__code_mode",
+        "browser__open",
+        "browser__read",
+        "browser__screenshot",
+        "browser__snapshot",
+      ],
+    );
+    const program = tools.find((tool) => tool.name === "browser__code_mode");
+    assert.equal(program?.policy.effect, "unknown");
+    assert.equal(program?.policy.pluginApprovalKey?.session, false);
+    assert.equal(program?.policy.callableByCodeMode, undefined);
+    assert.equal(tools.filter((tool) => tool.exposure === "deferred").length, 37);
+    assert.equal(tools.find((tool) => tool.name === "browser__open")?.policy.effect, "unknown");
+    const result = await catalog.tools.load_skill.execute?.({ name: "browser@builtin:i18n-inspect" }, {
+      toolCallId: "skill",
+      messages: [],
+    } as never);
+    assert.match(JSON.stringify(result), /browser__snapshot/);
+    assert.match(JSON.stringify(result), /browser__code_mode/);
+  } finally {
+    await catalog.dispose();
+  }
 });

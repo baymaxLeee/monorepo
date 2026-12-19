@@ -65,7 +65,13 @@ function validateManifest(manifest: AgentPluginManifest, activation: PluginActiv
   if (!manifest.displayName.trim() || !manifest.description.trim()) {
     throw new Error(`agent plugin ${manifest.id} has incomplete display metadata`);
   }
-  if (manifest.source !== "system" && manifest.trust === "system") {
+  if (manifest.source === "bundled") {
+    if (manifest.trust !== "system" || manifest.mcpServers.length || activation.bindings) {
+      throw new Error("Bundled extensions are mounted only by the execution host");
+    }
+  } else if (manifest.source !== "external-mcp" && manifest.source !== "system") {
+    throw new Error("Invalid plugin source");
+  } else if (manifest.source !== "system" && manifest.trust === "system") {
     throw new Error(`external agent plugin ${manifest.id} cannot claim system trust`);
   }
   unique(
@@ -97,20 +103,15 @@ function validateManifest(manifest: AgentPluginManifest, activation: PluginActiv
     if (!SERVER_NAME_PATTERN.test(server.name) || server.tools.length === 0) {
       throw new Error(`agent plugin ${manifest.id} has an invalid MCP server manifest`);
     }
-    if (manifest.source === "local") {
-      if (server.url !== "stdio:" + server.name)
-        throw new Error(`local MCP server ${server.name} must use its bundled stdio transport`);
-    } else {
-      const endpoint = new URL(server.url);
-      if (
-        !["http:", "https:"].includes(endpoint.protocol) ||
-        endpoint.username ||
-        endpoint.password ||
-        endpoint.search ||
-        endpoint.hash
-      ) {
-        throw new Error(`agent plugin ${manifest.id} MCP server ${server.name} must use a fixed HTTP endpoint`);
-      }
+    const endpoint = new URL(server.url);
+    if (
+      !["http:", "https:"].includes(endpoint.protocol) ||
+      endpoint.username ||
+      endpoint.password ||
+      endpoint.search ||
+      endpoint.hash
+    ) {
+      throw new Error(`agent plugin ${manifest.id} MCP server ${server.name} must use a fixed HTTP endpoint`);
     }
     unique(
       server.tools.map((tool) => tool.name),
@@ -130,7 +131,11 @@ function validateManifest(manifest: AgentPluginManifest, activation: PluginActiv
         throw new Error(`agent plugin ${manifest.id} Code Mode tool ${tool.name} has an unsafe policy`);
       }
       const rawPolicy = tool.policy as Record<string, unknown>;
-      if (rawPolicy.source !== undefined || rawPolicy.pluginId !== undefined) {
+      if (
+        rawPolicy.source !== undefined ||
+        rawPolicy.pluginId !== undefined ||
+        rawPolicy.pluginApprovalKey !== undefined
+      ) {
         throw new Error(`agent plugin ${manifest.id} tool policy contains runtime-owned fields`);
       }
     }

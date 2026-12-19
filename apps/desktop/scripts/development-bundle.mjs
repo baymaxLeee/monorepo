@@ -18,6 +18,7 @@ const isExpectedBundle = async (application, productName, bundleIdentifier) => {
   const executable = path.join(application, `Contents/MacOS/${productName}`);
   try {
     await access(executable);
+    await execute("/usr/bin/codesign", ["--verify", "--strict", application]);
     return (
       (await readPlistValue(plist, "CFBundleName")) === productName &&
       (await readPlistValue(plist, "CFBundleDisplayName")) === productName &&
@@ -69,6 +70,9 @@ export const createDevelopmentElectronBundle = async ({
     ])
       await execute("/usr/bin/plutil", ["-replace", key, "-string", value, plist]);
 
+    // Bind the finished bundle to its own identifier before macOS evaluates privacy permissions.
+    await execute("/usr/bin/codesign", ["--force", "--deep", "--sign", "-", stagedApplication]);
+    await execute("/usr/bin/codesign", ["--verify", "--strict", "--deep", stagedApplication]);
     try {
       await rename(stagedApplication, application);
     } catch (error) {

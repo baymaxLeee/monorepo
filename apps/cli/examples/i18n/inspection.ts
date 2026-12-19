@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { field } from "../../src/core/tools/tool-result.ts";
 
-const prefix = "mcp__playwright__browser_";
+const prefix = "browser__";
 
 export function openedTarget(messages: UIMessage[], target: URL) {
   return messages
@@ -11,8 +11,8 @@ export function openedTarget(messages: UIMessage[], target: URL) {
     .filter(isToolUIPart)
     .some(
       (part) =>
-        getToolName(part) === prefix + "tabs" &&
-        field(part.input, "action") === "new" &&
+        getToolName(part) === prefix + "open" &&
+        field(part.input, "isolated") === true &&
         field(part.input, "url") === target.href &&
         part.state === "output-available" &&
         field(part.output, "status") === "completed",
@@ -20,61 +20,57 @@ export function openedTarget(messages: UIMessage[], target: URL) {
 }
 
 export function decision(name: string, input: unknown, target: URL, site: boolean, opened: boolean) {
-  if (!name.startsWith(prefix) || field(input, "filename") !== undefined) return "deny";
+  if (!name.startsWith(prefix) || field(input, "path") !== undefined) return "deny";
   const action = name.slice(prefix.length);
-  if (action === "tabs") {
-    if (field(input, "action") === "list") return site ? "ask" : "allow";
-    if (!opened && field(input, "action") === "new" && field(input, "url") === target.href)
-      return site ? "ask" : "allow";
-    return "deny";
+  if (action === "open") {
+    if (opened || field(input, "url") !== target.href || field(input, "isolated") !== true) return "deny";
+    return site ? "ask" : "allow";
   }
   if (!opened) return "deny";
   switch (action) {
+    case "code_mode":
+    case "close":
     case "snapshot":
-    case "take_screenshot":
-    case "resize":
+    case "screenshot":
     case "click":
-    case "select_option":
+    case "select":
     case "hover":
       return site ? "ask" : "allow";
-    case "evaluate":
+    case "eval":
       return site ? "ask" : "deny";
     default:
       return "deny";
   }
 }
 
-const screenshot = z.object({
-  type: z.literal("image"),
-  mimeType: z.enum(["image/png", "image/jpeg"]),
-  data: z.base64().min(1),
-});
+const screenshot = z.string().regex(/^data:image\/(png|jpeg|webp);base64,/u);
+const programSteps = z.array(z.string());
 
 export function collectEvidence(messages: UIMessage[]) {
   const parts = messages.filter((m) => m.role === "assistant").flatMap((m) => m.parts);
-  const calls = parts.filter(isToolUIPart).map((part) => ({
-    name: getToolName(part),
-    state: part.state,
-    status: field(part.output, "status"),
-  }));
+  const calls = parts.filter(isToolUIPart).map((part) => {
+    const name = getToolName(part);
+    const status = field(part.output, "status");
+    const steps =
+      name === prefix + "code_mode" && part.state === "output-available" && status === "completed"
+        ? programSteps.parse(field(field(part.output, "data"), "steps"))
+        : [];
+    return { name, state: part.state, status, steps };
+  });
   const images: { file: string; bytes: Buffer }[] = [];
   let report = "";
   for (const part of parts) {
     if (part.type === "text" && images.length) report += part.text + "\n";
-    if (!isToolUIPart(part) || getToolName(part) !== prefix + "take_screenshot" || part.state !== "output-available")
+    if (!isToolUIPart(part) || getToolName(part) !== prefix + "screenshot" || part.state !== "output-available")
       continue;
     if (field(part.output, "status") !== "completed") continue;
-    const content = field(field(part.output, "data"), "content");
-    if (!Array.isArray(content)) continue;
-    for (const block of content) {
-      const result = screenshot.safeParse(block);
-      if (!result.success) continue;
-      const { data, mimeType } = result.data;
-      images.push({
-        file: `screen-${images.length + 1}.${mimeType === "image/png" ? "png" : "jpg"}`,
-        bytes: Buffer.from(data, "base64"),
-      });
-    }
+    const url = screenshot.safeParse(field(field(part.output, "data"), "imageDataUrl"));
+    if (!url.success) continue;
+    const [type, encoded] = url.data.split(",");
+    const data = z.base64().min(1).safeParse(encoded);
+    if (!data.success) continue;
+    const extension = type === "data:image/png;base64" ? "png" : type === "data:image/webp;base64" ? "webp" : "jpg";
+    images.push({ file: `screen-${images.length + 1}.${extension}`, bytes: Buffer.from(data.data, "base64") });
   }
   return { calls, images, report: report.trim() };
 }

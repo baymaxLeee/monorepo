@@ -5,7 +5,7 @@ import type { PluginActivation } from "../../plugins/types.js";
 export interface PersistedTurnRecoverySnapshot {
   readonly execution: {
     readonly operation: "delivery" | "regenerate";
-    readonly pluginActivations: readonly (PluginActivation & { readonly origin?: "local" })[];
+    readonly pluginActivations: readonly PluginActivation[];
     /** Digest of the non-secret capability inputs used to rebuild instructions and the tool catalog. */
     readonly contextSourceDigest: string;
     readonly activeSkillName: string | null;

@@ -1,4 +1,6 @@
+import { browserExtension } from "@repo/browser";
 import {
+  defineExtension,
   PluginManager,
   type AgentPluginContext,
   type ResolvedPluginSkillContribution,
@@ -19,6 +21,8 @@ import { search } from "../../clients/tools.js";
 import { createCloudToolAdapters } from "../adapters/cloud-tools.js";
 import { RuntimePluginSkillAssetLoader } from "../adapters/plugin-skills.js";
 import { createMediaToolManifests } from "./builtins/media.js";
+
+export const browser = defineExtension(browserExtension);
 
 export interface AgentToolProviders {
   toolGrant: ToolGrant;
@@ -74,7 +78,7 @@ export class ToolCatalog {
         id: `${skill.pluginId}/${skill.id}`,
         name: `${skill.pluginId}:${skill.name}`,
         description: skill.description,
-        loadBody: () => this.#pluginSkills.loadBody(skill, context),
+        loadBody: skill.loadBody ?? (() => this.#pluginSkills.loadBody(skill, context)),
       })),
     ];
     const activeSkillName = skillSource?.activeSkillName;
@@ -104,6 +108,7 @@ export class ToolCatalog {
       ...catalog,
       activatedSkill,
       skills: portableTools.skills,
+      extensionInstructions: pluginSet.instructions,
       environment: cloudAdapters.environment,
       executionEnvironment: cloudAdapters.executionEnvironment,
       runtimeSettings: cloudAdapters.runtimeSettings,

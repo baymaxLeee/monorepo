@@ -12,6 +12,8 @@
 
 [会话组装](../../apps/backend/services/runtime/src/bootstrap/sessions.ts)注入 journal、文件与存储适配器。
 [运行组装](../../apps/backend/services/runtime/src/bootstrap/runs.ts)将执行领取、租约控制和委派查询交给云端适配器。
+[浏览器扩展](../ADR/agent-plugins.md#随包扩展与浏览器)由运行宿主注册，浏览器在[沙箱](sandbox.md)内执行。发布时一起更新 Runtime 和沙箱镜像。
+
 HTTP 路由接收已装配的用例。宿主提供模型、工具、沙箱和能力续期，Turn 决策由共享内核负责。
 删除会话树先通过内核结算，再锁定并复核成员、租约与沙箱状态，文件 Claim 释放意图与删除一同提交。
 [后台恢复](../../apps/backend/services/runtime/src/bootstrap/server-runtime.ts)负责沙箱对账、Claim 投递与会话唤醒。

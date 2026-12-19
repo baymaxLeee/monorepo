@@ -13,8 +13,9 @@ import { createDevelopmentElectronBundle } from "./development-bundle.mjs";
 if (process.argv.length > 2) throw new Error("Usage: just app");
 await buildDesktop();
 const root = fileURLToPath(new URL("..", import.meta.url));
+const bundleIdentifier = "com.comer.desktop";
 const cacheKey = createHash("sha256")
-  .update([electron, manifest.productName, manifest.version, process.arch].join("\0"))
+  .update([electron, bundleIdentifier, manifest.productName, manifest.version, process.arch].join("\0"))
   .digest("hex")
   .slice(0, 16);
 const executable =
@@ -22,11 +23,15 @@ const executable =
     ? await createDevelopmentElectronBundle({
         electronExecutable: electron,
         productName: manifest.productName,
-        bundleIdentifier: "com.comer.desktop",
+        bundleIdentifier,
         cacheDirectory: path.join(tmpdir(), "comer-desktop-development", cacheKey),
       })
     : electron;
-const child = spawn(executable, [root], {
+const [launcher, ...args] =
+  process.platform === "darwin"
+    ? ["/usr/bin/swift", path.join(root, "scripts/launch.swift"), path.resolve(executable, "../../.."), root]
+    : [executable, root];
+const child = spawn(launcher, args, {
   stdio: "inherit",
   env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, NODE_OPTIONS: undefined },
 });

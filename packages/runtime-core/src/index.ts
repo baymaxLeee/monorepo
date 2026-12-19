@@ -148,7 +148,7 @@ export { ProcessManager } from "./unified-exec/process-manager.js";
 export { ProcessTerminationError, type ProcessIO } from "./unified-exec/command-sessions.js";
 export { findAppCallback, callMcpAppTool } from "./plugins/app-call.js";
 export { PluginManager } from "./plugins/manager.js";
-export { discoverInstalledMcpServer } from "./plugins/mcp.js";
+export { defineExtension, withExtensions, type ExtensionTool, type MountedExtension } from "./plugins/extension.js";
 export {
   normalizePersistedTurnPluginSnapshot,
   resolveTurnPluginSnapshot,

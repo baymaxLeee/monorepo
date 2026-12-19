@@ -26,7 +26,7 @@ import { RunSandbox } from "../adapters/cloud-sandbox.js";
 import { loadContextCheckpoint, workspaceContentDigest } from "../context/model-context.js";
 import { transformFilePartsForModel } from "../context/model-files.js";
 import { publishNativeFile } from "../streams/native-parts.js";
-import type { ToolCatalog } from "../tools/catalog.js";
+import { browser, type ToolCatalog } from "../tools/catalog.js";
 
 type ResolvedCatalog = Awaited<ReturnType<ToolCatalog["resolve"]>>;
 type CloudToolOptions = ReturnType<SessionRuntimeHost["executionOptions"]>;
@@ -81,6 +81,12 @@ export class CloudKernelHost implements SessionRuntimeHost {
     }));
     const catalog = await catalogProvider.resolve(
       {
+        extensions: [
+          browser.mount({
+            start: (signal) => sandbox.startBrowser(signal),
+            uploadFiles: (files, signal) => sandbox.browserUploads(files, signal),
+          }),
+        ],
         turnId: input.lease.runId,
         sessionId: input.lease.sessionId,
         signal: input.signal,
@@ -123,6 +129,7 @@ export class CloudKernelHost implements SessionRuntimeHost {
           memories: input.capabilities.memories,
           activatedSkill: catalog.activatedSkill,
           skills: catalog.skills,
+          extensionInstructions: catalog.extensionInstructions,
           environment: catalog.environment,
         },
         initialView.turns[input.lease.runId]!.startedAt,
@@ -130,7 +137,8 @@ export class CloudKernelHost implements SessionRuntimeHost {
       );
       return new CloudKernelHost(input, catalog, sandbox, instructions, toolContext);
     } catch (error) {
-      await Promise.allSettled([sandbox.dispose(), catalog.dispose()]);
+      await catalog.dispose().catch(() => {});
+      await sandbox.dispose().catch(() => {});
       throw error;
     }
   }
@@ -272,8 +280,15 @@ export class CloudKernelHost implements SessionRuntimeHost {
   async [Symbol.asyncDispose](): Promise<void> {
     if (this.#disposed) return;
     this.#disposed = true;
-    const results = await Promise.allSettled([this.#sandbox.dispose(), this.#catalog.dispose()]);
-    const failures = results.flatMap((result) => (result.status === "rejected" ? [result.reason] : []));
+    // Extension processes belong to the guest. Close them before finalizing the workspace lease.
+    const failures: unknown[] = [];
+    for (const resource of [this.#catalog, this.#sandbox]) {
+      try {
+        await resource.dispose();
+      } catch (error) {
+        failures.push(error);
+      }
+    }
     if (failures.length > 0) throw new AggregateError(failures, "Cloud Kernel Host cleanup failed");
   }
 
@@ -297,6 +312,7 @@ export class CloudKernelHost implements SessionRuntimeHost {
           },
         ),
       (ref) => sessionFileUrl(sessionId, ref),
+      this.#provider.supportsImageInput,
     );
   }
 }

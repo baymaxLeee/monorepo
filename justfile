@@ -101,10 +101,6 @@ app:
 i18n-demo model="deepseek" scenario="preview": (build "cli")
     @pnpm --package=tsx@4.23.15 dlx tsx apps/cli/examples/i18n/run.mts {{quote(model)}} {{quote(scenario)}}
 
-# Refresh the reviewed Playwright inventory when changing the pinned server version.
-gen-playwright:
-    @pnpm --package=tsx@4.23.15 dlx tsx packages/runtime-local/scripts/generate-playwright.mts
-
 # Install the local CLI for this user. Subsequent builds update the same executable.
 install-cli: (build "cli")
     #!/usr/bin/env bash
@@ -203,7 +199,7 @@ fmt-ts:
 typecheck-ts:
     cd apps/backend && just typecheck-node
     pnpm --dir apps/frontend typecheck
-    pnpm --filter @repo/runtime-local --filter @comer-ai/cli --filter desktop typecheck
+    pnpm --filter @repo/browser --filter @repo/desktop --filter @repo/runtime-local --filter @comer-ai/cli --filter desktop typecheck
 
 # Native Ruff arguments, including paths, --fix, --check and --diff.
 lint-py *args:

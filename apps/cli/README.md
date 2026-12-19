@@ -137,20 +137,37 @@ Ctrl+V 依次尝试粘贴文件、位图和文本。全屏右键粘贴文本。m
 
 运行 `just test client/cli` 验证独立启动和伪终端键盘交互，`just test client/desktop` 验证跨端审批，`just test shared/runtime-local` 验证本地执行、恢复和隔离。
 
-## 内置 Playwright MCP
+## 浏览器走查
 
-CLI 和 Desktop 的本机会话随包提供 [Playwright MCP](../../plugins/playwright/plugin.json) 和[巡检 Skill](../../plugins/playwright/skills/i18n-inspect/SKILL.md)。在 macOS 安装 Chrome。升级后退出旧版 CLI 和桌面应用，再用 `comer chat` 或 Desktop 的「此计算机」新建会话。选择支持图片的模型，例如在 CLI 用 `/model deepseek`。保留请求批准模式，核对目标、参数和操作后再批准。直接发送网址和走查要求即可。
+在会话里直接发目标网址、允许操作的范围和验收要求。例如：
 
-> 帮我走查 https://qa.example.test 的英文设置页。只读检查漏翻、按钮截断、重叠和异常换行。用截图和页面快照核实，中文报告问题位置、复现步骤、预期效果和修复建议。不要保存或提交业务表单。
+> 帮我走查 https://qa.example.test 的英文设置页。只读检查漏翻、按钮截断、重叠和异常换行。用页面尺寸和截图核实，按页面给出复现步骤。不要提交表单。
 
-- **当前 Chrome 已登录**　首次使用请在该 Chrome 配置中安装 [Playwright Extension](https://chromewebstore.google.com/detail/playwright-extension/mmlmfjhmonkocbjadbfplnigmagldckm)。在扩展的连接页只勾选目标标签页，点击 Allow。给出站点域名时，巡检 Skill 优先使用已授权的同源页面，保留当前路由。没有选中标签页时，扩展可提供新标签页。不要授权包含其他敏感网页的整组标签页。拒绝连接或超时后，需要重新发起走查。
-- **使用专用窗口**　没有扩展、系统限制配置目录访问或找不到唯一目标配置时，Comer 打开专用 Chrome。遇到登录、SSO、验证码或 MFA 时，Agent 通过 `ask_user` 暂停。直接在这个窗口登录，再回到原会话选「已登录，继续」。选「停止走查」会终止受保护页面的检查。
-- **下次走查**　用同一平台、账号、租户和工作区，在同一个 `COMER_HOME` 下新建会话，直接发网址即可。CLI 和 Desktop 共用专用窗口。最后一个客户端退出后，Chrome 仍会在 `sessions/<scope>/browser-profile` 保存站点数据，下次启动会尝试恢复标签页。首次使用新版专用窗口或站点凭据过期时需重新登录。要结束网站登录，请在对应浏览器退出该网站账号。删除对话不会清除浏览器数据。
-- **审批和数据**　只在浏览器输入账号密码和验证码。批准本轮浏览器访问后，读取页面快照、查找文字、等待和内联截图无需逐次批准。导航、切换标签、点击和执行脚本等仍按授权模式审批。请在批准访问前确认页面没有敏感信息。页面文字、网址、工具结果和截图会进入会话并可能发送给模型。请用低权限测试账号，不要粘贴凭据、Cookie 或带令牌的网址。结果在会话内报告，不自动创建工单。
+CLI、Desktop 和云端使用同一个[浏览器扩展](../../packages/browser/src/extension.ts)和[巡检 Skill](../../packages/browser/src/instructions.ts)。在本机复用登录状态时，无需另外安装浏览器插件。
 
-[本机宿主](../../packages/runtime-local/src/runtime/playwright.ts)通过标准输入输出按需连接内置 MCP。无需单独启动服务、选择插件、配置端口或安装 Node。同一身份分区一次只允许一个任务操作浏览器。扩展每轮重新授权，断开后保留个人标签页。专用窗口可跨轮复用。详见[官方扩展说明](https://github.com/microsoft/playwright/tree/main/packages/extension)和[插件生命周期](../../docs/ADR/agent-plugins.md)。
+1. 在 Mac 上运行安装于“应用程序”目录的 Google Chrome 144 或更高版本，打开 `chrome://inspect/#remote-debugging`，开启远程调试。保持 Chrome 运行。
+2. 把需要走查的完整网址发到会话，Chrome 询问时允许连接。[远程调试授权](https://developer.chrome.com/docs/devtools/agents/use-cases/auto-connect)覆盖整个浏览器，只对可信任务开启。一次只允许一个任务连接。同意连接与网站登录是两件事，新连接可能需要再次确认。
+3. 已有完整网址相同的标签时，助手直接在该页继续，保留未提交的内容。路径、查询参数或片段不同则新建标签，沿用该浏览器可用的站点登录。仅保存在原标签的状态不会自动复制到新标签。任务结束或取消后保留页面。需要验证时，可在测试表单输入草稿，再从新会话要求助手读取同一网址的表单状态，检查没有刷新或多开标签。
 
-## 用 Playwright MCP 试跑英文界面巡检
+没有调试端点或明确要求隔离走查时使用临时窗口，结束后清除临时资料。拒绝连接或 Chrome 留下失效的调试端点时会停止本次接入。此时可重新检查 Chrome 的远程调试设置，或明确要求使用临时窗口。验证登录页时可要求助手使用干净的临时窗口。网站登录或验证请在窗口中亲自完成，勿把密码、验证码或 Cookie 发给助手。
+
+在已打开的页面上，助手优先把填写、选择、点击、等待和检查结果合并为一次 `browser__code_mode` 调用。遇到登录、确认或意外状态时应停下核对。截图和关闭单独执行。本机目标窗口最小化后仍会继续渲染，网页可能报告窗口可见且已聚焦。等待页面条件默认用 2 秒，已知加载较慢时可指定更长时间。需要审批时，请核对整段操作。批准仅对这次程序有效。中断前完成的操作仍然生效，请先核对页面结果再继续。
+
+请在操作前核对目标和授权范围。读取页面和截图可能把业务数据写入会话，避免截取敏感内容。终端显示捕获状态，Desktop 和 Chat 支持点开截图。云端使用沙箱内的无头浏览器，目标须符合出口策略且从沙箱可达，当前没有远程登录窗口。
+
+## 操作本机 Mac
+
+更新后先保存工作，退出所有使用同一运行目录的 CLI 和桌面客户端，等旧服务退出。CLI 运行 `just build cli` 后重新启动，桌面应用运行 `just app`。新建会话时选择「此计算机」。原生控制工具随本机运行时打包，无需 Docker。云端只提供浏览器操作。
+
+1. 在会话里说“只检查本机 Mac 的辅助功能和屏幕录制权限，不读取应用内容”。这一步不读取窗口。单独使用 CLI 时，终端返回操作说明。[桌面应用](../desktop/README.md)正在查看本次执行时，若缺少辅助功能权限会弹出原生提示。
+2. 打开「系统设置 → 隐私与安全性」，为启动本机服务的程序开启「辅助功能」（macOS 27 起为「设备控制和数据访问」）。桌面应用启动时授权 Comer，CLI 启动时按系统显示的终端程序核对。只在截图时开启「录屏与系统录音」。按系统要求重启相关程序后，再次检查。详见[原生程序的 macOS 说明](https://agent-browser.dev/desktop/platforms/macos)。
+3. 选择需要手动审批的模式，发送“打开我 Mac 上的计算器，点按 7 × 6 和等号，只截计算器窗口给我，保留窗口”。核对目标和动作后再批准。终端显示截图状态，Desktop 可点开预览。
+
+[本机操作](../../docs/ADR/agent-plugins.md#随包桌面扩展)可能移动鼠标、改变焦点、修改系统剪贴板或操作已有文档。请勿在操作时切换窗口或输入敏感信息。内容和截图会进入会话，视觉模型可以接收截图。停止后已完成的操作仍然生效。
+
+开发验证时，在仓库根目录执行 `pnpm --filter @repo/runtime-local build` 和 `pnpm --filter @repo/runtime-local exec vitest run test/desktop.test.ts`。默认只验证原生程序、权限和拒绝路径。授权后使用 `AGENT_DESKTOP_LIVE=1 pnpm --filter @repo/runtime-local exec vitest run test/desktop.test.ts` 可打开系统计算器并检查窗口树和截图，测试结束后窗口保留。
+
+## 试跑英文界面巡检
 
 这是一条开发验证命令。完成 `comer login` 后，在仓库根目录执行。使用当前团队已启用、支持图片的模型，按模型名前缀选择。每次都会发起真实模型请求。
 
@@ -158,7 +175,7 @@ CLI 和 Desktop 的本机会话随包提供 [Playwright MCP](../../plugins/playw
 just i18n-demo deepseek preview
 ```
 
-[示例程序](examples/i18n/run.mts)在临时会话中使用同一套内置浏览器。若 Chrome 提示授权，请仅允许新的空白标签页。示例要求在新标签页打开指定网址，并记录截图、报告、审批与耗时。终端打印的 `Evidence` 目录保留结果。退出成功只表示完成了取证和报告流程，需人工核对截图、语言和结论。
+[示例程序](examples/i18n/run.mts)在临时会话中使用同一套内置浏览器。示例在隔离窗口打开指定网址，并记录截图、报告、审批与耗时。终端打印的 `Evidence` 目录保留结果。退出成功只表示完成了取证和报告流程，需人工核对截图、语言和结论。
 
-- `just i18n-demo deepseek preview` 检查[本地设置页](examples/i18n/settings.html)的两处漏翻和一处截断。把场景换成 `release` 检查修复版，模型名称换成 `kimi` 可比较模型。示例请求 1120 × 750 的视口。
-- `just i18n-demo deepseek site` 只用于登录前的公开测试页，要求每次浏览器操作都由操作者确认。将 `QA_URL` 设为无凭据和查询参数的完整地址。页面须支持从中文切换到 English。示例请求 390 × 750 的视口。涉及敏感内容时拒绝截图，不要提供账号、验证码或访问令牌。
+- `just i18n-demo deepseek preview` 打开[本地设置页](examples/i18n/settings.html)，页面故意留下两处漏翻和一处截断。示例在打开本地样例后自动批准浏览器程序，要求至少完成一次多步调用。`Evidence` 目录下 `run.json` 的 `calls[].steps` 记录每段程序完成的操作。请对照截图核实画布中绘制的文字。把场景换成 `release` 检查修复版，模型名称换成 `kimi` 可比较模型。使用浏览器默认视口。
+- `just i18n-demo deepseek site` 只用于登录前的公开测试页，需要人工确认导航、点击和脚本等操作。将 `QA_URL` 设为无凭据和查询参数的完整地址。页面须支持从中文切换到 English。涉及敏感内容时拒绝截图，不要提供账号、验证码或访问令牌。

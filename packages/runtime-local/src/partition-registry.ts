@@ -26,9 +26,9 @@ function createPartition(directory: string, principalId: string, runtime: string
     for (const client of clients) {
       if (event.type === "session-removed") client.sessions.delete(event.sessionId);
       if (client === except || !client.auth?.valid()) continue;
-      if (event.type === "stream") {
+      if (event.type === "stream" || event.type === "desktop-permission-required") {
         if (!client.sessions.has(event.sessionId)) continue;
-        if (event.chunk === null) client.sessions.delete(event.sessionId);
+        if (event.type === "stream" && event.chunk === null) client.sessions.delete(event.sessionId);
       }
       if (event.type === "delegated-task-stream") {
         if (!client.delegated.has(event.subscriptionId)) continue;

@@ -1381,7 +1381,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
                 type: "tool-call",
                 toolCallId: "skill",
                 toolName: "load_skill",
-                input: JSON.stringify({ name: "playwright@local:i18n-inspect" }),
+                input: JSON.stringify({ name: "browser@builtin:i18n-inspect" }),
               },
             ]
           : text(),
@@ -1389,61 +1389,87 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     });
     await f.runtime.send(f.sessionSnapshot.id, user("inspect the page"), randomUUID());
     expect((await done(f.runtime, f.sessionSnapshot.id)).status).toBe("idle");
-    expect(JSON.stringify(requests[0]?.options.prompt)).toContain("playwright@local:i18n-inspect");
-    expect(JSON.stringify(requests[1]?.options.prompt)).toContain("browser_navigate");
+    expect(JSON.stringify(requests[0]?.options.prompt)).toContain("browser@builtin:i18n-inspect");
+    for (const { options } of requests) {
+      const tools = options.tools?.map((t) => t.name);
+      expect(tools).toContain("browser__code_mode");
+      expect(tools).not.toContain("browser__click");
+      expect(tools).not.toContain("browser__eval");
+      expect(JSON.stringify(options.prompt)).toContain("browser__code_mode");
+    }
+    const skill = requests[1]?.options.prompt.find((message) => message.role === "tool");
+    expect(JSON.stringify(skill)).toContain("browser__open");
+    expect(JSON.stringify(skill)).toContain("browser__code_mode");
   });
 
-  it("discovers browser interactions without server process execution", async () => {
+  it.each(["browser__upload", "browser__click", "browser__eval", "desktop__mouse_click"])(
+    "discovers %s without starting a process",
+    async (name) => {
+      const requests: ModelCallInput[] = [];
+      const f = await fixture(async (request) => {
+        requests.push(request);
+        const query = requests.length === 1 ? name : undefined;
+        return reply(
+          query
+            ? [
+                {
+                  type: "tool-call",
+                  toolCallId: query,
+                  toolName: "tool_search",
+                  input: JSON.stringify({ query }),
+                },
+              ]
+            : text(),
+        );
+      });
+      await f.runtime.send(f.sessionSnapshot.id, user("find browser tools"), randomUUID());
+      expect((await done(f.runtime, f.sessionSnapshot.id)).status).toBe("idle");
+      expect(requests[0]?.options.tools?.map((t) => t.name)).toContain("browser__open");
+      expect(requests[0]?.options.tools?.map((t) => t.name)).not.toContain(name);
+      expect(requests[1]?.options.tools?.map((t) => t.name)).toContain(name);
+    },
+  );
+
+  it.each([
+    { name: "browser__code_mode", input: { js: 'await tools.click({selector:"@e1"})' } },
+    { name: "browser__open", input: { url: "https://example.test/" } },
+    { name: "desktop__launch", input: { app: "Calculator" } },
+    { name: "desktop__snapshot", input: { app: "TextEdit" } },
+    { name: "desktop__screenshot", input: { app: "Calculator" } },
+  ])("requires approval for $name and resumes after a refusal without executing", async ({ name, input }) => {
     const requests: ModelCallInput[] = [];
     const f = await fixture(async (request) => {
       requests.push(request);
-      const query = ["browser_run_code_unsafe", "browser_navigate"][requests.length - 1];
       return reply(
-        query
+        requests.length === 1
           ? [
               {
                 type: "tool-call",
-                toolCallId: query,
-                toolName: "tool_search",
-                input: JSON.stringify({ query }),
+                toolCallId: "open",
+                toolName: name,
+                input: JSON.stringify(input),
               },
             ]
           : text(),
       );
     });
-    await f.runtime.send(f.sessionSnapshot.id, user("find browser tools"), randomUUID());
-    expect((await done(f.runtime, f.sessionSnapshot.id)).status).toBe("idle");
-    expect(requests[2]?.options.tools?.map((t) => t.name)).toContain("mcp__playwright__browser_navigate");
-    for (const request of requests) {
-      expect(request.options.tools?.map((t) => t.name)).not.toContain("mcp__playwright__browser_run_code_unsafe");
-    }
-  });
-
-  it("preserves conversation history while dropping legacy session selections", async () => {
-    const f = await fixture(async () => reply(text()));
     const { id } = f.sessionSnapshot;
-    await f.runtime.send(id, user("keep this history"), randomUUID());
-    const before = await done(f.runtime, id);
-    await f.runtime.close();
-    runtimes.splice(runtimes.indexOf(f.runtime), 1);
-    const db = new DatabaseSync(join(f.options.directory, "local.sqlite"));
-    db.exec(
-      "ALTER TABLE host_sessions ADD COLUMN plugin_activations_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(plugin_activations_json))",
-    );
-    db.close();
-    const reopened = new LocalSessionManager(f.options);
-    runtimes.push(reopened);
-    expect(reopened.store.snapshot(id).messages).toEqual(before.messages);
-    const migrated = new DatabaseSync(join(f.options.directory, "local.sqlite"), { readOnly: true });
-    try {
-      expect(
-        migrated.prepare("SELECT 1 FROM pragma_table_info('host_sessions') WHERE name='plugin_activations_json'").get(),
-      ).toBeUndefined();
-    } finally {
-      migrated.close();
+    await f.runtime.send(id, user("inspect this page"), randomUUID());
+    const pending = await done(f.runtime, id);
+    expect(pending.status).toBe("waiting");
+    expect(pendingApproval(pending)).toBeTruthy();
+    if (name === "browser__code_mode") {
+      const binding = interactionFor(pending, (item) => item.status === "open");
+      expect(binding.approvalOptions?.sessionOptionId).toBeUndefined();
     }
-    await reopened.send(id, user("continue"), randomUUID());
-    expect((await done(reopened, id)).status).toBe("idle");
+    await submitApproval(f.runtime, id, false);
+    const finished = await done(f.runtime, id);
+    expect(finished.status).toBe("idle");
+    expect(
+      finished.messages
+        .flatMap((message) => message.parts)
+        .some((part) => isToolUIPart(part) && part.state === "output-denied"),
+    ).toBe(true);
   });
 
   it("freezes plugin tools for the Turn, persists only the audit snapshot and disposes resources", async () => {

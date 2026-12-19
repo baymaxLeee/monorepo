@@ -4,7 +4,7 @@
 Canvas 设置和权益包；模型 Provider、外部模型凭据、模型调用、usage 与用户 token quota
 统一由 [AI Gateway](../../apps/backend/services/ai-gateway/AGENTS.md) 所有。
 
-[插件授权](../ADR/agent-plugins.md)由内部 RPC 提供。HTTP 管理面只负责目录发布和工作区安装管理。本机 Playwright 随客户端提供。
+[插件授权](../ADR/agent-plugins.md)由内部 RPC 提供。HTTP 管理面只负责目录发布和工作区安装管理。[浏览器扩展](../ADR/agent-plugins.md#随包扩展与浏览器)随执行宿主发布。
 
 ## Owner / 责任范围
 

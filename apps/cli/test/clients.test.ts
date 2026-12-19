@@ -244,7 +244,21 @@ it.skipIf(process.platform !== "darwin")(
       expect(second.segment?.id).toBe(first.segment?.id);
       expect(first.sessionSnapshot.status).toBe("running");
       expect(first.sessionSnapshot).not.toHaveProperty("pluginActivations");
-      expect(firstRequest).toContain("playwright@local:i18n-inspect");
+      expect(firstRequest).toContain("browser@builtin:i18n-inspect");
+      const browserTools = (JSON.parse(firstRequest).tools as { name: string }[])
+        .map((tool) => tool.name)
+        .filter((name) => name?.startsWith("browser__"));
+      expect(browserTools).toHaveLength(6);
+      expect(browserTools).toContain("browser__code_mode");
+      expect(browserTools).toContain("browser__open");
+      expect(browserTools).not.toContain("browser__upload");
+      expect(browserTools).not.toContain("browser__eval");
+      expect(browserTools).not.toContain("browser__click");
+      expect(firstRequest).toContain("tools.select(input:");
+      expect(firstRequest).toContain('"name":"desktop__launch"');
+      expect(firstRequest).toContain('"name":"desktop__status"');
+      expect(firstRequest).toContain("macOS Accessibility");
+      expect(firstRequest).not.toContain('"name":"desktop__clipboard_get"');
       const start = first.segment?.chunks.find((chunk) => chunk.type === "start");
       expect(start).toMatchObject({
         messageId: first.sessionSnapshot.turnId,

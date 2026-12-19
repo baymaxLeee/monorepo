@@ -22,6 +22,7 @@ src/
 - `runSessionLoop` 处理跨 Turn 唤醒，`createSessionRuntime` 的 `run()` 驱动唯一的 `SessionExecution`，`driveKernel` 从已发布的前缀决定下一动作。AI SDK adapter 每次只执行一个已由 Kernel 开始并 claim 的 ModelRun；不得在 Backend 恢复私有 loop、context compactor、input queue 或 semantic fact authoring。
 - [Tools](../../../../../../../docs/ADR/durable-execution.md) 负责图片、视频任务的跨进程执行。普通 Bash、文件修改、artifact 发布和工具结算留在交互 Turn。
 - Runtime 与 Desktop 使用 shared portable registry，再追加各自真实 host/领域 manifests。重名能力拒绝启动，不通过 profile 裁剪或替换公共工具。
+- 云端与本地宿主在冻结快照前合并随包扩展。浏览器由扩展按需申请沙箱进程，宿主在工作区结算前先释放插件资源。
 - Knowledge、Canvas 与外部 MCP 都从 Admin 的 workspace installation 解析为 Turn snapshot；Runtime 不固定绑定 platform plugins，也不 import 它们的业务 client。MCP connection 只由 shared `PluginManager` 在执行宿主内创建。
 
 ## Context and tools

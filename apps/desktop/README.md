@@ -17,7 +17,7 @@ COMER_HOME=/absolute/path/to/comer just app
 
 `just app` 只启动桌面应用。启动和退出均不影响 `just dev` 管理的开发环境。Desktop 与 CLI 默认使用 `http://124.222.245.5:8080`，仅供受控测试，连接没有传输加密，请勿使用正式账号。开发启动和打包时可用 `COMER_PLATFORM_URL` 指定 Platform 根地址，其他远程站点必须使用 HTTPS。
 
-开发和打包需要 macOS、Xcode Command Line Tools 与 `just install`。`just app` 在系统临时缓存中从当前 Electron 版本生成 `Comer.app`，按实际路径启动，构建环境中的 `NODE_OPTIONS` 不传给 Electron。窗口和 Dock 使用产品名，依赖中的 `Electron.app` 保持原样。
+开发和打包需要 macOS、Xcode Command Line Tools 与 `just install`。`just app` 在系统临时缓存中从当前 Electron 版本生成本地签名的 `Comer.app`，通过 [LaunchServices](scripts/launch.swift) 启动，让 macOS 把权限记在 Comer 名下。启动器只传入 `COMER_HOME` 和 `COMER_PLATFORM_URL` 两项开发配置，Ctrl+C 只退出本次启动的实例。依赖中的 `Electron.app` 保持原样。
 
 默认 HTTP 测试包生成 `release/comer-test-darwin-<arch>/Comer.app` 和同名目录对应的 ZIP。打包输出与窗口标题标明明文 HTTP 和站点地址。使用 HTTPS 时产物名为 `comer-darwin-<arch>`。安装包内置 Platform、Chat、Admin、Canvas，从受限的 `app://platform` 协议加载 ASAR 资源，仅将 `/api/*` 流式转发给构建时固定的网关。登录和 API 使用同一站点，运行时环境变量与参数不能修改它。站点配置缺失或无效时停止启动。当前包通过 ad-hoc 签名校验，尚未使用 Developer ID、hardened runtime 或 Apple 公证，仅供内部安装验证。
 
@@ -33,9 +33,13 @@ COMER_HOME=/absolute/path/to/comer just app
 
 本地会话与[独立 CLI](../cli/README.md)共用[本地 App Server](../../docs/ADR/local-app-server.md)。默认根目录为 `~/.comer`，可用 `COMER_HOME` 指定绝对路径。Electron 配置、缓存和应用日志在 `desktop/`，原生登录在 `auth/`。相同运行目录、平台、用户、租户与工作区对应一份 `sessions/<scope>/local.sqlite`。Desktop 不打开数据库。无历史格式导入或自动迁移。新建本地会话时，首条消息与会话记录一起提交，未提交的草稿不出现在历史中。
 
-选择「此计算机」和项目，在普通会话中发网址和走查要求。宿主自动启动随包提供的 Playwright MCP。使用个人 Chrome 时，在浏览器安装 [Playwright Extension](https://chromewebstore.google.com/detail/playwright-extension/mmlmfjhmonkocbjadbfplnigmagldckm)，每轮只授权目标标签页。检测不到扩展时使用专用 Chrome。遇到登录提示，在浏览器完成验证，再回原会话选「已登录，继续」。同一身份分区内的新会话和重启后的客户端可复用专用浏览器的登录态，网站过期后需要重新登录。批准访问后，本轮内联截图和页面快照无需逐次批准。请先确认页面没有敏感信息。详见[走查示例和数据边界](../cli/README.md#内置-playwright-mcp)。
+选择「此计算机」时，可复用日常 Chrome 的登录状态。先在 Chrome 144 或更高版本打开 `chrome://inspect/#remote-debugging`，开启远程调试。保持 Chrome 运行，把目标页完整网址发到普通会话，在 Chrome 提示时允许本次连接。已有匹配标签会原地接管，找不到时在同一浏览器新建。任务结束后保留标签。没有调试端点时使用临时窗口。云端会话在沙箱内运行无头 Chromium。详见[走查示例和数据边界](../cli/README.md#浏览器走查)。
 
-本机 worker 在每轮开始时冻结随包提供的清单，首次实际调用工具时连接浏览器服务。工具审批仍按会话授权策略执行。云端会话自动使用当前工作区启用的能力，画布上下文由画布宿主授权。升级后请退出旧版 CLI 和桌面应用再启动新版本。
+[浏览器扩展](../../packages/browser/src/extension.ts)与巡检 Skill 由宿主提供，按会话授权模式审批。打开页面后，助手优先把已知步骤合并执行。展开对话中的 `browser__code_mode`，可在结果的 `data.steps` 查看已完成的操作。截图单独显示。本机目标窗口最小化后仍会继续渲染，网页可能报告窗口可见且已聚焦。等待页面条件默认用 2 秒，已知加载较慢时可指定更长时间。若开发时本机服务仍在运行旧版，请先等任务结束，退出共用该服务的 CLI 和桌面应用，再运行 `just app`。云端额外提供工作区已启用的能力，画布上下文由画布宿主授权。
+
+本地会话默认操作当前 Mac。在对话中说“打开计算器，算 7 × 6”。首次缺少辅助功能权限时，点「打开系统设置」，在「隐私与安全性 → 辅助功能」（macOS 27 起为「设备控制和数据访问」）开启 Comer。若列表中没有它，勾选「同时在访达中显示 Comer.app」，将选中的应用拖入列表。按系统提示重启后，回到对话说“继续”。查看权限状态、读取控件和点击都不需要录屏。实际截取窗口时，缺少权限才会提示开启「录屏与系统录音」。也可以选择「稍后再说」。
+
+若已经授权仍收到提示，先保存工作，退出共享本机服务的 Comer CLI 和桌面应用，再先运行 `just app`，让桌面应用启动本机服务。详见[本机授权与使用](../cli/README.md#操作本机-mac)。操作会影响自己的鼠标、焦点、剪贴板和应用。云端会话无法控制这台 Mac。
 
 本机 App Server 经 Gateway 使用 IAM 登录、AI Gateway 模型及额度、Tools 搜索及媒体、Storage 授权上传。会话、审批与评分在本机分区保存。打开云端会话走独立的 Chat 路径。验证[双向隔离](../../docs/ADR/client-resource-boundaries.md#两条业务路径的依赖边界)时阻断另一侧业务出口，从打包客户端冷启动。
 

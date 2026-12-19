@@ -52,10 +52,7 @@ export function localRecoverySnapshot(
   return {
     execution: {
       operation,
-      pluginActivations: capabilities.plugins.plugins.map(({ activation, manifest }) => ({
-        ...structuredClone(activation),
-        ...(manifest.source === "local" ? { origin: "local" as const } : {}),
-      })),
+      pluginActivations: capabilities.plugins.plugins.map(({ activation }) => structuredClone(activation)),
       contextSourceDigest: contextSourceDigest({
         clientCapabilities: session.clientCapabilities,
         ...capabilities,

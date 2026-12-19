@@ -39,6 +39,13 @@ export function toolResult(output: unknown, renderer: string): ToolResult {
   const fullOutputPath = terminal ? text(field(data, "full_output"), "path") : "";
   let body: string;
   if (terminal && typeof field(data, "output") === "string") body = text(data, "output");
+  else if (
+    (renderer === "browser__screenshot" || renderer === "desktop__screenshot") &&
+    text(data, "imageDataUrl").startsWith("data:image/")
+  )
+    body = "Screenshot captured";
+  else if (renderer === "browser__snapshot" && typeof field(data, "snapshot") === "string")
+    body = text(data, "snapshot");
   else if (renderer === "read_file" && typeof field(data, "content") === "string")
     body = [text(data, "content"), text(data, "notice")].filter(Boolean).join("\n");
   else if (typeof data === "string") body = data;

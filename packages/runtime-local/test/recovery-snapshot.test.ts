@@ -28,8 +28,8 @@ const plugins: PersistedTurnPluginSnapshot = {
         digest: "sha256:plugin-one",
         displayName: "Plugin",
         description: "Plugin",
-        source: "local",
-        trust: "unverified",
+        source: "bundled",
+        trust: "system",
         mcpServers: [],
         skills: [
           { id: "skill", name: "skill", description: "Skill", assetId: "asset", revisionId: "one", sha256: "one" },
@@ -59,9 +59,7 @@ describe("Local provisional recovery snapshot", () => {
 
     restoreLocalRecoverySnapshot(stale, snapshot);
 
-    expect(snapshot.execution.pluginActivations).toEqual([
-      { origin: "local", pluginId: "plugin", bindings: { project: "one" } },
-    ]);
+    expect(snapshot.execution.pluginActivations).toEqual([{ pluginId: "plugin", bindings: { project: "one" } }]);
     expect(stale.clientCapabilities).toEqual({ uiAgent: "ui-sdk" });
   });
 

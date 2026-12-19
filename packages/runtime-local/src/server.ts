@@ -1,14 +1,4 @@
-import {
-  constants,
-  copyFileSync,
-  cpSync,
-  existsSync,
-  linkSync,
-  lstatSync,
-  mkdirSync,
-  rmSync,
-  unlinkSync,
-} from "node:fs";
+import { constants, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, rmSync, unlinkSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { join } from "node:path";
 
@@ -215,12 +205,15 @@ function start() {
       throw error;
     copyFileSync(process.execPath, node, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
   }
-  for (const file of ["supervisor", "runtime-worker.cjs", "file-worker.cjs"])
+  for (const file of [
+    "supervisor",
+    "agent-browser",
+    "agent-desktop",
+    "agent-desktop-macos-helper",
+    "runtime-worker.cjs",
+    "file-worker.cjs",
+  ])
     copyFileSync(join(__dirname, file), join(runtime, file), constants.COPYFILE_FICLONE);
-  cpSync(join(__dirname, "playwright-mcp"), join(runtime, "playwright-mcp"), {
-    recursive: true,
-    mode: constants.COPYFILE_FICLONE,
-  });
   let connections = 0;
   function idle() {
     if (connections) return;

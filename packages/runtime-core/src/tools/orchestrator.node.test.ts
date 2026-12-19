@@ -642,7 +642,7 @@ test("MCP approval binds the registration and offers session reuse only for stab
           execution: "inline",
           effect: "write",
           trust: "open-world",
-          mcpApprovalKey: { digest, session: sessionReuse },
+          pluginApprovalKey: { digest, session: sessionReuse },
         },
       });
       const plan = await executor.freezePlan((await session.load()).view, "call", "policy");
@@ -678,7 +678,7 @@ test("MCP auto policy reviews unknown, destructive and open-world writes but adm
           execution: "inline",
           effect,
           trust,
-          mcpApprovalKey: { digest: "demo", session: true },
+          pluginApprovalKey: { digest: "demo", session: true },
         },
       });
       const plan = await executor.freezePlan((await session.load()).view, "call", "policy");

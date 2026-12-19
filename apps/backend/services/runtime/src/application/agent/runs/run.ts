@@ -413,12 +413,11 @@ export function createRuns(
               writer.write(SessionUIStream.settingsChunk(settings, "next-step")),
             );
             const frozenPlugins = await readAgentRunPluginSnapshot(leaseToken);
-            const resolvedPlugins = await resolveTurnPluginSnapshot(
+            const pluginSnapshot = await resolveTurnPluginSnapshot(
               frozenPlugins,
               capabilities.plugins.plugins.map(({ activation }) => activation),
-              async () => capabilities.plugins,
+              async () => turnHost.authorizeTurn(capabilities.plugins, leaseToken),
             );
-            const pluginSnapshot = turnHost.authorizeTurn(resolvedPlugins, leaseToken);
             if (!frozenPlugins) await persistAgentRunPluginSnapshot(leaseToken, pluginSnapshot);
             const delegation = cloudAgentTree(turnHost).tools(
               { sessionId: session.id, turnId: runId, attemptEpoch: Number(leaseToken.attemptEpoch) },

@@ -19,6 +19,7 @@ interface Mount {
 interface Launch {
   fileSystem: { root: "none" | "read" | "write"; entries: Mount[] };
   restrictedNetwork: boolean;
+  browser?: boolean;
   uid: number;
   gid: number;
   cwd: string;
@@ -47,7 +48,7 @@ function linkedGitDirectory(path: string) {
   }
 }
 
-function buildArgs({ fileSystem, restrictedNetwork, uid, gid, cwd, command }: Launch) {
+function buildArgs({ fileSystem, restrictedNetwork, browser, uid, gid, cwd, command }: Launch) {
   const { root, entries } = fileSystem;
   if (!["none", "read", "write"].includes(root)) throw new Error("invalid Linux sandbox root mount");
   const mounts = new Map<string, Mount["access"]>();
@@ -128,6 +129,9 @@ function buildArgs({ fileSystem, restrictedNetwork, uid, gid, cwd, command }: La
     else args.push("--ro-bind", "/dev/null", path);
   }
   if (root === "none") args.push("--remount-ro", "/");
+  // Chromium and its controller require Unix sockets. Neither the runner nor the egress socket
+  // may be addressable here. The entire browser profile dies with this mount namespace.
+  if (browser) args.push("--tmpfs", "/run", "--tmpfs", "/tmp");
   if (restrictedNetwork) args.push("--unshare-net");
   args.push("--chdir", cwd, "--", ...command);
   return { args, targets: [...targets].map(([path, directory]) => ({ path, directory })) };

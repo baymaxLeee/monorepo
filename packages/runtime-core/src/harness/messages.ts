@@ -44,6 +44,7 @@ export interface RuntimeApprovalSignatureRequest {
 }
 
 export interface SessionModelMessageProjectionOptions {
+  readonly supportsImageInput?: boolean;
   /** Physical projection of a journal attachment, including host-authorized workspace references. */
   readonly userFileUrl?: (ref: string) => string;
   readonly prepareFile?: (
@@ -78,10 +79,12 @@ function modelDeliveryParts(delivery: SessionView["deliveries"][string]): readon
 /** Delegate only attachment hydration to the host. Calls and results remain journal-owned. */
 export function modelAttachmentProjection(
   prepare: (messages: UIMessage[]) => Promise<UIMessage[]>,
-  userFileUrl?: (ref: string) => string,
+  userFileUrl: (ref: string) => string,
+  supportsImageInput: boolean,
 ): SessionModelMessageProjectionOptions {
   return {
     userFileUrl,
+    supportsImageInput,
     async prepareFile(part, role) {
       const prepared = await prepare([{ id: "attachment", role, parts: [part] }]);
       const [message] = await convertToModelMessages(prepared);
@@ -114,7 +117,7 @@ function modelFileData(value: ModelFileData): FileData {
   }
 }
 
-function toolOutput(value: ModelToolOutput): ToolResultOutput {
+function toolOutput(value: ModelToolOutput, options: SessionModelMessageProjectionOptions): ToolResultOutput {
   if (value.type !== "content") {
     return {
       ...structuredClone(value),
@@ -124,6 +127,12 @@ function toolOutput(value: ModelToolOutput): ToolResultOutput {
   return {
     type: "content",
     value: value.value.map((part) => {
+      if (
+        options.supportsImageInput === false &&
+        (part.type.startsWith("image-") || ("mediaType" in part && part.mediaType?.startsWith("image/")))
+      ) {
+        return { type: "text" as const, text: "Image omitted for this text-only model." };
+      }
       const metadata =
         part.providerOptions === undefined ? {} : { providerOptions: providerOptions(part.providerOptions) };
       switch (part.type) {
@@ -166,7 +175,7 @@ async function modelCallOutput(
   if (frozen === undefined) {
     throw new Error(`Settled model Call ${call.callId} has no frozen model output`);
   }
-  return toolOutput(frozen);
+  return toolOutput(frozen, options);
 }
 
 async function projectUserPart(
@@ -258,7 +267,7 @@ async function importedMessages(
           type: "tool-result",
           toolCallId,
           toolName: part.name,
-          output: toolOutput(importedModelOutput(part)),
+          output: toolOutput(importedModelOutput(part), options),
         });
       }
     }

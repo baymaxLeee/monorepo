@@ -28,6 +28,7 @@
     "@backend/inner-api": "workspace:*",
     "@backend/platform-node": "workspace:*",
     "@hono/node-server": "catalog:",
+    "@repo/browser": "workspace:*",
     "@repo/platform-client": "workspace:*",
     "@repo/runtime-core": "workspace:*",
     "ai": "catalog:",

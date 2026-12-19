@@ -53,8 +53,11 @@ class ScmpArgCmp(ctypes.Structure):
     ]
 
 
+BROWSER_COMMAND = ["/opt/sandbox/browser"]
+
+
 def command_seccomp_rules(mode):
-    if mode not in ("restricted", "proxy"):
+    if mode not in ("restricted", "proxy", "browser"):
         raise ValueError("invalid command seccomp mode")
     rules = [
         (name, ())
@@ -101,7 +104,7 @@ def command_seccomp_rules(mode):
         rules.extend(
             ("socket", ((0, SCMP_CMP_EQ, family),))
             for family in range(64)
-            if family not in (socket.AF_INET, socket.AF_INET6)
+            if family not in (socket.AF_INET, socket.AF_INET6) and not (mode == "browser" and family == socket.AF_UNIX)
         )
         rules.append(("socket", ((0, SCMP_CMP_GE, 64),)))
         rules.append(("socketpair", ((0, SCMP_CMP_NE, socket.AF_UNIX),)))
@@ -246,7 +249,7 @@ class CommandEgressBroker:
     def reject_unauthorized(connection):
         with suppress(OSError):
             connection.sendall(
-                b"HTTP/1.1 407 Proxy Authentication Required\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+                b'HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm="sandbox"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n'
             )
 
     def connect_upstream(self):
@@ -441,6 +444,15 @@ def bwrap_argv(request, root, uid, gid, pids, targets, lifetime):
     sandbox = request["sandbox"]
     profile = sandbox["launch"]
     guest = [sys.executable, "-I", str(pathlib.Path(__file__).resolve()), "guest", str(pids)]
+    browser = argv == BROWSER_COMMAND
+    if browser and (
+        profile["type"] != "linux-seccomp"
+        or not profile.get("network")
+        or request.get("env")
+        or profile["file_system"]["root"] != "read"
+        or any(entry["access"] == "write" for entry in profile["file_system"]["entries"])
+    ):
+        raise RuntimeError("invalid browser launch")
     if profile["type"] == "none":
         return [*guest, "none", *argv]
     if profile["type"] != "linux-seccomp":
@@ -453,10 +465,11 @@ def bwrap_argv(request, root, uid, gid, pids, targets, lifetime):
     launch = {
         "fileSystem": profile["file_system"],
         "restrictedNetwork": restricted,
+        "browser": browser,
         "uid": uid,
         "gid": gid,
         "cwd": request.get("workdir") or str(root),
-        "command": [*guest, "restricted" if restricted else "proxy", *argv],
+        "command": [*guest, "browser" if browser else "restricted" if restricted else "proxy", *argv],
     }
     plan = subprocess.run(
         [PLAN_NODE, str(pathlib.Path(__file__).resolve().with_name("bwrap.mts"))],
@@ -553,11 +566,13 @@ class Output:
             del self.data[:excess]
             self.base += excess
 
-    def read(self, offset, binary):
+    def read(self, offset, binary, page_size=None):
         end = self.base + len(self.data)
         if offset < 0 or offset > end:
             raise ValueError("invalid output cursor")
-        data = bytes(self.data[max(0, offset - self.base) :])
+        if page_size:
+            end = min(end, max(offset, self.base) + page_size)
+        data = bytes(self.data[max(0, offset - self.base) : end - self.base])
         payload = base64.b64encode(data).decode("ascii") if binary else data.decode("utf-8", errors="replace")
         return payload, end, offset < self.base
 
@@ -588,7 +603,9 @@ class Process:
         self.network_review_waiters = 0
         self.stdin_lock = threading.Lock()
         self.writes = {}
-        self.stdout = Output(output_limit)
+        # One inline PNG (4 MiB) expands in JSON. Page its bytes through the normal bounded control replies.
+        self.browser = request.get("command") == BROWSER_COMMAND and self.request["binary_io"]
+        self.stdout = Output(6 * 1024 * 1024 if self.browser else output_limit)
         self.stderr = Output(output_limit)
         self.termination = None
         self.expire = expire
@@ -761,6 +778,8 @@ class Process:
                         self.kill()
                         break
                 output.append(chunk)
+                if self.browser:
+                    self.condition.notify_all()
 
     def kill(self):
         # The leader can already be a zombie when the final cleanup races its
@@ -913,19 +932,25 @@ class Process:
             self.condition.wait_for(
                 lambda: (
                     self.termination is not None
+                    or (self.browser and self.stdout.base + len(self.stdout.data) > request.get("stdout_offset", 0))
                     or (self.network_review["id"] if self.network_review and self.network_answer is None else None)
                     != observed
                 ),
                 timeout=min(10000, request.get("yield_time_ms", 0)) / 1000,
             )
             binary = self.request["binary_io"]
-            out, out_cursor, out_truncated = self.stdout.read(request.get("stdout_offset", 0), binary)
+            out, out_cursor, out_truncated = self.stdout.read(
+                request.get("stdout_offset", 0), binary, 384 * 1024 if self.browser else None
+            )
             err, err_cursor, err_truncated = self.stderr.read(request.get("stderr_offset", 0), binary)
+            # Pollers drain every page. A cancel receipt confirms the joined process
+            # even when the client has no interest in earlier screenshot bytes.
+            drained = out_cursor == self.stdout.base + len(self.stdout.data)
             result = {
                 "session_id": self.id,
                 "stdout": out,
                 "stderr": err,
-                "termination": self.termination,
+                "termination": self.termination if drained or request.get("op") == "cancel" else None,
                 "stdout_offset": out_cursor,
                 "stderr_offset": err_cursor,
                 "stdout_truncated": out_truncated,
@@ -1199,7 +1224,12 @@ class Runtime:
                 edit = request.get("workspace_edit")
                 if edit != self.workspace_edit or (edit is not None and self.edit_owner != scope):
                     raise ValueError("workspace edit in progress")
-                if any(process.termination is None for process in self.processes.values()):
+                # A browser in this scope has a read-only workspace. Keep fencing
+                # every other process and all workspace edits during file reads.
+                if any(
+                    process.termination is None and not (process.browser and process.scope == scope)
+                    for process in self.processes.values()
+                ):
                     raise ValueError("workspace has an active process")
                 if token in self.file_reads and self.file_reads[token] != scope:
                     raise ValueError("workspace read token mismatch")
@@ -1406,7 +1436,7 @@ def serve():
         output_limit=int(os.environ.get("OUTPUT_BYTES", "65536")),
         max_timeout=int(os.environ.get("COMMAND_TIMEOUT_MS", "1800000")),
         max_processes=int(os.environ.get("MAX_COMMANDS", "64")),
-        pids=int(os.environ.get("PIDS_LIMIT", "128")),
+        pids=int(os.environ.get("PIDS_LIMIT", "384")),
     )
     pathlib.Path(SOCKET).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(pathlib.Path(SOCKET).parent, 0o700)

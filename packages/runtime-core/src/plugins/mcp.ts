@@ -9,7 +9,6 @@ import {
   type MCPAppResource,
   type ListToolsResult,
   type MCPClient,
-  type MCPTransport,
   type ProgressNotificationParams,
 } from "@ai-sdk/mcp";
 import type { JSONSchema7, JSONValue } from "@ai-sdk/provider";
@@ -26,7 +25,6 @@ import type { RuntimeToolExecutionOptions } from "../tools/core/types.js";
 import type {
   AgentPluginContext,
   AgentPluginManifest,
-  LocalMcpConnection,
   LoadedPluginContribution,
   McpConnectionGrant,
   McpServerContribution,
@@ -143,35 +141,6 @@ function connectMcp(
   });
 }
 
-/** Capture the advertised schemas for release review. Privileges are independent
- * of upstream tool annotations. */
-export async function discoverInstalledMcpServer(
-  name: string,
-  transport: MCPTransport,
-  signal: AbortSignal,
-): Promise<McpServerContribution> {
-  const client = await connectMcp(transport, signal, createMCPClient);
-  try {
-    const { modelVisible } = splitMCPAppTools({ tools: await listAllTools(client, signal) });
-    return {
-      name,
-      url: "stdio:" + name,
-      tools: modelVisible.tools
-        .sort((a, b) => a.name.localeCompare(b.name))
-        .map((item) => ({
-          name: item.name,
-          description: item.description?.trim() || item.name,
-          inputSchema: item.inputSchema as JSONSchema7,
-          ...(item.outputSchema ? { outputSchema: item.outputSchema as JSONSchema7 } : {}),
-          policy: { capability: "external", effect: "unknown", trust: "open-world", execution: "inline" },
-          planning: { summary: item.description?.trim() || item.name },
-        })),
-    };
-  } finally {
-    await client.close();
-  }
-}
-
 // Only the execution host writes this receipt into a completed tool result.
 export const mcpAppCallbackSchema = z.object({
   pluginId: z.string(),
@@ -201,8 +170,6 @@ export function loadMcpServer(
   const appTools = new Set<string>();
   const appUris = new Map<string, string>();
   let clientPromise: Promise<MCPClient> | undefined;
-  let local: LocalMcpConnection | undefined;
-  let localApproved = false;
   let guardedFetch: GuardedFetch | undefined;
   const lifetime = new AbortController();
   const signal = context.signal ? AbortSignal.any([context.signal, lifetime.signal]) : lifetime.signal;
@@ -248,29 +215,19 @@ export function loadMcpServer(
       try {
         checkGrant();
         if (plugin.source === "external-mcp") guardedFetch ??= createGuardedFetch();
-        let client: MCPClient;
-        if (plugin.source === "local") {
-          if (server.url !== "stdio:" + server.name || !options.localMcp)
-            throw new Error("Bundled MCP transport is unavailable");
-          local = await options.localMcp.acquire(plugin.id, server.name, (transport) =>
-            connectMcp(transport, signal, dependencies.createClient, options),
-          );
-          client = local.client;
-        } else {
-          client = await connectMcp(
-            {
-              type: "http",
-              url: server.url,
-              headers: { ...grant.headers },
-              redirect: "error",
-              terminateSessionOnClose: true,
-              ...(guardedFetch ? { fetch: guardedFetch } : {}),
-            },
-            signal,
-            dependencies.createClient,
-            options,
-          );
-        }
+        const client = await connectMcp(
+          {
+            type: "http",
+            url: server.url,
+            headers: { ...grant.headers },
+            redirect: "error",
+            terminateSessionOnClose: true,
+            ...(guardedFetch ? { fetch: guardedFetch } : {}),
+          },
+          signal,
+          dependencies.createClient,
+          options,
+        );
         try {
           const { modelVisible, appVisible } = splitMCPAppTools({ tools: await listAllTools(client, signal) });
           for (const tool of appVisible.tools) appTools.add(tool.name);
@@ -310,7 +267,7 @@ export function loadMcpServer(
           });
           return client;
         } catch (error) {
-          await (local ? local.release(true) : client.close()).catch(() => undefined);
+          await client.close().catch(() => undefined);
           throw error;
         }
       } catch (error) {
@@ -340,12 +297,6 @@ export function loadMcpServer(
       execute: async (input, execution: RuntimeToolExecutionOptions) => {
         const callSignal = execution.abortSignal ? AbortSignal.any([signal, execution.abortSignal]) : signal;
         callSignal.throwIfAborted();
-        // A reused local process never carries a previous Turn's permission to expose its state.
-        if (plugin.source === "local" && contribution.policy.effect === "read") {
-          if (!localApproved || !local)
-            throw new Error("First open the local service with an approved action in this turn.");
-          local.validateRead(contribution.name, input);
-        }
         const client = await connect();
         callSignal.throwIfAborted();
         checkGrant();
@@ -378,7 +329,6 @@ export function loadMcpServer(
             }),
           );
         }
-        if (local && contribution.policy.effect === "unknown") localApproved = true;
         // Only the authenticated connection may supply the view for this call.
         // Preserve the successful action even when its optional view cannot load.
         const { _meta, ...payload } = result;
@@ -424,7 +374,7 @@ export function loadMcpServer(
         pluginId: plugin.id,
         // A product system registration is scoped to the session principal.
         // Other grants expose no stable account identity across refreshes.
-        mcpApprovalKey: {
+        pluginApprovalKey: {
           digest: canonicalDigest({
             pluginId: plugin.id,
             release: plugin.digest,
@@ -433,7 +383,6 @@ export function loadMcpServer(
             bindings: resolved.activation.bindings ?? {},
           }),
           session: plugin.source === "system",
-          ...(plugin.source === "local" && options.localMcp ? { notice: options.localMcp.approvalNotice } : {}),
         },
       },
       contribution.planning,
@@ -473,8 +422,7 @@ export function loadMcpServer(
       closing = (async () => {
         try {
           const client = await clientPromise?.catch(() => undefined);
-          if (client && local) await local.release(context.signal?.aborted ?? false);
-          else await client?.close();
+          await client?.close();
         } finally {
           await guardedFetch?.close();
           await observe(options, {

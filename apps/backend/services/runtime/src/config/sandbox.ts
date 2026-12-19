@@ -90,7 +90,7 @@ export function getSandboxSettings(env: NodeJS.ProcessEnv = process.env): Sandbo
     cpu: positive("SANDBOX_CPUS", 1),
     memoryMiB: positive("SANDBOX_MEMORY_MIB", 512),
     diskMiB: positive("SANDBOX_DISK_MIB", 512),
-    pids: positive("SANDBOX_PIDS", 128),
+    pids: positive("SANDBOX_PIDS", 384),
     ttlSeconds: positive("SANDBOX_TTL_SECONDS", 1800),
     warmRetentionSeconds: positive("SANDBOX_WARM_RETENTION_SECONDS", 1800),
     finalizationGraceSeconds: positive("SANDBOX_FINALIZATION_GRACE_SECONDS", 300),

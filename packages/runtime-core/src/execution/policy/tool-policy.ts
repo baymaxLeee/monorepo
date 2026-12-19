@@ -135,22 +135,19 @@ export class ToolPolicy {
     category: AuthorizationReviewKind;
     requirement: ExecApprovalRequirement;
     once?: boolean;
-    mcpApprovalKey?: AgentToolPolicy["mcpApprovalKey"];
+    pluginApprovalKey?: AgentToolPolicy["pluginApprovalKey"];
   } {
     const policy = toolPolicyFromMetadata(metadata);
-    if (policy?.source === "mcp") {
-      if (!policy.mcpApprovalKey?.digest) throw new Error("Missing MCP tool registration");
+    if (policy?.source === "mcp" || policy?.source === "extension") {
+      if (!policy.pluginApprovalKey?.digest) throw new Error("Missing plugin tool registration");
       // The release manifest supplies the trusted equivalent of MCP annotations.
       const readOnly = policy.trust !== "unknown" && (policy.effect === "read" || policy.effect === "none");
       const closedWrite = policy.trust === "closed" && ["write", "add", "update"].includes(policy.effect);
       return {
-        category: "mcp-tool",
-        mcpApprovalKey: policy.mcpApprovalKey,
-        once: policy.mcpApprovalKey.session === false,
-        requirement:
-          readOnly || closedWrite
-            ? allowed
-            : this.prompt(policy.mcpApprovalKey.notice ?? "tool may cause an external side effect"),
+        category: policy.source === "mcp" ? "mcp-tool" : "external-side-effect",
+        pluginApprovalKey: policy.pluginApprovalKey,
+        once: policy.pluginApprovalKey.session === false,
+        requirement: readOnly || closedWrite ? allowed : this.prompt("tool may cause an external side effect"),
       };
     }
     if (policy?.execution === "client" && policy.effect !== "read" && policy.effect !== "none")

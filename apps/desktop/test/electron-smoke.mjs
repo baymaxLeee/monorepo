@@ -30,6 +30,7 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
 });`,
   );
   let calls = 0;
+  const permissionPrompts = [];
   let delegateNext = false;
   let reviewNext = false;
   let childAsked = false;
@@ -148,7 +149,12 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
         });
         const final = [{ type: "message", id: "msg", role: "assistant" }];
         let content;
-        if (reviewNext) {
+        if (calls === 0) {
+          const status = inference.tools.find((entry) => entry.name === "desktop__status");
+          assert.deepEqual(status?.parameters.properties, {}, "a status query must not opt into screen capture");
+          calls++;
+          content = [tool("mac-check", "desktop__status", {})];
+        } else if (reviewNext) {
           reviewNext = false;
           content = [
             tool("confirm-on-cli", "bash", {
@@ -207,7 +213,7 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
           parentReusedRule = true;
           content = [tool("parent-rule", "bash", approvedCommand)];
         } else {
-          content = calls++ === 0 ? [tool("write", "bash", { command: "node nested-node.cjs > demo.js" })] : final;
+          content = calls++ === 1 ? [tool("write", "bash", { command: "node nested-node.cjs > demo.js" })] : final;
         }
         const item = content[0];
         const parts = [
@@ -261,6 +267,7 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
   });
   dialog.showMessageBox = async (_window, options) => {
     const message = options ?? _window;
+    if (message.buttons?.includes("打开系统设置")) permissionPrompts.push(message.message);
     if (message.type === "error") throw new Error(message.detail ?? message.message);
     return { response: 1, checkboxChecked: false };
   };
@@ -359,8 +366,10 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
     assert.equal(await readFile(imported, "utf8"), "external original");
     debuggerAPI.detach();
     assert.equal(window.isVisible(), false);
+    assert.deepEqual(permissionPrompts, []);
+    await execute("window.nativeEvents = []; desktop.subscribe(e => window.nativeEvents.push(e.type)); true");
     await execute(
-      `desktop.send(${JSON.stringify(sessionSnapshot.id)}, [{ type: "text", text: "create file" }], ${JSON.stringify(randomUUID())})`,
+      `desktop.send(${JSON.stringify(sessionSnapshot.id)}, [{ type: "text", text: "check Mac permissions and create file" }], ${JSON.stringify(randomUUID())})`,
     );
     let state;
     for (let i = 0; i < 200; i++) {
@@ -369,6 +378,14 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
       await delay(50);
     }
     assert.equal(state.status, "idle", state.error ?? "Local assistant did not finish");
+    const check = state.messages.flatMap((message) => message.parts).find((part) => part.toolCallId === "mac-check");
+    assert.equal(check?.output?.status, "completed");
+    assert.equal("screenHelp" in check.output.data, false);
+    assert.deepEqual(
+      permissionPrompts,
+      check.output.data.accessibility === "denied" ? ["操作 Mac 需要辅助功能权限"] : [],
+    );
+    assert.equal(await execute("window.nativeEvents.includes('desktop-permission-required')"), false);
     assert.equal(await readFile(join(workspace, "demo.js"), "utf8"), "agent content");
     const file = await execute(`desktop.readFile(${JSON.stringify(sessionSnapshot.id)}, "demo.js")`);
     await execute(

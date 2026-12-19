@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { defineExtension, withExtensions } from "./extension.js";
 import { PluginManager } from "./manager.js";
 import type { AgentPluginContext, AgentPluginManifest, ResolvedTurnPluginSnapshot } from "./types.js";
 
@@ -140,4 +141,60 @@ test("grants are bound to a declared server of the selected plugin", async () =>
     ),
     /undeclared MCP server/,
   );
+});
+
+void test("host extensions bind only the frozen release, and release partial acquisitions on failure", async () => {
+  const extension = (namespace: string, instructions = "Follow the selected workflow.", approval?: "once") =>
+    defineExtension({
+      activate(dispose: () => void, resources) {
+        resources.defer(dispose);
+      },
+      namespace,
+      instructions,
+      version: "1.0.0",
+      displayName: "Workflow",
+      description: "Review work",
+      skills: [{ name: "review", description: "Review", body: "Read the report." }],
+      tools: [
+        {
+          name: "inspect",
+          ...(approval && { approval }),
+          description: "Inspect",
+          inputSchema: { type: "object" },
+          effect: "read",
+          async execute() {
+            return "ok";
+          },
+        },
+      ],
+    });
+  const first = extension("workflow");
+  const second = extension("reports", undefined, "once");
+  assert.notEqual(second.manifest.digest, extension("reports").manifest.digest);
+  const frozen = withExtensions(snapshot(), [first, second]);
+  const manager = new PluginManager();
+  let disposed = 0;
+  const mount = first.mount(() => {
+    disposed++;
+  });
+  assert.throws(() => withExtensions(frozen, [first]), /Remote snapshot/);
+  await assert.rejects(
+    manager.load(frozen, { extensions: [mount, extension("reports", "Changed.").mount(() => {})] }),
+    /changed/,
+  );
+  assert.equal(disposed, 1);
+  const loaded = await manager.load(structuredClone(frozen), { extensions: [mount, second.mount(() => {})] });
+  assert.equal(await loaded.skills[0]?.loadBody?.(), "Read the report.");
+  assert.equal(loaded.manifests.find((tool) => tool.name === "workflow__inspect")?.policy.source, "extension");
+  assert.equal(
+    loaded.manifests.find((tool) => tool.name === "workflow__inspect")?.policy.pluginApprovalKey?.session,
+    true,
+  );
+  assert.equal(
+    loaded.manifests.find((tool) => tool.name === "reports__inspect")?.policy.pluginApprovalKey?.session,
+    false,
+  );
+  await loaded.dispose();
+  await loaded.dispose();
+  assert.equal(disposed, 2);
 });

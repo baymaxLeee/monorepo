@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+umask 077
+cd /tmp
+export HOME=/tmp TMPDIR=/tmp
+export AGENT_BROWSER_SOCKET_DIR=/tmp/sockets
+export AGENT_BROWSER_PROFILE=/tmp/profile
+export AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/chromium
+export AGENT_BROWSER_NO_VERSION_CHECK=1 AGENT_BROWSER_NO_WEBMCP=1
+export AGENT_BROWSER_CONTENT_BOUNDARIES=1 AGENT_BROWSER_SCREENSHOT_DIR=/tmp
+export AGENT_BROWSER_PROXY="${HTTPS_PROXY:?missing sandbox proxy}"
+export AGENT_BROWSER_PROXY_BYPASS="<-loopback>"
+printf '{}\n' > /tmp/config.json
+exec /usr/local/bin/agent-browser mcp --tools all --config /tmp/config.json

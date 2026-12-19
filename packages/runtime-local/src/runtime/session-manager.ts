@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { cp, rm, stat } from "node:fs/promises";
+import { homedir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -55,12 +56,13 @@ import { within } from "../sandboxing/path";
 import { requireWorkspaceDirectory } from "../workspace-grants";
 import { AppCalls } from "./app-calls";
 import { attachmentDirectory, resolveAttachmentReference, selectedWorkspacePath, storeAttachment } from "./attachments";
+import { LocalBrowserSandbox } from "./browser";
 import { DelegatedStreams } from "./delegated-streams";
+import { MacDesktopHost } from "./desktop";
 import { LocalJournal } from "./journal";
 import { assertLocalProviderConfig, LocalKernelHost, type LocalPreparedCapabilities } from "./local-kernel-host";
 import type { ModelCall } from "./local-model";
-import { resolveLocalPlugins } from "./local-plugins";
-import { LocalBrowser } from "./playwright";
+import { browser, desktop, resolveLocalPlugins } from "./local-plugins";
 import { localRecoverySnapshot } from "./recovery-snapshot";
 import { projectPendingInputs, LocalSessionStore } from "./session-store";
 import { StreamSegmentRegistry, type SegmentHandle } from "./stream-segments";
@@ -113,7 +115,6 @@ export class LocalSessionManager {
   readonly journal: LocalJournal;
   readonly store: LocalSessionStore;
   private readonly plugins: NonNullable<LocalSessionOptions["pluginLoader"]>;
-  private readonly browser: LocalBrowser;
   private readonly workspaces: LocalWorkspaces;
   private readonly active = new Map<string, ActiveRun>();
   private readonly admissions = new Map<string, Promise<unknown>>();
@@ -192,8 +193,7 @@ export class LocalSessionManager {
         }
       },
     );
-    this.browser = new LocalBrowser(options.executable, dirname(options.fileWorker), this.options.directory);
-    this.plugins = options.pluginLoader ?? new PluginManager({ localMcp: this.browser });
+    this.plugins = options.pluginLoader ?? new PluginManager();
     const entries = this.store.sessionEntries();
     const deleted = entries.filter((entry) => entry.deleted).map((entry) => entry.id);
     // A crash before the first commit can leave private attachments without
@@ -256,7 +256,7 @@ export class LocalSessionManager {
       plugins,
       recoverySnapshot: localRecoverySnapshot(sessionSnapshot, operation, {
         provider: config,
-        plugins: toPersistedTurnPluginSnapshot(plugins.snapshot),
+        plugins: toPersistedTurnPluginSnapshot(plugins),
       }),
     };
   }
@@ -832,7 +832,32 @@ export class LocalSessionManager {
           directory: this.options.directory,
           controlDirectories: this.options.controlDirectories,
           workspaces: this.workspaces,
-          plugins: this.plugins,
+          plugins: {
+            load: (snapshot, context) =>
+              this.plugins.load(snapshot, {
+                ...context,
+                extensions: [
+                  desktop.mount(
+                    new MacDesktopHost(dirname(this.options.fileWorker), (permission) => {
+                      this.options.emit({
+                        type: "desktop-permission-required",
+                        sessionId: sessionSnapshot.id,
+                        permission,
+                      });
+                    }),
+                  ),
+                  browser.mount(
+                    new LocalBrowserSandbox({
+                      binary: join(dirname(this.options.fileWorker), "agent-browser"),
+                      chromeDirectory: join(homedir(), "Library/Application Support/Google/Chrome"),
+                      supervisor: this.options.supervisor,
+                      controlDirectories: this.options.controlDirectories,
+                      workspace: sessionSnapshot.workspace,
+                    }),
+                  ),
+                ],
+              }),
+          },
           delegation: this.delegationPort(sessionSnapshot, storedSession, attemptEpoch),
           config: (providerId, reasoningEffort, signal) => this.options.config(providerId, reasoningEffort, signal),
           resolvePlugins: this.options.resolvePlugins,
@@ -973,7 +998,6 @@ export class LocalSessionManager {
     await Promise.allSettled(this.journal.draftIds().map((id) => this.discardEmpty(id)));
     this.appCalls.abortAll();
     await Promise.all([...this.active.keys()].map((id) => this.stop(id, "host-shutdown")));
-    await this.browser.close();
     this.segments.close();
     await this.agentTree.close();
     await this.startupCleanup;

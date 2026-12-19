@@ -9,6 +9,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, shell } from 
 import { z } from "zod";
 
 import manifest from "../package.json" with { type: "json" };
+import { DesktopPermissions } from "./desktop-permissions";
 import { APP_ORIGIN, APP_SCHEME, APP_URL, desktopPlatform, registerEmbeddedPlatform } from "./embedded-platform";
 import { LocalPreviewRegistry } from "./local-preview";
 import { PlatformSession } from "./platform-session";
@@ -42,6 +43,7 @@ async function start() {
   const isRendererUrl = (value: string) =>
     embedded ? value === APP_ORIGIN || value.startsWith(`${APP_ORIGIN}/`) : new URL(value).origin === url.origin;
   const previews = new LocalPreviewRegistry();
+  const permissions = new DesktopPermissions();
   registerEmbeddedPlatform(
     protocol,
     net.fetch.bind(net),
@@ -63,11 +65,21 @@ async function start() {
     native,
     (login, scope, emit) => LocalClient.open(unpackedDirectory, runtimeHome, login, emit, { expectedScope: scope }),
     (event) => {
-      if (event.type === "session-removed") previews.revokeSession(event.sessionId);
-      if (window && !window.isDestroyed() && isRendererUrl(window.webContents.getURL()))
-        window.webContents.send("desktop:event", event);
+      if (event.type === "session-removed") {
+        previews.revokeSession(event.sessionId);
+        permissions.clear(event.sessionId);
+      }
+      if (!window || window.isDestroyed() || !isRendererUrl(window.webContents.getURL())) return;
+      if (event.type === "desktop-permission-required") {
+        void permissions.show(window, event);
+        return;
+      }
+      window.webContents.send("desktop:event", event);
     },
-    () => previews.clear(),
+    () => {
+      previews.clear();
+      permissions.clear();
+    },
   );
   app.on("will-quit", (event) => {
     if (quitting) return;
@@ -245,10 +257,14 @@ async function start() {
     });
     window.once("ready-to-show", () => window?.show());
     window.webContents.on("did-start-navigation", (_event, _url, inPlace, mainFrame) => {
-      if (mainFrame && !inPlace) pendingLogin?.abort();
+      if (mainFrame && !inPlace) {
+        pendingLogin?.abort();
+        permissions.clear();
+      }
     });
     window.on("closed", () => {
       pendingLogin?.abort();
+      permissions.clear();
       window = null;
     });
     void window.loadURL(rendererUrl).catch(async () => {

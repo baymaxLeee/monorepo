@@ -66,10 +66,9 @@ export function buildAgentToolRouter(
   const registry = new AgentToolRegistry();
   registry.registerAll(builtins);
   for (const plugin of plugins) {
-    if (plugin.policy.source !== "mcp") {
-      throw new Error(`agent plugin ${plugin.policy.pluginId ?? "unknown"} contributed a non-MCP tool`);
-    }
-    registry.register(withToolExposure(plugin, "deferred"));
+    if (plugin.policy.source === "mcp") registry.register(withToolExposure(plugin, "deferred"));
+    else if (plugin.policy.source === "extension") registry.register(plugin);
+    else throw new Error("Invalid plugin tool source");
   }
   return registry.finalize(options);
 }

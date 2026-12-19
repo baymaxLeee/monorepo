@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { copyFile, cp, mkdir, rename, rm } from "node:fs/promises";
+import { copyFile, mkdir, rename, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -55,28 +55,42 @@ export async function buildLocalApp(output, entries = {}) {
     });
   });
   if (process.platform === "darwin") {
-    // The official CLI loads playwright-core assets relative to its package. Ship its
-    // own locked dependency and licenses without consulting a project or a global npx.
-    const manifest = fileURLToPath(import.meta.resolve("@playwright/mcp/package.json"));
-    const core = path.dirname(createRequire(manifest).resolve("playwright-core/package.json"));
-    const browser = path.join(output, "playwright-mcp");
-    await rm(browser, { recursive: true, force: true });
-    await mkdir(browser);
-    for (const name of ["cli.js", "package.json", "LICENSE"])
-      await copyFile(path.join(path.dirname(manifest), name), path.join(browser, name));
-    await cp(core, path.join(browser, "node_modules/playwright-core"), { recursive: true });
+    const manifest = fileURLToPath(import.meta.resolve("agent-browser/package.json"));
+    // Never replace the contents of a binary while an existing worker may be running it.
+    async function stageExecutable(source, name) {
+      const staged = path.join(output, "." + name + "-" + process.pid);
+      try {
+        await copyFile(source, staged);
+        await rename(staged, path.join(output, name));
+      } finally {
+        await rm(staged, { force: true });
+      }
+    }
+    await stageExecutable(
+      createRequire(manifest).resolve("@agent-browser/cli-darwin-" + process.arch + "/bin/agent-browser"),
+      "agent-browser",
+    );
+    const desktopManifest = createRequire(import.meta.resolve("@repo/desktop")).resolve("agent-desktop/package.json");
+    for (const name of ["agent-desktop", "agent-desktop-macos-helper"]) {
+      await stageExecutable(path.join(path.dirname(desktopManifest), "bin", name + "-darwin-" + process.arch), name);
+    }
+    for (const file of [
+      "LICENSE",
+      "cli/src/native/a11y/LICENSE-axe-core.txt",
+      "cli/src/native/a11y/LICENSE-axe-core-THIRD-PARTY.txt",
+    ])
+      await copyFile(
+        path.resolve(path.dirname(manifest), file),
+        path.join(output, "agent-browser-" + path.basename(file)),
+      );
+    for (const extension of ["browser", "desktop"])
+      for (const file of ["LICENSE", "NOTICE"])
+        await copyFile(path.resolve(root, "..", extension, file), path.join(output, extension + "-" + file));
     await copyFile(path.join(root, "LICENSE.local"), path.join(output, "LICENSE.local"));
     for (const name of ["NOTICE", "LICENSE"])
       await copyFile(path.resolve(root, "../runtime-core", name), path.join(output, name));
     // A cleaned child environment must still start Node via process.execPath.
-    // Never truncate an executable that a running App Server can still have mapped.
-    const executable = path.join(output, ".node-" + process.pid);
-    try {
-      await copyFile(process.execPath, executable);
-      await rename(executable, path.join(output, "node"));
-    } finally {
-      await rm(executable, { force: true });
-    }
+    await stageExecutable(process.execPath, "node");
     await copyFile(path.resolve(process.execPath, "../../LICENSE"), path.join(output, "node-LICENSE"));
     execFileSync(
       "/usr/bin/xcrun",

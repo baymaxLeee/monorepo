@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import test from "node:test";
 
-import { createMCPClient, mcpAppClientCapabilities, type MCPClient, type MCPTransport } from "@ai-sdk/mcp";
+import { createMCPClient, mcpAppClientCapabilities, type MCPClient } from "@ai-sdk/mcp";
 import type { JSONSchema7 } from "@ai-sdk/provider";
 
 import { toolPolicyFromMetadata, manifestsToTools } from "../tools/core/manifest.js";
@@ -107,97 +107,16 @@ test("MCP registration binds release and selection without storing grants", asyn
     t.after(() => loaded.dispose?.());
     const tool = loaded.manifests[0]!;
     assert.ok(tool.tool);
-    const key = tool.policy.mcpApprovalKey;
+    const key = tool.policy.pluginApprovalKey;
     assert.ok(key);
     assert.equal(JSON.stringify(tool.tool.metadata).includes(token), false);
-    assert.deepEqual(toolPolicyFromMetadata(tool.tool.metadata)?.mcpApprovalKey, key);
+    assert.deepEqual(toolPolicyFromMetadata(tool.tool.metadata)?.pluginApprovalKey, key);
     return key.digest;
   };
   const first = registration("A");
   assert.equal(first, registration("A", manifest.digest, "rotated"));
   assert.notEqual(first, registration("B"));
   assert.notEqual(first, registration("A", "sha256:" + "b".repeat(64)));
-});
-
-test("a local transport is opened once on demand, shared by calls and released by its Turn", async (t) => {
-  const read = manifest.mcpServers[0]!.tools[0]!;
-  const open = { ...read, name: "open", policy: { ...read.policy, effect: "unknown" as const } };
-  const server = { ...manifest.mcpServers[0]!, url: "stdio:knowledge", tools: [open, read] };
-  const local = {
-    ...resolved(),
-    server,
-    plugin: { ...manifest, source: "local" as const, trust: "unverified" as const, mcpServers: [server] },
-  };
-  const transport: MCPTransport = { async start() {}, async send() {}, async close() {} };
-  let checked = 0,
-    starts = 0,
-    closes = 0;
-  const loaded = loadMcpServer(
-    local,
-    context,
-    {
-      localMcp: {
-        approvalNotice: "Allow this action and inline reads in this turn?",
-        acquire: async (id, name, connect) => {
-          assert.equal(id, local.plugin.id);
-          assert.equal(name, server.name);
-          starts++;
-          const client = await connect(transport);
-          return {
-            client,
-            validateRead(name) {
-              assert.equal(name, "search");
-              checked++;
-            },
-            release: async () => client.close(),
-          };
-        },
-      },
-    },
-    {
-      createClient: async (config) => {
-        assert.equal(config.transport, transport);
-        const client = fakeClient({ closes: () => closes++, calls: () => {} });
-        client.listTools = async () => ({ tools: server.tools.map(({ name }) => ({ name, inputSchema })) });
-        const call = client.callTool;
-        client.callTool = async (request) =>
-          request.arguments?.query === "rejected"
-            ? { isError: true, content: [{ type: "text", text: "access denied" }] }
-            : call(request);
-        return client;
-      },
-    },
-  );
-  t.after(() => loaded.dispose?.());
-  assert.equal(starts, 0);
-  assert.equal(loaded.manifests[0]!.policy.mcpApprovalKey?.notice, "Allow this action and inline reads in this turn?");
-  const tool = loaded.manifests[0]!.tool as { execute(input: unknown, options: object): Promise<{ status: string }> };
-  const observe = loaded.manifests[1]!.tool as typeof tool;
-  assert.equal((await observe.execute({ query: "before access" }, {})).status, "failed");
-  assert.equal(starts, 0);
-  assert.equal((await tool.execute({ query: "rejected" }, {})).status, "failed");
-  assert.equal((await observe.execute({ query: "after rejection" }, {})).status, "failed");
-  assert.equal(checked, 0);
-  const results = await Promise.all([tool.execute({ query: "one" }, {}), tool.execute({ query: "two" }, {})]);
-  assert.deepEqual(
-    results.map((r) => r.status),
-    ["completed", "completed"],
-  );
-  assert.equal(starts, 1);
-  assert.equal((await observe.execute({ query: "after opening" }, {})).status, "completed");
-  assert.equal(checked, 1);
-  await loaded.dispose?.();
-  await loaded.dispose?.();
-  assert.equal(closes, 1);
-  const missing = loadMcpServer(
-    local,
-    context,
-    {},
-    { createClient: async () => assert.fail("unexpected HTTP connection") },
-  );
-  t.after(() => missing.dispose?.());
-  const denied = missing.manifests[0]!.tool as typeof tool;
-  assert.equal((await denied.execute({ query: "no host" }, {})).status, "failed");
 });
 
 test("a lazy MCP client cannot connect or execute with an expired grant", async (t) => {

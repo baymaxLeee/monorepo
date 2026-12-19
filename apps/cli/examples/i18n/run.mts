@@ -29,7 +29,6 @@ if (
 )
   throw new Error("Use a non-sensitive test page with no credentials or parameters.");
 if (!["preview", "release", "site"].includes(scenario)) throw new Error("Expected preview, release or site.");
-const viewport = external ? "390x750" : "1120x750";
 const output = await mkdtemp(join(tmpdir(), "i18n-report-"));
 const root = await mkdtemp(join(tmpdir(), "i18n-session-"));
 const workspace = join(root, "workspace");
@@ -52,7 +51,7 @@ async function inspect(url: URL) {
   const { accessToken, expiresAt, user } = await login.authenticate();
   const selected = (await providers(origin, accessToken, signal)).find((p) => p.model.startsWith(model));
   if (!selected) throw new Error("No matching enabled model.");
-  console.log("If Chrome asks, authorize a new blank tab only. Never share a personal tab with the sample.");
+  console.log("The inspection uses a temporary Chrome window. Keep credentials out of screenshots.");
   const connection = await LocalClient.open(
     join(here, "../../dist"),
     join(root, "home"),
@@ -87,9 +86,9 @@ async function inspect(url: URL) {
   const { id } = session;
   console.log(elapsed(), session.model);
   const task = external
-    ? "检查登录页，停在登录前。用一次只读 browser_evaluate 核对 html.lang、方向和各控件文字是否放得下。不要读取输入值、URL 或资源地址。若有敏感数据，停止截图。"
-    : "打开用户设置，检查设置面板。只使用导航、快照、点击、选择下拉项和截图，禁止执行代码或读取源码。";
-  const text = `在 ${url.href} 做国际化巡检。使用 browser_tabs 的 new 操作直接传入该网址，在新标签页里走查，不得导航或操作已有页面。用 browser_resize 设置视口 ${viewport}。用界面切换到 English，${task} 只在英文生效后截一张整屏图。只报告有证据的漏翻、语言标记错误和翻译引起的布局问题。没有就说明检查范围和未发现问题。跳过通用无障碍、页面结构和设计建议。宿主会附图，报告中不要写文件链接。`;
+    ? "检查登录页，停在登录前。用一次只读 browser__eval 核对 html.lang、方向和各控件文字是否放得下。不要读取输入值、URL 或资源地址。若有敏感数据，停止截图。"
+    : "打开用户设置，在面板里用语言下拉框切换到 English。切换后立即核对语言标记、设置面板文案和按钮尺寸。不要保存、读取源码或运行页面脚本。";
+  const text = `在 ${url.href} 做国际化巡检。首次调用 browser__open 时必须设置 isolated: true，使用临时窗口。${external ? "用界面切换到 English。" : ""}${task} 只在英文生效后截一张整屏图。只报告有证据的漏翻、语言标记错误和翻译引起的布局问题。没有就说明检查范围和未发现问题。跳过通用无障碍、页面结构和设计建议。宿主会附图，报告中不要写文件链接。`;
   await connection.call("send", { id, messageId: randomUUID(), parts: [{ type: "text", text }] });
   for (;;) {
     await delay(250, undefined, { signal });
@@ -128,10 +127,12 @@ async function inspect(url: URL) {
       continue;
     }
     const { report, images, calls } = collectEvidence(session.messages);
+    for (const call of calls) {
+      if (call.name === "browser__code_mode") console.log(call.name, call.state, call.steps.join(" → "));
+    }
     for (const image of images) await writeFile(join(output, image.file), image.bytes);
     const stats = {
       scenario,
-      viewport,
       model: session.model,
       status: session.status,
       ms: elapsed(),
@@ -140,20 +141,22 @@ async function inspect(url: URL) {
       screenshots: images.length,
     };
     await writeFile(join(output, "run.json"), JSON.stringify(stats, null, 2) + "\n");
-    const evidence = images.map(({ file }) => `![${viewport}](./${file})`).join("\n\n");
+    const evidence = images.map(({ file }) => `![Inspection screenshot](./${file})`).join("\n\n");
     const summary = report.replaceAll(url.origin, external ? "[QA]" : "[local]");
     await writeFile(join(output, "report.md"), [summary, evidence].join("\n\n") + "\n");
     console.log(stats.ms, "ms", summary);
-    const succeeded = (name: string) => calls.some((c) => c.name === name && c.status === "completed");
+    const succeeded = (name: string) =>
+      calls.some((c) => c.status === "completed" && (c.name === "browser__" + name || c.steps.includes(name)));
     if (
       session.status !== "idle" ||
       session.error ||
       !report ||
       !images.length ||
-      !succeeded("mcp__playwright__browser_take_screenshot") ||
-      !succeeded("mcp__playwright__browser_tabs") ||
-      !succeeded("mcp__playwright__browser_click") ||
-      !succeeded(external ? "mcp__playwright__browser_evaluate" : "mcp__playwright__browser_select_option")
+      !succeeded("screenshot") ||
+      !succeeded("open") ||
+      !succeeded("click") ||
+      !succeeded(external ? "eval" : "select") ||
+      (!external && !calls.some((call) => call.steps.length > 1))
     )
       throw new Error(session.error ?? "Incomplete inspection.");
     return;

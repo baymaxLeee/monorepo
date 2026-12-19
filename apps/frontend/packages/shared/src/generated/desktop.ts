@@ -148,6 +148,7 @@ export type LocalSessionState = Omit<
 >;
 
 export type LocalEvent =
+  | { type: "desktop-permission-required"; sessionId: string; permission: "accessibility" | "screenRecording" }
   | { type: "session-changed"; sessionId: string }
   | { type: "session-removed"; sessionId: string }
   | { type: "stream"; sessionId: string; segmentId: string; index: number; chunk: UIMessageChunk | null }

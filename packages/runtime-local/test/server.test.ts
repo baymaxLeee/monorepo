@@ -270,6 +270,11 @@ it.skipIf(process.platform !== "darwin")(
       await first.close();
       await rename(installed, join(root, "retired"));
       await rm(join(root, "retired"), { recursive: true });
+      for (const executable of ["agent-browser", "agent-desktop", "agent-desktop-macos-helper"]) {
+        const file = await stat(join(target.control, "runtime", executable));
+        expect(file.mode & 0o100).toBe(0o100);
+        expect(file.nlink).toBe(1);
+      }
       const other = await LocalClient.open(bundle, home, { ...login, accessToken: "other" }, () => {});
       clients.push(other);
       for (const active of [peer, other]) await expect(active.call("list", {})).resolves.toMatchObject({ items: [] });

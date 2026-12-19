@@ -1253,3 +1253,24 @@ test("an assistant segment renders only its selected tool part", async () => {
   expect(screen.queryByRole("button", { name: "允许一次" })).toBeNull();
   expect(screen.getAllByRole("button", { name: /read_\d+/ })).toHaveLength(1);
 });
+
+test.each([
+  ["browser__screenshot", "浏览器截图"],
+  ["desktop__screenshot", "桌面截图"],
+])("%s opens the existing preview without printing image bytes", async (toolName, filename) => {
+  const url = "data:image/png;base64,aGVsbG8=";
+  const capture: DynamicToolUIPart = {
+    ...running,
+    toolName,
+    input: {},
+    state: "output-available",
+    output: { ok: true, status: "completed", data: { imageDataUrl: url } },
+  };
+  const view = render(message({ ...capture, preliminary: true }));
+  expect(screen.queryByRole("button", { name: "打开文件 " + filename })).toBeNull();
+  view.rerender(message(capture));
+  fireEvent.click(await screen.findByRole("button", { name: "打开文件 " + filename }));
+  expect(useChatStore.getState().imagePreview).toMatchObject({ open: true, images: [{ inlineUrl: url }] });
+  expect(screen.queryByText(/aGVsbG8=/)).toBeNull();
+  useChatStore.getState().closeImagePreview();
+});

@@ -31,7 +31,9 @@ catalog:
   "@hono/node-server": ^2.1.11
   "@hookform/resolvers": ^5.9.1
   "@module-federation/enhanced": ^2.9.1
-  "@playwright/mcp": 0.0.88
+  "@agent-browser/sandbox": 0.45.1
+  agent-browser: 0.45.1
+  agent-desktop: 1.4.0
   "@rspack/cli": ^2.2.7
   "@rspack/core": ^2.2.7
   "@rspack/dev-server": ^2.2.1
@@ -108,6 +110,8 @@ catalog:
   zustand: ^5.0.2
 
 allowBuilds:
+  agent-browser: false
+  agent-desktop: false
   "@mongodb-js/zstd": false
   "@swc/core": true
   cbor-extract: false
@@ -136,7 +140,6 @@ minimumReleaseAgeExclude:
   - "@rspack/binding@2.2.7"
   - "@rspack/cli@2.2.7"
   - "@rspack/core@2.2.7"
-  - "@playwright/mcp@0.0.88"
 
 overrides:
   "@workflow/builders": 5.1.6

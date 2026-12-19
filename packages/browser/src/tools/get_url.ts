@@ -1,0 +1,5 @@
+// Adapted from Vercel, Inc. under Apache-2.0. See LICENSE and NOTICE.
+import { catalogTool } from "../lib/catalog.js";
+
+/** Lets the agent read the URL of the current page. */
+export default catalogTool("get_url");

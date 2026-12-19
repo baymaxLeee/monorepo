@@ -16,7 +16,9 @@ it.skipIf(process.platform !== "darwin")("launches development through a Comer m
     const source = path.join(fixture, "Electron.app");
     const sourceExecutable = path.join(source, "Contents/MacOS/Electron");
     await mkdir(path.dirname(sourceExecutable), { recursive: true });
-    await writeFile(sourceExecutable, "fixture executable", { mode: 0o755 });
+    const main = path.join(fixture, "main.c");
+    await writeFile(main, "int main(void) { return 0; }");
+    await execute("/usr/bin/clang", [main, "-o", sourceExecutable]);
     await writeFile(
       path.join(source, "Contents/Info.plist"),
       `<?xml version="1.0" encoding="UTF-8"?>
@@ -44,7 +46,9 @@ it.skipIf(process.platform !== "darwin")("launches development through a Comer m
     const physical = await realpath(path.join(fixture, "cache/Comer.app/Contents/MacOS/Comer"));
     expect(executable).toBe(physical);
     expect(await createDevelopmentElectronBundle(options)).toBe(physical);
-    expect(await readFile(executable, "utf8")).toBe("fixture executable");
+    const app = path.join(fixture, "cache/Comer.app");
+    await execute("/usr/bin/codesign", ["--verify", "--strict", "--deep", app]);
+    expect((await execute("/usr/bin/codesign", ["-dv", app])).stderr).toContain("Identifier=com.comer.desktop");
     const plist = path.join(fixture, "cache/Comer.app/Contents/Info.plist");
     for (const [key, value] of [
       ["CFBundleName", "Comer"],

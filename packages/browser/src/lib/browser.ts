@@ -1,0 +1,213 @@
+// Adapted from Vercel, Inc. under Apache-2.0. See LICENSE and NOTICE.
+import {
+  AGENT_BROWSER_SANDBOX_VERSION,
+  connectAgentBrowserMcp,
+  type AgentBrowserMcpClient,
+  type AgentBrowserMcpProcess,
+} from "@agent-browser/sandbox";
+
+import { inlineScreenshot } from "./screenshot.js";
+import { SharedTabs } from "./tabs.js";
+
+export interface BrowserProcess extends AgentBrowserMcpProcess {
+  /** Supplied only by a host already configured to attach to this browser. */
+  readonly cdpEndpoint?: string;
+  kill(): Promise<void>;
+}
+
+/** The process, files and authenticated session belong to the execution sandbox. */
+export interface BrowserSandbox {
+  readonly headed?: boolean;
+  start(signal: AbortSignal, options?: { isolated: boolean }): Promise<BrowserProcess>;
+  uploadFiles(files: string[], signal: AbortSignal): Promise<string[]>;
+  dispose?(): Promise<void>;
+}
+
+export interface BrowserToolContext {
+  sandbox: BrowserSandbox;
+  abortSignal: AbortSignal;
+  call(tool: string, args: Record<string, unknown>, signal: AbortSignal): Promise<unknown>;
+}
+
+export interface ContentBoundary {
+  readonly nonce: string;
+  readonly origin: string;
+}
+
+export const DEADLINE_MS = 180_000;
+const SESSION = "browser";
+
+// The official foreground server keeps its daemon inside the same process sandbox.
+// A command-per-call launch loses descendants when the guest tears down the command.
+export class BrowserSession {
+  private client?: Promise<AgentBrowserMcpClient>;
+  private process?: BrowserProcess;
+  private tabs?: SharedTabs;
+  private stopping?: Promise<void>;
+  private pending = Promise.resolve();
+  private opened = false;
+  private stopped = false;
+
+  constructor(
+    readonly sandbox: BrowserSandbox,
+    readonly lifetime: AbortSignal,
+  ) {}
+
+  async run<T>(signal: AbortSignal, execute: (context: BrowserToolContext) => Promise<T>): Promise<T> {
+    const abortSignal = AbortSignal.any([signal, this.lifetime, AbortSignal.timeout(DEADLINE_MS)]);
+    const result = this.pending.then(async () => {
+      abortSignal.throwIfAborted();
+      if (this.stopped) throw new Error("Browser session ended. Start a new turn.");
+      return execute({
+        sandbox: this.sandbox,
+        abortSignal,
+        call: (tool, args, signal) => this.call(tool, args, signal),
+      });
+    });
+    this.pending = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
+
+  private stop() {
+    this.stopped = true;
+    return (this.stopping ??= this.process?.kill() ?? Promise.resolve());
+  }
+
+  private async start(signal: AbortSignal, isolated: boolean) {
+    const process = await this.sandbox.start(signal, { isolated });
+    this.process = process;
+    const abort = () => {
+      void this.stop().catch(() => {});
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    try {
+      signal.throwIfAborted();
+      const client = await connectAgentBrowserMcp(process, { timeout: 15000 });
+      if (client.serverInfo.name !== "agent-browser" || client.serverInfo.version !== AGENT_BROWSER_SANDBOX_VERSION) {
+        throw new Error("Browser executable and tool catalog versions do not match.");
+      }
+      if (process.cdpEndpoint) this.tabs = new SharedTabs(process.cdpEndpoint);
+      return client;
+    } catch (error) {
+      await this.stop();
+      throw error;
+    } finally {
+      signal.removeEventListener("abort", abort);
+    }
+  }
+
+  private async call(tool: string, { isolated, ...args }: Record<string, unknown>, signal: AbortSignal) {
+    signal.throwIfAborted();
+    const opening =
+      tool === "agent_browser_open" ||
+      tool === "agent_browser_tab_new" ||
+      (tool === "agent_browser_read" && typeof args.url === "string");
+    if (!this.opened && !opening) throw new Error("Open the authorized site with browser__open first.");
+    if (args.url !== undefined) {
+      if (typeof args.url !== "string") throw new Error("Expected a browser URL.");
+      const target = new URL(args.url);
+      if (!["http:", "https:"].includes(target.protocol) || target.username || target.password)
+        throw new Error("Use an HTTP(S) URL without credentials.");
+    }
+    if (tool === "agent_browser_upload") {
+      if (!Array.isArray(args.files) || !args.files.every((f) => typeof f === "string"))
+        throw new Error("Expected workspace files");
+      args.files = await this.sandbox.uploadFiles(args.files, signal);
+    }
+    if (isolated && this.tabs) throw new Error("Close the current browser session before opening an isolated browser.");
+    const client = await (this.client ??= this.start(signal, isolated === true));
+    const invoke = async (name: string, input: Record<string, unknown>) => {
+      const result = await client
+        .callTool(name, { ...input, session: SESSION }, { signal, timeout: DEADLINE_MS })
+        .catch(async (error: unknown) => {
+          await this.stop();
+          throw error;
+        });
+      const data = browserResult(name, result, this.process?.cdpEndpoint);
+      // Launch metadata can contain the private WebSocket URL.
+      if (this.tabs) delete data.lifecycle;
+      return name === "agent_browser_screenshot" ? inlineScreenshot(data, result.content) : data;
+    };
+    let value: Record<string, unknown>;
+    try {
+      value = this.tabs ? await this.tabs.route(invoke, tool, args, opening) : await invoke(tool, args);
+    } catch (error) {
+      // A rejected initial connection must release its lease immediately. The
+      // next model step must not be able to trigger another permission prompt.
+      if (this.tabs && !this.opened) await this.stop();
+      signal.throwIfAborted();
+      throw error;
+    }
+    if (!this.tabs && this.sandbox.headed && opening) value.browserContext = "temporary";
+    if (opening) this.opened = true;
+    // Chrome suspends animation frames in minimized windows. The CLI waits for
+    // two such frames before clicking. Keep the selected tab live without raising it.
+    if (this.sandbox.headed && (opening || tool === "agent_browser_tab_switch" || args.newTab === true)) {
+      await invoke("agent_browser_tab_keep", { keep: "live" });
+    }
+    if (tool === "agent_browser_close") {
+      // The guest fences workspace edits while a process owns the browser.
+      // Release the foreground server too, even if this turn continues.
+      this.opened = false;
+      await client.close().catch(() => undefined);
+      await this.process?.kill();
+      this.client = undefined;
+      this.process = undefined;
+      this.tabs = undefined;
+    }
+    return value;
+  }
+
+  async dispose() {
+    this.stopped = true;
+    await this.pending;
+    const client = await this.client?.catch(() => undefined);
+    try {
+      if (client && !this.stopping) {
+        if (this.opened)
+          await client.callTool("agent_browser_close", { session: SESSION }, { timeout: 5000 }).catch(() => undefined);
+        await client.close().catch(() => undefined);
+      }
+    } finally {
+      try {
+        await this.stop();
+      } finally {
+        await this.sandbox.dispose?.();
+      }
+    }
+  }
+}
+
+interface McpCallResult {
+  readonly content?: readonly { readonly text?: string; readonly type: string }[];
+  readonly isError?: boolean;
+  readonly structuredContent?: {
+    readonly response?: { readonly data?: unknown; readonly _boundary?: ContentBoundary } | null;
+  };
+}
+
+function browserResult(tool: string, result: McpCallResult, endpoint?: string): Record<string, unknown> {
+  if (result.isError === true) {
+    const text = result.content?.find((part) => part.type === "text")?.text ?? "unknown error";
+    if (endpoint && text.includes(endpoint)) throw new Error("Chrome disconnected. Check the browser connection.");
+    throw new Error(`agent-browser ${tool} failed: ${text}`);
+  }
+  const response = result.structuredContent?.response;
+  const data = response?.data ?? null;
+
+  const boundary = response?._boundary;
+  if (
+    typeof boundary?.nonce !== "string" ||
+    !/^[a-f0-9]{32}$/.test(boundary.nonce) ||
+    typeof boundary.origin !== "string"
+  ) {
+    throw new Error(
+      "agent-browser did not return valid content boundary metadata. Check the sandbox CLI version before retrying.",
+    );
+  }
+  const output = data !== null && typeof data === "object" && !Array.isArray(data) ? data : { data };
+  return { ...output, _boundary: boundary };
+}

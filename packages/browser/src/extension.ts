@@ -1,0 +1,144 @@
+// Adapted from Vercel, Inc. under Apache-2.0. See LICENSE and NOTICE.
+import { AGENT_BROWSER_SANDBOX_VERSION } from "@agent-browser/sandbox";
+
+import { instructions, inspection } from "./instructions.js";
+import { BrowserSession, type BrowserSandbox } from "./lib/browser.js";
+import { catalogTool } from "./lib/catalog.js";
+import toolBack from "./tools/back.js";
+import toolCheck from "./tools/check.js";
+import toolClick from "./tools/click.js";
+import toolClose from "./tools/close.js";
+import { codeMode } from "./tools/code_mode.js";
+import toolConsole from "./tools/console.js";
+import toolDblclick from "./tools/dblclick.js";
+import toolDrag from "./tools/drag.js";
+import toolErrors from "./tools/errors.js";
+import toolEval from "./tools/eval.js";
+import toolFill from "./tools/fill.js";
+import toolFind from "./tools/find.js";
+import toolForward from "./tools/forward.js";
+import toolGetAttr from "./tools/get_attr.js";
+import toolGetBox from "./tools/get_box.js";
+import toolGetCount from "./tools/get_count.js";
+import toolGetHtml from "./tools/get_html.js";
+import toolGetStyles from "./tools/get_styles.js";
+import toolGetText from "./tools/get_text.js";
+import toolGetTitle from "./tools/get_title.js";
+import toolGetUrl from "./tools/get_url.js";
+import toolGetValue from "./tools/get_value.js";
+import toolHover from "./tools/hover.js";
+import toolNetworkRequests from "./tools/network_requests.js";
+import toolOpen from "./tools/open.js";
+import toolPress from "./tools/press.js";
+import toolRead from "./tools/read.js";
+import toolReload from "./tools/reload.js";
+import toolScreenshot from "./tools/screenshot.js";
+import toolScroll from "./tools/scroll.js";
+import toolSelect from "./tools/select.js";
+import toolSnapshot from "./tools/snapshot.js";
+import toolTabClose from "./tools/tab_close.js";
+import toolTabList from "./tools/tab_list.js";
+import toolTabNew from "./tools/tab_new.js";
+import toolTabSwitch from "./tools/tab_switch.js";
+import toolType from "./tools/type.js";
+import toolUncheck from "./tools/uncheck.js";
+import toolUpload from "./tools/upload.js";
+import toolWaitForLoad from "./tools/wait_for_load.js";
+import toolWaitForSelector from "./tools/wait_for_selector.js";
+import toolWaitForText from "./tools/wait_for_text.js";
+import toolWaitMs from "./tools/wait_ms.js";
+export const browserExtension = {
+  activate(sandbox: BrowserSandbox, resources: AsyncDisposableStack, signal: AbortSignal) {
+    const session = new BrowserSession(sandbox, signal);
+    resources.defer(() => session.dispose());
+    return session;
+  },
+  namespace: "browser",
+  displayName: "Browser",
+  description: "Operate authorized browser tabs, inspect web applications and capture screenshots.",
+  version: "1.0.0+cli." + AGENT_BROWSER_SANDBOX_VERSION,
+  instructions,
+  skills: [
+    {
+      name: "i18n-inspect",
+      description:
+        "Only for explicit internationalization or layout audits (国际化巡检、翻译和排版走查). Skip for ordinary browsing, searches and forms.",
+      body: inspection,
+    },
+  ],
+  tools: [
+    toolBack,
+    toolCheck,
+    toolClick,
+    toolClose,
+    codeMode([
+      [toolSnapshot, "{ snapshot: string; refs: Record<string, { name?: string; role: string }> }"],
+      [toolReload, "{ url: string }"],
+      [toolClick],
+      [toolFill],
+      [toolType],
+      [toolSelect],
+      [toolCheck],
+      [toolUncheck],
+      [toolPress],
+      [toolScroll],
+      [toolWaitForLoad],
+      [toolWaitForSelector],
+      [toolWaitForText],
+      [toolWaitMs],
+      [catalogTool("is_visible"), "{ visible: boolean }"],
+      [catalogTool("is_checked"), "{ checked: boolean }"],
+      [toolGetHtml, "{ html: string }"],
+      [toolGetText, "{ text: string }"],
+      [toolGetTitle, "{ title: string }"],
+      [toolGetUrl, "{ url: string }"],
+      [toolGetAttr, "{ value: string | null }"],
+      [toolGetBox, "{ x: number; y: number; width: number; height: number }"],
+      [toolGetCount, "{ count: number }"],
+      [toolGetStyles, "{ styles: Record<string, string> }"],
+      [toolGetValue, "{ value: string }"],
+      [toolFind],
+      [toolHover],
+      [toolDblclick],
+      [toolDrag],
+    ]),
+    toolConsole,
+    toolDblclick,
+    toolDrag,
+    toolErrors,
+    toolEval,
+    toolFill,
+    toolFind,
+    toolForward,
+    toolGetAttr,
+    toolGetBox,
+    toolGetCount,
+    toolGetHtml,
+    toolGetStyles,
+    toolGetText,
+    toolGetTitle,
+    toolGetUrl,
+    toolGetValue,
+    toolHover,
+    toolNetworkRequests,
+    toolOpen,
+    toolPress,
+    toolRead,
+    toolReload,
+    toolScreenshot,
+    toolScroll,
+    toolSelect,
+    toolSnapshot,
+    toolTabClose,
+    toolTabList,
+    toolTabNew,
+    toolTabSwitch,
+    toolType,
+    toolUncheck,
+    toolUpload,
+    toolWaitForLoad,
+    toolWaitForSelector,
+    toolWaitForText,
+    toolWaitMs,
+  ],
+} as const;

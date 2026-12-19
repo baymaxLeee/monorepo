@@ -1,9 +1,9 @@
-import type { MCPClient, MCPTransport } from "@ai-sdk/mcp";
 import type { JSONSchema7 } from "@ai-sdk/provider";
 
 import type { AgentToolManifest, AgentToolPlanning, AgentToolPolicy } from "../tools/core/types.js";
+import type { MountedExtension } from "./extension.js";
 
-export type PluginSourceKind = "system" | "external-mcp" | "local";
+export type PluginSourceKind = "system" | "external-mcp" | "bundled";
 export type PluginTrustLevel = "system" | "verified" | "unverified";
 
 /** Host-authorized activation. Endpoints, credentials and tool policy never enter this shape. */
@@ -15,6 +15,7 @@ export interface PluginActivation {
 }
 
 export interface AgentPluginContext {
+  readonly extensions?: readonly MountedExtension[];
   signal?: AbortSignal;
 }
 
@@ -29,6 +30,7 @@ export interface PluginSkillContribution {
 
 /** Manifest skill annotated with the immutable plugin release that owns it. */
 export interface ResolvedPluginSkillContribution extends PluginSkillContribution {
+  loadBody?: () => Promise<string>;
   pluginId: string;
 }
 
@@ -39,21 +41,21 @@ export interface McpToolContribution {
   /** Immutable schema reviewed when the plugin release was published. */
   inputSchema: JSONSchema7;
   outputSchema?: JSONSchema7;
-  policy: Omit<AgentToolPolicy, "source" | "pluginId">;
+  policy: Omit<AgentToolPolicy, "source" | "pluginId" | "pluginApprovalKey">;
   planning: AgentToolPlanning;
 }
 
 export interface McpServerContribution {
   /** Stable server namespace across plugin releases. */
   name: string;
-  /** Fixed HTTP endpoint, or a stdio:<server name> identity owned by the local host. */
+  /** Fixed HTTP endpoint owned by the release. */
   url: string;
   requiredBindings?: readonly string[];
   optionalBindings?: readonly string[];
   tools: readonly McpToolContribution[];
 }
 
-/** Immutable, digest-addressed release manifest governed by Admin or the local host. */
+/** Immutable, digest-addressed release manifest governed by Admin or an execution host. */
 export interface AgentPluginManifest {
   schemaVersion: 1;
   id: string;
@@ -124,22 +126,7 @@ export type PluginRuntimeEvent =
       tools: readonly string[];
     };
 
-export interface LocalMcpConnection {
-  client: MCPClient;
-  validateRead(name: string, input: unknown): void;
-  release(discard: boolean): Promise<void>;
-}
-
 export interface PluginRuntimeOptions {
-  /** The local host owns the process. Each Turn acquires exclusive access and verifies the inventory. */
-  localMcp?: {
-    readonly approvalNotice: string;
-    acquire(
-      pluginId: string,
-      serverName: string,
-      connect: (transport: MCPTransport) => Promise<MCPClient>,
-    ): Promise<LocalMcpConnection>;
-  };
   observe?: (event: PluginRuntimeEvent) => void | Promise<void>;
   onUncaughtError?: (error: unknown) => void;
 }
@@ -151,6 +138,7 @@ export interface LoadedPluginContribution {
 }
 
 export interface ResolvedPluginSet {
+  instructions?: readonly string[];
   snapshotId: string;
   snapshotDigest: string;
   manifests: AgentToolManifest[];

@@ -60,7 +60,12 @@ test("builds only the directly changed backend service", () => {
 test("only deployed runtime consumers affect cloud images", () => {
   assert.deepEqual(imagePlan(["packages/runtime-core/src/execution/session/turn.ts"]).build, ["runtime"]);
   assert.deepEqual(
-    imagePlan(["packages/runtime-local/src/server.ts", "apps/cli/src/main.ts", "apps/desktop/electron/main.ts"]).build,
+    imagePlan([
+      "packages/desktop/src/extension.ts",
+      "packages/runtime-local/src/server.ts",
+      "apps/cli/src/main.ts",
+      "apps/desktop/electron/main.ts",
+    ]).build,
     [],
   );
 });

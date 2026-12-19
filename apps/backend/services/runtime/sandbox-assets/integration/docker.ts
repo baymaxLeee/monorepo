@@ -4,11 +4,15 @@ import test from "node:test";
 import { setTimeout } from "node:timers/promises";
 
 import { serve } from "@hono/node-server";
+import { PluginManager, withExtensions } from "@repo/runtime-core";
 
 import { RuntimeSandboxClient, type SandboxProcess, type SandboxScope } from "#runtime/transport";
 
 import { createApp } from "../../src/bootstrap/sandbox-app.js";
 import { getSandboxSettings } from "../../src/config/sandbox.js";
+import { RuntimeSandboxAdapter } from "../../src/infrastructure/clients/sandbox.js";
+import { RunSandbox, type SandboxDependencies } from "../../src/infrastructure/host/adapters/cloud-sandbox.js";
+import { browser } from "../../src/infrastructure/host/tools/catalog.js";
 import { command, Engine } from "../../src/sandbox/engine.js";
 
 // This suite is separate from unit tests: missing Docker/proxy/runtime is a
@@ -477,3 +481,148 @@ test("deployed egress modes apply to environment HTTP clients and always protect
     /Invalid SANDBOX_EGRESS/,
   );
 });
+
+test(
+  "browser extension opens, observes and captures inside the isolated Docker guest",
+  { timeout: 90000 },
+  async () => {
+    const engine = new Engine(config);
+    const server = serve({ fetch: createApp(config, engine).fetch, port: 0 });
+    await new Promise<void>((resolve) => {
+      server.once("listening", resolve);
+    });
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const client = new RuntimeSandboxAdapter(
+      new RuntimeSandboxClient({
+        baseUrl: "http://127.0.0.1:" + address.port,
+        callerService: "runtime",
+        internalToken: config.runtimeToken,
+      }),
+    );
+    const scope = { session_id: randomUUID(), run_id: randomUUID(), attempt_epoch: "1", workspace_generation: "1" };
+    const unexpected = (): never => {
+      throw new Error("Browser should not touch persisted files");
+    };
+    const lifetime = new AbortController();
+    const run = new RunSandbox(
+      { sessionId: scope.session_id, runId: scope.run_id, attemptEpoch: "1" },
+      {
+        sandbox: () => client,
+        files: async () => [],
+        asset: unexpected,
+        checkout: unexpected,
+        recordCheckout: unexpected,
+        publish: unexpected,
+        update: unexpected,
+        delete: unexpected,
+        execution: {
+          restoring: async () => scope,
+          active: async () => {},
+          finalizing: async () => "detached",
+          releasing: async () => {},
+          released: async () => {},
+          finalizationFailed: async () => {},
+        },
+      } satisfies SandboxDependencies,
+      lifetime.signal,
+    );
+    const snapshot = withExtensions(
+      {
+        schemaVersion: 1,
+        snapshotId: "test",
+        snapshotDigest: "sha256:" + "a".repeat(64),
+        plugins: [],
+        connectionGrants: [],
+      },
+      [browser],
+    );
+    const pluginSet = await new PluginManager().load(snapshot, {
+      signal: lifetime.signal,
+      extensions: [
+        browser.mount({
+          start: (signal) => run.startBrowser(signal),
+          uploadFiles: (files, signal) => run.browserUploads(files, signal),
+        }),
+      ],
+    });
+    const call = async (name: string, input: Record<string, unknown> = {}) => {
+      const tool = pluginSet.manifests.find((item) => item.name === "browser__" + name)?.tool;
+      assert.ok(tool?.execute);
+      const result = (await tool.execute(input as never, {
+        toolCallId: randomUUID(),
+        abortSignal: lifetime.signal,
+        messages: [],
+        context: undefined,
+      })) as { status: string; data: Record<string, unknown> };
+      assert.equal(result.status, "completed", JSON.stringify(result).slice(0, 500));
+      return result.data;
+    };
+    try {
+      assert.equal(run.attached, false);
+      await run.writeTextFile({ path: "fixture.txt", content: "upload fixture" });
+      await call("open", { url: "https://example.com/" });
+      assert.match(String((await call("get_title")).title), /Example Domain/i);
+      assert.match(String((await call("snapshot")).snapshot), /Learn more/i);
+      assert.match(String((await call("screenshot")).imageDataUrl), /^data:image\/png;base64,iVBOR/u);
+      // Exercise paging through multiple control replies without altering the external page.
+      await call("tab_new");
+      await call("eval", { script: "document.body.innerHTML = '<input type=\"file\">'" });
+      await assert.rejects(run.browserUploads(["/workspace/.home/private"], lifetime.signal), /workspace file/u);
+      await call("upload", { selector: "input", files: ["fixture.txt"] });
+      const uploaded = await call("eval", { script: 'document.querySelector("input").files[0].name' });
+      assert.equal(uploaded.result, "fixture.txt");
+      await call("eval", {
+        script: `(() => {
+          const button = document.body.appendChild(document.createElement("button"));
+          button.textContent = "Count";
+          let clicks = 0;
+          button.onclick = () => { button.textContent = "Count " + ++clicks; };
+        })()`,
+      });
+      const program = await call("code_mode", {
+        js: `const selector = "button";
+          if ((await tools.get_count({selector})).count !== 1) return null;
+          await tools.click({selector});
+          const {text} = await tools.get_text({selector});
+          const {width} = await tools.get_box({selector});
+          return {text, visible: width > 0};`,
+      });
+      assert.deepEqual(program.steps, ["get_count", "click", "get_text", "get_box"]);
+      assert.deepEqual(program.result, { text: "Count 1", visible: true });
+      await call("eval", {
+        script: `(() => {
+          const canvas = document.body.appendChild(document.createElement("canvas"));
+          canvas.width = 600;
+          canvas.height = 400;
+          const ctx = canvas.getContext("2d");
+          const pixels = ctx.createImageData(600, 400);
+          for (let i = 0; i < pixels.data.length; i++)
+            pixels.data[i] = i % 4 === 3 ? 255 : Math.random() * 256;
+          ctx.putImageData(pixels, 0, 0);
+        })()`,
+      });
+      const png = String((await call("screenshot")).imageDataUrl);
+      assert.ok(png.length > 512 * 1024);
+      assert.ok(Buffer.from(png.split(",")[1]!, "base64").subarray(-8, -4).toString() === "IEND");
+      await call("close");
+      await run.writeTextFile({ path: "after-close.txt", content: "browser released the workspace" });
+      await call("tab_new");
+      const pending = call("wait_ms", { ms: 30000 });
+      await setTimeout(250);
+      lifetime.abort();
+      await assert.rejects(pending, /abort|cancel/iu);
+    } finally {
+      try {
+        await pluginSet.dispose();
+      } finally {
+        try {
+          await run.dispose();
+          await client.destroy(scope);
+        } finally {
+          server.close();
+        }
+      }
+    }
+  },
+);

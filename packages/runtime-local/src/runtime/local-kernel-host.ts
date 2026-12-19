@@ -38,7 +38,7 @@ import { attachmentDirectory } from "./attachments";
 import { localExecutionEnvironment, localExecutionTools } from "./execution-tools";
 import type { LocalJournal } from "./journal";
 import { localModel, type ModelCall } from "./local-model";
-import { localPluginTools, resolveLocalPlugins } from "./local-plugins";
+import { resolveLocalPlugins } from "./local-plugins";
 import { persistRemoteMedia, resolveLocalMediaReferences } from "./media-tools";
 import {
   localRecoverySnapshot,
@@ -174,7 +174,7 @@ export class LocalKernelHost implements SessionRuntimeHost {
     const turnId = input.sessionSnapshot.turnId;
     if (!turnId) throw new Error("本地轮次缺少标识");
     const frozenPluginSnapshot = input.journal.turnPluginSnapshot(input.sessionSnapshot.id, turnId);
-    const { snapshot, bodies } =
+    const snapshot =
       input.preparedCapabilities?.plugins ??
       (await resolveLocalPlugins(frozenPluginSnapshot, input.resolvePlugins, input.signal));
     const recoveryCapabilities = { provider: config, plugins: toPersistedTurnPluginSnapshot(snapshot) };
@@ -190,15 +190,18 @@ export class LocalKernelHost implements SessionRuntimeHost {
     await using acquired = new AsyncDisposableStack();
     const pluginSet = await input.plugins.load(snapshot, { signal: input.signal } satisfies AgentPluginContext);
     acquired.defer(() => pluginSet.dispose());
-    if (pluginSet.skills.some((skill) => !bodies.has(`${skill.pluginId}:${skill.name}`))) {
-      throw new Error("本地执行尚未配置插件 Skill asset loader");
-    }
     const portable = createPortableToolRegistry({
       resources: acquired,
       delegation: input.delegation,
       webSearch: input.webSearch,
       uiAgent: input.sessionSnapshot.clientCapabilities?.uiAgent === "ui-sdk",
-      skillSource: { skills: [...bodies.values()] },
+      skillSource: {
+        skills: pluginSet.skills.map(({ pluginId, name, description, loadBody }) => {
+          if (!loadBody) throw new Error("Missing local skill body: " + name);
+          const id = pluginId + ":" + name;
+          return { id, name: id, description, loadBody };
+        }),
+      },
     });
     const attachmentRoot = attachmentDirectory(input.directory, input.sessionSnapshot.id);
     const mediaOwnerRef = (callId: string) =>
@@ -255,13 +258,14 @@ export class LocalKernelHost implements SessionRuntimeHost {
       attachmentRoot,
     );
     const staticManifests = [...portable.manifests, ...media];
-    const catalog = buildAgentToolRouter([...staticManifests, ...executionManifests], localPluginTools(pluginSet));
+    const catalog = buildAgentToolRouter([...staticManifests, ...executionManifests], pluginSet.manifests);
     const initialView = input.initial;
     const instructions = prepareTurnInstructions(
       {
         view: initialView,
         memories: [],
         skills: portable.skills,
+        extensionInstructions: pluginSet.instructions,
         environment,
       },
       initialView.turns[turnId]!.startedAt,
@@ -350,6 +354,7 @@ export class LocalKernelHost implements SessionRuntimeHost {
     return modelAttachmentProjection(
       (files) => prepareLocalContextFiles(files, signal),
       (ref) => pathToFileURL(ref).href,
+      this.#config.supportsImageInput,
     );
   }
 

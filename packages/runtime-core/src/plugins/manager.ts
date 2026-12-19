@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 import { loadMcpServer } from "./mcp.js";
 import type {
   AgentPluginContext,
@@ -34,10 +36,29 @@ export class PluginManager {
     const activePlugins = [];
     const manifests = [];
     const skills = [];
+    const instructions: string[] = [];
+    const lifetime = new AbortController();
+    const signal = context.signal ? AbortSignal.any([context.signal, lifetime.signal]) : lifetime.signal;
+    signal.throwIfAborted();
+    const extensions = new Map(context.extensions?.map((extension) => [extension.manifest.id, extension]));
+    if (extensions.size !== (context.extensions?.length ?? 0)) throw new Error("Duplicate extension mount");
 
     for (const resolved of snapshot.plugins) {
       const plugin = resolved.manifest;
       activePlugins.push(plugin);
+      if (plugin.source === "bundled") {
+        const extension = extensions.get(plugin.id);
+        if (!extension || !isDeepStrictEqual(extension.manifest, plugin))
+          throw new Error("Missing or changed extension: " + plugin.id);
+        manifests.push(...extension.bind(acquired, signal));
+        if (extension.instructions) instructions.push(extension.instructions);
+        for (const skill of plugin.skills ?? []) {
+          const body = extension.bodies.get(skill.id);
+          if (!body) throw new Error("Missing extension skill: " + skill.id);
+          skills.push({ ...skill, pluginId: plugin.id, loadBody: async () => body });
+        }
+        continue;
+      }
       skills.push(...(plugin.skills ?? []).map((skill) => ({ pluginId: plugin.id, ...skill })));
       for (const server of plugin.mcpServers) {
         const contribution = loadMcpServer(
@@ -54,12 +75,14 @@ export class PluginManager {
         manifests.push(...contribution.manifests);
       }
     }
+    acquired.defer(() => lifetime.abort());
     const resources = acquired.move();
     return {
       snapshotId: snapshot.snapshotId,
       snapshotDigest: snapshot.snapshotDigest,
       manifests,
       activePlugins,
+      instructions,
       skills,
       dispose: () => resources.disposeAsync(),
     };

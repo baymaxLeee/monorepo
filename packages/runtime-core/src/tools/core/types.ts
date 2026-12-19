@@ -20,7 +20,7 @@ export type ToolCapability =
 export type ToolEffect = "read" | "write" | "add" | "update" | "destructive" | "none" | "unknown";
 export type ToolTrust = "closed" | "private-untrusted" | "open-world" | "unknown";
 export type ToolExecution = "client" | "inline" | "durable";
-export type ToolSource = "builtin" | "skill" | "mcp";
+export type ToolSource = "builtin" | "skill" | "mcp" | "extension";
 export type ToolAvailability = "available" | "requires-configuration";
 
 /** Independent model-facing surfaces. A tool stays executable only on the
@@ -46,8 +46,8 @@ export interface AgentToolPolicy {
   execution: ToolExecution;
   source: ToolSource;
   pluginId?: string;
-  /** Scope MCP approval to an authenticated tool registration. */
-  mcpApprovalKey?: { readonly digest: string; readonly session: boolean; readonly notice?: string };
+  /** Scope plugin approval to an authenticated tool registration. */
+  pluginApprovalKey?: { readonly digest: string; readonly session: boolean };
   sourceProjection?: ToolSourceProjection;
   streaming?: boolean;
   uiKind?: "artifact" | "ask-user" | "todo-list" | "terminal" | "subagent" | "agent-ui";

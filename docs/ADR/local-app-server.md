@@ -36,10 +36,16 @@ flowchart TB
     A --> Model[模型和工具端口]
     Model --> Server
     A --> OS[原生 supervisor / 文件 helper]
-    A -->|按轮独占 stdio 连接| Browser[Playwright MCP]
-    Browser -->|Chrome 扩展授权| Tab[用户选定的标签页]
-    Browser -->|无可用扩展配置| Window[专用 Chrome 窗口]
-    Window --> Profile[(A 的 browser-profile)]
+    A --> Browser[浏览器扩展]
+    Browser -->|已开启远程调试并允许连接| Existing[本人 Chrome 中的目标标签]
+    Browser -->|无端点或明确要求隔离| Window[临时 Chrome 窗口]
+    Cloud --> Browser
+    Browser -->|云端沙箱| Chromium[无头 Chromium]
+    A --> Native[桌面扩展]
+    Native -->|本机授权| Mac[真实 Mac 应用]
+    Native -. 缺少所需权限 .-> Server
+    Server -. 当前会话订阅 .-> Client
+    Client -. 原生授权提示 .-> Main
     A -. 调用 .-> Core[packages/runtime-core]
     B -. 调用 .-> Core
     Cloud[云端 Runtime] -. 调用 .-> Core
@@ -59,13 +65,13 @@ flowchart TB
 
 [私有 IPC](../../packages/runtime-local/src/worker-protocol.ts)只在同包的宿主与 worker 间使用。`open` 和 `close` 只控制进程内资源。[会话命令表](../../packages/runtime-local/src/session-commands.ts)从同一处推导参数和返回类型，套接字入口和 worker 分别校验参数。未知命令、参数不合法、方法与响应不一致都只拒绝对应命令。平台返回的 JSON 在 worker 按能力校验。
 
-两端使用[同一构建入口](../../packages/runtime-local/scripts/build.mjs)产出私有 Node、服务、worker、文件 helper、原生监督程序、Playwright MCP 及授权声明。可以分别发行，两份安装包共用同一套发现规则。客户端版本与[协议版本](../../schemas/desktop/app-server.ts)独立。变更方法或数据结构导致旧端无法正常调用时，必须提升协议版本。
+两端使用[同一构建入口](../../packages/runtime-local/scripts/build.mjs)产出私有 Node、服务、worker、文件 helper、原生监督程序、agent-browser、agent-desktop 及其 macOS helper 和随包扩展授权声明。可以分别发行，两份安装包共用同一套发现规则。客户端版本与[协议版本](../../schemas/desktop/app-server.ts)独立。变更方法或数据结构导致旧端无法正常调用时，必须提升协议版本。
 
 ## 冷启动和排他
 
 1. [解析运行目录](../../packages/runtime-local/src/runtime-home.ts)，默认 `~/.comer`，允许用绝对路径 `COMER_HOME` 覆盖。使用实际目录，排除文件系统根目录、其他用户拥有或可写的目录。Electron 启动前将用户配置和浏览器会话数据放在根目录的 `desktop/` 下。无论哪一端先启动，宿主都保护整个运行目录，无需从客户端接收额外的配置路径。
 2. [端点解析器](../../packages/runtime-local/src/socket.ts)以目录的设备号和 inode 生成短摘要，在当前用户专属的 `/private/tmp/comer-<uid>-<摘要>/` 下提供 Unix 域套接字，目录权限为 `0700`。路径别名定位同一实例。客户端只在端点不存在或拒绝连接时拉起候选进程，握手失败、权限错误、版本不符都不能触发接管。
-3. 候选进程先取得运行目录上的 Darwin 独占锁。失败者退出成功路径，不清理端点，不打开数据库。胜者核验并清理失效套接字。[宿主](../../packages/runtime-local/src/server.ts)在端点私有目录下重建 `runtime/`，用硬链接保留运行中的 Node 可执行文件，避免每次启动都复制并首次执行一个大文件。跨卷或文件系统不允许链接时复制。监督程序与两个独立打包的 worker 从宿主安装包复制，全部就绪才监听。更新通过原子替换安装文件完成，不原地改写可执行文件。移除或替换安装目录后，存活的宿主仍能恢复或新建 worker。启动失败和最后一条连接退出时清理运行副本并释放锁。受管文件助手只额外获得自身脚本的读取权限，命令仍不能读写控制目录。
+3. 候选进程先取得运行目录上的 Darwin 独占锁。失败者退出成功路径，不清理端点，不打开数据库。胜者核验并清理失效套接字。[宿主](../../packages/runtime-local/src/server.ts)在端点私有目录下重建 `runtime/`，用硬链接保留运行中的 Node 可执行文件，避免每次启动都复制并首次执行一个大文件。跨卷或文件系统不允许链接时复制。监督程序、浏览器和 Mac 控制程序及其辅助程序、两个独立打包的 worker 均从宿主安装包复制，全部就绪才监听。更新通过原子替换安装文件完成，不原地改写可执行文件。移除或替换安装目录后，存活的宿主仍能恢复或新建 worker。启动失败和最后一条连接退出时清理运行副本并释放锁。受管文件助手只额外获得自身脚本的读取权限，命令仍不能读写控制目录。
 4. 握手先核对协议版本，再向 IAM 核验身份。版本不符只拒绝新连接，已有连接继续工作。待所有本地连接关闭后，下一端按需启动自己携带的宿主。握手成功后按身份复用分区。worker 在打开 SQLite 和扫描恢复任务前还要取得分区目录锁。App Server 崩溃、旧 worker 正在关闭的窗口内，新进程不能同时取得该分区执行权。
 5. 同分区初始化共享一项进行中的操作。关闭期间的新连接等上一个 worker 释放资源。开发重置入口也要先取得运行目录锁。进程异常退出由操作系统释放锁，端点遗留本身不授予接管权。
 
@@ -81,11 +87,12 @@ flowchart TB
 - 宿主按最近使用顺序返回[仍可访问且实际路径未变的项目](../../packages/runtime-local/src/workspace-grants.ts)。项目失效不删除或改绑历史会话，列表和详情仍可读取。创建会话时连接核验目录与授权，worker 在取得模型配置后再次确认目录。目录失效或改指其他位置时拒绝创建，提示重新选择项目。
 - [RuntimeHost](../../packages/runtime-local/src/host-runtime.ts)按[允许的操作](../../packages/runtime-local/src/auth.ts)选择平台路径与请求头。IAM 登录凭据只留在可信宿主。分区 worker 通过受限 IPC 请求配置、采样或工具操作，不获得通用网络代理。刷新凭据不进入命令环境、preload、renderer 或 journal。
 - 模型配置来自 AI Gateway 的公开能力。worker 冻结去密绑定并发布设置，系统指令由[共享内核](agent-runtime.md#contextinstructions-与-compaction)生成一次。[本地恢复](../../packages/runtime-local/src/runtime/recovery-snapshot.ts)的上下文来源摘要覆盖模型绑定、客户端能力和插件，完整指令另行校验。旧摘要不匹配的待恢复 Turn 拒绝继续执行，历史记录保留。发送前核算最终请求 UTF-8 字节数，平台独立校验。每条流将请求 ID 绑定到 worker 实例和取消信号，按消费速度读取。取消、替换、失败和正常终态都释放 reader、定时器和映射，迟到结果不能投递到新实例。详见[模型传输设计](sandbox-execution-modes.md#本地推理与-provider-凭据)。
-- [内置 Playwright 插件](agent-plugins.md)由本机 worker 默认装载。每轮首次执行时独占连接并校验服务清单。等待人工登录时保留连接。个人 Chrome 扩展每轮授权，专用 Chrome 由分区复用，最后一个客户端退出后关闭进程，保留分区内的浏览器配置。网络搜索与[媒体任务](durable-execution.md)由 Tools 执行。本机持有 Call、工作区发布和取消权。
+- [浏览器扩展](agent-plugins.md#随包扩展与浏览器)在首次获准操作时启动控制进程。用户可授权连接本人 Chrome，或使用临时窗口。等待人工登录时保留本轮连接。结束时断开本人 Chrome，或关闭临时窗口并清理临时配置。网络搜索与[媒体任务](durable-execution.md)由 Tools 执行。本机持有 Call、工作区发布和取消权。
+- [桌面扩展](agent-plugins.md#随包桌面扩展)只供本地会话使用。它按需启动原生控制进程，操作用户已有的 Mac 应用。缺少权限时，[分区](../../packages/runtime-local/src/partition-registry.ts)仅通知有权订阅这次执行的连接。提示不写入会话历史，重连不补发。[桌面主进程](../../apps/desktop/electron/main.ts)在用户确认后才打开固定的系统设置页面。独立 CLI 保留文字指引。系统权限由 macOS 管理，见[本机授权与使用](../../apps/cli/README.md#操作本机-mac)。
 
 ## 持久化基线
 
-每个身份分区使用一个 `sessions/<scope>/local.sqlite`，同级的 `attachments/` 保存会话附件。项目文件保留在授权的工作区。首次连接从空库安装本地结构。已有分区在创建视图前移除旧的会话插件选择列，保留日志和反馈。当前格式的文件会检查应用标识和契约版本。错误文件保留原状并拒绝继续执行。
+每个身份分区使用一个 `sessions/<scope>/local.sqlite`，同级的 `attachments/` 保存会话附件。项目文件保留在授权的工作区。首次连接从空库安装本地结构。当前格式的文件会检查应用标识和契约版本。错误文件保留原状并拒绝继续执行。
 
 | 事实 | 权威写入点 | 失败边界 |
 | --- | --- | --- |
