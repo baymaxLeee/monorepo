@@ -85,7 +85,9 @@ flowchart LR
 
 每次执行尝试独占一个控制进程，等待输入时保留。显式关闭、结束、取消或更换尝试时释放进程和工作区。临时浏览器随之销毁。连接个人 Chrome 时仅断开连接，保留标签和页面上已发生的操作。Cookie 和存储由 Chrome 按站点管理，宿主不导出、复制或回放登录凭据。
 
-[本机宿主](../../packages/runtime-local/src/runtime/browser.ts)只在获准启动时[读取 Chrome 的本机调试端点](../../packages/runtime-local/src/runtime/chrome.ts)。端点文件须归当前用户所有，通过 Darwin 独占锁让一次连接独占同一个 Chrome。只接入当前用户的标准安装版 Google Chrome 在本机回环地址监听的端口。每次获取端点都核实监听进程，避免通用自动发现探测其他开发端口或删除 Chrome 的文件。[Chrome 授权](https://developer.chrome.com/docs/devtools/agents/use-cases/auto-connect)覆盖浏览器实例，权限较大，仅用于可信任务。没有调试端点文件或首次打开明确指定 `isolated: true` 时使用临时窗口。端点无效、连接被拒绝或已被其他任务占用时报告失败。调试端点、配置和启动参数由宿主持有。
+[本机宿主](../../packages/runtime-local/src/runtime/browser.ts)在获准启动时[从系统监听信息定位 Chrome](../../packages/runtime-local/src/runtime/chrome.ts)。macOS 可能限制其他应用读取 Chrome 资料目录。宿主只查询当前用户在本机回环地址监听的标准安装版 Google Chrome，核实进程路径并排除无头、独立资料目录和命令行调试实例。只有唯一候选时才向 `/devtools/browser` 发起[由 Chrome 确认的连接](https://developer.chrome.com/docs/devtools/agents/use-cases/auto-connect)。不读取浏览器资料文件，不探测常用端口。授权覆盖浏览器实例，权限较大，仅用于可信任务。宿主在自己的临时目录持有 Darwin 独占锁，同一个用户的 Chrome 同时只允许一个任务控制。
+
+首次打开指定 `isolated: true` 时直接使用临时窗口。未发现候选时也使用临时窗口。多个候选、进程查询失败或已有任务占用时报告失败。查询失败不会缓存为连接，后续明确请求的隔离测试仍可启动。Chrome 拒绝授权后立即释放控制进程和锁，同一轮不再发起连接。调试端点、配置和启动参数由宿主持有。
 
 [标签选择](../../packages/browser/src/lib/tabs.ts)在扩展内完成。先列出页面，再在当前连接启用[严格的标签绑定](https://agent-browser.dev/cdp-mode#tab-pinning)，避免初次绑定额外创建空白页。`open` 和带网址的 `read` 按完整网址匹配，包括查询和片段。命中时按目标 ID 切换，核实网址后直接读取现场。未命中时先新建空白页，再在新页导航一次。`tab_new` 总是新建。标签列表和切换限本次已认领的页，只允许关闭本次新建的页。目标丢失时停止当前操作。个人 Chrome 禁用页面脚本、诊断日志和隐式新建标签参数。见[真实 Chrome 回归测试](../../packages/runtime-local/test/chrome.test.ts)。
 

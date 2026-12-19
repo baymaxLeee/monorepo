@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -11,47 +11,87 @@ import { browserExtension } from "@repo/browser";
 import { expect, it, vi } from "vitest";
 
 import { LocalBrowserSandbox } from "../src/runtime/browser";
-import { acquireChrome, chromeExecutable as chrome } from "../src/runtime/chrome";
+import { acquireChrome, chromeExecutable as chrome, findUserChrome } from "../src/runtime/chrome";
 
 it.runIf(process.platform === "darwin")(
-  "accepts only a user-owned Chrome endpoint and releases the lock on failure",
+  "finds only the daily Chrome on its actual port without profile access",
   async () => {
-    const directory = await mkdtemp(join(tmpdir(), "chrome-endpoint-"));
-    const file = join(directory, "DevToolsActivePort");
+    const listener = (pid: number, port: number) => "p" + pid + "\nf81\nn127.0.0.1:" + port + "\n";
+    const processes = new Map([
+      ["10", { executable: chrome, flags: "--headless=new --remote-debugging-port=9222" }],
+      ["11", { executable: chrome, flags: "--user-data-dir=/tmp/another-profile" }],
+      ["12", { executable: "/other/Google Chrome", flags: "" }],
+      ["13", { executable: chrome, flags: "--profile-directory=Default" }],
+    ]);
+    let listing = "";
+    const query = async (file: string, args: string[]) => {
+      if (file === "/usr/sbin/lsof") {
+        expect(args).toEqual(
+          expect.arrayContaining(["-a", "-u", String(process.getuid?.()), "-sTCP:LISTEN", "-iTCP@127.0.0.1"]),
+        );
+        return listing;
+      }
+      expect(file).toBe("/bin/ps");
+      const proc = processes.get(args[args.indexOf("-p") + 1]);
+      if (!proc) return "";
+      return args.includes("comm=") ? proc.executable : proc.executable + " " + proc.flags;
+    };
+    expect(await findUserChrome(query)).toBeUndefined();
+    listing = listener(10, 9222) + listener(11, 54321) + listener(12, 9229) + "p13\nn0.0.0.0:3333\nn127.0.0.1:70000\n";
+    expect(await findUserChrome(query)).toBeUndefined();
+    listing += listener(13, 49838);
+    await expect(findUserChrome(query)).resolves.toBe("ws://127.0.0.1:49838/devtools/browser");
+    listing += listener(13, 9222);
+    await expect(findUserChrome(query)).rejects.toThrow(/多个/u);
+  },
+);
+
+it.runIf(process.platform === "darwin")(
+  "asks for Chrome approval only once on the browser endpoint and releases on denial",
+  async () => {
+    const requests: string[] = [];
+    const refused = createServer((req, res) => {
+      requests.push(req.url!);
+      res.writeHead(403).end();
+    });
+    refused.on("upgrade", (req, socket) => {
+      requests.push(req.url!);
+      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+    });
+    refused.listen(0, "127.0.0.1");
+    await once(refused, "listening");
+    const address = refused.address();
+    if (!address || typeof address === "string") throw new Error("No fixture");
+    const findChrome = async () => "ws://127.0.0.1:" + address.port + "/devtools/browser";
+    const resources = new AsyncDisposableStack();
+    const lifetime = new AbortController();
+    const session = browserExtension.activate(
+      new LocalBrowserSandbox({
+        binary: resolve("dist/agent-browser"),
+        supervisor: resolve("dist/supervisor"),
+        workspace: tmpdir(),
+        controlDirectories: [],
+        headless: true,
+        findChrome,
+      }),
+      resources,
+      lifetime.signal,
+    );
     try {
-      expect(await acquireChrome(directory)).toBeUndefined();
-      for (const raw of [
-        "0\n/devtools/browser",
-        "65536\n/devtools/browser",
-        "3030\n/other",
-        "1234\n/devtools/browser/secret@remote",
-        "1234\n/devtools/browser\nextra",
-      ]) {
-        await writeFile(file, raw);
-        await expect(acquireChrome(directory)).rejects.toThrow(/remote-debugging/u);
-        expect(await readFile(file, "utf8")).toBe(raw);
-      }
-      const other = createServer();
-      other.listen(0, "127.0.0.1");
-      await once(other, "listening");
-      try {
-        const address = other.address();
-        if (!address || typeof address === "string") throw new Error("No fixture");
-        const connected = vi.fn();
-        other.on("connection", connected);
-        await writeFile(file, address.port + "\n/devtools/browser\n");
-        await expect(acquireChrome(directory)).rejects.toThrow(/未找到/u);
-        expect(connected).not.toHaveBeenCalled();
-      } finally {
-        other.close();
-      }
-      await rm(file);
-      await symlink("missing", file);
-      await expect(acquireChrome(directory)).rejects.toThrow(/Chrome/u);
+      const tool = browserExtension.tools.find((t) => t.name === "open")!;
+      const open = () => tool.execute({ url: "https://example.invalid/" }, session, lifetime.signal);
+      await expect(open()).rejects.toThrow(/无法连接现有 Chrome/u);
+      await expect(open()).rejects.toThrow(/ended/u);
+      expect(requests).toEqual(["/devtools/browser"]);
+      const lease = await acquireChrome(findChrome);
+      lease?.release();
     } finally {
-      await rm(directory, { recursive: true, force: true });
+      await resources.disposeAsync();
+      refused.closeAllConnections();
+      refused.close();
     }
   },
+  15000,
 );
 
 it.runIf(process.platform === "darwin" && existsSync(chrome))(
@@ -65,7 +105,11 @@ it.runIf(process.platform === "darwin" && existsSync(chrome))(
       workspace: root,
       controlDirectories: [],
       headless: true,
-      chromeDirectory,
+      // A test Chrome started by flag uses a GUID rather than interactive approval.
+      findChrome: vi.fn(async () => {
+        const [port, path] = (await readFile(join(chromeDirectory, "DevToolsActivePort"), "utf8")).trim().split("\n");
+        return "ws://127.0.0.1:" + port + path;
+      }),
     };
     let loads = 0;
     const site = createServer((req, res) => {
@@ -158,7 +202,7 @@ it.runIf(process.platform === "darwin" && existsSync(chrome))(
       });
       expect(JSON.stringify(opened)).not.toContain("/devtools/browser");
       expect(await pages()).toHaveLength(initial.length);
-      await expect(acquireChrome(chromeDirectory)).rejects.toThrow(/另一项任务/u);
+      await expect(acquireChrome(options.findChrome)).rejects.toThrow(/另一项任务/u);
       expect(JSON.stringify(await first.call("tab_list"))).not.toContain(other);
       await expect(first.call("tab_switch", { tab: initial.find((t) => t.url === other)!.id })).rejects.toThrow();
       await expect(first.call("tab_close")).rejects.toThrow();
@@ -205,10 +249,10 @@ it.runIf(process.platform === "darwin" && existsSync(chrome))(
       expect((await pages()).map((p) => p.id)).toContain(fresh.targetId);
       const temporary = attempt();
       try {
+        options.findChrome.mockClear();
         const isolated = await temporary.call("open", { url: other, isolated: true, observe: true });
         expect(isolated).toMatchObject({ observation: { snapshot: { tree: expect.stringContaining("Guest") } } });
-        const access = await acquireChrome(chromeDirectory);
-        await access?.release();
+        expect(options.findChrome).not.toHaveBeenCalled();
       } finally {
         await temporary.resources.disposeAsync();
       }

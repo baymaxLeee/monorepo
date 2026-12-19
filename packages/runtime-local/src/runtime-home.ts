@@ -33,7 +33,7 @@ export function scopedSessionDirectory(runtimeHome: string, scope: string): stri
 
 // Directory lock adapted under the MIT license. See LICENSE.local.
 // Darwin <sys/fcntl.h>. Node does not export O_EXLOCK.
-export const O_EXLOCK = 0x20;
+const O_EXLOCK = 0x20;
 export function holdRuntimeDirectory(directory: string): () => void {
   if (process.platform !== "darwin") throw new Error("本地执行目前仅支持 macOS");
   const path = realpathSync(directory);

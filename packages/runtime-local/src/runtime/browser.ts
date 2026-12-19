@@ -46,7 +46,7 @@ interface LocalBrowserOptions {
   supervisor: string;
   workspace: string;
   controlDirectories: string[];
-  chromeDirectory?: string;
+  findChrome?: () => Promise<string | undefined>;
   headless?: boolean;
 }
 
@@ -67,7 +67,7 @@ export class LocalBrowserSandbox implements BrowserSandbox {
     const root = (this.root = await realpath(await mkdtemp(join(tmpdir(), "browser-"))));
     const config = join(root, "config.json");
     await writeFile(config, "{}", { mode: 0o600 });
-    if (!isolated && this.options.chromeDirectory) this.chrome = await acquireChrome(this.options.chromeDirectory);
+    if (!isolated && this.options.findChrome) this.chrome = await acquireChrome(this.options.findChrome);
     const env = {
       HOME: root,
       PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
@@ -130,7 +130,7 @@ export class LocalBrowserSandbox implements BrowserSandbox {
     try {
       await stopDaemon(this.root);
     } finally {
-      await this.chrome?.release();
+      this.chrome?.release();
       this.chrome = undefined;
       await rm(this.root, { recursive: true, force: true });
       this.root = undefined;

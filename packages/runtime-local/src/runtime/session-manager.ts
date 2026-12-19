@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { cp, rm, stat } from "node:fs/promises";
-import { homedir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -57,6 +56,7 @@ import { requireWorkspaceDirectory } from "../workspace-grants";
 import { AppCalls } from "./app-calls";
 import { attachmentDirectory, resolveAttachmentReference, selectedWorkspacePath, storeAttachment } from "./attachments";
 import { LocalBrowserSandbox } from "./browser";
+import { findUserChrome } from "./chrome";
 import { DelegatedStreams } from "./delegated-streams";
 import { MacDesktopHost } from "./desktop";
 import { LocalJournal } from "./journal";
@@ -849,7 +849,7 @@ export class LocalSessionManager {
                   browser.mount(
                     new LocalBrowserSandbox({
                       binary: join(dirname(this.options.fileWorker), "agent-browser"),
-                      chromeDirectory: join(homedir(), "Library/Application Support/Google/Chrome"),
+                      findChrome: findUserChrome,
                       supervisor: this.options.supervisor,
                       controlDirectories: this.options.controlDirectories,
                       workspace: sessionSnapshot.workspace,

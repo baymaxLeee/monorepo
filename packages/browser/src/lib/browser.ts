@@ -40,7 +40,7 @@ const SESSION = "browser";
 // The official foreground server keeps its daemon inside the same process sandbox.
 // A command-per-call launch loses descendants when the guest tears down the command.
 export class BrowserSession {
-  private client?: Promise<AgentBrowserMcpClient>;
+  private client?: AgentBrowserMcpClient;
   private process?: BrowserProcess;
   private tabs?: SharedTabs;
   private stopping?: Promise<void>;
@@ -118,7 +118,8 @@ export class BrowserSession {
       args.files = await this.sandbox.uploadFiles(args.files, signal);
     }
     if (isolated && this.tabs) throw new Error("Close the current browser session before opening an isolated browser.");
-    const client = await (this.client ??= this.start(signal, isolated === true));
+    // Calls are serialized by run(). Only cache a successful startup.
+    const client = (this.client ??= await this.start(signal, isolated === true));
     const invoke = async (name: string, input: Record<string, unknown>) => {
       const result = await client
         .callTool(name, { ...input, session: SESSION }, { signal, timeout: DEADLINE_MS })
@@ -164,7 +165,7 @@ export class BrowserSession {
   async dispose() {
     this.stopped = true;
     await this.pending;
-    const client = await this.client?.catch(() => undefined);
+    const client = this.client;
     try {
       if (client && !this.stopping) {
         if (this.opened)
