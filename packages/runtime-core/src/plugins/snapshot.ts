@@ -11,6 +11,7 @@ import type {
   ResolvedPluginActivation,
   ResolvedTurnPluginSnapshot,
 } from "./types.js";
+import { validateResolvedSnapshot } from "./validation.js";
 
 function cloneSchema(schema: JSONSchema7): JSONSchema7 {
   return structuredClone(schema);
@@ -124,21 +125,22 @@ export function toPersistedTurnPluginSnapshot(snapshot: ResolvedTurnPluginSnapsh
   return normalizePersistedTurnPluginSnapshot(snapshot);
 }
 
-/** Resume the frozen release set with credentials authorized for the current attempt. */
+/** Build every attempt's catalog from the same frozen fields, with freshly authorized grants. */
 export async function resolveTurnPluginSnapshot(
   frozen: PersistedTurnPluginSnapshot | null,
   activations: readonly PluginActivation[],
   resolve: (selection: readonly PluginActivation[]) => Promise<ResolvedTurnPluginSnapshot>,
 ): Promise<ResolvedTurnPluginSnapshot> {
-  if (!frozen) return resolve(activations);
-  const canonical = normalizePersistedTurnPluginSnapshot(frozen);
-  if (canonical.plugins.length === 0) {
+  const canonical = frozen && normalizePersistedTurnPluginSnapshot(frozen);
+  if (canonical?.plugins.length === 0) {
     return { ...canonical, connectionGrants: [] };
   }
-  const fresh = await resolve(canonical.plugins.map(({ activation }) => activation));
+  const fresh = await resolve(canonical?.plugins.map(({ activation }) => activation) ?? activations);
+  // Reject runtime-owned policy fields before the projection can discard them.
+  validateResolvedSnapshot(fresh);
   const projected = toPersistedTurnPluginSnapshot(fresh);
-  if (!isDeepStrictEqual(projected.plugins, canonical.plugins)) {
+  if (canonical && !isDeepStrictEqual(projected.plugins, canonical.plugins)) {
     throw new Error("插件配置已变更，请开始新一轮会话以使用最新配置");
   }
-  return { ...canonical, snapshotId: fresh.snapshotId, connectionGrants: fresh.connectionGrants };
+  return { ...(canonical ?? projected), snapshotId: fresh.snapshotId, connectionGrants: fresh.connectionGrants };
 }

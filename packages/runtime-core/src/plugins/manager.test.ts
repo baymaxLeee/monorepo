@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { emptySessionView } from "../protocol/session-projection/fold.js";
+import { buildAgentToolRouter } from "../tools/core/catalog.js";
+import { ModelCatalog } from "../tools/core/loadout.js";
 import { defineExtension, withExtensions } from "./extension.js";
 import { PluginManager } from "./manager.js";
+import { resolveTurnPluginSnapshot, toPersistedTurnPluginSnapshot } from "./snapshot.js";
 import type { AgentPluginContext, AgentPluginManifest, ResolvedTurnPluginSnapshot } from "./types.js";
 
 const context: AgentPluginContext = {};
@@ -77,6 +81,42 @@ void test("plugin manager freezes trusted snapshot ownership without connecting 
   );
   assert.equal(loaded.manifests[0]?.policy.pluginId, "knowledge@platform");
   await loaded.dispose();
+});
+
+void test("the initial and resumed tool catalogs use the same frozen plugin fields", async (t) => {
+  const plugin = manifest();
+  const tool = plugin.mcpServers[0]!.tools[0]!;
+  const sourceProjection = { kind: "document-results", resolver: "knowledge-document", label: "Knowledge" } as const;
+  tool.policy.sourceProjection = sourceProjection;
+  const resolve = async () => snapshot(structuredClone(plugin));
+  const initial = await resolveTurnPluginSnapshot(null, [{ pluginId: plugin.id }], resolve);
+  const frozen = toPersistedTurnPluginSnapshot(initial);
+  const resumed = await resolveTurnPluginSnapshot(frozen, [], resolve);
+
+  async function catalogDigest(snapshot: ResolvedTurnPluginSnapshot) {
+    const loaded = await new PluginManager().load(snapshot, context);
+    t.after(() => loaded.dispose());
+    const catalog = new ModelCatalog(buildAgentToolRouter([], loaded.manifests));
+    return (await catalog.project(emptySessionView())).digest;
+  }
+
+  assert.equal(await catalogDigest(initial), await catalogDigest(resumed));
+  assert.deepEqual(initial.plugins, frozen.plugins);
+  assert.deepEqual(frozen.plugins[0]!.manifest.mcpServers[0]!.tools[0]!.policy.sourceProjection, {
+    kind: "document-results",
+    resolver: "knowledge-document",
+  });
+  tool.policy.sourceProjection = { ...sourceProjection, resolver: "other-document" };
+  await assert.rejects(resolveTurnPluginSnapshot(frozen, [], resolve), /插件配置已变更/);
+});
+
+void test("plugin resolution rejects runtime-owned policy fields before projecting the snapshot", async () => {
+  const plugin = manifest();
+  Object.assign(plugin.mcpServers[0]!.tools[0]!.policy, { source: "builtin" });
+  await assert.rejects(
+    resolveTurnPluginSnapshot(null, [{ pluginId: plugin.id }], async () => snapshot(plugin)),
+    /runtime-owned fields/,
+  );
 });
 
 void test("plugin manager rejects duplicate and ungranted snapshots", async () => {
