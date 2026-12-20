@@ -12,7 +12,12 @@ import { interactions, OBSERVATIONS, PREFIX } from "./operations.js";
 import { snapshotResult } from "./snapshot.js";
 
 // Keep the common page operations inside the program. Individual commands remain searchable.
-const DIRECT = new Set(["open", "snapshot", "screenshot", "read", "close"]);
+const DIRECT = new Set(["open", "open_isolated", "snapshot", "screenshot", "read", "close"]);
+const initialObservation = {
+  type: "boolean",
+  default: true,
+  description: "Return the initial page controls with navigation. Set false to skip the observation.",
+} satisfies JSONSchema7;
 const APP_OWNED_ARGUMENTS = new Set([
   "allowedDomains",
   "caCert",
@@ -72,6 +77,8 @@ export function catalogTool(name: string, options: CatalogToolOptions = {}) {
   }
   const hidden = new Set([...APP_OWNED_ARGUMENTS, ...(options.hiddenArguments ?? [])]);
   const properties = { ...tool.inputSchema.properties };
+  const opening = tool.name === "agent_browser_open";
+  if (opening) properties.observe = initialObservation;
   if (name === "set_viewport") {
     properties.width = properties.height = { type: "integer", minimum: 1 };
   }
@@ -92,8 +99,11 @@ export function catalogTool(name: string, options: CatalogToolOptions = {}) {
       Object.entries(input).filter(([key]) => !hidden.has(key) && Object.hasOwn(properties, key)),
     );
     // Never launch a browser after silently discarding a requested constraint.
-    if (tool.name === "agent_browser_open" && Object.keys(args).length !== Object.keys(input).length)
-      throw new Error("Unsupported browser open arguments. Use only the tool's declared navigation options.");
+    if (opening) {
+      if (Object.keys(args).length !== Object.keys(input).length)
+        throw new Error("Unsupported browser open arguments. Use only the tool's declared navigation options.");
+      args.observe ??= initialObservation.default;
+    }
     if (condition) {
       // MCP timeoutMs kills the CLI subprocess but leaves its daemon waiting.
       // Only waitTimeoutMs reaches the browser's actual condition check.
@@ -137,12 +147,12 @@ export function catalogTool(name: string, options: CatalogToolOptions = {}) {
   };
 }
 
-export function pageContent(output: unknown, value = output) {
-  const boundary = (output as { readonly _boundary?: ContentBoundary } | null)?._boundary;
+export function pageContent(output: unknown, value?: unknown) {
+  const { _boundary: boundary, ...data } = (output ?? {}) as { readonly _boundary?: ContentBoundary };
   if (!boundary) throw new Error("Missing browser content boundary");
   return {
     type: "text" as const,
-    value: `--- AGENT_BROWSER_PAGE_CONTENT nonce=${boundary.nonce} origin=${JSON.stringify(boundary.origin)} ---\n${JSON.stringify(value)}\n--- END_AGENT_BROWSER_PAGE_CONTENT nonce=${boundary.nonce} ---`,
+    value: `--- AGENT_BROWSER_PAGE_CONTENT nonce=${boundary.nonce} origin=${JSON.stringify(boundary.origin)} ---\n${JSON.stringify(value ?? data)}\n--- END_AGENT_BROWSER_PAGE_CONTENT nonce=${boundary.nonce} ---`,
   };
 }
 

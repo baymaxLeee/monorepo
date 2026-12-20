@@ -671,6 +671,10 @@ test(
           'document.cookie="fixture=yes; SameSite=Strict"; sessionStorage.fixture="login"; window.draft="unsaved"',
       });
       assert.equal((await turn.call("eval", { script: probe })).result, true);
+      const same = await turn.call("open", { url });
+      assert.equal(same.reusedTab, true);
+      assert.ok(same.observation);
+      assert.equal((await turn.call("eval", { script: probe })).result, true);
       const next = async (generation: string) => {
         await turn.services.close();
         await turn.pluginSet.dispose();

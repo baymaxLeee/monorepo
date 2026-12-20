@@ -175,7 +175,7 @@ export class BrowserSession {
       }
       const data = browserResult(name, result, this.process?.cdpEndpoint);
       // Launch metadata can contain the private WebSocket URL.
-      if (this.tabs) delete data.lifecycle;
+      delete data.lifecycle;
       return name === "agent_browser_screenshot"
         ? { _boundary: data._boundary, image: screenshotImage(result.content) }
         : data;
@@ -184,8 +184,8 @@ export class BrowserSession {
     try {
       if (this.tabs) value = await this.tabs.route(invoke, tool, args, opening, signal);
       else if (
-        this.process?.sessionBrowser &&
-        !this.opened &&
+        (this.process?.sessionBrowser || this.opened) &&
+        opening &&
         typeof args.url === "string" &&
         tool !== "agent_browser_tab_new"
       )

@@ -106,24 +106,27 @@ export const waitForChange = {
   name: "wait_for_change",
   core: true,
   effect: "read" as const,
-  description: "Wait until the unique element's text differs from the last observation.",
+  description: "Return the first text on a unique element that differs from the previous and known pending states.",
   inputSchema: {
     type: "object",
     additionalProperties: false,
-    properties: { selector: { type: "string", minLength: 1 }, previous: { type: "string" }, timeoutMs: timeout },
+    properties: {
+      selector: { type: "string", minLength: 1 },
+      previous: { type: "string" },
+      pending: { type: "array", items: { type: "string" } },
+      timeoutMs: timeout,
+    },
     required: ["selector", "previous"],
   } satisfies JSONSchema7,
   async invoke(input: Record<string, unknown>, ctx: BrowserToolContext) {
     const { wait } = condition(ctx, input.timeoutMs);
     const selector = input.selector as string;
+    const pending = new Set(input.pending as string[] | undefined);
+    pending.add(input.previous as string);
     for (;;) {
       const [result] = await inspect(ctx, [selector], ["text"]);
       requireUnique(result!.count);
-      if (
-        (selector.startsWith("@") || result!.count === 1) &&
-        result!.text !== undefined &&
-        result!.text !== input.previous
-      )
+      if ((selector.startsWith("@") || result!.count === 1) && result!.text !== undefined && !pending.has(result!.text))
         return { text: result!.text };
       await wait("change");
     }

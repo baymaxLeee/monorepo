@@ -1432,15 +1432,18 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       });
       await f.runtime.send(f.sessionSnapshot.id, user("find browser tools"), randomUUID());
       expect((await done(f.runtime, f.sessionSnapshot.id)).status).toBe("idle");
-      expect(requests[0]?.options.tools?.map((t) => t.name)).toContain("browser__open");
-      expect(requests[0]?.options.tools?.map((t) => t.name)).not.toContain(name);
-      expect(requests[1]?.options.tools?.map((t) => t.name)).toContain(name);
+      const initial = requests[0]!.options.tools!.map((t) => t.name);
+      expect(initial).toContain("browser__open");
+      expect(initial).toContain("browser__open_isolated");
+      expect(initial).not.toContain(name);
+      expect(requests[1]!.options.tools!.map((t) => t.name)).toEqual([...initial, name]);
     },
   );
 
   it.each([
     { name: "browser__code_mode", input: { js: 'await tools.click({selector:"@e1"})' } },
     { name: "browser__open", input: { url: "https://example.test/" } },
+    { name: "browser__open_isolated", input: { url: "https://example.test/" } },
     { name: "desktop__sequence", input: { app: "Calculator", windowId: "10", buttons: ["7", "×", "6", "="] } },
     { name: "desktop__launch", input: { app: "Calculator" } },
     { name: "desktop__snapshot", input: { app: "TextEdit" } },

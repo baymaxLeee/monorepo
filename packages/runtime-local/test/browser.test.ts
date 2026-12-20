@@ -21,6 +21,8 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
     // Under load a timer can fire before Chrome even dispatches the next command.
     const phases = ["等待控件出现", "等待控件启用", "等待遮挡消失", "等待内容更新"];
     const gates = phases.map(() => Promise.withResolvers<void>());
+    const saved = Promise.withResolvers<void>();
+    let submissions = 0;
     const server = createServer((req, res) => {
       if (req.url?.startsWith("/phase/")) {
         const gate = gates[Number(req.url.slice("/phase/".length))]!;
@@ -35,6 +37,22 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
         return;
       }
       res.setHeader("Content-Type", "text/html");
+      if (req.url === "/save") {
+        submissions++;
+        void saved.promise.then(() => res.end("Save failed: conflict"));
+        return;
+      }
+      if (req.url === "/editor") {
+        res.end(`<input aria-label="Draft"><input type="checkbox" aria-label="Notify"><button>Save</button><output>Editing</output>
+          <script>
+          document.querySelector("button").onclick = async () => {
+            const line = document.querySelector("output");
+            line.textContent = "Saving";
+            line.textContent = await (await fetch("/save",{method:"POST"})).text();
+          };
+          </script>`);
+        return;
+      }
       if (req.url === "/inspection") {
         res.end(`<!doctype html><html lang="zh"><meta charset="UTF-8">
           <button onclick="document.documentElement.lang='en'; document.querySelector('main').hidden=false">English</button>
@@ -89,6 +107,7 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
               button.onclick = async () => {
                 dialog.close();
                 const count = ++saves;
+                statusLine.textContent = "Saving";
                 await fetch("/phase/3");
                 statusLine.textContent = "Saved " + count;
                 location.hash = "done";
@@ -172,8 +191,9 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
     }
     try {
       await writeFile(join(workspace, "fixture.txt"), "fixture");
-      await call("open", { url });
-      expect((await call("snapshot")).snapshot).toContain("Open");
+      expect(await call("open", { url })).toMatchObject({
+        observation: { snapshot: { tree: expect.stringContaining("Open"), refs: expect.any(Object) } },
+      });
       await call("click", { selector: "button" });
       expect((await call("snapshot")).snapshot).toContain("Clicked");
       const persistence = await call("code_mode", {
@@ -237,7 +257,33 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
       expect(inspection.steps).toEqual(["snapshot", "get_box", "get_styles", "get_count", "get_text", "get_attr"]);
       expect(inspection.result).toMatchObject({ count: 1, text: "Search", id: "lang", display: "inline-block" });
       expect((inspection.result as { width: number }).width).toBeGreaterThan(0);
+      const editor = url + "editor";
+      await call("open", { url: editor });
+      await call("code_mode", {
+        js: `await tools.fill({selector:"input:first-of-type",text:"draft-42"});
+        await tools.check({selector:"input[type=checkbox]"})`,
+      });
       await call("open", { url: url + "toggle" });
+      const draft = await call("open", { url: editor });
+      expect(draft).toMatchObject({
+        reusedTab: true,
+        observation: { snapshot: { tree: expect.stringContaining("draft-42") } },
+      });
+      const verified = await call(
+        "code_mode",
+        {
+          js: `const [draft,notify] = await tools.read_elements({selectors:["input:first-of-type","input[type=checkbox]"],fields:["value","checked"]});
+          if(draft?.value !== "draft-42" || !notify?.checked) return {draft,notify};
+          await tools.click({selector:"button"}); return await tools.wait_for_view({pending:["Saving"]})`,
+        },
+        (message) => {
+          if (message === "等待内容更新") saved.resolve();
+        },
+      );
+      expect(verified.result).toMatchObject({ snapshot: expect.stringContaining("Save failed: conflict") });
+      expect(verified.steps).toEqual(["read_elements", "click", "wait_for_view"]);
+      expect(submissions).toBe(1);
+      expect(await call("open", { url: url + "toggle" })).toMatchObject({ reusedTab: true });
       const checks = await call("code_mode", {
         js: `const visible = (await tools.is_visible({selector:"#flag"})).visible;
           const states = [];
@@ -279,7 +325,7 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
         {
           js: `await tools.click({selector:"#open"});
           await tools.click({selector:"dialog[open] #confirm"});
-          const {text} = await tools.wait_for_change({selector:"#status",previous:"Idle"});
+          const {text} = await tools.wait_for_change({selector:"#status",previous:"Idle",pending:["Saving"]});
           await tools.wait_for_url({url:"**/dialog#done"});
           return text;`,
         },

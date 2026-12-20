@@ -189,7 +189,7 @@ CLI、Desktop 和云端使用同一个[浏览器扩展](../../packages/browser/s
 just i18n-demo deepseek preview
 ```
 
-[示例程序](examples/i18n/run.mts)明确要求隔离测试，先通过 `tool_search` 找到 `browser__open_isolated`。[示例审批](examples/i18n/inspection.ts)只允许从这个入口打开指定网址。终端打印的 `Evidence` 目录就是巡检工作区，保留 `report.md`、`screenshots/` 和 `run.json`。退出成功只表示完成了取证和报告流程，需人工核对截图、语言和结论。
+[示例程序](examples/i18n/run.mts)明确要求隔离测试，首轮直接用 `browser__open_isolated` 打开测试页。[示例审批](examples/i18n/inspection.ts)只允许从这个入口打开指定网址。终端打印的 `Evidence` 目录就是巡检工作区，保留 `report.md`、`screenshots/` 和 `run.json`。退出成功只表示完成了取证和报告流程，需人工核对截图、语言和结论。
 
 - `just i18n-demo deepseek preview` 打开[本地设置页](examples/i18n/settings.html)，页面故意留下两处漏翻和一处截断。示例在打开本地样例后自动批准浏览器程序，要求至少完成一次多步调用。`Evidence` 目录下 `run.json` 的 `calls[].steps` 记录每段程序完成的操作。请对照截图核实画布中绘制的文字。把场景换成 `release` 检查修复版，模型名称换成 `kimi` 可比较模型。使用浏览器默认视口。
 - `just i18n-demo deepseek site` 只用于登录前的公开测试页，需要人工确认导航、点击和脚本等操作。将 `QA_URL` 设为无凭据和查询参数的完整地址。页面须支持从中文切换到 English。涉及敏感内容时拒绝截图，不要提供账号、验证码或访问令牌。

@@ -15,6 +15,8 @@ const target = { url: "https://example.com/" };
 // Drive the official process client. One fixture is one isolated guest.
 async function fixture(version = AGENT_BROWSER_SANDBOX_VERSION, headed = false, cdpEndpoint?: string) {
   const calls: { name: string; arguments: Record<string, unknown> }[] = [];
+  const statusTexts: string[] = [];
+  const snapshots: unknown[] = [];
   let stops = 0;
   const waiting = Promise.withResolvers<void>();
   const lifetime = new AbortController();
@@ -33,7 +35,9 @@ async function fixture(version = AGENT_BROWSER_SANDBOX_VERSION, headed = false, 
           attr: { value: selector === "#styled" ? "outline:solid" : null },
           enabled: selector !== "#blocked",
           visible: true,
-          text: "Example",
+          value: "example draft",
+          checked: false,
+          text: field === "text" && selector === "#status" ? statusTexts.shift() : "Example",
         }[field];
         const result = field === "box" || field === "attr" ? value : { [field]: value };
         return {
@@ -77,6 +81,10 @@ async function fixture(version = AGENT_BROWSER_SANDBOX_VERSION, headed = false, 
         },
       };
     }
+    if (name === "agent_browser_snapshot" && snapshots.length)
+      return {
+        structuredContent: { response: { data: { snapshot: snapshots.shift(), refs: {} }, _boundary: boundary } },
+      };
     if (name === "agent_browser_snapshot")
       return {
         structuredContent: {
@@ -164,6 +172,8 @@ async function fixture(version = AGENT_BROWSER_SANDBOX_VERSION, headed = false, 
     resources,
     sandbox,
     published,
+    statusTexts,
+    snapshots,
     calls,
     tools,
     call,
@@ -182,7 +192,7 @@ test("offers one program for page interactions and keeps individual actions disc
   assert.equal(files.length, 44);
   assert.deepEqual(
     files.filter((name) => !f.tools[name]!.deferred),
-    ["close", "code_mode", "open", "read", "screenshot", "snapshot"],
+    ["close", "code_mode", "open", "open_isolated", "read", "screenshot", "snapshot"],
   );
   for (const name of files) {
     if (name === "code_mode") continue;
@@ -194,6 +204,7 @@ test("offers one program for page interactions and keeps individual actions disc
       assert.doesNotMatch(tool.description, /saved path/u);
     } else if (name === "open_isolated") assert.match(tool.description, /explicitly/u);
     else if (name === "open") assert.match(tool.description, /personal Chrome/u);
+    else if (name === "snapshot") assert.match(tool.description, /no image/u);
     else assert.equal(tool.description, source.description);
     const schema = tool.inputSchema;
     for (const hidden of [
@@ -233,7 +244,8 @@ test("the program advertises callable signatures and only exposes browser method
     assert.match(description, /tools\.tab_switch\(input: .*tab: string/u);
     assert.match(description, /tools\.wait_for_new_tab\(input: .*previous: string\[\]/u);
     assert.doesNotMatch(description, /tools\.tab_(close|new)\(/u);
-    assert.match(description, /tools\.wait_ms\(input: \{ ms: number; observe\?: boolean \}\)/u);
+    assert.match(description, /tools\.wait_for_view\(input: .*pending: string\[\]/u);
+    assert.doesNotMatch(description, /tools\.wait_ms\(/u);
     assert.match(description, /tools\.search\(/u);
     assert.match(description, /tools\.is_checked\(input: .*checked: boolean/u);
     assert.match(description, /tools\.is_visible\(input: .*visible: boolean/u);
@@ -307,6 +319,86 @@ test("program search lists only allowed signatures and never operates the page",
   } finally {
     await f.resources.disposeAsync();
   }
+});
+
+test("a program waits through known intermediate states and reports the observed outcome without repeating a save", async () => {
+  const f = await fixture();
+  await using resources = f.resources;
+  await f.call("open", target);
+  for (const outcome of ["Saved", "Save failed"]) {
+    f.statusTexts.push("Editing", "Saving", "Syncing", outcome);
+    const output = await f.call("code_mode", {
+      js: `await tools.click({selector:"#save"});
+        return await tools.wait_for_change({selector:"#status",previous:"Editing",pending:["Saving","Syncing"]});`,
+    });
+    assert.partialDeepStrictEqual(output, { result: { text: outcome }, steps: ["click", "wait_for_change"] });
+  }
+  assert.equal(f.calls.filter((c) => c.name === "agent_browser_click").length, 2);
+  f.statusTexts.push("Saving");
+  const firstChange = await f.call("code_mode", {
+    js: 'return await tools.wait_for_change({selector:"#status",previous:"Editing"})',
+  });
+  assert.partialDeepStrictEqual(firstChange, { result: { text: "Saving" } });
+});
+
+test("a visual wait skips transient text without guessing a selector, leaking a baseline or replaying a click", async () => {
+  const f = await fixture();
+  await using resources = f.resources;
+  await f.call("open", target);
+  for (const outcome of ["Saved", "Save failed"]) {
+    f.snapshots.push(
+      { kind: "full", revision: 1, tree: "Saving…", refs: {} },
+      { kind: "unchanged", baseRevision: 1, revision: 1 },
+      { kind: "delta", baseRevision: 1, revision: 2, changes: [] },
+      { kind: "full", revision: 2, tree: "Syncing…", refs: {} },
+      { kind: "full", revision: 3, tree: outcome, refs: { e8: { role: "button", name: "Back" } } },
+    );
+    const output = await f.call("code_mode", {
+      js: `await tools.click({selector:"button"});
+        return await tools.wait_for_view({pending:["Saving","Syncing"], selector:"main"});`,
+    });
+    assert.partialDeepStrictEqual(output, {
+      result: { snapshot: outcome, refs: { e8: { name: "Back" } } },
+      steps: ["click", "wait_for_view"],
+    });
+    assert.doesNotMatch(JSON.stringify((output as { result: unknown }).result), /_boundary|lifecycle/u);
+  }
+  assert.equal(f.calls.filter((c) => c.name === "agent_browser_click").length, 2);
+  const reads = f.calls.filter((c) => c.name === "agent_browser_snapshot");
+  assert.ok(reads.every((c) => c.arguments.selector === "main" && c.arguments.compact === true));
+  assert.deepEqual(
+    reads.slice(0, 5).map((c) => c.arguments.delta === true),
+    [false, true, true, false, true],
+  );
+  f.snapshots.push("Already finished");
+  assert.partialDeepStrictEqual(
+    await f.call("code_mode", { js: 'return await tools.wait_for_view({pending:["Loading"]})' }),
+    { result: { snapshot: "Already finished" } },
+  );
+  await assert.rejects(
+    f.call("code_mode", {
+      js: 'await tools.wait_for_view({pending:["Example"],timeoutMs:100}); await tools.click({selector:"button"})',
+    }),
+    /Timed out/u,
+  );
+  assert.equal(f.calls.filter((c) => c.name === "agent_browser_click").length, 2);
+  await f.call("snapshot");
+});
+
+test("a pending status times out without dispatching the next action", async () => {
+  const f = await fixture();
+  await using resources = f.resources;
+  await f.call("open", target);
+  await assert.rejects(
+    f.call("code_mode", {
+      js: `await tools.wait_for_change({selector:"output",previous:"Idle",pending:["Example"],timeoutMs:100});
+        await tools.click({selector:"#next"});`,
+    }),
+    /Timed out waiting for page state/u,
+  );
+  assert.ok(!f.calls.some((c) => c.name === "agent_browser_click"));
+  await f.call("snapshot");
+  assert.equal(f.starts(), 1);
 });
 
 test("condition waits limit the browser operation, never the MCP subprocess", async () => {
@@ -408,7 +500,7 @@ test("only a request for isolation can opt out of the host browser and no attach
     await assert.rejects(f.call("open_isolated", { ...target, cdpEndpoint: "invalid", pinTab: true }), /unsupported/iu);
     assert.equal(f.starts(), 0);
     const result = await f.call("open_isolated", target);
-    assert.deepEqual(f.calls[0]?.arguments, { ...target, session: "browser" });
+    assert.deepEqual(f.calls[0]?.arguments, { ...target, observe: true, session: "browser" });
     assert.deepEqual(result, { title: "Example", _boundary: boundary, browserContext: "temporary" });
   } finally {
     await f.resources.disposeAsync();
@@ -432,11 +524,21 @@ test("model input cannot replace launch policy, an upload source or another sess
     await f.call("close", { all: true });
     await assert.rejects(f.call("snapshot"), /open/u);
     assert.deepEqual(f.calls, [
-      { name: "agent_browser_open", arguments: { ...target, session: "browser" } },
+      { name: "agent_browser_open", arguments: { ...target, observe: true, session: "browser" } },
       { name: "agent_browser_close", arguments: { session: "browser" } },
     ]);
   } finally {
     await f.resources.disposeAsync();
+  }
+});
+
+test("navigation can explicitly skip the initial observation", async () => {
+  for (const name of ["open", "open_isolated"]) {
+    const f = await fixture();
+    await using resources = f.resources;
+    await f.call(name, { ...target, observe: false });
+    assert.deepEqual(f.calls[0]?.arguments, { ...target, observe: false, session: "browser" });
+    assert.equal(f.calls.length, 1);
   }
 });
 
@@ -594,6 +696,7 @@ test("one browser program branches, loops and reports only completed actions ins
     const model = f.tools.code_mode!.toModelOutput(output);
     assert.equal(model.type, "text");
     assert.match(model.value, /AGENT_BROWSER_PAGE_CONTENT/u);
+    assert.doesNotMatch(model.value, /_boundary|lifecycle/u);
     assert.deepEqual(
       f.calls
         .slice(1)
@@ -740,6 +843,14 @@ test("only typed observations reach the batch and clicks with unknown delivery a
   })) as { result: unknown };
   assert.deepEqual(output.result, [{ visible: true, text: "Example" }, null, null]);
   assert.equal(f.calls.filter((call) => call.name === "agent_browser_batch").length, 1);
+  const values = await f.call("code_mode", {
+    js: 'return await tools.read_elements({selectors:["@e1",".duplicate","@e404"],fields:["value","checked"]})',
+  });
+  assert.partialDeepStrictEqual(values, { result: [{ value: "example draft", checked: false }, null, null] });
+  assert.deepEqual((f.calls.at(-1)!.arguments.commands as string[][]).slice(0, 2), [
+    ["get", "value", "@e1"],
+    ["is", "checked", "@e1"],
+  ]);
   await assert.rejects(f.call("click", { selector: ".duplicate" }), /Multiple/);
   await assert.rejects(f.call("click", { selector: "@e404" }), /Stale/);
   await assert.rejects(f.call("click", { selector: "#unknown" }), /unknown delivery/);

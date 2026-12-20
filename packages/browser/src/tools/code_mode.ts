@@ -119,18 +119,14 @@ export function codeMode(actions: readonly [Action, string?][]) {
     deferred: false,
     approval: "once" as const,
     description: [
-      "Batch the entire known sequence, including intermediate checks, in ONE js async function body. Await tools.NAME(input) in order. Actions use the selected tab. After switching tabs take a fresh snapshot. Return one JSON value. Failed steps stop the program even in try/catch.",
-      "Use only listed methods. No Promise.all, DOM, tools.eval, fetch, timers, imports or filesystem. Selector actions wait for a unique, visible, enabled target. Never add sleeps between inputs, clicks or views.",
-      "Use tools.locate for a fresh unique exact role/name match after a re-render. Use tools.read_elements for independent reads (null for missing/ambiguous). For repeated checks use snapshot({full:true}) then the same scope with delta:true: snapshot is changed lines only for kind delta and empty for unchanged. Only full views provide refs.",
-      "Prefer one compact snapshot per view over per-row tool calls or regex parsing. Use fresh @refs or CSS verified with get_count. Use get_count for absence checks. is_visible and is_checked require an existing element. Double-click the editable text itself.",
-      "Use tools.check({selector}) and tools.uncheck({selector}) for checkbox state changes, including select-all. Never click a hidden input. For a custom toggle, click its visible label and verify with tools.is_checked({selector}).",
-      'For named buttons use await tools.click(await tools.locate({role:"button",name:"Save"})). Only tools.search takes query. Reload via await tools.reload() and read a fresh snapshot.',
-      "For an expected new tab, record the source and wait in the same program. const {tabs} = await tools.tab_list(); const source = tabs.find(t=>t.active).tabId; await tools.click({selector}); const child = await tools.wait_for_new_tab({previous:tabs.map(t=>t.tabId)}); return {source, child, view:(await tools.snapshot()).snapshot}; To go back use tools.tab_switch with the observed source ID. Check task tabs before treating an unchanged URL as failure.",
-      "Only wait for a known new condition when the page is still loading. Never wait for guessed text or input values. Condition timeoutMs defaults to " +
+      "Run ONE async js body through the next decision, including verification. Await each tools method in order. Return one JSON value. Failures stop the program even in try/catch. No Promise.all, DOM, eval, fetch, timers, imports or filesystem.",
+      'For a form, substitute actual refs and values from the task and open. await tools.fill({selector:"@e1",text:"example"}); await tools.check({selector:"@e2"}); await tools.click({selector:"@e3"}); return (await tools.wait_for_view({pending:["Saving"]})).snapshot;',
+      "wait_for_view returns a compact snapshot with static text and fresh refs once pending phrases are absent. If the status selector is known, wait_for_change compares exact texts. Verify outcomes, including failures. Never repeat a submission. Default condition timeoutMs is " +
         DEFAULT_CONDITION_MS +
-        " ms.",
-      'For a known dialog, await tools.click({selector:"#edit"}); await tools.click({selector:"dialog[open] #save"}); return await tools.wait_for_change({selector:"#status",previous:"Editing"}); Stop before any unapproved confirmation.',
-      'With confirmed selectors, collect several views together: const views = []; for (const selector of ["#first","#second","#all"]) { await tools.click({selector}); views.push((await tools.snapshot({interactive:false,compact:true})).snapshot); } return views;',
+        ".",
+      "Selectors wait for a unique ready target. Use fresh refs or CSS verified with get_count. For re-rendered controls use await tools.click(await tools.locate({role:'button',name:'Save'})). Double-click editable text itself. Set checkboxes with check/uncheck. For custom toggles use the visible label and verify is_checked.",
+      "Use read_elements once for independent checks. Use value for inputs and checked for checkboxes. Absent or ambiguous targets yield null. For absence use get_count. After a change, use one scoped snapshot over per-row calls. The text is .snapshot. For repeated checks use full:true once then delta:true in the same scope. Only full views have refs.",
+      "For a delayed tab use const {tabs}=await tools.tab_list(); await tools.click({selector}); const child=await tools.wait_for_new_tab({previous:tabs.map(t=>t.tabId)}); return {child,view:(await tools.snapshot()).snapshot}; Switch back via tools.tab_switch with the original tabId and take a fresh snapshot.",
       ...available.filter((action) => action.core).map((action) => action.signature),
       'For additional methods, await tools.search({query:"hover"}) returns matching {name, description, signature} entries. An empty query lists all additional methods. Call them directly when known: ' +
         deferred.map((action) => action.name).join(", ") +
@@ -210,7 +206,9 @@ export function codeMode(actions: readonly [Action, string?][]) {
                     // dispatched short read to drain without killing the MCP session.
                     const shortRead =
                       tool === "agent_browser_batch" || (action.effect === "read" && !action.name.startsWith("wait_"));
-                    const value = await ctx.call(tool, input, shortRead ? ctx.abortSignal : signal);
+                    // Native boundaries are validated by the session. Only the final
+                    // program boundary belongs in the model response.
+                    const { _boundary, ...value } = await ctx.call(tool, input, shortRead ? ctx.abortSignal : signal);
                     // Programs often ignore a click's return value. Surface new pages
                     // even then, without treating their focus at creation as permanent.
                     if (pageOperation(tool, input) === "act") activeTabId = undefined;

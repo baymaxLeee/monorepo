@@ -48,7 +48,7 @@ Admin 发布的系统工具范围如下。
 
 ## 随包扩展与浏览器
 
-[浏览器包](../../packages/browser/src/extension.ts)沿用[上游扩展目录](../../packages/browser/NOTICE)的组织方式。单步操作的参数与描述以同版本的 `@agent-browser/sandbox` 目录为基础。[工具注册](../../packages/browser/src/lib/catalog.ts)首轮只展示 `browser__open`、`browser__code_mode`、`browser__snapshot`、`browser__read`、`browser__screenshot` 和 `browser__close`。另外 38 个单步工具通过 `tool_search` 发现。浏览器提示词、工具策略、截图和页面内容边界只在扩展内定义。
+[浏览器包](../../packages/browser/src/extension.ts)沿用[上游扩展目录](../../packages/browser/NOTICE)的组织方式。单步操作的参数与描述以同版本的 `@agent-browser/sandbox` 目录为基础。[工具注册](../../packages/browser/src/lib/catalog.ts)首轮展示 `browser__open`、`browser__open_isolated`、`browser__code_mode`、`browser__snapshot`、`browser__read`、`browser__screenshot` 和 `browser__close`。另外 37 个单步工具通过 `tool_search` 发现。浏览器提示词、工具策略、截图和页面内容边界只在扩展内定义。
 
 程序内直接展示已许可的常用操作、定位、批量读取、控件状态和条件等待的签名。其余可用方法通过 `await tools.search({query})` 查询。空查询返回全部补充方法。查询仅在程序白名单内匹配名称和描述，返回方法名、描述和签名，不访问页面、不计入页面操作，也不会授予新能力。已知方法可直接调用。外层 `tool_search` 发现的单步工具不会自动获得程序内权限。
 
@@ -56,11 +56,13 @@ Admin 发布的系统工具范围如下。
 
 等待文字、选择器、网址或加载状态时，对外只提供 `timeoutMs`，默认 2 秒，已知慢页面可显式延长。[目录适配器](../../packages/browser/src/lib/catalog.ts)将其传给浏览器条件参数 `waitTimeoutMs`。MCP 的同名 `timeoutMs` 只控制子进程，提前结束子进程会让后台等待继续占用命令队列。先用快照确认页面状态，只等待有依据的新条件。失败后先检查页面，不重放已生效的动作。
 
-交互前的检查和 `tools.wait_for_change` 共用相同的默认等待时长，轮询只读条件，支持取消。已知状态区可比较上次文本，已知弹窗或提示条用选择器的出现和消失验证，导航用 `tools.wait_for_url` 验证。等待的网址模式只参与匹配。需要目视演示时，程序参数 `demonstrate: true` 启用曲线移动、分段滚动和按键节奏。单击或双击时，仅对无内联样式的目标调用浏览器的临时轮廓标记，避免清除原有轮廓。
+交互前的检查和 `tools.wait_for_change` 共用相同的默认等待时长，轮询只读条件，支持取消。对唯一的状态区，`tools.wait_for_change` 跳过原文 `previous` 和可选的 `pending` 列表中明确已知的过渡文字，所有读取共用一次超时。比如点击保存后从“编辑中”进入“保存中”，把“保存中”列入 `pending` 后，成功、失败或意外提示都会按原文返回。程序应核对结果再继续，超时后先检查页面，禁止重新提交。已知弹窗或提示条用选择器的出现和消失验证，导航用 `tools.wait_for_url` 验证。等待的网址模式只参与匹配。需要目视演示时，程序参数 `demonstrate: true` 启用曲线移动、分段滚动和按键节奏。单击或双击时，仅对无内联样式的目标调用浏览器的临时轮廓标记，避免清除原有轮廓。
 
-[批量读取](../../packages/browser/src/lib/reads.ts)在一个浏览器请求里按序执行固定只读命令。模型只能指定选择器和要读取的字段。逐条核对位置和结构，仅返回选定字段，缺失或多义目标对应 `null`。不开放原始批命令。程序内的读取结果统一沿用程序返回的内容边界。区域快照可指定 `selector`。同一范围先取 `full: true` 再取 `delta: true`，[结果](../../packages/browser/src/lib/snapshot.ts)区分全量、差异和无变化。只有完整视图提供全量引用。差异的 `snapshot` 只含新行，删除位置和数量见 `treeChange`。基线变化时按浏览器返回的全量结果重建。
+没有可靠的状态选择器时，在同一程序里用 [`tools.wait_for_view`](../../packages/browser/src/lib/snapshot.ts) 读取含静态文字的紧凑快照，可用 `selector` 限定区域。仅当快照包含 `pending` 中任一过渡短语时继续等。首次读取完整视图，之后请求增量，无变化就继续等待，局部变化后重读完整视图再判断。只返回最终观察到的快照和当前引用。短语缺失时立即返回，调用方仍需核对结果。等待共用一次超时，超时或取消后不再执行后续输入。固定时长等待只保留可独立发现的单步工具。
 
-模型打开网址时用 `observe: true` 取得初始控件，在 `browser__code_mode` 里把可预期的操作、等待和验证合并到一次调用，把多个视图的快照一起返回，遇到意外状态时提前结束。连续操作之间不插入固定等待。验证刷新持久化时调用 `tools.reload()`，丢弃旧引用后再读页面。程序在前台运行，整段结束后向模型返回一个 JSON 结果。扩展按同一份参数定义[生成方法签名](../../packages/browser/src/lib/signature.ts)并校验输入。程序按顺序操作当前选中的任务标签，每个 `await tools.<方法>(参数)` 直接取得操作数据。普通表单操作可直接使用浏览器。
+[批量读取](../../packages/browser/src/lib/reads.ts)在一个浏览器请求里按序执行固定只读命令。模型只能指定选择器和要读取的字段。批量核对表单用 `value` 读取当前输入值，`checked` 读取勾选状态。逐条核对位置和结构，仅返回选定字段，缺失或多义目标对应 `null`。不开放原始批命令。程序内的读取结果统一沿用程序返回的内容边界。区域快照可指定 `selector`。同一范围先取 `full: true` 再取 `delta: true`，[结果](../../packages/browser/src/lib/snapshot.ts)区分全量、差异和无变化。只有完整视图提供全量引用。差异的 `snapshot` 只含新行，删除位置和数量见 `treeChange`。基线变化时按浏览器返回的全量结果重建。
+
+`browser__open` 和 `browser__open_isolated` 默认随打开结果返回页面观察。模型可直接使用 `observation.snapshot` 中的控件和引用，页面变化或缺少细节时再读快照。仅需导航时可显式传 `observe: false`。快照只含页面数据，不能用作截图路径。只有成功发布的截图才有图片路径。模型在 `browser__code_mode` 里把可预期的操作、等待和验证合并到一次调用，把多个视图的快照一起返回，遇到意外状态时提前结束。连续操作之间不插入固定等待。验证刷新持久化时调用 `tools.reload()`，丢弃旧引用后再读页面。程序在前台运行，整段结束后向模型返回一个 JSON 结果。浏览器启动信息留在执行端。原生命令的内容边界经过校验，组合结果只使用程序结束时生成的新边界。扩展按同一份参数定义[生成方法签名](../../packages/browser/src/lib/signature.ts)并校验输入。程序按顺序操作当前选中的任务标签，每个 `await tools.<方法>(参数)` 直接取得操作数据。普通表单操作可直接使用浏览器。
 
 两端按需加载[国际化巡检 Skill](../../packages/browser/src/instructions.ts)。按角色、数据、语言、视口和界面状态追踪每个相关操作，继续探索交互后才出现的分支。以各分支已检查或有明确阻塞原因为结束条件。只报告漏翻与国际化引起的布局问题。每次离开需要取证的视图前单独截图。模型根据实测内容记录复现步骤、截图顺序和相关计算样式，区分已确认和待核实项。
 
@@ -116,7 +118,7 @@ flowchart LR
 
 [本机宿主](../../packages/runtime-local/src/runtime/browser.ts)在获准启动时[从系统监听信息定位 Chrome](../../packages/runtime-local/src/runtime/chrome.ts)。macOS 可能限制其他应用读取 Chrome 资料目录。宿主只查询当前用户在本机回环地址监听的标准安装版 Google Chrome，核实进程路径并排除无头、独立资料目录和命令行调试实例。只有唯一候选时才向 `/devtools/browser` 发起[由 Chrome 确认的连接](https://developer.chrome.com/docs/devtools/agents/use-cases/auto-connect)。不读取浏览器资料文件，不探测常用端口。授权覆盖浏览器实例，权限较大，仅用于可信任务。宿主在自己的临时目录持有 Darwin 独占锁，同一个用户的 Chrome 同时只允许一个任务控制。
 
-普通 `browser__open` 默认复用个人 Chrome，登录排障和走查沿用这个默认值。只有用户明确要求无痕、隔离或未登录测试时，才通过 `tool_search` 查找并使用 [`browser__open_isolated`](../../packages/browser/src/tools/open_isolated.ts)。两个入口共用导航参数和审批策略。切换前先关闭当前连接。未发现个人 Chrome 调试端点时使用临时窗口。多个候选、进程查询失败或已有任务占用时报告失败。查询失败不会缓存为连接，后续明确请求的隔离测试仍可启动。Chrome 拒绝授权后立即释放控制进程和锁，同一轮不再发起连接。调试端点、配置和启动参数由宿主持有。
+普通 `browser__open` 默认复用个人 Chrome，登录排障和走查沿用这个默认值。只有用户明确要求无痕、隔离或未登录测试时，才直接使用 [`browser__open_isolated`](../../packages/browser/src/tools/open_isolated.ts)。两个入口共用导航参数和审批策略。切换前先关闭当前连接。未发现个人 Chrome 调试端点时使用临时窗口。多个候选、进程查询失败或已有任务占用时报告失败。查询失败不会缓存为连接，后续明确请求的隔离测试仍可启动。Chrome 拒绝授权后立即释放控制进程和锁，同一轮不再发起连接。调试端点、配置和启动参数由宿主持有。
 
 [标签选择](../../packages/browser/src/lib/tabs.ts)在扩展内完成。先列出页面，再在当前连接启用[严格的标签绑定](https://agent-browser.dev/cdp-mode#tab-pinning)，避免初次绑定额外创建空白页。`open` 和带网址的 `read` 按完整网址匹配，包括查询和片段。同址多页时优先选择任务已认领的候选，仍有多页时只接受唯一活动页，否则停止并要求选定标签。命中时按目标 ID 切换，核实网址后直接读取现场。未命中时先新建空白页，再在新页导航一次。`tab_new` 总是新建。标签列表和切换限本次已认领的页。只有扩展显式新建的页允许关闭，用户原有和网页打开的标签都保留。目标丢失时停止当前操作。个人 Chrome 禁用页面脚本、诊断日志和隐式新建标签参数。
 
@@ -130,7 +132,7 @@ flowchart LR
 
 本机对打开和切换的目标标签设置 `tab keep live`，让窗口最小化后动画帧仍可推进。页面会报告可见和聚焦，后台渲染会消耗额外资源。[云端](../../apps/backend/services/runtime/src/infrastructure/host/adapters/cloud-sandbox.ts)使用沙箱内无头 Chromium，网络受[出口策略](../微服务/sandbox.md)约束。云端不连接个人 Chrome。内网访问和人工登录取决于实际执行环境。
 
-云端根会话默认沿用同一沙箱内的浏览器。正常结束时[沙箱监督器](../../apps/backend/services/runtime/sandbox-assets/runtime/runner.py)暂停浏览器并关闭出口连接。下一轮获准后重新连接，首次打开完整网址时优先选择匹配页面，保留登录和未提交的修改。显式关闭、连接取消、控制权过期或沙箱回收会销毁对应的浏览器。子任务和明确要求隔离的操作始终使用临时浏览器。浏览器资料不写入工作区和文件快照。
+临时浏览器和云端会话浏览器都按完整网址复用已打开的页面，打开其他网址时保留原有网页。带网址的 `read` 沿用同一选择规则。显式刷新用 `tools.reload()`。临时浏览器的标签只在连接存续期间保留。云端根会话默认沿用同一沙箱内的浏览器。正常结束时[沙箱监督器](../../apps/backend/services/runtime/sandbox-assets/runtime/runner.py)暂停浏览器并关闭出口连接。下一轮获准后重新连接，仍按完整网址复用标签，保留登录和未提交的修改。显式关闭、连接取消、控制权过期或沙箱回收会销毁对应的浏览器。子任务和明确要求隔离的操作始终使用临时浏览器。浏览器资料不写入工作区和文件快照。
 
 ## 随包桌面扩展
 

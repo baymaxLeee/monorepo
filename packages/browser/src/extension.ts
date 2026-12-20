@@ -8,6 +8,7 @@ import { dialogStatus, respondDialog } from "./lib/dialog.js";
 import { inspectView } from "./lib/inspection.js";
 import { locate, waitForChange } from "./lib/interaction.js";
 import { readElements } from "./lib/reads.js";
+import { waitForView } from "./lib/snapshot.js";
 import { waitForNewTab } from "./lib/tabs.js";
 import toolBack from "./tools/back.js";
 import toolCheck from "./tools/check.js";
@@ -62,7 +63,7 @@ export const browserExtension = {
   namespace: "browser",
   displayName: "Browser",
   description: "Operate authorized browser tabs, inspect web applications and capture screenshots.",
-  version: "3.0.0+cli." + AGENT_BROWSER_SANDBOX_VERSION,
+  version: "3.2.0+cli." + AGENT_BROWSER_SANDBOX_VERSION,
   instructions,
   skills: [
     {
@@ -92,9 +93,10 @@ export const browserExtension = {
       [catalogTool("set_viewport", { hiddenArguments: ["scale"] }), "{width:number;height:number}"],
       [
         readElements,
-        "({ box?: {x:number;y:number;width:number;height:number}; styles?:Record<string,string>; text?:string; visible?:boolean; enabled?:boolean } | null)[]",
+        "({ box?: {x:number;y:number;width:number;height:number}; styles?:Record<string,string>; text?:string; value?:string; checked?:boolean; visible?:boolean; enabled?:boolean } | null)[]",
       ],
       [waitForChange, "{ text: string }"],
+      [waitForView, "{ snapshot: string; refs: Record<string, {name?: string; role: string}> }"],
       [toolTabList, "{ tabs: { tabId: string; active: boolean; url: string; title: string }[] }"],
       [toolTabSwitch],
       [waitForNewTab, "{ tabId: string; active: boolean; url: string; title: string }"],
@@ -112,7 +114,6 @@ export const browserExtension = {
       [toolWaitForLoad],
       [toolWaitForSelector],
       [toolWaitForText],
-      [toolWaitMs],
       [catalogTool("is_visible"), "{ visible: boolean }"],
       [catalogTool("is_checked"), "{ checked: boolean }"],
       [toolGetHtml, "{ html: string }"],

@@ -286,7 +286,7 @@ it.runIf(process.platform === "darwin" && existsSync(chrome))(
       await first.resources.disposeAsync();
       expect(await pages()).toHaveLength(initial.length);
 
-      const resumed = await next.call("open", { url, observe: true });
+      const resumed = await next.call("open", { url });
       expect(resumed).toMatchObject({
         targetId: target.id,
         observation: { snapshot: { tree: expect.stringContaining("unsaved") } },

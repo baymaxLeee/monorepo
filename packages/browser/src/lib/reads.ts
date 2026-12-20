@@ -9,6 +9,8 @@ const element = z.object({
   box: box.optional(),
   styles: z.record(z.string(), z.string()).optional(),
   text: z.string().optional(),
+  value: z.string().optional(),
+  checked: z.boolean().optional(),
   visible: z.boolean().optional(),
   enabled: z.boolean().optional(),
   disabled: z.string().nullable().optional(),
@@ -18,7 +20,7 @@ const element = z.object({
 });
 type Element = z.infer<typeof element>;
 type Field = keyof Element;
-const fields = ["box", "styles", "text", "visible", "enabled"] as const;
+const fields = ["box", "styles", "text", "value", "checked", "visible", "enabled"] as const;
 export const READ_BATCH_SIZE = 20;
 
 function command(selector: string, field: Field) {
@@ -27,6 +29,7 @@ function command(selector: string, field: Field) {
   if (!selector.trim() || selector.trimStart().startsWith("-") || /[\r\n\0]/u.test(selector))
     throw new Error("Expected a selector or a snapshot ref.");
   switch (field) {
+    case "checked":
     case "enabled":
     case "visible":
       return ["is", field, selector];
