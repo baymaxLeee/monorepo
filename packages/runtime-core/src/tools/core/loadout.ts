@@ -45,6 +45,7 @@ type FrozenCatalog = Pick<AgentToolRouter, "tools" | "toolOrder" | "manifests">;
  * Every historical read still derives exposure from its own branch and cutoff. */
 export class ModelCatalog {
   readonly #byName;
+  readonly #contracts = new Map<string, ReturnType<typeof toolContract>>();
   #current?: { key: string; projection: ReturnType<typeof project> };
 
   constructor(private readonly frozen: FrozenCatalog) {
@@ -60,12 +61,28 @@ export class ModelCatalog {
     const role = resolveAgentInstructionRole(view);
     const key = JSON.stringify([role, discovered]);
     if (this.#current?.key !== key)
-      this.#current = { key, projection: project(this.frozen, discovered, role !== "root") };
+      this.#current = { key, projection: project(this.frozen, discovered, role !== "root", this.#contracts) };
     return this.#current.projection;
   }
 }
 
-async function project(catalog: FrozenCatalog, discovered: string[], rootCapabilitiesRestricted: boolean) {
+async function toolContract(manifest: FrozenCatalog["manifests"][number]) {
+  return {
+    name: manifest.name,
+    exposure: manifest.exposure,
+    planning: manifest.planning,
+    policy: manifest.policy,
+    description: manifest.tool?.description,
+    schema: manifest.tool && (await asSchema(manifest.tool.inputSchema).jsonSchema),
+  };
+}
+
+async function project(
+  catalog: FrozenCatalog,
+  discovered: string[],
+  rootCapabilitiesRestricted: boolean,
+  cache: Map<string, ReturnType<typeof toolContract>>,
+) {
   const rootOnlyToolNames = catalog.manifests
     .filter((manifest) => manifest.policy.execution === "client")
     .map((manifest) => manifest.name);
@@ -85,14 +102,14 @@ async function project(catalog: FrozenCatalog, discovered: string[], rootCapabil
   const contracts = await Promise.all(
     catalog.manifests
       .filter((manifest) => allowed(manifest.name))
-      .map(async (manifest) => ({
-        name: manifest.name,
-        exposure: manifest.exposure,
-        planning: manifest.planning,
-        policy: manifest.policy,
-        description: manifest.tool?.description,
-        schema: manifest.tool && (await asSchema(manifest.tool.inputSchema).jsonSchema),
-      })),
+      .map((manifest) => {
+        // Only the definition is frozen. Recheck visibility and order at each journal prefix.
+        const existing = cache.get(manifest.name);
+        if (existing) return existing;
+        const contract = toolContract(manifest);
+        cache.set(manifest.name, contract);
+        return contract;
+      }),
   );
   return {
     tools,

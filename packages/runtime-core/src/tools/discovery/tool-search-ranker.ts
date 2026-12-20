@@ -87,27 +87,23 @@ function indexDocument(document: ToolSearchDocument): IndexedDocument {
 }
 
 /** BM25 over descriptions/schema text with stronger exact-name and namespace signals. */
-export function rankToolSearch(
-  query: string,
-  documents: readonly ToolSearchDocument[],
-  limit: number,
-): ToolSearchMatch[] {
-  const queryTerms = new Set(tokenizeToolSearchText(query));
-  if (!queryTerms.size || !documents.length || limit <= 0) return [];
+export function createToolSearchIndex(documents: readonly ToolSearchDocument[]) {
   const indexed = documents.map(indexDocument);
   const averageLength = indexed.reduce((sum, item) => sum + item.textLength, 0) / indexed.length || 1;
-  const idf = new Map(
-    [...queryTerms].map((term) => {
-      const frequency = indexed.filter(
-        (item) => item.nameTerms.has(term) || item.textCounts.has(term) || item.namespaceTerms.has(term),
-      ).length;
-      return [term, Math.log(1 + (indexed.length - frequency + 0.5) / (frequency + 0.5))] as const;
-    }),
-  );
-  const exactQuery = normalizeName(query);
-  const fullNameBonus = [...idf.values()].reduce((sum, value) => sum + value, 0);
-  return indexed
-    .flatMap((item) => {
+  return (query: string, limit: number): ToolSearchMatch[] => {
+    const queryTerms = new Set(tokenizeToolSearchText(query));
+    if (!queryTerms.size || !indexed.length || limit <= 0) return [];
+    const idf = new Map(
+      [...queryTerms].map((term) => {
+        const frequency = indexed.filter(
+          (item) => item.nameTerms.has(term) || item.textCounts.has(term) || item.namespaceTerms.has(term),
+        ).length;
+        return [term, Math.log(1 + (indexed.length - frequency + 0.5) / (frequency + 0.5))] as const;
+      }),
+    );
+    const exactQuery = normalizeName(query);
+    const fullNameBonus = [...idf.values()].reduce((sum, value) => sum + value, 0);
+    const matches = indexed.flatMap((item) => {
       const norm = 1.2 * (0.25 + (0.75 * item.textLength) / averageLength);
       let score = 0;
       let covered = 0;
@@ -132,13 +128,18 @@ export function rankToolSearch(
           exact: normalized === exactQuery || normalized.endsWith(`__${exactQuery}`),
         },
       ];
-    })
-    .sort(
-      (left, right) =>
-        Number(right.exact) - Number(left.exact) || right.covered - left.covered || right.score - left.score,
-    )
-    .slice(0, limit)
-    .map(({ name, score }) => ({ name, score }));
+    });
+    // Each match activates a declaration. When complete matches exist, avoid
+    // filling the remaining slots with hits on just the source or a common verb.
+    const complete = matches.filter((item) => item.covered === queryTerms.size);
+    return (complete.length ? complete : matches)
+      .sort(
+        (left, right) =>
+          Number(right.exact) - Number(left.exact) || right.covered - left.covered || right.score - left.score,
+      )
+      .slice(0, limit)
+      .map(({ name, score }) => ({ name, score }));
+  };
 }
 
 export function appendSchemaSearchText(schema: unknown, parts: string[], seen = new Set<unknown>()): void {

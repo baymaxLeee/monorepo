@@ -167,7 +167,7 @@ Cloud 与本地宿主向共享的 [prepareTurnInstructions](../../packages/runti
 
 一个工具只有一份共享 name、schema、description、policy、planning metadata、UI metadata 和 terminal outcome。Cloud/Desktop 分别注入 implementation port，不能复制近似 manifest。
 
-小核心是 exposure contract，不是固定工具名单：初始 ModelRun 保留完成读、改、执行、检索、规划、澄清所需的稳定能力；其余通过 `tool_search` 延迟加载。catalog 在 Turn/ModelRun boundary 冻结并持久化 digest，恢复时重建相同 loadout。共享内核从选中分支的已提交 CallResult 和导入历史恢复发现顺序，把允许暴露的定义交给本次单步采样。恢复校验使用边界的历史位置。[ModelCatalog](../../packages/runtime-core/src/tools/core/loadout.ts) 只在当前执行者内复用最近一次目录投影，每次按指定的日志前缀确定角色和发现顺序。接管后重新构造目录。工具搜索由 Runtime executor 执行。
+小核心是 exposure contract，不是固定工具名单：初始 ModelRun 保留完成读、改、执行、检索、规划、澄清所需的稳定能力；其余通过 `tool_search` 延迟加载。catalog 在 Turn/ModelRun boundary 冻结并持久化 digest，恢复时重建相同 loadout。共享内核从选中分支的已提交 CallResult 和导入历史恢复发现顺序，把允许暴露的定义交给本次单步采样。恢复校验使用边界的历史位置。[ModelCatalog](../../packages/runtime-core/src/tools/core/loadout.ts) 在当前执行者内复用冻结的工具定义和最近一次目录投影。每次仍按指定的日志前缀确定角色和发现顺序，按当前权限筛选定义后计算摘要。接管后重新构造目录。工具搜索由 Runtime executor 执行。
 
 工具按执行 owner 分三类：
 

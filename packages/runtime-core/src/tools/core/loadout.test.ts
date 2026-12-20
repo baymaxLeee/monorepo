@@ -67,5 +67,23 @@ test("one frozen catalog projects each schema once across parallel requests and 
   assert.equal(reads, manifests.filter((m) => m.tool).length);
   assert.ok(first.every((projection) => projection === first[0]));
   assert.equal(await catalog.project(emptySessionView()), first[0]);
+  const view = emptySessionView();
+  const imported = {
+    id: "history",
+    role: "assistant",
+    parts: [{ type: "tool", name: "tool_search", output: { tools: [{ name: "generate_images" }] } }],
+  };
+  const state = {
+    ...view,
+    position: 2,
+    session: { ...view.session, latestTurnId: "t" },
+    turns: { t: { turnId: "t", cause: { deliveryId: "d" }, follows: null } },
+    deliveries: { d: { introducedAt: 1, introducedIndex: 0, history: [imported] } },
+  } as unknown as typeof view;
+  const [latest, earlier] = await Promise.all([catalog.project(state), catalog.project(state, 1)]);
+  assert.ok(latest.tools.generate_images);
+  assert.ok(!earlier.tools.generate_images);
+  assert.equal(earlier.digest, first[0]!.digest);
+  assert.notEqual(latest.digest, earlier.digest);
   assert.equal(reads, manifests.filter((m) => m.tool).length);
 });

@@ -11,6 +11,37 @@ import { buildAgentToolRouter } from "../core/catalog.js";
 import { ModelCatalog } from "../core/loadout.js";
 import { defineAgentTool, withToolExposure } from "../core/manifest.js";
 
+test("an exact qualified name loads only that tool, while keywords still discover related tools", async () => {
+  const names = ["editor__open", "editor__open_recent", "mcp__files__open"];
+  const manifests = names.map((name) =>
+    withToolExposure(
+      defineAgentTool(
+        name,
+        tool({ description: "Open a document", inputSchema: z.object({}) }),
+        { capability: "external", effect: "read", execution: "inline", trust: "open-world" },
+        { summary: "Open a document" },
+      ),
+      "deferred",
+    ),
+  );
+  const router = buildAgentToolRouter(manifests, []);
+  const search = router.tools.tool_search as Tool<{ query: string }, { tools: { name: string }[] }>;
+  const find = async (query: string) => {
+    const result = await search.execute!({ query }, { toolCallId: "c", messages: [], context: {} });
+    assert.ok("tools" in result);
+    return result.tools.map((entry) => entry.name);
+  };
+  for (const name of names) assert.deepEqual(await find(` ${name} `), [name]);
+  assert.deepEqual((await find("open")).sort(), names);
+  assert.deepEqual(await find("editor open recent"), ["editor__open_recent"]);
+  assert.deepEqual((await find("editor open")).sort(), ["editor__open", "editor__open_recent"]);
+  assert.deepEqual(await find("mcp files open"), ["mcp__files__open"]);
+  // An unmatched term should not turn a broad query into a false negative.
+  assert.ok((await find("open spreadsheet")).includes("editor__open"));
+  assert.match(String(search.description), /editor, mcp__files/u);
+  assert.doesNotMatch(String(search.description), /editor__open/u);
+});
+
 test("only a committed discovery exposes a deferred schema in a fresh ModelRun", async () => {
   const optional = withToolExposure(
     defineAgentTool(

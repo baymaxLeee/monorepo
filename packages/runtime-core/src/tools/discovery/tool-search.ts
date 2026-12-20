@@ -1,13 +1,13 @@
 import { asSchema, toolSearch } from "ai";
 
 import type { AgentToolManifest, AgentToolPolicy } from "../core/types.js";
-import { appendSchemaSearchText, rankToolSearch, type ToolSearchDocument } from "./tool-search-ranker.js";
+import { appendSchemaSearchText, createToolSearchIndex } from "./tool-search-ranker.js";
 
 const DEFAULT_TOOL_SEARCH_LIMIT = 8;
 
 function namespaceFor(name: string): string | undefined {
-  const segments = name.split("__");
-  return segments.length > 2 ? segments.slice(0, -1).join("__") : undefined;
+  const separator = name.lastIndexOf("__");
+  return separator > 0 ? name.slice(0, separator) : undefined;
 }
 
 export function createToolSearchManifest(deferred: readonly AgentToolManifest[] = []): AgentToolManifest {
@@ -19,9 +19,13 @@ export function createToolSearchManifest(deferred: readonly AgentToolManifest[] 
     source: "builtin",
   };
 
-  let documents: Promise<ToolSearchDocument[]> | undefined;
+  let index: Promise<ReturnType<typeof createToolSearchIndex>> | undefined;
   const search = async (query: string) => {
-    documents ??= Promise.all(
+    // Every hit becomes a declaration on subsequent steps. A qualified lookup
+    // already identifies one deferred tool and needs no schema scan.
+    const exact = availableTools.get(query.trim());
+    if (exact && namespaceFor(exact.name)) return [exact];
+    index ??= Promise.all(
       deferred.map(async (manifest) => {
         const parts = [
           typeof manifest.tool?.description === "string" ? manifest.tool.description : "",
@@ -36,10 +40,9 @@ export function createToolSearchManifest(deferred: readonly AgentToolManifest[] 
           namespaceText: namespaceFor(manifest.name),
         };
       }),
-    );
-    return rankToolSearch(query, await documents, DEFAULT_TOOL_SEARCH_LIMIT).map(({ name }) =>
-      availableTools.get(name)!,
-    );
+    ).then(createToolSearchIndex);
+    const rank = await index;
+    return rank(query, DEFAULT_TOOL_SEARCH_LIMIT).map(({ name }) => availableTools.get(name)!);
   };
   const definition = toolSearch({ maxResults: DEFAULT_TOOL_SEARCH_LIMIT });
   const availableTools = new Map(
@@ -54,7 +57,7 @@ export function createToolSearchManifest(deferred: readonly AgentToolManifest[] 
   );
   const sources = [...new Set(deferred.map(({ name }) => namespaceFor(name) ?? name))].sort();
   const description = sources.length
-    ? `${definition.description} Searchable capability sources in this turn: ${sources.join(", ")}.`
+    ? `${definition.description} Use an exact namespaced tool name to load it alone. Searchable sources: ${sources.join(", ")}.`
     : definition.description;
   return {
     name: "tool_search",
