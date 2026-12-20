@@ -9,7 +9,6 @@ export interface PersistedTurnRecoverySnapshot {
     /** Digest of the non-secret capability inputs used to rebuild instructions and the tool catalog. */
     readonly contextSourceDigest: string;
     readonly activeSkillName: string | null;
-    readonly clientCapabilities?: Readonly<Record<string, unknown>>;
     readonly instructions: TurnInstructionSnapshot | null;
     readonly providerBinding: {
       readonly id: string;

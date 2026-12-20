@@ -267,7 +267,6 @@ export class HostTransitions {
     },
   ) {
     const attemptId = input.attemptId ?? this.attemptId(input.callId);
-    const effectId = input.effectId ?? this.effectId(input.callId);
     const approvalAcceptedAtPlanStart =
       input.decision.type === "approval" &&
       (await this.session.load()).view.interactions[input.decision.interactionId]?.outcome === "accepted";
@@ -315,7 +314,6 @@ export class HostTransitions {
           if (!approvalAcceptedAtPlanStart) return { replayOf: exact.interactionId };
           return resumeApprovedExecution(view, {
             attemptId,
-            effectId,
             callId: input.callId,
             turnAttemptEpoch: this.turnAttemptEpoch,
           });
@@ -343,7 +341,6 @@ export class HostTransitions {
       }
       return planExecution(view, {
         attemptId,
-        effectId,
         decision: input.decision,
         plan,
         turnAttemptEpoch: this.turnAttemptEpoch,

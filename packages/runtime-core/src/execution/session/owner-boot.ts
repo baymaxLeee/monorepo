@@ -85,7 +85,7 @@ export async function admitTurnOwner(
   const turnId = turnIdForDelivery(session.sessionId, deliveryId);
   const regenerate = operation === "regenerate-message";
   const attempt = initialAttempt(physical, turnId, expectedRevision, regenerate ? "regenerate" : "delivery");
-  const { activeSkillName, clientCapabilities } = physical.recoverySnapshot.execution;
+  const { activeSkillName } = physical.recoverySnapshot.execution;
   const requestDigest = canonicalDigest({
     operation,
     messageId: messageId ?? null,
@@ -93,7 +93,6 @@ export async function admitTurnOwner(
     principal,
     source,
     activeSkillName,
-    clientCapabilities: clientCapabilities ?? null,
   });
 
   const claim = await session.startTurnAttempt(

@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { agentTools } from "@ui-sdk/core/agent";
-import { asSchema, generateText, tool, type Tool } from "ai";
+import { generateText, tool, type Tool } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { z } from "zod";
 
@@ -159,28 +158,6 @@ test("router finalization keeps direct, deferred, model-only, code-mode-only and
   assert.ok(router.activeTools.includes("tool_search"));
 });
 
-test("UI agent bridge tools are opt-in for a turn", async () => {
-  await using resources = new AsyncDisposableStack();
-  const ordinary = createPortableToolRegistry({ resources, delegation, webSearch });
-  assert.equal(
-    ordinary.manifests.some((manifest) => manifest.name === "snapshot"),
-    false,
-  );
-
-  const enabled = createPortableToolRegistry({ resources, delegation, webSearch, uiAgent: true });
-  for (const { name, description, inputSchema } of agentTools) {
-    const manifest = enabled.manifests.find((candidate) => candidate.name === name);
-    assert.ok(manifest?.tool);
-    assert.equal(manifest.tool.description, description);
-    assert.deepEqual(await asSchema(manifest.tool.inputSchema).jsonSchema, inputSchema);
-    assert.equal(manifest.tool.strict, false);
-    assert.equal(manifest.policy.trust, "private-untrusted");
-    assert.equal(manifest.policy.effect, name === "act" ? "write" : "read");
-    assert.equal(manifest.policy.execution, "client");
-    assert.equal(manifest?.policy.uiKind, "agent-ui");
-  }
-});
-
 test("the first model request advertises research strategies and searchable tools without their schemas", async () => {
   await using resources = new AsyncDisposableStack();
   const registry = createPortableToolRegistry({ resources, delegation, webSearch });
@@ -240,7 +217,7 @@ test("the first model request advertises research strategies and searchable tool
 
 test("child model catalogs reject root-only client capabilities", async () => {
   await using resources = new AsyncDisposableStack();
-  const registry = createPortableToolRegistry({ resources, delegation, webSearch, uiAgent: true });
+  const registry = createPortableToolRegistry({ resources, delegation, webSearch });
   const compiled = buildAgentToolRouter(registry.manifests, []);
   const child = emptySessionView();
   Object.assign(child.deliveries, {
@@ -267,12 +244,9 @@ test("child model catalogs reject root-only client capabilities", async () => {
     );
   }
   assert.ok(rootProjection.activeTools.includes("ask_user"));
-  for (const name of ["ask_user", "snapshot", "query", "act"]) {
-    assert.ok(rootProjection.activeTools.includes(name));
-    assert.ok(!childProjection.activeTools.includes(name));
-    assert.equal(childProjection.tools[name], undefined);
-    assert.ok(childProjection.rootOnlyToolNames.includes(name));
-  }
+  assert.ok(!childProjection.activeTools.includes("ask_user"));
+  assert.equal(childProjection.tools.ask_user, undefined);
+  assert.deepEqual(childProjection.rootOnlyToolNames, ["ask_user"]);
   assert.deepEqual(rootProjection.rootOnlyToolNames, []);
   assert.notEqual(childProjection.digest, rootProjection.digest);
 });

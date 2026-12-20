@@ -36,7 +36,7 @@ import type {
 } from "../hooks/useInteractionResponseController";
 
 export function isExecutionRequest(binding: InteractionPresentationBinding) {
-  return binding.status === "open" && binding.request.kind !== "question" && binding.request.kind !== "client-result";
+  return binding.status === "open" && binding.request.kind !== "question";
 }
 
 // Show argv boundaries even when an argument contains spaces or shell punctuation.
@@ -150,7 +150,6 @@ function ApprovalActions({
                 <ChevronDownIcon className="size-3" />
               </DropdownMenuTrigger>
               <DropdownMenuContent
-                data-agent-hidden
                 align="end"
                 side="top"
                 className="w-auto min-w-40 max-w-[min(19rem,90vw)] rounded-2xl"
@@ -180,7 +179,6 @@ function ApprovalActions({
                         <InfoIcon aria-hidden className="size-3.5" />
                       </TooltipTrigger>
                       <TooltipContent
-                        data-agent-hidden
                         side="left"
                         className="max-w-[min(20rem,90vw)] rounded-xl text-center text-sm whitespace-pre-wrap wrap-anywhere shadow-lg"
                       >
@@ -302,7 +300,7 @@ export function SessionApproval({
                     "max_output_tokens",
                   ].includes(key),
               )) && (
-              <details open={toolName === "act" || undefined} className="w-full text-xs">
+              <details className="w-full text-xs">
                 <summary className="cursor-pointer">{networkAccess ? "发起连接的操作" : "操作详情"}</summary>
                 <ToolJsonBlock value={input} />
               </details>

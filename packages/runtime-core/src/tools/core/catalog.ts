@@ -2,7 +2,6 @@ import type { FlexibleSchema } from "ai";
 
 import { createAgentToolManifests, type AgentToolPort } from "../delegation/agent-tools.js";
 import { createPlanningToolManifests } from "../interaction/plan.js";
-import { createUIAgentToolManifests } from "../interaction/ui-agent.js";
 import { createCodeModeManifest } from "../research/code-mode.js";
 import {
   createWebFetchManifest,
@@ -22,7 +21,6 @@ export interface PortableToolBindings<CONTEXT extends Record<string, unknown>> {
   contextSchema?: FlexibleSchema<CONTEXT>;
   webSearch(input: WebSearchInput, options: { abortSignal?: AbortSignal }): Promise<WebSearchOutput>;
   skillSource?: SkillSource | null;
-  uiAgent?: boolean;
 }
 
 /**
@@ -35,7 +33,6 @@ export function createPortableToolRegistry<CONTEXT extends Record<string, unknow
   contextSchema,
   webSearch,
   skillSource,
-  uiAgent = false,
 }: PortableToolBindings<CONTEXT>) {
   const webSearchManifest = createWebSearchManifest(webSearch);
   const webFetchManifest = createWebFetchManifest(resources);
@@ -46,7 +43,6 @@ export function createPortableToolRegistry<CONTEXT extends Record<string, unknow
       webFetchManifest,
       createCodeModeManifest(),
       ...createPlanningToolManifests(),
-      ...(uiAgent ? createUIAgentToolManifests() : []),
       ...createAgentToolManifests({
         port: delegation,
         ...(contextSchema ? { contextSchema } : {}),

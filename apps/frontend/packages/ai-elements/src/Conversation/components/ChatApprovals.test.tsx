@@ -302,7 +302,6 @@ test("rule approval displays the server's exact prefix and remains distinct from
   );
   expect(screen.getByRole("button", { name: "允许一次" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "更多批准选项" }));
-  expect(screen.getByRole("menu").hasAttribute("data-agent-hidden")).toBe(true);
   expect(screen.getAllByRole("menuitem")).toHaveLength(2);
   const rule = await screen.findByRole("menuitem", { name: "允许类似命令" });
   fireEvent.keyDown(screen.getByRole("menu"), { key: "End" });

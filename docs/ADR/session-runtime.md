@@ -62,11 +62,11 @@ Chat 继续向浏览器提供 `/conversations` 产品 API：
 - Chat 不持久化 messages、run journal、tool execution、Sandbox 或 Job；
 - Chat 负责产品授权并投影短期能力。Runtime 只得到去身份的模型与工具能力，向 Tools 出示独立工具授权。Tools 在 AI Gateway 验证并取得主体，按当前权限选择媒体模型。
 
-[Canvas](../微服务/canvas.md) 在自己的库内按画布唯一绑定一条根会话，所有授权协作者共享历史和会话设置。首次发送才预留绑定。Canvas 不读写 Chat 会话、记忆或反馈。两个宿主共用 [Session HTTP 适配层](../../apps/backend/libs/inner-api-go/sessionhost)，各自负责授权和数据库事务。HTTP 路由接收请求并转发事件流。Chat 用例授权后返回会话绑定，只在 Runtime 确认新轮次时记录活跃时间。Canvas 由用例确定画布与会话归属。创建、分叉和读取均由装配时注入的会话接口调用。Runtime 只接受已配置产品的 workload 令牌，单独启用任一产品即可运行。未配置的产品不能接入或发起续签。Chat 根 ID 是十六进制字符串，Canvas 根 ID 使用 `cv` 加 30 位十六进制字符。根路由校验调用产品，子任务通过所属根进行授权。只有 Canvas 能启用页面工具。恢复与模型切换通过所属产品重新取得授权，Canvas 使用发起工作的用户身份并重新检查项目权限。
+[Canvas](../微服务/canvas.md) 在自己的库内按画布唯一绑定一条根会话，所有授权协作者共享历史和会话设置。首次发送才预留绑定。Canvas 不读写 Chat 会话、记忆或反馈。两个宿主共用 [Session HTTP 适配层](../../apps/backend/libs/inner-api-go/sessionhost)，各自负责授权和数据库事务。HTTP 路由接收请求并转发事件流。Chat 用例授权后返回会话绑定，只在 Runtime 确认新轮次时记录活跃时间。Canvas 由用例确定画布与会话归属。创建、分叉和读取均由装配时注入的会话接口调用。Runtime 只接受已配置产品的 workload 令牌，单独启用任一产品即可运行。未配置的产品不能接入或发起续签。Chat 根 ID 是十六进制字符串，Canvas 根 ID 使用 `cv` 加 30 位十六进制字符。根路由校验调用产品，子任务通过所属根进行授权。恢复与模型切换通过所属产品重新取得授权，Canvas 使用发起工作的用户身份并重新检查项目权限。
 
 Chat 与 Runtime 分别提交各自的 PostgreSQL 事务。创建和分叉按原请求键重试，Chat 从预留记录读取请求并绑定 Runtime 返回的 Session。删除先将本地映射置为 `deleting`，收到 Runtime 的 2xx 或 404 后才删除映射。远端结果未知时保留意图并记录错误，同一请求可以继续处理。这些顺序由 [Chat 用例](../../apps/backend/services/chat/internal/application/service.go)和[失败与重试测试](../../apps/backend/services/chat/internal/application/service_saga_test.go)约束。
 
-手动标题优先于 Runtime 自动标题。自动标题取首条消息的文本或附件名，最多 80 个 Unicode 码点。Runtime 的 Session 投影随 journal 提交一起持久化。标题先写入 journal，再通知订阅者。产品宿主在每次 Agent run 前解析业务资源、模型、skills 与 plugins，把结果投影为 tenant-neutral 的 `TurnCapabilities = { provider, media, plugins, skills, memories, client? }`；其中 `memories` 只是上层已授权内容的冻结投影，不携带用户身份，`client` 只声明该 Turn 可用的非授权性浏览器执行端（例如可信顶层页面的 UI SDK bridge）。Runtime 只冻结并消费这份执行 capability，不把 `project_id`、`canvas_id` 或其他业务 binding 升级为 Session 元数据。产品 conversation 的创建/删除/查询始终经上层已授权映射，禁止直接信任客户端传入的 `runtime_session_id`。
+手动标题优先于 Runtime 自动标题。自动标题取首条消息的文本或附件名，最多 80 个 Unicode 码点。Runtime 的 Session 投影随 journal 提交一起持久化。标题先写入 journal，再通知订阅者。产品宿主在每次 Agent run 前解析业务资源、模型、skills 与 plugins，把结果投影为 tenant-neutral 的 `TurnCapabilities = { provider, media, plugins, skills, memories }`；其中 `memories` 只是上层已授权内容的冻结投影，不携带用户身份。Runtime 只冻结并消费这份执行 capability，不把 `project_id`、`canvas_id` 或其他业务 binding 升级为 Session 元数据。产品 conversation 的创建/删除/查询始终经上层已授权映射，禁止直接信任客户端传入的 `runtime_session_id`。
 
 Runtime PostgreSQL 使用 [`v1.0.0.0` 基线](../../apps/backend/services/runtime/migrations)，Desktop 用 `LocalJournal.installSchema` 初始化新 SQLite 文件。共享契约版本为 11。执行库不提供旧结构的读取或回填路径。Desktop 核验文件应用标识与版本，发现不兼容库时保留原文件并报错。
 

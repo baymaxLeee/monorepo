@@ -12,15 +12,7 @@ export type InteractionSubject =
   | { readonly taskId: string }
   | { readonly responseId: string };
 
-const interactionKinds = [
-  "approval",
-  "network-approval",
-  "permission-grant",
-  "question",
-  "client-result",
-  "sign-in",
-  "budget",
-] as const;
+const interactionKinds = ["approval", "network-approval", "permission-grant", "question", "sign-in", "budget"] as const;
 export type InteractionKind = (typeof interactionKinds)[number];
 
 export interface ApprovalBinding {

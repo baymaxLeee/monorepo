@@ -4,7 +4,6 @@ import { isToolUIPart } from "ai";
 import { type ComponentProps, type Ref, memo, useDeferredValue, useEffect, useMemo, useRef } from "react";
 
 import type { ChatUIMessage } from "../lib/chat-message";
-import { isPendingPageTool } from "../lib/conversation-messages";
 import { SessionGeneratingContext } from "../lib/session-host";
 import { AgentTreeObserver } from "./AgentTreeView";
 import { createSnapshotTailProjection } from "./chat-render-cache";
@@ -17,7 +16,6 @@ type ChatStreamProps = Omit<ComponentProps<typeof ChatTranscript>, "messages" | 
   resume?: boolean;
   scrollRef?: Ref<ChatTranscriptHandle>;
   onStatusChange: (status: Chat<ChatUIMessage>["status"]) => void;
-  onPageToolWaiting?: (waiting: boolean) => void;
   onActivePlanChange?: (plan: ActiveTodoList | null) => void;
   onPendingInputsDelivered?: (ids: ReadonlySet<string>) => void;
 };
@@ -66,7 +64,6 @@ export const ChatStreamContent = memo(function ChatStreamContent({
   chat,
   resume = false,
   onStatusChange,
-  onPageToolWaiting,
   onActivePlanChange,
   onPendingInputsDelivered,
   scrollRef,
@@ -95,14 +92,6 @@ export const ChatStreamContent = memo(function ChatStreamContent({
     [],
   );
   const deliveredSteeringIds = projectDeliveredSteeringIds(messages);
-  const last = messages.at(-1);
-  const waiting =
-    !!onPageToolWaiting &&
-    last?.role === "assistant" &&
-    last.parts.some((part) => isToolUIPart(part) && isPendingPageTool(part));
-  useEffect(() => {
-    onPageToolWaiting?.(waiting);
-  }, [onPageToolWaiting, waiting]);
   const pendingInputsDeliveredCallback = useRef(onPendingInputsDelivered);
   useEffect(() => {
     pendingInputsDeliveredCallback.current = onPendingInputsDelivered;

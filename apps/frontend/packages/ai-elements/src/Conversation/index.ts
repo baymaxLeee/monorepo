@@ -9,7 +9,7 @@ export {
   type ChatUIMessage,
 } from "./lib/chat-message";
 export { nextSessionSettingsNotice } from "./lib/runtime-status";
-export { isClientTool, validateChatMessages } from "./lib/conversation-messages";
+export { validateChatMessages } from "./lib/conversation-messages";
 export {
   type InteractionPresentationBinding,
   type InteractionResponseCommand,

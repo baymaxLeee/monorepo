@@ -30,8 +30,6 @@ import { latestAssetReview } from "@/utils/assetReview";
 import t from "@/utils/i18n";
 
 import { createResourceFromExistingAsset } from "../resources/domain/actions";
-import { createCanvasBridge, useWebMCPRegistration } from "./agent/bridge";
-import { BrowserActionDialog } from "./agent/BrowserActionDialog";
 import { MaterialMatchButton } from "./assetMatching/MaterialMatchButton";
 import { useMaterialMatching } from "./assetMatching/useMaterialMatching";
 import { CanvasBoard, type CanvasBoardHandle } from "./canvas/CanvasBoard";
@@ -125,8 +123,6 @@ export default function StudioPage() {
 }
 
 function StudioContent() {
-  const [page] = useState(createCanvasBridge);
-  useWebMCPRegistration(page);
   const navigate = useNavigate();
   const { projectId = "", canvasId = "" } = useParams();
   const { abortUploadAllFiles, abortUploadFile, customRequest } = useSilentUploadAsset();
@@ -2340,7 +2336,7 @@ function StudioContent() {
                 />
               </div>
               <div className="min-h-0 flex-1">
-                <CanvasConversation page={page} projectId={projectId} canvasId={canvasId} />
+                <CanvasConversation projectId={projectId} canvasId={canvasId} />
               </div>
             </aside>
           ) : null}
@@ -2366,7 +2362,6 @@ function StudioContent() {
           />
         ) : null}
       </div>
-      <BrowserActionDialog bridge={page} />
     </section>
   );
 }

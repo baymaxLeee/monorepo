@@ -180,7 +180,7 @@ export function MCPAppView({ view }: { view: NonNullable<ReturnType<typeof readM
         sandbox={height ? { ...sandbox, style: { height, maxHeight: "75vh" } } : sandbox}
       />
       {suggestion && (
-        <div data-agent-hidden className="space-y-2 rounded-md border p-3 text-sm">
+        <div className="space-y-2 rounded-md border p-3 text-sm">
           <p>
             {suggestion.kind === "message"
               ? "此应用建议在对话中追问"

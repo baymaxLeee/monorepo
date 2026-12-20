@@ -134,15 +134,7 @@ export const chatDataPartSchemas = {
       status: z.enum(["open", "settled"]),
       request: z
         .object({
-          kind: z.enum([
-            "approval",
-            "network-approval",
-            "permission-grant",
-            "question",
-            "client-result",
-            "sign-in",
-            "budget",
-          ]),
+          kind: z.enum(["approval", "network-approval", "permission-grant", "question", "sign-in", "budget"]),
           prompt: z.string(),
           proposedExecPolicyAmendment: z
             .object({ command: z.array(z.string().min(1)).min(1) })

@@ -31,7 +31,6 @@ export const interactionResponseRequest = z.strictObject({
 export const historyRequest = z.strictObject({
   id: z.uuid(),
   expectedLeaf: messageReference,
-  clientCapabilities: z.strictObject({ uiAgent: z.literal("ui-sdk").optional() }).optional(),
   action: z.discriminatedUnion("type", [
     z.strictObject({
       type: z.literal("edit"),

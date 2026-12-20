@@ -45,13 +45,12 @@ if (process.isMainFrame && expected && location.origin === decodeURIComponent(ex
     setFeedback: (id, target, rating) => call("setFeedback", { id, target, rating }),
     getSession: (id, cursor) => call("get", { id, cursor }),
     forkSession: (id, target) => call("forkSession", { id, target }),
-    changeHistory: (id, expectedLeaf, action, clientCapabilities) =>
-      call("changeHistory", { id, expectedLeaf, action, clientCapabilities }),
+    changeHistory: (id, expectedLeaf, action) => call("changeHistory", { id, expectedLeaf, action }),
     callAppTool: (id, requestId, toolCallId, name, args) =>
       call("callAppTool", { id, requestId, toolCallId, name, args }),
     cancelAppCall: (id, requestId) => call("cancelAppCall", { id, requestId }),
     openStream: (id) => call("openStream", id),
-    send: (id, parts, messageId, clientCapabilities) => call("send", { id, parts, messageId, clientCapabilities }),
+    send: (id, parts, messageId) => call("send", { id, parts, messageId }),
     submitInteractionResponse: (id, command) => call("submitInteractionResponse", { id, command }),
     submitRunInput: (id, expectedTurnId, parts, messageId, mode) =>
       call("submitRunInput", { id, expectedTurnId, parts, messageId, mode }),

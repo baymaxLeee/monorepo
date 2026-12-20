@@ -47,7 +47,6 @@ import { toolCompleted } from "../../tools/core/outcome.js";
 import { estimateReviewTokens } from "../../tools/guardian/prompt.js";
 import { collectTranscript } from "../../tools/guardian/transcript.js";
 import { createInteractionToolManifests } from "../../tools/interaction/ask-user.js";
-import { createUIAgentToolManifests } from "../../tools/interaction/ui-agent.js";
 import type { ExecutionPlane, ToolPlan } from "../../tools/orchestrator.js";
 import { createWebFetchManifest } from "../../tools/research/web.js";
 import { TurnServices } from "../../unified-exec/turn-services.js";
@@ -1374,8 +1373,8 @@ test("length truncation rejects every local and client Call before admission and
       fact("turn.started", { turnId: "turn-1", cause: { policy: "test" }, follows: null }),
     ]),
   );
-  const tools = manifestsToTools([...createInteractionToolManifests(), ...createUIAgentToolManifests()]);
-  const local = ["bash", "spawn_agent", "ask_user", "snapshot"];
+  const tools = manifestsToTools(createInteractionToolManifests());
+  const local = ["bash", "spawn_agent", "ask_user"];
   const owner = execution(session);
   for (let stepNumber = 0; stepNumber < 4; stepNumber++) {
     const action = driveKernel((await session.load()).view);

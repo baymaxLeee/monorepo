@@ -38,7 +38,7 @@ Studio 通过 `/api/canvas-server` 访问助手。打开时 `GET /projects/{proj
 释放数据库锁后调用 Runtime。只有当前令牌能确认绑定，确认成功才清除初始化参数并对读取方可见。
 并发请求等待读取结果。失败释放或租约过期后，接手者复用同一请求 ID 和原始参数，覆盖远端成功但响应丢失的情况。附件上传或首次消息提交中断时可能已有一条空会话。
 
-`/conversations/{id}` 及其子资源每次重新查找有效项目和画布并校验权限。协作者共用历史、模型和审批档位。打开助手读取 Runtime 消息和未解决的交互，活动 Turn 可通过 [SSE 续流](../ADR/chat-stream-resumption.md)。已空闲的页面没有跨设备新消息通知。只有原始提交页面执行本轮页面工具。画布或项目软删除后拒绝访问，画布物理删除时级联移除绑定。此流程不清除 Runtime journal。
+`/conversations/{id}` 及其子资源每次重新查找有效项目和画布并校验权限。协作者共用历史、模型和审批档位。打开助手读取 Runtime 消息和未解决的交互，活动 Turn 可通过 [SSE 续流](../ADR/chat-stream-resumption.md)。已空闲的页面没有跨设备新消息通知。画布或项目软删除后拒绝访问，画布物理删除时级联移除绑定。此流程不清除 Runtime journal。
 
 ## Agent MCP surface
 

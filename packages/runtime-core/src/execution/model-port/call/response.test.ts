@@ -3,7 +3,6 @@ import test from "node:test";
 
 import { manifestsToTools } from "../../../tools/core/manifest.js";
 import { createInteractionToolManifests } from "../../../tools/interaction/ask-user.js";
-import { createUIAgentToolManifests } from "../../../tools/interaction/ui-agent.js";
 import { recordModelResult, type ModelStepEvent } from "./response.js";
 
 test("delegation wait and interrupt calls are recorded as control capabilities", () => {
@@ -29,7 +28,7 @@ test("delegation wait and interrupt calls are recorded as control capabilities",
 });
 
 test("child model results reject root-only client tools without opening an Interaction", () => {
-  const tools = manifestsToTools([...createInteractionToolManifests(), ...createUIAgentToolManifests()]);
+  const tools = manifestsToTools(createInteractionToolManifests());
   const event = {
     content: [
       {
@@ -69,7 +68,7 @@ test("child model results reject root-only client tools without opening an Inter
     event,
     { reasoningIds: () => [], file: () => undefined } as never,
     tools,
-    ["ask_user", "snapshot", "query", "act"],
+    ["ask_user"],
   );
 
   const rootPart = root.parts?.[0];
@@ -87,29 +86,5 @@ test("child model results reject root-only client tools without opening an Inter
       message: "ask_user can only be used by the root agent",
     });
     assert.equal(childPart.interaction, undefined);
-  }
-
-  const ui = recordModelResult(
-    "child-session",
-    "child-turn",
-    1,
-    {
-      content: [{ type: "tool-call", toolCallId: "call-snapshot", toolName: "snapshot", input: {} }],
-      finishReason: "tool-calls",
-      response: { id: "generation-2" },
-      usage: {},
-    } as ModelStepEvent,
-    { reasoningIds: () => [], file: () => undefined } as never,
-    tools,
-    ["ask_user", "snapshot", "query", "act"],
-  );
-  const uiPart = ui.parts?.[0];
-  assert.equal(uiPart?.type, "call");
-  if (uiPart?.type === "call") {
-    assert.deepEqual(uiPart.call.inputError, {
-      code: "ROOT_CAPABILITY_RESTRICTED",
-      message: "snapshot can only be used by the root agent",
-    });
-    assert.equal(uiPart.interaction, undefined);
   }
 });

@@ -44,7 +44,6 @@ import {
   localRecoverySnapshot,
   type LocalRecoveryCapabilities,
   validateLocalRecoverySnapshot,
-  restoreLocalRecoverySnapshot,
 } from "./recovery-snapshot";
 import type { LocalWorkspaces } from "./workspace";
 
@@ -163,7 +162,6 @@ export class LocalKernelHost implements SessionRuntimeHost {
     if (input.preparedCapabilities && input.recoveryBoundary) {
       throw new Error("Local Host cannot combine fresh admission capabilities with a recovery boundary");
     }
-    if (input.recoveryBoundary) restoreLocalRecoverySnapshot(input.sessionSnapshot, input.recoveryBoundary.snapshot);
     const settings = input.recoveryBoundary
       ? input.journal.settings(input.sessionSnapshot.id, input.recoveryBoundary.settingsRevision)
       : (input.preparedCapabilities?.settings ?? input.latestSettings());
@@ -179,7 +177,7 @@ export class LocalKernelHost implements SessionRuntimeHost {
       (await resolveLocalPlugins(frozenPluginSnapshot, input.resolvePlugins, input.signal));
     const recoveryCapabilities = { provider: config, plugins: toPersistedTurnPluginSnapshot(snapshot) };
     const admitted = input.preparedCapabilities?.recoverySnapshot ?? input.recoveryBoundary?.snapshot;
-    if (admitted) validateLocalRecoverySnapshot(input.sessionSnapshot, admitted, recoveryCapabilities);
+    if (admitted) validateLocalRecoverySnapshot(admitted, recoveryCapabilities);
     if (!frozenPluginSnapshot)
       input.journal.saveTurnPluginSnapshot({
         sessionId: input.sessionSnapshot.id,
@@ -194,7 +192,6 @@ export class LocalKernelHost implements SessionRuntimeHost {
       resources: acquired,
       delegation: input.delegation,
       webSearch: input.webSearch,
-      uiAgent: input.sessionSnapshot.clientCapabilities?.uiAgent === "ui-sdk",
       skillSource: {
         skills: pluginSet.skills.map(({ pluginId, name, description, loadBody }) => {
           if (!loadBody) throw new Error("Missing local skill body: " + name);
@@ -401,7 +398,6 @@ export class LocalKernelHost implements SessionRuntimeHost {
       settingsRevision: settings.revision,
       ...binding,
       snapshot: localRecoverySnapshot(
-        this.#input.sessionSnapshot,
         this.#input.operation,
         {
           provider: this.#config,

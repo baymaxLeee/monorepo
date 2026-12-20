@@ -20,6 +20,7 @@ export function createConversationTransport<MESSAGE extends UIMessage>(
         trigger === "submit-message" && messageId ? messages.find((message) => message.id === messageId) : undefined;
       const requestId = typeof body?.request_id === "string" ? body.request_id : randomId().replaceAll("-", "");
       const message = targetedMessage ?? messages.at(-1);
+      if (trigger === "submit-message" && message?.role !== "user") throw new Error("需要用户消息");
       const requestBody = {
         ...body,
         id,

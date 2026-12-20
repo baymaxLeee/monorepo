@@ -64,7 +64,6 @@ func RuntimeRunBody(product Binding, body map[string]any, capabilities TurnCapab
 		}
 		result["message"] = projected
 	}
-	delete(result, "client_capabilities")
 	delete(result, "host_context")
 	delete(result, "capabilities")
 	delete(result, "plugin_activations")

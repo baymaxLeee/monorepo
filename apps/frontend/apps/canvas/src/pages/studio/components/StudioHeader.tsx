@@ -10,8 +10,6 @@ import {
   AlertDialogTrigger,
   Button,
 } from "@repo/design-system";
-import { definePrimitive } from "@ui-sdk/core";
-import { createParts } from "@ui-sdk/react/primitive";
 import {
   History as IconAgentHistory,
   PackageOpen as IconBatchExport,
@@ -25,44 +23,10 @@ import {
 import { ActionButton } from "@/components/ActionButton";
 import t from "@/utils/i18n";
 
-import { idleAction, studioAction } from "../agent/studioAction";
 import type { StudioView } from "../domain/types";
 import { useStudioStore } from "../store";
 
 import styles from "./StudioHeader.module.css";
-
-type ViewControl = {
-  value: StudioView;
-  shotCount: number;
-  disabled: boolean;
-  changeView: (view: StudioView) => Promise<boolean> | boolean | void;
-};
-const signatures = { setView: "[view: canvas|storyboard]" };
-const viewState = ({ value, shotCount, disabled }: ViewControl) => ({
-  value,
-  shotCount,
-  disabled,
-  signatures,
-});
-const viewPrimitive = definePrimitive({
-  name: "studio-view",
-  options: { value: "string", shotCount: "number", disabled: "boolean", changeView: "action" },
-  state: (options: ViewControl) => ({ ...viewState(options), ...idleAction }),
-  sync: viewState,
-  controlled: ["value", "shotCount", "signatures"],
-  agent: { actions: ["setView"] },
-  api: ({ options, store }) => ({
-    setView: studioAction(store, async (next: unknown) => {
-      if (next !== "canvas" && next !== "storyboard") throw new Error(t("未知视图"));
-      const current = options();
-      if (current.disabled || (current.value !== next && !(await current.changeView(next)))) {
-        throw new Error(t("视图切换未完成"));
-      }
-    }),
-  }),
-  slots: (slot) => ({ root: slot({}) }),
-});
-const { Root: StudioViewControl } = createParts(viewPrimitive, { root: "div" });
 
 export function StudioHeader({
   composable,
@@ -93,7 +57,7 @@ export function StudioHeader({
   onOpenExportHistory: () => void;
   onToggleChat: () => void;
   chatOpen?: boolean;
-  onViewChange?: ViewControl["changeView"];
+  onViewChange?: (view: StudioView) => void;
 }) {
   const assetsOpen = useStudioStore((state) => state.assetsPanelOpen);
   const view = useStudioStore((state) => state.studioView);
@@ -123,15 +87,7 @@ export function StudioHeader({
           </Button>
           <h1 className={styles.projectTitle}>{title}</h1>
         </div>
-        <StudioViewControl
-          className={styles.viewSwitch}
-          aria-label={t("创作视图")}
-          data-agent-confirm={t("切换并保存画布视图")}
-          value={view}
-          disabled={viewChanging}
-          shotCount={shotCount}
-          changeView={onViewChange}
-        >
+        <div role="group" className={styles.viewSwitch} aria-label={t("创作视图")}>
           <Button
             variant="ghost"
             aria-label={view === "canvas" ? t("画布") : t("切换到画布")}
@@ -156,7 +112,7 @@ export function StudioHeader({
             <IconStoryboardMode aria-hidden className={styles.viewIcon} strokeWidth={1.5} />
             {view === "storyboard" ? t("故事板") : null}
           </Button>
-        </StudioViewControl>
+        </div>
       </div>
 
       <div className={styles.actions}>

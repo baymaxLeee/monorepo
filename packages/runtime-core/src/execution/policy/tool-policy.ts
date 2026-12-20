@@ -150,14 +150,7 @@ export class ToolPolicy {
         requirement: readOnly || closedWrite ? allowed : this.prompt("tool may cause an external side effect"),
       };
     }
-    if (policy?.execution === "client" && policy.effect !== "read" && policy.effect !== "none")
-      return {
-        category: "external-side-effect",
-        requirement: this.prompt("允许助手执行这组页面操作吗？"),
-        once: true,
-      };
-    if (policy?.execution === "client" || policy?.capability === "interaction")
-      return { category: "external-side-effect", requirement: allowed };
+    if (policy?.capability === "interaction") return { category: "external-side-effect", requirement: allowed };
     const category = "external-side-effect";
     if (!policy || policy.effect === "unknown" || policy.effect === "destructive")
       return {

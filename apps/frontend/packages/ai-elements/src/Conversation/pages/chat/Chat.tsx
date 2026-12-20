@@ -18,7 +18,6 @@ import type { ChatUIMessage } from "../../lib/chat-message";
 import { validateConversationMessages } from "../../lib/conversation-messages";
 import { buildUserFilePart } from "../../lib/file-parts";
 import { createMCPAppContext } from "../../lib/mcp-app-context";
-import type { ClientToolExecutor } from "../../lib/page-tools";
 import { type ConversationFile, type ReasoningEffort, useConversationProduct } from "../../lib/product";
 import type { ReportImages } from "../../lib/report-images";
 import { useChatStore } from "../../store/useChatStore";
@@ -30,13 +29,11 @@ export type ExternalChatRequest = { id: string; parts: ChatUIMessage["parts"] };
 export function ChatSession({
   conversationId: id,
   externalRequest,
-  clientToolExecutor,
   onFork,
   feedbackStore,
 }: {
   conversationId: string;
   externalRequest?: ExternalChatRequest | null;
-  clientToolExecutor?: ClientToolExecutor;
   onFork?: (messageId: string) => Promise<void>;
   feedbackStore?: FeedbackStore;
 }) {
@@ -149,13 +146,12 @@ export function ChatSession({
     retryRequest,
     stopRun,
     selectHistory,
-  } = useConversationChat(id, clientToolExecutor);
+  } = useConversationChat(id);
   const { sendMessage, regenerate } = chat;
-  const [pageToolWaiting, setPageToolWaiting] = useState(false);
   const [status, setStatus] = useState<typeof chat.status>(chat.status);
   const runActive = status === "streaming" || status === "submitted";
   const canAppend = runActive || Boolean(activeRunId);
-  const busy = pageToolWaiting || !historyReady || historyMutationPending || canAppend;
+  const busy = !historyReady || historyMutationPending || canAppend;
   const updateModelBinding = useCallback(
     async (providerId: string, effort: ComposerReasoningEffort) => {
       await api.updateConversationModel(id, {
@@ -373,7 +369,6 @@ export function ChatSession({
       readHistory={readHistory}
       pendingInputs={pendingInputs}
       interactionController={interactionController}
-      onPageToolWaiting={setPageToolWaiting}
       onPendingInputsDelivered={acknowledgeDeliveredRunInputs}
       scrollRef={conversationScrollRef}
       onStatusChange={setStatus}

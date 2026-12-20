@@ -379,14 +379,10 @@ test("a reader stalled during snapshot replay cannot accumulate an unlimited tai
   }, /fell behind/);
 });
 
-test("an active page-tool POST cannot give a duplicate submitter a second execution stream", async () => {
+test("a duplicate POST subscribes to the same active attempt", async () => {
   const active = registerActiveRunStream("ui-session", "ui-run", 1n);
   try {
-    const observer = duplicateActiveRunResponse("ui-session", "ui-run", 1n, true);
-    assert.equal(observer.status, 409);
-    assert.equal(observer.headers.get("x-agent-run-state"), "active-detached");
-    assert.equal(observer.headers.get("x-agent-attempt-epoch"), "1");
-    const ordinary = duplicateActiveRunResponse("ui-session", "ui-run", 1n, false);
+    const ordinary = duplicateActiveRunResponse("ui-session", "ui-run", 1n);
     assert.equal(ordinary.status, 200);
     assert.equal(ordinary.headers.get("x-agent-attempt-epoch"), "1");
     await ordinary.body?.cancel();
@@ -395,7 +391,7 @@ test("an active page-tool POST cannot give a duplicate submitter a second execut
   }
 });
 
-test("a reader attached before journal replay receives the whole prefix and the next page call", async () => {
+test("a reader attached before journal replay receives the whole prefix and the next tool call", async () => {
   const active = new ActiveRunStream("session", "turn", 9n);
   const response = activeRunStreamResponse(active);
   const stalled = active.subscribe().getReader();
@@ -423,11 +419,11 @@ test("a reader attached before journal replay receives the whole prefix and the 
         writer.write({ type: "text-start", id });
         writer.write({ type: "text-delta", id, delta: "done" });
         writer.write({ type: "text-end", id });
-        writer.write({ type: "tool-input-available", toolCallId: id, toolName: "act", input: {} });
+        writer.write({ type: "tool-input-available", toolCallId: id, toolName: "read_file", input: {} });
         writer.write({ type: "tool-output-available", toolCallId: id, output: index === 3 ? "x".repeat(90000) : "ok" });
       }
       await setImmediate();
-      writer.write({ type: "tool-input-available", toolCallId: "pending", toolName: "act", input: {} });
+      writer.write({ type: "tool-input-available", toolCallId: "pending", toolName: "read_file", input: {} });
       writer.write({ type: "finish", finishReason: "tool-calls" });
     },
   });

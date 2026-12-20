@@ -182,11 +182,6 @@ export function ChatToolPart({
           state={hasError ? "output-error" : part.state}
         />
         <ToolContent>
-          {kind === "agent-ui" && part.state === "input-available" && (
-            <p className="text-sm text-muted-foreground">
-              等待发起操作的页面回传结果。若已刷新，请核对页面状态后停止本轮。
-            </p>
-          )}
           {part.state === "input-available" &&
           askUserInput &&
           interactionResponseState !== "idle" ? null : part.state === "input-available" &&

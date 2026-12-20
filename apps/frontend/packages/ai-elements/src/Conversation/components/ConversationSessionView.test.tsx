@@ -53,7 +53,7 @@ vi.mock("./ChatStream", () => ({
               });
           }}
         >
-          回答客户端工具
+          回答问题
         </button>
         <button
           type="button"
@@ -183,7 +183,7 @@ test("submits client answers and approvals through the shared Interaction port",
     />,
   );
 
-  fireEvent.click(screen.getByRole("button", { name: "回答客户端工具" }));
+  fireEvent.click(screen.getByRole("button", { name: "回答问题" }));
   await waitFor(() =>
     expect(submitInteractionResponse).toHaveBeenCalledWith({
       sourceSessionId: "session",

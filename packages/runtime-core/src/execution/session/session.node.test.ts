@@ -427,148 +427,6 @@ test("accepted request_permissions executes its grant after approval in the resp
   assert.equal(store.commits.length, commitCount + 1);
 });
 
-test("client result admission settles its claimed Effect, Attempt and Call in one commit", async () => {
-  const action = { steps: [{ ref: "picker", action: "setValue", args: ["A"] }] };
-  const receipt = {
-    ok: true,
-    steps: [{ step: 0, ref: "picker", warning: "Ambiguous label" }],
-    appeared: [],
-    values: {},
-  };
-  for (const { name, input, data, failed } of [
-    { name: "snapshot", input: {}, data: [], failed: false },
-    { name: "snapshot", input: {}, data: [], failed: true },
-    { name: "act", input: action, data: receipt, failed: false },
-  ]) {
-    const store = new MemoryStore();
-    const session = new StoredRuntimeSession("session", store);
-    await session.transition({ commitId: "open", at: "2026-12-02T00:00:00.000Z" }, () =>
-      transition([
-        fact("session.started", {}),
-        fact("delivery.admitted", { deliveryId: "requester", principal: { type: "user", id: "user" } }),
-        fact("turn.started", { turnId: "turn", follows: null, cause: { deliveryId: "requester" } }),
-        fact("delivery.consumed", { deliveryId: "requester", turnId: "turn", parts: [] }),
-        callRequested({
-          callId: "client",
-          owner: { turnId: "turn" },
-          capability: { kind: "tool", name },
-          input,
-          catalogRevision: "catalog",
-          executionOwner: "client",
-          ordinal: 0,
-        }),
-      ]),
-    );
-    const execution = new HostTransitions(
-      session.forTurnAttempt("turn", 1),
-      "turn",
-      1,
-      "catalog",
-      "policy",
-      "browser",
-      "workspace",
-      "ask-for-approval",
-      {
-        id: "test",
-        workspace: {
-          root: "/workspace",
-          access: "read-write",
-          isolation: "direct",
-          persistence: "host",
-          externalSources: "unavailable",
-        },
-        network: { access: "disabled", protocols: [] },
-        process: { shell: true, lifetime: "session", backgroundServices: "session-scoped" },
-        guidance: { delivery: "Use workspace links." },
-        permissions: { profileId: "browser", enforcement: "managed", authorizationMode: "ask-for-approval" },
-      },
-    );
-    const plan = {
-      callId: "client",
-      authority: {},
-      action: {},
-      operationId: "client",
-      policy: "policy",
-      effectClass: name === "act" ? ("write" as const) : ("read" as const),
-    };
-    const beforeAdmission = store.commits.length;
-    await execution.startCallExecution(plan);
-    assert.equal(store.commits.length, beforeAdmission + 1);
-    const before = (await session.load()).view;
-    const interaction = Object.values(before.interactions)[0];
-    const attempt = Object.values(before.attempts)[0];
-    const effect = Object.values(before.effects)[0];
-    const response: InteractionResponseCommand = {
-      interactionId: interaction.interactionId,
-      subjectRevision: interaction.subjectRevision,
-      idempotencyKey: "result",
-      value: {
-        data: failed
-          ? { ok: false, status: "failed", error: { message: "page closed" } }
-          : { ok: true, status: "completed", data },
-      },
-    };
-    const delivery = { principal: { type: "user" as const, id: "user" }, source: { channel: "test" } };
-    const count = store.commits.length;
-    await assert.rejects(
-      session.respondToInteraction(
-        {
-          ...response,
-          value: {
-            data: {
-              ok: true,
-              status: "completed",
-              data: name === "act" ? { ...receipt, steps: [{ ...receipt.steps[0], warning: 42 }] } : "invalid snapshot",
-            },
-          },
-        },
-        delivery,
-      ),
-      /客户端工具响应无效/,
-    );
-    assert.equal(store.commits.length, count);
-    assert.equal(store.attempts.length, 0);
-    assert.throws(
-      () =>
-        resolveInteractionResponse(
-          { ...before, effects: { [effect.effectId]: { ...effect, status: "settled", outcome: "unknown" } } },
-          { ...response, responseId: "response", deliveryId: "delivery" },
-        ),
-      /does not own the claimed execution/,
-    );
-    await session.respondToInteraction(response, delivery);
-    const after = (await session.load()).view;
-    assert.equal(store.commits.length, count + 1);
-    await assert.rejects(
-      session.respondToInteraction(
-        {
-          ...response,
-          value: {
-            data: { ok: true, status: "completed", data: [{ ref: "other", component: "button", actions: [] }] },
-          },
-        },
-        delivery,
-      ),
-      /idempotency key was reused/,
-    );
-    assert.equal(after.interactions[interaction.interactionId]?.status, "settled");
-    assert.equal(after.effects[effect.effectId]?.outcome, failed ? "failed" : "completed");
-    assert.equal(after.attempts[attempt.attemptId]?.outcome, failed ? "failed" : "completed");
-    assert.equal(after.calls.client?.outcome, failed ? "failed" : "completed");
-    assert.deepEqual(
-      after.calls.client?.modelOutput,
-      failed ? { type: "error-text", value: "page closed" } : { type: "json", value: data },
-    );
-    assert.equal((await session.respondToInteraction(response, delivery)).type, "replayed");
-    assert.equal(store.commits.length, count + 1);
-    await assert.rejects(
-      session.respondToInteraction({ ...response, idempotencyKey: "late" }, delivery),
-      RuntimeInteractionResponseStaleError,
-    );
-    assert.equal(store.attempts.length, 0);
-  }
-});
-
 test("RuntimeSession cascades terminal ownership before the host sees the commit", async () => {
   const store = new MemoryStore();
   const session = new RuntimeSession("session", store);
@@ -804,21 +662,21 @@ test("ask_user accepts only raw complete answers and owns the CallResult in resp
   );
 
   const questionView = (await session.load()).view;
-  const clientExecutionView: SessionView = {
+  const wrongToolView: SessionView = {
     ...questionView,
     calls: {
       ...questionView.calls,
       ask: {
         ...questionView.calls.ask,
-        capability: { ...questionView.calls.ask.capability, name: "snapshot" },
+        capability: { ...questionView.calls.ask.capability, name: "bash" },
       },
     },
   };
   assert.throws(
     () =>
-      resolveInteractionResponse(clientExecutionView, {
+      resolveInteractionResponse(wrongToolView, {
         deliveryId: "delivery-client",
-        idempotencyKey: "client-result",
+        idempotencyKey: "wrong-tool",
         interactionId: "question",
         responseId: "response-client",
         subjectRevision: 1,

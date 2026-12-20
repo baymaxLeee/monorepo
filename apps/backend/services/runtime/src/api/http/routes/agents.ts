@@ -3,7 +3,6 @@ import { Hono } from "hono";
 import { defineHandler } from "hono/handler";
 import { z } from "zod";
 
-import type { TurnCapabilities } from "../../../application/agent/runs/capabilities.js";
 import type { Runs } from "../../../application/agent/runs/run.js";
 import type { TurnHost } from "../../../application/agent/runs/turn-host.js";
 import { toolGrantSchema, providerCapabilitySchema } from "../../../application/capability.js";
@@ -170,17 +169,13 @@ export function createAgentsRoutes(dependencies: {
         throw new RequestError("chat request id does not match the route session");
       }
 
-      const capabilities = {
-        ...payload.capabilities,
-        ...(c.req.header("X-Caller-Service") === "canvas" ? { client: { uiAgent: "ui-sdk" } } : {}),
-      } satisfies TurnCapabilities;
       const principalId = c.req.header("X-Authenticated-User-ID");
       if (!principalId) return c.json({ code: "unauthorized", message: "authenticated requester is required" }, 401);
       return createAgentRunResponse(
         sessionId,
         [payload.message],
         {
-          capabilities,
+          capabilities: payload.capabilities,
           principal: { type: "user", id: principalId },
           source: { channel: "chat" },
           trigger: payload.trigger,

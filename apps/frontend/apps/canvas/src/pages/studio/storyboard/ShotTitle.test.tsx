@@ -1,14 +1,10 @@
-import { act, render } from "@testing-library/react";
-import { createAgent } from "@ui-sdk/react/agent";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { expect, test, vi } from "vitest";
 
 import { ShotTitle } from "./ShotTitle";
 
-test("the storyboard primitive requests confirmation, uses the selected shot and observes the saved title", async () => {
-  let approve = false;
-  const allow = vi.fn(() => approve);
-  const agent = createAgent({ allow });
+test("editing a shot title cancels on Escape and saves once on Enter", async () => {
   const persist = vi.fn(async (_id: string, title: string) => title);
   function Shot() {
     const [name, setName] = useState("Opening");
@@ -26,18 +22,16 @@ test("the storyboard primitive requests confirmation, uses the selected shot and
     );
   }
   render(<Shot />);
-  const args = { steps: [{ ref: "当前分镜名称", action: "rename", args: ["New title"] }] };
-  expect((await agent.act(args)).ok).toBe(false);
+  const edit = () => {
+    fireEvent.click(screen.getByRole("button", { name: /Opening/ }));
+    const field = screen.getByRole("textbox");
+    field.focus();
+    fireEvent.change(field, { target: { value: "New title" } });
+    return field;
+  };
+  fireEvent.keyDown(edit(), { key: "Escape" });
   expect(persist).not.toHaveBeenCalled();
-  approve = true;
-  await act(async () => {
-    expect((await agent.act(args)).ok).toBe(true);
-  });
+  fireEvent.keyDown(edit(), { key: "Enter" });
+  await waitFor(() => expect(screen.getByRole("button", { name: /New title/ }).hasAttribute("disabled")).toBe(false));
   expect(persist).toHaveBeenCalledExactlyOnceWith("shot-1", "New title");
-  expect(allow.mock.lastCall).toEqual(
-    expect.arrayContaining([expect.objectContaining({ confirm: "保存当前分镜的新名称", args: ["New title"] })]),
-  );
-  expect(agent.snapshot()).toEqual(
-    expect.arrayContaining([expect.objectContaining({ component: "storyboard-shot", value: "New title" })]),
-  );
 });

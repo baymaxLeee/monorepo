@@ -25,7 +25,7 @@ AI SDK 是模型和消息协议层，不是本地工具持久执行 owner：
 
 - 继续使用 AI SDK 的 model/provider adapter、`ModelMessage`、`ToolCall`、`ToolResult`、provider-executed tool、UIMessage part、schema 转换和 telemetry；
 - 每次模型调用只产生一个 Runtime ModelRun，不能在 SDK 自动工具循环之外再并行运行另一套 loop；
-- local/client tools 由 shared Runtime 状态机调度、审批、执行和恢复；
+- 共享 Runtime 状态机负责调度、审批、执行和恢复本地工具，并处理人工交互；
 - 详细 Call/Attempt/Interaction 语义见 [工具执行、授权与阻塞交互](tool-execution-and-interactions.md)。
 
 Workflow 只承载 detached durable Job 或工具内部可查询的长任务，不承载交互 Agent loop。
@@ -59,7 +59,7 @@ Chat backend 只拥有产品 conversation 元数据、用户授权、capability 
 
 ## Turn、ModelRun 与设置
 
-Turn 是一次用户需求到最终回复的逻辑边界；它在审批、客户端工具、崩溃恢复和页面断线时保持同一身份。物理执行 owner 用递增 attempt epoch 区分。
+Turn 是一次用户需求到最终回复的逻辑边界；它在审批、问答、崩溃恢复和页面断线时保持同一身份。物理执行 owner 用递增 attempt epoch 区分。
 
 一次 ModelRun 对应一次模型采样和由它签发的 Call。各项输入有不同的生效边界。
 
@@ -95,7 +95,7 @@ PostgreSQL/SQLite journal 是唯一可重建事实源。Desktop 删除会话树�
 
 journal 每个位置只保存一个原子 `CommitLine<Fact>`；不存在 `ProgressLine`、`content.delta`、`call.input` 或 `call.progress` 并行协议。实时 text/reasoning/tool-input delta 由 AI SDK `UIMessageChunk` stream 和 `ActiveStreamProjection` 拥有，可以在订阅断开后从当前 materialized live snapshot 重接，但不能参与语义恢复。完成的 ContentPart、CallResult、Interaction 和 Delivery 才进入 journal。
 
-Turn 受理事务同时写入 Delivery、Turn、首次 physical attempt 和去密的 `recoverySnapshot`。快照冻结 provider binding、宿主激活的插件、客户端能力及上下文来源摘要。推理强度和授权模式由关联的设置版本确定。快照不另存技能清单。摘要涵盖 skills、memory、媒体、客户端能力与插件配置，排除 resolver 每次签发的身份及临时凭据。`session_turn_plugin_snapshots` 由首次准备宿主的 owner 写入。接管者重取凭据并核对 manifest、activation 和 binding，漂移时中止。只有受理快照时，接管者可以完成宿主准备。每个 Turn 只有一个当前完整恢复边界，记录来源 attempt、journal 前缀、上下文绑定及关联的 ModelRun。首次采样或 Effect 前必须完成边界校验。模型响应在一个提交内写入正文、Call 与结算事实，本地 Call 在宿主 I/O 前先提交 Attempt 和 Effect。
+Turn 受理事务同时写入 Delivery、Turn、首次 physical attempt 和去密的 `recoverySnapshot`。快照冻结 provider binding、宿主激活的插件及上下文来源摘要。推理强度和授权模式由关联的设置版本确定。快照不另存技能清单。摘要涵盖 skills、memory、媒体与插件配置，排除 resolver 每次签发的身份及临时凭据。`session_turn_plugin_snapshots` 由首次准备宿主的 owner 写入。接管者重取凭据并核对 manifest、activation 和 binding，漂移时中止。只有受理快照时，接管者可以完成宿主准备。每个 Turn 只有一个当前完整恢复边界，记录来源 attempt、journal 前缀、上下文绑定及关联的 ModelRun。首次采样或 Effect 前必须完成边界校验。模型响应在一个提交内写入正文、Call 与结算事实，本地 Call 在宿主 I/O 前先提交 Attempt 和 Effect。
 
 - 完整模型输入但未产生语义输出，可以显式重新采样；
 - ToolCall 已持久化但未启动，可以重新进入 policy/executor；
@@ -173,7 +173,7 @@ Cloud 与本地宿主向共享的 [prepareTurnInstructions](../../packages/runti
 
 - provider tools：由 provider/AI SDK 完成，例如原生 web search；
 - local tools：由 Runtime executor 执行，例如 Bash、文件、artifact、host plugin；
-- UI client tools：只进入 root Agent 的 model catalog，由受信浏览器能力完成。审批等待期间只保存审批计划和 approval Interaction。策略直接放行或批准后校验原计划，再在一个 Runtime commit 内原子准入执行计划、Attempt、claimed/dispatched Effect 与 client-result Interaction，request/result 仍由 journal 结算。ChildSession 在 catalog projection 和 ModelRun result admission 两处都拒绝 UI capability。`ask_user` 同样只由 root Agent 发起；它在 root Session 持有自己的 question Interaction，且不创建 Attempt/Effect。
+- `ask_user` 只由 root Agent 发起。它在 root Session 持有自己的 question Interaction，且不创建 Attempt/Effect。
 
 `ask_user` 是 question Interaction；`request_permissions` 是主动 PermissionGrant 请求。二者都不能替代精确 ToolCall approval。
 
@@ -193,7 +193,7 @@ Cloud 与本地宿主向共享的 [prepareTurnInstructions](../../packages/runti
 
 delegation 是父 Call 创建的 Session-owned Task actor 与 ChildSession，ChildSession 使用同一 Runtime 状态机、context 和 executor；它不创建可配置 Agent/Bot 产品模型，也不把 actor 生命周期挂在创建它的 Turn 上。ChildSession 默认继承父 Host 已冻结的 workspace、provider、授权策略、plugin/skill snapshot 和执行环境，因而可以独立调研、review、编辑和验证。root/child role 是 shared instruction plan 中由 journal facts 选择的稳定 section，禁止用 research-only allowlist 把 child 降格成第二套 harness。
 
-需要 Root 页面 client dispatcher 的 UI `snapshot/query/act` 和 `ask_user` 不进入 child 模型目录；目录投影和 ModelRun 结果准入都执行该限制。child 需要判断时通过 `send_message` 向 parent 发送普通协作消息，然后完成当前 assignment 并进入 idle；parent 能决定时直接形成答案，需要用户决定时由 root 自己调用 `ask_user`。获得答案后只能用 `followup_task` 在同一 ChildSession 创建新 Turn，不能为等待普通答案挂住旧 child Turn，也不能用 Interaction 或专用回复工具承载它。approval、permission、sign-in、network approval 和 budget 等绑定具体执行 Call 的 blocking Interaction 仍由 source child Session 持有并挂起原 Turn。根会话独立于子卡片挂载持有递归 child stream 订阅，在 composer 上方的统一审批区展示并响应它；响应精确携带 `{sourceSessionId, interactionId}`，以 root Session 校验 tree authorization 后直接在 source Session 结算，不创建 parent mirror。
+`ask_user` 不进入 child 模型目录；目录投影和 ModelRun 结果准入都执行该限制。child 需要判断时通过 `send_message` 向 parent 发送普通协作消息，然后完成当前 assignment 并进入 idle；parent 能决定时直接形成答案，需要用户决定时由 root 自己调用 `ask_user`。获得答案后只能用 `followup_task` 在同一 ChildSession 创建新 Turn，不能为等待普通答案挂住旧 child Turn，也不能用 Interaction 或专用回复工具承载它。approval、permission、sign-in、network approval 和 budget 等绑定具体执行 Call 的 blocking Interaction 仍由 source child Session 持有并挂起原 Turn。根会话独立于子卡片挂载持有递归 child stream 订阅，在 composer 上方的统一审批区展示并响应它；响应精确携带 `{sourceSessionId, interactionId}`，以 root Session 校验 tree authorization 后直接在 source Session 结算，不创建 parent mirror。
 
 [角色指令](../../packages/runtime-core/src/context/instructions/multi-agent.ts)由委派来源选择。为保留主会话自动分工的能力，同时避免每层重复鼓励拆分同一份工作，主动委派建议只给根 Agent。根 Agent 在委派可以保护工作上下文、提高质量或节省时间时主动使用 `spawn_agent`。需要筛查大量材料且只需结论时，先用 `fork_turns=none` 交代问题、范围和交付要求。子 Agent 专注完成分配的工作并向直接父级汇报，保留在任务范围内继续委派的能力，不注入主动派发建议，也不要求用户另行授权。需要已有上下文的后续工作复用原有子会话。恢复时仍校验按角色约束后的目录摘要。
 

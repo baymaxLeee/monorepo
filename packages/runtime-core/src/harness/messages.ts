@@ -424,7 +424,6 @@ function humanApprovalReceipts(view: SessionView, calls: readonly CallRow[]) {
   return ordered(Object.values(view.interactions)).flatMap((interaction) => {
     if (
       interaction.request.kind === "question" ||
-      interaction.request.kind === "client-result" ||
       interaction.status !== "settled" ||
       !interaction.cause ||
       !("responseId" in interaction.cause) ||

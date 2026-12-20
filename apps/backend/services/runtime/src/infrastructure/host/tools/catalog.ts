@@ -66,7 +66,6 @@ export class ToolCatalog {
     pluginSnapshot: ResolvedTurnPluginSnapshot,
     skillSource?: SkillSource | null,
     authorizationMode: AuthorizationMode = "ask-for-approval",
-    clientCapabilities: { uiAgent?: boolean } = {},
   ) {
     await using acquired = new AsyncDisposableStack();
     const cloudAdapters = await createCloudToolAdapters(authorizationMode);
@@ -88,7 +87,6 @@ export class ToolCatalog {
       contextSchema: delegationToolContextSchema,
       webSearch: (input, options) => search(providers.toolGrant, input, options.abortSignal),
       skillSource: { activeSkillName, skills },
-      uiAgent: clientCapabilities.uiAgent === true,
     });
     let activatedSkill = null;
     if (activeSkillName) {

@@ -567,15 +567,7 @@ const openapi = {
         properties: {
           kind: {
             type: "string",
-            enum: [
-              "approval",
-              "network-approval",
-              "permission-grant",
-              "question",
-              "client-result",
-              "sign-in",
-              "budget",
-            ],
+            enum: ["approval", "network-approval", "permission-grant", "question", "sign-in", "budget"],
           },
           prompt: { type: "string" },
           title: { type: "string" },

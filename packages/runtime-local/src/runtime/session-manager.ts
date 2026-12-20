@@ -43,7 +43,6 @@ import type {
   LocalSessionCommands,
   LocalEvent,
   LocalAuthorizationMode,
-  LocalClientCapabilities,
   LocalInteractionResponseCommand,
   LocalPendingInput,
   LocalStream,
@@ -254,7 +253,7 @@ export class LocalSessionManager {
       settings,
       config,
       plugins,
-      recoverySnapshot: localRecoverySnapshot(sessionSnapshot, operation, {
+      recoverySnapshot: localRecoverySnapshot(operation, {
         provider: config,
         plugins: toPersistedTurnPluginSnapshot(plugins),
       }),
@@ -314,7 +313,6 @@ export class LocalSessionManager {
     sessionSnapshot.updatedAt = new Date().toISOString();
     this.store.update(sessionSnapshot.id, {
       workspace: sessionSnapshot.workspace,
-      clientCapabilities: sessionSnapshot.clientCapabilities,
       contextUsage: sessionSnapshot.contextUsage,
       updatedAt: sessionSnapshot.updatedAt,
     });
@@ -445,7 +443,6 @@ export class LocalSessionManager {
         id: newId,
         title: source.title + " · 分支",
         workspace: source.workspace,
-        clientCapabilities: {},
         contextUsage: null,
         updatedAt: createdAt,
       });
@@ -468,7 +465,6 @@ export class LocalSessionManager {
     id: string,
     expectedLeaf: string,
     action: Parameters<NonNullable<LocalSessionCommands["changeHistory"]>>[2],
-    clientCapabilities: LocalClientCapabilities = {},
   ) {
     return this.admit(id, async () => {
       const sessionSnapshot = this.store.snapshot(id);
@@ -487,7 +483,7 @@ export class LocalSessionManager {
         this.save(this.store.snapshot(id));
         return;
       }
-      return this.submit(session, sessionSnapshot, clientCapabilities, {
+      return this.submit(session, sessionSnapshot, {
         deliveryId: randomUUID(),
         expectedRevision: projection.position,
         operation: action.type === "edit" ? "edit-message" : "regenerate-message",
@@ -496,18 +492,13 @@ export class LocalSessionManager {
       });
     });
   }
-  async send(
-    id: string,
-    parts: LocalUserMessagePart[],
-    messageId: string,
-    clientCapabilities: LocalClientCapabilities = {},
-  ) {
+  async send(id: string, parts: LocalUserMessagePart[], messageId: string) {
     return this.admit(id, async () => {
       const current = this.get(id);
       await this.workspaces.open(current.workspace);
       if (current.status === "waiting") throw new Error("请先处理等待中的工具，或停止当前轮次");
       const session = new StoredRuntimeSession(id, this.journal);
-      return this.submit(session, current, clientCapabilities, {
+      return this.submit(session, current, {
         deliveryId: messageId,
         expectedRevision: (await session.load()).position,
         operation: "submit-message",
@@ -519,13 +510,11 @@ export class LocalSessionManager {
   private async submit(
     session: StoredRuntimeSession,
     current: LocalSessionSnapshot,
-    clientCapabilities: LocalClientCapabilities,
     request: Omit<TurnSubmission, "principal" | "source">,
   ) {
     const settings = this.journal.settings(session.sessionId);
     const operation = request.operation === "regenerate-message" ? "regenerate" : "delivery";
-    const admitted = { ...current, clientCapabilities: structuredClone(clientCapabilities) };
-    const capabilities = await this.prepareTurnCapabilities(admitted, settings, operation);
+    const capabilities = await this.prepareTurnCapabilities(current, settings, operation);
     const claim = await admitTurnOwner(
       session,
       {
@@ -541,7 +530,6 @@ export class LocalSessionManager {
     if (!claim.acquired) return;
     const next = this.store.snapshot(session.sessionId, claim.projection.view);
     if (request.operation !== "submit-message") next.contextUsage = null;
-    next.clientCapabilities = admitted.clientCapabilities;
     return this.start(next, operation, {
       session,
       attemptEpoch: claim.attempt.attemptEpoch,
@@ -771,7 +759,6 @@ export class LocalSessionManager {
             id: work.childSessionId,
             title: `Subagent · ${parent.title}`,
             workspace: parent.workspace,
-            clientCapabilities: structuredClone(parent.clientCapabilities ?? {}),
             contextUsage: null,
             updatedAt: createdAt,
           });

@@ -65,47 +65,6 @@ test("text deltas do not publish another pending-input delivery event", async ()
   expect(onPendingInputsDelivered.mock.calls[1]?.[0]).toEqual(new Set(["first", "second"]));
 });
 
-test("the single SDK subscriber keeps approved page calls pending without republishing on text deltas", async () => {
-  const onPageToolWaiting = vi.fn();
-  const onStatusChange = vi.fn();
-  const content = (approved: boolean, text: string) => {
-    sdk.messages = [
-      {
-        id: "assistant",
-        role: "assistant",
-        parts: [
-          {
-            type: "tool-act",
-            toolCallId: "page-call",
-            state: "approval-responded",
-            approval: { id: "approval", approved },
-            input: { steps: [] },
-            toolMetadata: { agent: { execution: "client", uiKind: "agent-ui" } },
-          },
-          { type: "text", text, state: "streaming" },
-        ],
-      },
-    ] satisfies ChatUIMessage[];
-    return (
-      <ChatStreamContent
-        chat={{} as Chat<ChatUIMessage>}
-        conversationId="conversation"
-        loading={false}
-        branches={[]}
-        onStatusChange={onStatusChange}
-        onPageToolWaiting={onPageToolWaiting}
-      />
-    );
-  };
-  const view = render(content(true, "start"));
-  await waitFor(() => expect(onPageToolWaiting).toHaveBeenLastCalledWith(true));
-  onPageToolWaiting.mockClear();
-  view.rerender(content(true, "delta"));
-  expect(onPageToolWaiting).not.toHaveBeenCalled();
-  view.rerender(content(false, "delta"));
-  await waitFor(() => expect(onPageToolWaiting).toHaveBeenLastCalledWith(false));
-});
-
 test("twenty text updates reuse the settled plan and files until their outputs change", () => {
   const readPlan = vi.fn(() => [{ step: "整理清单", status: "in_progress", deliverable: "artifact" }]);
   const readFiles = vi.fn(() => [

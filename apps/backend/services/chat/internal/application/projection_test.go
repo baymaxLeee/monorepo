@@ -45,10 +45,10 @@ func TestRuntimeRunBodyRejectsMismatchedConversationAndIgnoresForgedCapabilities
 		t.Fatal("mismatched conversation id was accepted")
 	}
 	got, err := sessionhost.RuntimeRunBody(product.binding(), map[string]any{
-		"request_id":          "retry",
-		"client_capabilities": map[string]any{"ui_agent": "ui-sdk"},
-		"host_context":        map[string]any{"project_id": "untrusted"},
-		"plugin_activations":  []any{map[string]any{"plugin_id": "attacker@external"}},
+		"request_id":         "retry",
+		"capabilities":       map[string]any{"provider": "untrusted"},
+		"host_context":       map[string]any{"project_id": "untrusted"},
+		"plugin_activations": []any{map[string]any{"plugin_id": "attacker@external"}},
 	}, capabilities)
 	if err != nil {
 		t.Fatal(err)

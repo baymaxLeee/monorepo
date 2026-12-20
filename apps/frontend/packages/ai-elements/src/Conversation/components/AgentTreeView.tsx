@@ -172,7 +172,7 @@ export function useAgentTreeApprovals() {
   if (!request) return null;
   const { name, binding, toolName, input } = request;
   return (
-    <section aria-label="会话审批" data-agent-hidden>
+    <section aria-label="会话审批">
       <SessionApproval
         key={key}
         binding={binding}

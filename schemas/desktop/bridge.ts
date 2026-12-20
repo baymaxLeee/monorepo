@@ -4,10 +4,6 @@ export type LocalReasoningEffort = "none" | "minimal" | "low" | "medium" | "high
 
 export type LocalAuthorizationMode = "ask-for-approval" | "risk-based-approval" | "full-access";
 
-export interface LocalClientCapabilities {
-  uiAgent?: "ui-sdk";
-}
-
 export type LocalUserMessagePart =
   | { type: "text"; text: string }
   | { type: "file"; mediaType: string; filename?: string; ref: string };
@@ -35,7 +31,7 @@ export interface LocalContextUsage {
 }
 
 export interface LocalInteractionRequest {
-  kind: "approval" | "network-approval" | "permission-grant" | "question" | "client-result" | "sign-in" | "budget";
+  kind: "approval" | "network-approval" | "permission-grant" | "question" | "sign-in" | "budget";
   prompt: string;
   title?: string;
   options?: ReadonlyArray<{
@@ -108,7 +104,6 @@ export interface LocalSessionSnapshot {
   model: string;
   reasoningEffort: LocalReasoningEffort;
   authorizationMode: LocalAuthorizationMode;
-  clientCapabilities?: LocalClientCapabilities;
   status: "idle" | "running" | "waiting" | "interrupted" | "cancelled" | "error";
   turnId: string | null;
   error: string | null;
@@ -174,7 +169,6 @@ export interface LocalSessionCommands {
     action:
       | { type: "edit"; target: string; parts: LocalUserMessagePart[] }
       | { type: "regenerate" | "select"; target: string },
-    clientCapabilities?: LocalClientCapabilities,
   ): Promise<void>;
   callAppTool(
     id: string,
@@ -185,12 +179,7 @@ export interface LocalSessionCommands {
   ): Promise<unknown>;
   cancelAppCall(id: string, requestId: string): Promise<void>;
   openStream(id: string): Promise<LocalStream>;
-  send(
-    id: string,
-    parts: LocalUserMessagePart[],
-    messageId: string,
-    clientCapabilities?: LocalClientCapabilities,
-  ): Promise<string>;
+  send(id: string, parts: LocalUserMessagePart[], messageId: string): Promise<string>;
   submitInteractionResponse(rootSessionId: string, command: LocalInteractionResponseCommand): Promise<string | null>;
   submitRunInput(
     id: string,

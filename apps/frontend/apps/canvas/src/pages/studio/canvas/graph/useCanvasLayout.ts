@@ -41,17 +41,16 @@ export function useCanvasLayout({
   }, [canvasId]);
 
   const arrangeNodes = useCallback(
-    async (targetNodeIDs?: Set<string>, beforeSave?: () => void) => {
+    async (targetNodeIDs?: Set<string>) => {
       const currentNodes = nodesRef.current;
       const targets = targetNodeIDs ?? new Set(currentNodes.map((node) => node.id));
       const positions = layoutCanvasNodes(currentNodes, edgesRef.current, targets);
       if (!positions) return false;
 
       // The acknowledged projection updates XYFlow positions. A rejected layout
-      // must leave both the rendered board and the agent snapshot unchanged.
+      // must leave the rendered board unchanged.
       try {
         await enqueueCanvasMutation(async () => {
-          beforeSave?.();
           const updated = await BatchUpdateCanvasNodePositions(
             {
               ProjectID: projectId,
@@ -122,11 +121,10 @@ export function useCanvasLayout({
   }, [graphLoaded, instance, nodes.length]);
 
   const persistPosition = useCallback(
-    async (node: CanvasFlowNode, draggedNodes: CanvasFlowNode[], beforeSave?: () => void) => {
+    async (node: CanvasFlowNode, draggedNodes: CanvasFlowNode[]) => {
       const positionUpdates = canvasNodePositionUpdates(node, draggedNodes);
       try {
         await enqueueCanvasMutation(async () => {
-          beforeSave?.();
           const updated = await BatchUpdateCanvasNodePositions(
             {
               ProjectID: projectId,

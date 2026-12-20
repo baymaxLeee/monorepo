@@ -21,27 +21,14 @@ test("the official transport request preserves operation identity and concurrenc
   const transport = createConversationTransport<UIMessage>("conversation", { product: "chat", fetch });
   const messages: UIMessage[] = [
     { id: "user", role: "user", parts: [{ type: "text", text: "question" }] },
-    {
-      id: "assistant-target",
-      role: "assistant",
-      parts: [
-        {
-          type: "dynamic-tool",
-          toolName: "browser_tool",
-          toolCallId: "call",
-          state: "output-available",
-          input: { query: "one" },
-          output: { ok: true },
-        },
-      ],
-    },
+    { id: "user-target", role: "user", parts: [{ type: "text", text: "edited" }] },
     { id: "newer-local", role: "user", parts: [{ type: "text", text: "do not submit me" }] },
   ];
 
   await transport.sendMessages({
     trigger: "submit-message",
     chatId: "conversation",
-    messageId: "assistant-target",
+    messageId: "user-target",
     messages,
     abortSignal: undefined,
     body: {
@@ -56,11 +43,42 @@ test("the official transport request preserves operation identity and concurrenc
     request_id: "logical-request",
     id: "conversation",
     trigger: "submit-message",
-    messageId: "assistant-target",
+    messageId: "user-target",
     message: messages[1],
   });
   expect(init?.credentials).toBe("include");
   expect(transport.resumeStreamIsReplay).toBe(true);
+});
+
+test.each(["canvas", "chat"] as const)("%s refuses assistant results on the message endpoint", async (product) => {
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => emptySseResponse());
+  const transport = createConversationTransport<UIMessage>("conversation", { product, fetch });
+  await expect(
+    transport.sendMessages({
+      trigger: "submit-message",
+      chatId: "conversation",
+      messageId: "assistant",
+      messages: [
+        {
+          id: "assistant",
+          role: "assistant",
+          parts: [
+            {
+              type: "dynamic-tool",
+              toolName: "read_file",
+              toolCallId: "call",
+              state: "output-available",
+              input: {},
+              output: { ok: true },
+            },
+          ],
+        },
+      ],
+      abortSignal: undefined,
+    }),
+  ).rejects.toThrow("需要用户消息");
+  expect(fetch).not.toHaveBeenCalled();
+  expect(transport.getPendingRequest()).toBeNull();
 });
 
 test("resume GET uses the same conversation stream resource as POST", async () => {

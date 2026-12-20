@@ -26,6 +26,7 @@ import {
   formatDateByCurrentYear,
 } from "@/components/common";
 import { LoadingIndicator } from "@/components/LoadingIndicator";
+import { SearchInput } from "@/components/SearchInput";
 import { useCanManageProjects } from "@/hooks/useCanManageProjects";
 import { useInfiniteQueryScroll } from "@/hooks/useInfiniteQueryScroll";
 import { canvasQueries, canvasQueryKeys } from "@/queries/canvas";
@@ -35,7 +36,6 @@ import { SortControl } from "../../components/SortControl";
 import { ProjectCoverImage } from "../administration/ProjectCover";
 import { ProjectDialog } from "../administration/ProjectDialog";
 import type { ProjectDialogState } from "../administration/types";
-import { ProjectSearchForm } from "./ProjectSearchForm";
 
 import styles from "./index.module.css";
 
@@ -249,20 +249,15 @@ export default function ProjectsPage() {
               value={sortKey}
             />
 
-            <ProjectSearchForm
-              value={keyword}
-              onChange={setKeyword}
-              search={async (query) => {
-                const response = await queryClient.fetchInfiniteQuery(
-                  canvasQueries.projects({ keyword: query, ascending, sortKey }),
-                );
-                const firstPage = response.pages[0];
-                return {
-                  total: firstPage?.Page.Total ?? 0,
-                  projects: (firstPage?.Items ?? []).map(({ ProjectID, Name }) => ({ id: ProjectID, name: Name })),
-                };
-              }}
-            />
+            <search className="w-[240px] max-w-full">
+              <SearchInput
+                className="w-full"
+                aria-label={t("搜索画布项目")}
+                onChange={setKeyword}
+                placeholder={t("输入关键词搜索")}
+                value={keyword}
+              />
+            </search>
           </div>
 
           <div className="flex items-center gap-3">

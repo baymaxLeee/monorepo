@@ -8,7 +8,7 @@ import type { Envelope, JsonValue } from "../envelope.js";
 export interface ResponseValue {
   readonly optionId?: string;
   readonly text?: string;
-  /** Structured answer or client-tool result. */
+  /** Structured answer. */
   readonly data?: JsonValue;
 }
 

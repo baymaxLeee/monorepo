@@ -17,7 +17,7 @@ export function useCanvasAssetUpload({
       position?: { x: number; y: number };
       uploadedAsset: canvasnode.CanvasUploadedAsset;
     },
-  ) => Promise<canvasnode.CanvasNode | undefined>;
+  ) => Promise<void>;
 }) {
   const { customRequest } = useSilentUploadAsset();
   const uploadAsset = useCallback(

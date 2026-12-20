@@ -13,10 +13,10 @@ Chat 和 Desktop 共用 AI SDK 的 UIMessage、transport 和工具状态。Chat 
 协议保证以下行为。
 
 1. 正常接收、刷新历史和断线恢复得到一致的消息语义；已完成内容不被迟到请求覆盖。
-2. 工具输入流、进度、授权、客户端结果、成功和失败使用官方状态，不另造执行协议。
+2. 工具输入流、进度、授权、问答、成功和失败使用官方状态，不另造执行协议。
 3. 引用能够对应证据；文件能够从受权资源打开；工具生成的产物保留调用上下文。
 4. 编辑、重新生成、续跑和恢复是不同操作；读取历史或切换分支不会触发工具执行。
-5. 服务端保存权威消息，客户端只能提交用户输入、获准的客户端工具结果或审批决定。
+5. 服务端保存权威消息，客户端只能提交用户输入、问答回复或审批决定。
 6. 页面断开只释放订阅者；显式停止才取消执行；一次逻辑请求不会因重试重复产生副作用。
 7. SDK 拥有协议解析和消息状态归并，应用拥有产品和资源边界，不手写第二套 SSE parser。
 
@@ -31,7 +31,7 @@ Chat 和 Desktop 共用 AI SDK 的 UIMessage、transport 和工具状态。Chat 
 | [Transport](https://ai-sdk.dev/docs/ai-sdk-ui/transport) | 通过 request preparation 接入业务路由与认证，保留 SDK 请求语义 |
 | [Message persistence](https://ai-sdk.dev/docs/ai-sdk-ui/chatbot-message-persistence) | 保存 UIMessage，服务端读取权威历史并验证消息 |
 | [Resume streams](https://ai-sdk.dev/docs/ai-sdk-ui/chatbot-resume-streams) | GET 恢复、无活动流返回 204、断开与显式取消分离 |
-| [Chatbot tool usage](https://ai-sdk.dev/docs/ai-sdk-ui/chatbot-tool-usage) | server/client tools、人工交互、自动续跑和动态工具 |
+| [Chatbot tool usage](https://ai-sdk.dev/docs/ai-sdk-ui/chatbot-tool-usage) | 工具调用、人工交互、自动续跑和动态工具 |
 | [Tool calling](https://ai-sdk.dev/docs/ai-sdk-core/tools-and-tool-calling) | 工具输入/结果 schema、审批与多模态 `toModelOutput` |
 | [Subagent progress](https://ai-sdk.dev/docs/agents/subagents) | preliminary results 与终态结果的区分 |
 | [Sources and citations](https://ai-sdk.dev/docs/ai-sdk-core/generating-text#citations) | 检索来源与正文证据分离，原生 `TextUIPart.citations` |
@@ -54,7 +54,7 @@ SDK API 与协议机制属于官方能力。下文的权限校验、文件发布
 | schema 与交互响应 | [共享 metadata/data schema](../../schemas/streaming/chat-ui.ts) 经 `just sync` 生成双端校验器，与 SDK `validateUIMessages` 校验结构；[Session response machine](../../packages/runtime-core/src/harness/hitl/responses.ts) 持有不可变 subject、响应 schema、去重与 settlement，Cloud/Desktop 只提交结构化 command。 |
 | 来源与引用 | 搜索 ToolOutcome 保留给模型并投影原生 source part；正文消费原生 citations。文档来源只通过 workspace ACL resolver 和 journal 关系生成可打开链接。 |
 | 文件与产物 | 原生 `file` 和 `reasoning-file` 保留附件语义。工具交付的文件由共享 Runtime 投影为持久 `data-file`，Chat 在正文引用处展示可点击的文字链接，遗漏的交付文件在最终总结中展示。授权和读取归宿主。 |
-| 工具生命周期 | static/dynamic、preliminary、provider-executed、审批和 client tool 使用 SDK 原生状态；业务 ToolOutcome 只承载业务成功/失败数据。委派工具返回任务受理、等待或中断结果。 |
+| 工具生命周期 | static/dynamic、preliminary、provider-executed、审批和问答使用 SDK 原生状态；业务 ToolOutcome 只承载业务成功/失败数据。委派工具返回任务受理、等待或中断结果。 |
 | 并发与持久化 | [云端准入](../../apps/backend/services/runtime/src/infrastructure/persistence/physical.ts)校验请求身份与历史版本。工具结果按调用提交。Runtime 在同一事务中结算 Turn 和物理 attempt。 |
 | 恢复与取消 | 断连只释放订阅。显式 Stop 请求取消指定 Turn。恢复依据见[活动流恢复](chat-stream-resumption.md)。 |
 | 客户端状态 | 一个 `Chat<ChatUIMessage>` 持有实时消息；完整 hydration 和完成回读都检查会话/操作身份与 revision，迟到响应不能覆盖新 run。 |
@@ -88,7 +88,7 @@ flowchart LR
 | Knowledge / Asset / Storage | 文件所属关系、不可变字节、资源授权与访问 URL | Chat 消息状态 |
 | `schemas/` | 自有业务 metadata/data/request 字段契约 | 复制 AI SDK 全量类型定义 |
 
-同一会话由一个 `Chat<ChatUIMessage>` 实例持有实时状态。`ChatStream` 是高频 `useChat` 订阅者，保留 `throttle` 与一致的 deferred snapshot；停止、审批和客户端回填读取实时 Chat 实例。Zustand 只保存面板、选中资源等应用状态，不复制消息正文。
+同一会话由一个 `Chat<ChatUIMessage>` 实例持有实时状态。`ChatStream` 是高频 `useChat` 订阅者，保留 `throttle` 与一致的 deferred snapshot；停止、审批和问答读取实时 Chat 实例。Zustand 只保存面板、选中资源等应用状态，不复制消息正文。
 
 ## 5. 消息模型、校验与持久化
 
@@ -118,7 +118,7 @@ App 和 Web 的主会话在 `metadata.status` 为 `completed`、`failed` 或 `ca
 ### 5.2 三层校验
 
 1. **传输结构**：`DefaultChatTransport` 使用 SDK 原生 chunk schema；服务端请求通过 `validateUIMessages` 验证原生结构，不自行解析 delta 或 partial JSON。
-2. **业务结构**：在 `schemas/` 维护 metadata、自有 data parts 和客户端工具输出契约，metadata/data 的运行时 schema 唯一源码为 [chat-ui.ts](../../schemas/streaming/chat-ui.ts)， `just sync` 生成双端模块，`just sync-check` 检查漂移。服务端提供 `metadataSchema/dataSchemas` 和适用的 tool schemas；客户端配置 `messageMetadataSchema/dataPartSchemas`。完整历史也通过 `validateUIMessages`；无消息的会话允许空数组，普通用户消息允许没有 metadata。有 metadata 时严格验证 run/fork 结构，不能用空数组代替失败的历史校验。
+2. **业务结构**：在 `schemas/` 维护 metadata、自有 data parts 和交互绑定契约，metadata/data 的运行时 schema 唯一源码为 [chat-ui.ts](../../schemas/streaming/chat-ui.ts)， `just sync` 生成双端模块，`just sync-check` 检查漂移。服务端提供 `metadataSchema/dataSchemas` 和适用的 tool schemas；客户端配置 `messageMetadataSchema/dataPartSchemas`。完整历史也通过 `validateUIMessages`；无消息的会话允许空数组，普通用户消息允许没有 metadata。有 metadata 时严格验证 run/fork 结构，不能用空数组代替失败的历史校验。
 3. **业务权限和状态**：验证消息/工具/审批所属会话、tenant/workspace、当前允许的状态转换及数据来源。结构验证通过不代表允许执行或允许覆盖已存内容。
 
 自定义数据按[流契约](../../schemas/streaming/chat-uimessage-stream.md)区分持久内容与瞬时通知。例如 Runtime 将自动标题作为 `session.title-set` 写入 journal，同时投影标题通知。Chat 转发 SSE 并在列表中读取标题，手动命名优先。客户端提交的通知和 run metadata 不具备写入权。
@@ -156,12 +156,12 @@ App 和 Web 的主会话在 `metadata.status` 为 `completed`、`failed` 或 `ca
 | 新消息 | `sendMessage`，`submit-message` | 接受新的 user message，接在选中历史末端，创建 run |
 | 编辑用户消息 | `sendMessage` 的目标 `messageId` 与新消息 id | 验证目标是所属 user message，以原父节点创建新版本；后续回复不进入新分支上下文 |
 | 重新生成 | `regenerate({ messageId })`，`regenerate-message` | 以目标 assistant 的父历史生成新回复，不把被替代回复当作输入 |
-| 客户端工具回填 | SDK tool part + Runtime Interaction response | 提交 source Session identity 与 interaction subject/revision 匹配的结构化结果；Runtime 投影官方 output 并恢复 source Turn |
+| 问答回复 | SDK tool part + Runtime Interaction response | 提交 source Session identity 与 interaction subject/revision 匹配的结构化结果；Runtime 投影官方 output 并恢复 source Turn |
 | 审批 | SDK approval part + Runtime Interaction response | root 页面可响应 Session tree 中 child/grandchild 的 open approval；决定只写入 source Session，实际执行或拒绝由该 Runtime Call executor 处理 |
 | 恢复接收 | `resumeStream` / `useChat` 的 `resume` | GET 原子返回 active snapshot + live tail，不产生新模型调用；`204 active-detached` 只重试轻量 GET，`204 idle` 才一次性从 journal 补读 |
 | 显式停止 | 取消接口 + `chat.stop()` | 取消指定服务端 run，并断开本地接收 |
 
-准备请求时按 SDK 提供的目标 `messageId` 定位操作对象。`id` 必须与路由 conversationId 一致。仅凭 role 或数组末项无法区分新消息与重新生成。
+准备请求时按 SDK 提供的目标 `messageId` 定位操作对象。`submit-message` 只发送用户消息。问答和审批通过交互接口提交。`id` 必须与路由 conversationId 一致。仅凭 role 或数组末项无法区分新消息与重新生成。
 
 业务请求携带以下并发控制信息。
 
@@ -180,7 +180,7 @@ App 和 Web 的主会话在 `metadata.status` 为 `completed`、`failed` 或 `ca
 
 工具产生的文件和外部任务不会因编辑/切换分支自动回滚。新 run 的副作用仍需满足服务端策略和审批，已完成调用不会因挂载历史再次执行。
 
-## 7. 工具状态、客户端执行与审批
+## 7. 工具状态、问答与审批
 
 ### 7.1 统一识别与呈现
 
@@ -189,7 +189,7 @@ App 和 Web 的主会话在 `metadata.status` 为 `completed`、`failed` 或 `ca
 | 原生状态                                 | 用户可见含义与允许动作                                                 |
 | ---------------------------------------- | ---------------------------------------------------------------------- |
 | `input-streaming`                        | 参数生成中；保留 SDK 的 partial input/rawInput/inputEncoding，不能执行 |
-| `input-available`                        | 服务器工具待执行/执行中，或客户端工具待处理；由权威 execution 定义区分 |
+| `input-available`                        | 服务器工具待执行/执行中，或等待用户回答；由权威 execution 定义区分 |
 | `approval-requested`                     | 展示具体工具和影响；手动授权可允许/拒绝，自动策略检查不伪装成用户选择  |
 | `approval-responded`                     | 已提交决定、等待服务端处理；不标为执行完成                             |
 | `output-available` 且 `preliminary=true` | 中间结果/进度；仍在执行，禁止当成终态触发续跑                          |
@@ -215,13 +215,13 @@ Chat 按 `toolMetadata.agent.source` 识别 MCP，在同一工具行展示 runni
 
 工具以 `uiKind: artifact` 声明可以发布文件。只有 `upload_artifacts`、`generate_images` 和 `generate_video` 分别对应计划里的文件、图片和视频交付步骤。截图与工作区写入不会消耗计划中的上传步骤。调用、审批、进度和错误仍由工具 part 表达。[计划清单](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatPlanState.ts)按最近一次有效 `update_plan` 的 `deliverable` 区分普通文件、图片和视频。每次后续调用只对应同类的一个未完成步骤，按步骤顺序匹配，整批图片算一次。成功且非空的有效批次才计为完成。部分成功的批次保留失败提示，已发布文件仍可打开。拒绝审批会取消对应步骤，取消 Turn 只把仍待处理或执行中的步骤标为已取消。
 
-### 7.2 客户端工具
+### 7.2 人工问答
 
-无 server execute 的工具分为人工交互和浏览器执行两种。它们依赖 root 产品页面的 client dispatcher，只进入 root Agent 的 model catalog；child 需要用户判断或 UI 操作时先通过 `send_message` 交给 parent，然后结束当前 Turn。root 的 `ask_user` 在 root Session 创建 question Interaction；child 不创建或 handoff question Interaction。root 得到普通语义答案后以 `followup_task` 在同一 ChildSession 开启新 Turn。[原页面](chat-stream-resumption.md)仅在收到开放的 `client-result` 绑定并核对 SDK 工具 part 后访问明确注册的本地能力；不因为收到任意工具名称就执行 JS、访问资源或发起外部写入。浏览器工具结果按 `sourceSessionId + interactionId + subjectRevision + idempotencyKey` 作为结构化 response 交付；SDK `addToolOutput` 只可用于当前 Chat 实例的官方 part 投影，不能替代 Runtime settlement、触发新 POST 或成为恢复权威。失败响应同样结算 Interaction，再由 Runtime 投影 `output-error`。存在外部副作用时还必须由资源 owner 实现幂等；客户端内存中的去重集合不能保证跨刷新或进程故障的 exactly-once 执行。
+只有 root Agent 可调用 `ask_user`。child 需要用户判断时先通过 `send_message` 询问 parent，然后结束当前 Turn。root 在自己的 Session 创建 question Interaction，收到答案后可通过 `followup_task` 在同一 ChildSession 开启新 Turn。
 
-`ask_user` 接收 `questions[{id,header,question,options:[{label,description}]}]`，返回 `{answers:{[id]:{answers:[text]}}}`。Canvas Studio 注册 `snapshot`、`query` 和 `act`。工具输入到达时审批可能尚未开始，不能通过 `onToolCall` 直接执行。新增浏览器工具时必须同时注册页面执行器与服务端 Interaction response 校验器，并保持 root-only catalog/admission 约束；未知客户端工具结果默认拒绝。同一 Turn 的恢复只在 Runtime 已接受实际 InteractionResponse 后发生；用户在流结束前作出的响应必须先进入 source Session 的持久 settlement，再投影到当前 Chat。每个 committed `interaction.opened/settled` 都发布 transient `data-interaction-binding`；opened 直接 upsert 可答绑定，settled 精确退休它，断线恢复从 Session detail 读取同一投影。前端不得根据 tool part 轮询详情猜测 binding 到达时间。用户提交后，presentation controller 立即把卡片收起，并在 Runtime 接受响应后保持 `accepted` 状态，直到正式 tool output 到达；binding 退休不允许重新解释成 loading。
+`ask_user` 接收 `questions[{id,header,question,options:[{label,description}]}]`，返回 `{answers:{[id]:{answers:[text]}}}`。同一 Turn 的恢复只在 Runtime 已接受实际 InteractionResponse 后发生；用户在流结束前作出的响应必须先进入 source Session 的持久 settlement，再投影到当前 Chat。每个 committed `interaction.opened/settled` 都发布 transient `data-interaction-binding`；opened 直接 upsert 可答绑定，settled 精确退休它，断线恢复从 Session detail 读取同一投影。前端不得根据 tool part 轮询详情猜测 binding 到达时间。用户提交后，presentation controller 立即把卡片收起，并在 Runtime 接受响应后保持 `accepted` 状态，直到正式 tool output 到达；binding 退休不允许重新解释成 loading。
 
-SDK 的 `lastAssistantMessageIsCompleteWithToolCalls` 和 `lastAssistantMessageIsCompleteWithApprovalResponses` 仅可辅助判断 UI part 是否完整，不能自行触发新的逻辑 POST 或成为恢复权威。provider-executed 工具不进入客户端执行队列。不要 await 一个依赖当前 `onToolCall` 返回才能完成的整轮请求，避免形成等待环。
+SDK 的 `lastAssistantMessageIsCompleteWithToolCalls` 和 `lastAssistantMessageIsCompleteWithApprovalResponses` 仅可辅助判断 UI part 是否完整，不能自行触发新的逻辑 POST 或成为恢复权威。
 
 人工问题和待审批状态从原生 parts 推导。`Chat.status === 'ready'` 只说明当前传输可交互，不说明全部业务问题已解决。历史加载只恢复 UI，不自动执行已完成工具。
 
@@ -230,9 +230,9 @@ SDK 的 `lastAssistantMessageIsCompleteWithToolCalls` 和 `lastAssistantMessageI
 服务端从持久 Interaction 与冻结 subject 验证响应，客户端整条 assistant 消息不能直接替换它：
 
 1. 路由中的 root Session 只作为产品会话和 Session tree authorization boundary；请求必须携带真正 owner 的 source Session identity，并验证 source 属于该树。Interaction 必须属于 source Session、当前用户、scope、conversation、Turn 和可响应路径；`interactionId`、subject ID 与 subject revision 必须匹配。
-2. Interaction 必须仍为 opened，且冻结的 toolCallId/attemptId 确实等待该 kind 的客户端结果或审批。
+2. Interaction 必须仍为 opened，且冻结的 toolCallId/attemptId 确实等待该类型的问答回复或审批。
 3. 输入、工具类型/名称、tool metadata、providerExecuted、Action 与非响应 parts 均来自服务端；客户端不能提交或修改这些字段。
-4. 只有登记为 client execution 的 Call 可接受 output/output-error；server/provider 工具结果不可由浏览器伪造。preliminary 不能作为客户端终态提交。
+4. 问答只接受与 `ask_user` 问题 ID 一一对应的答案。Runtime 负责写入工具结果，浏览器不能直接提交 output 或 output-error。
 5. 审批只接受该 Interaction schema 允许的 decision 与可选 reason；不能以提交 output 绕过审批，也不能通过浏览器伪造 reviewer 结论。
 6. 按 Interaction response schema 验证结果。`ask_user` 按问题 ID 接收一个选项标签或自填答案。
 7. 只在 source Session journal 中原子认领响应、追加 InteractionResponse、结算 Interaction 并唤醒 source Turn；不向 root/parent journal relay 或复制。重复点击、并发响应和请求重试只得到同一个 settlement，不会执行两次。
@@ -329,7 +329,7 @@ Runtime 不保存 active run 的累计原生 SSE。`GET /conversations/{id}/stre
 | 情况                   | UI 与后续操作                                                           |
 | ---------------------- | ----------------------------------------------------------------------- |
 | 正常完成               | 保留当前消息；读取权威元数据/资源变化，防止覆盖较新的交互               |
-| 等待客户端工具/审批    | 保留 SDK 内存中的 parts 和未提交选择。无执行权的画布页面提示返回原页面，不能代执行                    |
+| 等待问答/审批    | 保留 SDK 内存中的 parts 和未提交选择。 |
 | 网络断线或活动流提前结束 | 保留可见内容，恢复活动订阅或从 journal 补读已提交状态，禁止自动创建新 Turn |
 | 显式取消               | 显示权威取消结果，后续新请求由用户明确发起                              |
 | provider/协议/存储失败 | 保留已产生内容和失败事实；根据 run 状态提供恢复、重新生成或新请求       |

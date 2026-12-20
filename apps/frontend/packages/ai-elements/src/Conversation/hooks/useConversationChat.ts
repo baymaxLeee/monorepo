@@ -11,7 +11,6 @@ import {
   type ChatUIMessage,
 } from "../lib/chat-message";
 import { validateConversationMessages } from "../lib/conversation-messages";
-import { PageToolSession, type ClientToolExecutor } from "../lib/page-tools";
 import { type ConversationDetail, useConversationProduct } from "../lib/product";
 import { nextSessionSettingsNotice, type SessionIssue } from "../lib/runtime-status";
 import { createConversationTransport } from "../lib/transport";
@@ -56,12 +55,8 @@ function startsLogicalTurn(body: BodyInit | null | undefined) {
   }
 }
 
-export function useConversationChat(id: string, executor?: ClientToolExecutor) {
+export function useConversationChat(id: string) {
   const { api, product, onSummary } = useConversationProduct();
-  const page = useMemo(
-    () => (product === "canvas" && executor ? new PageToolSession(executor) : undefined),
-    [product, id, executor],
-  );
   const [detail, setDetail] = useState<ReturnType<typeof chatDetail> | null>(null);
   const [resumeOnLoad, setResumeOnLoad] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -163,7 +158,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
     () =>
       new Chat<ChatUIMessage>({
         id: id ?? "chat",
-        transport: page?.transport(transport) ?? transport,
+        transport,
         messageMetadataSchema: chatMessageMetadataSchema,
         dataPartSchemas: chatDataPartSchemas,
         onError: (error) => {
@@ -331,7 +326,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
             });
         },
       }),
-    [id, transport, page, applyRuntimeTitle, bumpTraceRefresh, attachedStream],
+    [id, transport, applyRuntimeTitle, bumpTraceRefresh, attachedStream],
   );
 
   const bindings = detail?.id === id ? detail.bindings : undefined;
@@ -390,22 +385,12 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
     submitInteractionResponse: submitResponse,
   });
   useEffect(() => {
-    if (!page || !bindings) return;
-    for (const binding of bindings) {
-      void page.respond(chat.messages, binding, interactionController).catch((error) => {
-        if (connectedChatRef.current === chat) setIssue({ kind: "connection", message: getErrorMessage(error) });
-      });
-    }
-  }, [bindings, chat, interactionController, page]);
-
-  useEffect(() => {
     connectedChatRef.current = chat;
     return () => {
-      page?.stop();
       connectedChatRef.current = null;
       void chat.stop();
     };
-  }, [chat, page]);
+  }, [chat]);
 
   useEffect(() => {
     if (!id) {
@@ -564,7 +549,6 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
     probeDelayRef.current = 2000;
     let confirmed = false;
     try {
-      page?.stop();
       await chat.stop();
       const observed = await api.getConversation(id, { skipErrorNotify: true });
       const runId = observed.active_run_id;
@@ -594,7 +578,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
     } finally {
       if (stoppingChatRef.current === chat) stoppingChatRef.current = null;
     }
-  }, [id, activeRunId, chat, refresh, page]);
+  }, [id, activeRunId, chat, refresh]);
 
   const selectHistory = useCallback(
     async (leafMessageId: string) => {
@@ -636,12 +620,6 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
     [canStartHistoryMutation, chat, id],
   );
 
-  const waitingForPage =
-    page &&
-    bindings?.some(
-      (binding) =>
-        binding.status === "open" && binding.request.kind === "client-result" && !page.owns(binding.assistantMessageId),
-    );
   return {
     chat,
     interactionController,
@@ -653,14 +631,7 @@ export function useConversationChat(id: string, executor?: ClientToolExecutor) {
     historyReady,
     historyMutationPending,
     activeRunId,
-    issue:
-      issue ??
-      (waitingForPage
-        ? {
-            kind: "page" as const,
-            message: "请回到发起任务的页面。若该页面已关闭或刷新，请停止本轮，再从现有节点继续。",
-          }
-        : null),
+    issue,
     modelRetry,
     contextCompaction,
     contextUsage,

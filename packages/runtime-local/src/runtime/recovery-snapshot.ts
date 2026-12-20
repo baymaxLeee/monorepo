@@ -7,7 +7,6 @@ import {
   type TurnInstructionSnapshot,
 } from "@repo/runtime-core";
 
-import type { LocalClientCapabilities, LocalSessionSnapshot } from "../../contracts/bridge.generated";
 import type { InferenceConfig } from "../../contracts/inference.generated";
 
 export type LocalRecoveryOperation = "delivery" | "regenerate";
@@ -21,13 +20,8 @@ export interface LocalRecoveryCapabilities {
   readonly plugins: PersistedTurnPluginSnapshot;
 }
 
-function contextSourceDigest(input: {
-  readonly plugins: PersistedTurnPluginSnapshot;
-  readonly provider: RecoveryProvider;
-  readonly clientCapabilities?: LocalClientCapabilities;
-}) {
+function contextSourceDigest(input: LocalRecoveryCapabilities) {
   return canonicalDigest({
-    clientCapabilities: input.clientCapabilities ?? null,
     binding: input.provider.binding,
     plugins: normalizePersistedTurnPluginSnapshot(input.plugins).plugins,
   });
@@ -44,7 +38,6 @@ function providerBinding(provider: RecoveryProvider) {
 }
 
 export function localRecoverySnapshot(
-  session: LocalSessionSnapshot,
   operation: LocalRecoveryOperation,
   capabilities: LocalRecoveryCapabilities,
   instructions: TurnInstructionSnapshot | null = null,
@@ -53,38 +46,20 @@ export function localRecoverySnapshot(
     execution: {
       operation,
       pluginActivations: capabilities.plugins.plugins.map(({ activation }) => structuredClone(activation)),
-      contextSourceDigest: contextSourceDigest({
-        clientCapabilities: session.clientCapabilities,
-        ...capabilities,
-      }),
+      contextSourceDigest: contextSourceDigest(capabilities),
       activeSkillName: null,
-      clientCapabilities: session.clientCapabilities?.uiAgent === "ui-sdk" ? { uiAgent: "ui-sdk" } : undefined,
       instructions,
       providerBinding: providerBinding(capabilities.provider),
     },
   };
 }
 
-export function restoreLocalRecoverySnapshot(
-  session: LocalSessionSnapshot,
-  snapshot: PersistedTurnRecoverySnapshot,
-): LocalRecoveryOperation {
-  const capabilities = snapshot.execution.clientCapabilities;
-  if (capabilities?.uiAgent !== undefined && capabilities.uiAgent !== "ui-sdk") {
-    throw new Error("Local recovery contains an invalid client capability");
-  }
-  const clientCapabilities: LocalClientCapabilities = capabilities?.uiAgent === "ui-sdk" ? { uiAgent: "ui-sdk" } : {};
-  session.clientCapabilities = clientCapabilities;
-  return snapshot.execution.operation;
-}
-
 export function validateLocalRecoverySnapshot(
-  session: LocalSessionSnapshot,
   snapshot: PersistedTurnRecoverySnapshot,
   capabilities: LocalRecoveryCapabilities,
 ): void {
   SessionRecovery.validateCapabilities(snapshot, {
-    contextSourceDigest: contextSourceDigest({ clientCapabilities: session.clientCapabilities, ...capabilities }),
+    contextSourceDigest: contextSourceDigest(capabilities),
     providerBinding: providerBinding(capabilities.provider),
   });
 }

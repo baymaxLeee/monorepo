@@ -11,9 +11,7 @@ function paths(items: RouteObject[]): string[] {
 
 test("Chat exposes the shared cloud routes and the Desktop local-session controller", () => {
   expect(paths(routes)).toContain("local/:id");
-  expect(paths(routes)).not.toContain("local/:id/agent-ui");
   expect(paths(routes)).toContain("conversations/:id");
-  expect(paths(routes)).not.toContain("conversations/:id/agent-ui");
 });
 
 test("Chat resolves the home URL before mounting its layout and keeps the requested location", async () => {

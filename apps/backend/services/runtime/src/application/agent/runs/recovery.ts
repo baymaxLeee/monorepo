@@ -82,7 +82,6 @@ export function cloudRecoverySnapshot(input: {
       pluginActivations: input.capabilities.plugins.plugins.map(({ activation }) => activation),
       contextSourceDigest: cloudContextSourceDigest(input.capabilities),
       activeSkillName: input.activeSkillName,
-      clientCapabilities: input.capabilities.client,
       instructions: null,
       providerBinding: providerResumeBinding(input.capabilities.provider),
     },
@@ -92,7 +91,6 @@ export function cloudRecoverySnapshot(input: {
 export function cloudContextSourceDigest(capabilities: TurnCapabilities): string {
   const pluginProjection = normalizePersistedTurnPluginSnapshot(capabilities.plugins).plugins;
   return canonicalDigest({
-    client: capabilities.client ?? null,
     memories: capabilities.memories,
     plugins: pluginProjection,
     skills: capabilities.skills,
@@ -198,16 +196,12 @@ export function createRecovery(
       if (!AUTHORIZATION_MODES.has(modelRunSettings.authorizationMode)) {
         throw new Error("turn recovery contains an invalid authorization mode");
       }
-      const [session, renewedCapabilities, run] = await Promise.all([
+      const [session, capabilities, run] = await Promise.all([
         deps.getSession(boundary.sessionId),
         deps.renewCapabilities(boundary, signal),
         deps.getRun(token.runId),
       ]);
       signal.throwIfAborted();
-      const capabilities: TurnCapabilities = {
-        ...renewedCapabilities,
-        ...(execution.clientCapabilities ? { client: execution.clientCapabilities } : {}),
-      };
       if (!run || run.sessionId !== boundary.sessionId) {
         throw new Error("turn recovery run no longer matches its recovery boundary");
       }

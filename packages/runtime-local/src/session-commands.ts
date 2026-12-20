@@ -82,7 +82,7 @@ const commands = {
   ),
   forkSession: operation(messageTargetRequest, (runtime, input) => runtime.forkSession(input.id, input.target)),
   changeHistory: operation(historyRequest, async (runtime, input) => {
-    await runtime.changeHistory(input.id, input.expectedLeaf, input.action, input.clientCapabilities);
+    await runtime.changeHistory(input.id, input.expectedLeaf, input.action);
     return null;
   }),
   send: operation(
@@ -90,9 +90,8 @@ const commands = {
       id,
       messageId: id,
       parts,
-      clientCapabilities: z.strictObject({ uiAgent: z.literal("ui-sdk").optional() }).optional(),
     }),
-    (runtime, input) => runtime.send(input.id, input.parts, input.messageId, input.clientCapabilities),
+    (runtime, input) => runtime.send(input.id, input.parts, input.messageId),
   ),
   submitInteractionResponse: operation(interactionResponseRequest, (runtime, input) =>
     runtime.submitInteractionResponse(input.id, input.command),

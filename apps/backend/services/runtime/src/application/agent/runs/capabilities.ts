@@ -30,9 +30,6 @@ export interface TurnCapabilities {
   plugins: ResolvedTurnPluginSnapshot;
   skills: readonly FrozenSkillSnapshot[];
   memories: readonly MemoryDatum[];
-  client?: {
-    uiAgent?: "ui-sdk";
-  };
 }
 
 export type ModelSelection = { providerId: string; model: string };

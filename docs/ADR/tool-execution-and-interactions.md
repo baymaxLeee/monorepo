@@ -30,10 +30,6 @@ Call
 
 `session_commits` 是语义事实源。关系表只是同事务投影。Host operation store 是物理证据，不是第二套 Call 状态机。
 
-客户端工具从受信目录取得执行方和效果。`snapshot` 和 `query` 是读取。`act` 是写入，整个步骤数组冻结为一次调用。请求批准仅允许本次决定，帮我批准由同一审核器评估完整动作与授权，完全访问免询问。拒绝或审批失效时不得派发。
-
-client tool 没有可查询的 Host operation store。等待审批只提交冻结的审批计划和 `approval`，不创建 Attempt 或 Effect。策略直接放行或恢复已批准的原调用时，共享 Runtime 在一个 commit 内写入执行计划、running Attempt、claimed/dispatched Effect 与 `client-result` Interaction；不能先暴露 Interaction 再补 dispatch，也不能留下只有 Attempt 的永久 parked 状态。结构化 client response 仍按 subject revision 与当前 Turn owner 原子结算。[页面工具](../../packages/runtime-core/src/tools/interaction/ui-agent.ts)接受 UI SDK 在动作步骤中返回的可选字符串 `warning`。该提示随步骤结果保留，不授予权限。类型错误时拒绝该响应，原 Interaction 仍可等待有效结果。
-
 ### Call 与冻结计划
 
 Call 固定 `callId`、owner、tool 名称、canonical input/digest、catalog revision 和 execution owner。输入或工具改变必须产生新 Call。
@@ -90,8 +86,7 @@ Host completed evidence 必须同时保存 raw output 与冻结后的 `modelOutp
 - provider tool 由 provider/AI SDK 结算，不伪造本地 Attempt/Effect；
 - local shell/file/plugin/media tool 使用上述完整链路；
 - delegation 等 journal-native control 直接通过 Session machine 提交语义事实，不伪造物理 Attempt/Effect；`wait_agent` 与 `interrupt_agent` 统一记录为 `control` capability；
-- client tool 仅在放行后原子提交执行计划、Attempt、Effect dispatch 与结果 Interaction，结构化 response 原子结算；
-- root-only client capability（当前为 `ask_user` 与 `snapshot/query/act`）只暴露给 root Agent，并在 ModelRun 结果准入再次校验。child 通过 `send_message` 向 parent 提问后结束当前 Turn；parent 需要用户判断时由 root 自己调用 `ask_user`，其 Call 在 root Session 原子创建 question Interaction 且不创建 Attempt。child idle 后，答案通过 `followup_task` 在同一 ChildSession 开启新 Turn；普通语义问题不创建 child Interaction，也不挂住旧 Turn。
+- `ask_user` 只暴露给 root Agent，并在 ModelRun 结果准入再次校验。child 通过 `send_message` 向 parent 提问后结束当前 Turn；parent 需要用户判断时由 root 自己调用 `ask_user`，其 Call 在 root Session 原子创建 question Interaction 且不创建 Attempt。child idle 后，答案通过 `followup_task` 在同一 ChildSession 开启新 Turn；普通语义问题不创建 child Interaction，也不挂住旧 Turn。
 
 同一 ModelRun 内明确声明 parallelizable 的 Calls 可以并行；每个结果独立提交，下一 ModelRun 等待整个批次 terminal 或显式转为 detached task。
 
@@ -136,7 +131,7 @@ Context Engine 在采样前校验历史前缀、工具目录、工作区、投�
 - fresh-vs-existing operation admission 与 terminal owner fencing；
 - sandbox denial 不自动重放；retained stdin/poll 及时观察 cancellation；
 - Cloud/Desktop 共用同一 factory、catalog、Interaction 和结果语义；
-- root-only client capability 的 catalog 与结果 admission 双重约束；child/grandchild execution Interaction 只存在于 source Session stream，response receipt 只结算一次 source Session，tree 外 source 被拒绝；
+- `ask_user` 的 catalog 与结果 admission 双重约束；child/grandchild execution Interaction 只存在于 source Session stream，response receipt 只结算一次 source Session，tree 外 source 被拒绝；
 - 单次审批、Session 审批缓存、Turn/Session permission grants 不跨 Session；明确命令规则供同树新 Call 复用，非匹配命令、不同 policy 与 tree 外请求不能复用；
 - composer 审批替换/恢复 todos、source identity 并发隔离、折叠与卸载继续观察、提交失败及刷新后结算态；
 - sampling、recovery 与 compaction 从同一 frozen model output 重建历史。

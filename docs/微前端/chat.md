@@ -4,13 +4,12 @@
 
 ## 核心约定
 
-- Chat 的云端和本地会话不提供页面操作入口。[Canvas Studio](../ADR/frontend.md) 右侧助手可读取当前画布和选区，动作沿用会话的请求批准、帮我批准或完全访问设置。
 
 - 云端使用 AI SDK `useChat` 与 `DefaultChatTransport` 消费 UIMessage SSE。[本地会话](../../apps/frontend/apps/chat/src/pages/local/LocalSession.tsx)通过[本地传输](../../apps/frontend/apps/chat/src/pages/local/transport.ts)接收同一 UIMessage 协议。初始快照提供交互绑定，`onData` 接收后续变化。
 - 云端与本地会话共用[运行状态区](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatRuntimeStatus.tsx)。压缩和模型重连独立结束，提交补充不会清除重连进度。状态区显示后端的实际次数和原因，保留配置待生效通知。已确认失败的请求不再提供连接恢复或请求重放。
 - App 与 Web 共用[会话列表](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatTranscript.tsx)。每轮结束后可通过“执行过程”查看中间步骤，失败或停止提示始终可见。展开和收起保留阅读位置，复制回复只复制最终正文。
 - [消息视图](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatMessageView.tsx)按 `metadata.notice.level` 展示宿主提供的文案。额度警告留在对应消息上，允许继续输入。本地首个输出前收到警告时，仅在输入框仍为空时恢复原草稿。重试耗尽、输出中断等故障在当前状态区或对应历史消息上显示一次。断线后若会话详情确认同一轮已失败，优先展示该轮保存的提示。
-- 恢复云端消息流时，持久化消息加载并确认 `active_run_id` 后才调用 `resumeStream()`；空闲会话不做探针。`GET /conversations/{id}/stream` 先完整 replay 当前 active message 的语义投影，再接同一 Run 的 live tail；`204 active-detached` 只以 2 秒起步、最长 30 秒退避重试轻量 GET，不轮询完整会话，`204 idle` 才从 PostgreSQL journal 补读一次已提交状态。若两次探测之间出现新的页面调用，[原 Canvas 页面](../ADR/chat-stream-resumption.md)仍可按同一轮的开放绑定执行一次。重复 POST 遇到 `409 active_run_detached` 时转入同一 GET resume 流程。
+- 恢复云端消息流时，持久化消息加载并确认 `active_run_id` 后才调用 `resumeStream()`；空闲会话不做探针。`GET /conversations/{id}/stream` 先完整 replay 当前 active message 的语义投影，再接同一 Run 的 live tail；`204 active-detached` 只以 2 秒起步、最长 30 秒退避重试轻量 GET，不轮询完整会话，`204 idle` 才从 PostgreSQL journal 补读一次已提交状态。重复 POST 遇到 `409 active_run_detached` 时转入同一 GET resume 流程。
 - 新会话、云端和本地输入框通过[同一查询](../../apps/frontend/packages/ai-elements/src/Conversation/hooks/useChatModels.ts)读取启用的对话模型。模型列表按用户、租户和工作区隔离，沿用平台 QueryClient 的有效期。切换会话复用新鲜数据，首次加载失败可原地重试。各会话独立保留所选模型、推理深度和授权策略。
 - 新建会话时，云端和此计算机各自默认「请求批准」。每个位置都需单独确认「完全访问」。切换位置保留当前草稿和各自的选择，创建请求只使用所选位置的策略。
 - [工具行](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatToolPart.tsx)展示浏览器程序和桌面连续点按当前的步骤和等待原因，折叠后保留状态。只显示最新进度，收到终态时清除。
@@ -21,7 +20,7 @@
 - [显式停止](../ADR/chat-ui-protocol.md#112-显式停止)只取消对应的云端 Turn。服务端尚未确认结束时保留消息并显示“停止未确认”，用户可以重试。仅断开订阅不会停止服务端 Turn。
 - 确认结束后重新读取持久化消息。即使同步失败，输入框也结束该轮的忙碌状态，用户可以单独重试同步。取消时未完成的 HTML/image/video/tool 卡片使用 `output-error`，todo 使用 `cancelled`，不得从历史消息继续渲染 loading。
 - 会话路由按 conversation id 隔离 `useChat` 实例；切出会话时只 abort 旧实例的 subscriber，防止多个 running 会话占满浏览器连接池，切回后从 journal 补读已提交状态 并继续跟踪 active run。
-- `ask_user` 与 UI client tools 只进入 root Agent 的目录，child 的语义或 UI 阻塞先通过 mailbox 询问 parent。它们由 Runtime 持久化为 Interaction。页面完成明确注册的本地能力后，提交 `sourceSessionId + interactionId + subjectRevision + idempotencyKey + value`；Cloud wire 使用 `source_session_id`。Root 页面也可展示 child/grandchild execution approval，但 root Session 只作为 tree authorization boundary，Runtime 只在 source Session 中结算 Call 并恢复其逻辑 Turn。一个 `ask_user` 卡片可展示多个带稳定 ID 的问题，全部回答后只提交一次结构化 response。AI SDK `addToolOutput` 只能更新当前 Chat 的官方 UI part 投影，不能触发 run 或成为执行权威。
+- `ask_user` 只进入 root Agent 的目录，child 需要用户判断时通过 mailbox 询问 parent。Runtime 将问答持久化为 Interaction。用户回答后，提交 `sourceSessionId + interactionId + subjectRevision + idempotencyKey + value`；Cloud wire 使用 `source_session_id`。Root 页面也可展示 child/grandchild execution approval，但 root Session 只作为 tree authorization boundary，Runtime 只在 source Session 中结算 Call 并恢复其逻辑 Turn。一个 `ask_user` 卡片可展示多个带稳定 ID 的问题，全部回答后只提交一次结构化 response。AI SDK `addToolOutput` 只能更新当前 Chat 的官方 UI part 投影，不能触发 run 或成为执行权威。
 - Interaction response 的 401 先由 `authFetch` 刷新 token，再以完全相同的 response identity 重放；网络失败也保留同一 `idempotencyKey` 供用户重试，不构造 assistant-message continuation。全部认证重放失败表示 refresh session 已失效，由全局 session 事件触发路由重新认证。失败回调不得用持久化读取覆盖尚未被 Runtime 接纳的用户输入。
 - active POST 与恢复 GET 返回 `x-agent-run-id`，用于 Stop 和执行轨迹查询；无本地 hub 时同时用 `x-agent-run-state: active-detached|idle` 消除 204 歧义。stream 内容仍完全遵循 AI SDK UIMessage 协议。
 - Cloud Plan 由 `tool-upload_artifacts` 批量结果投影成 `data-file`，携带稳定的运行时文件引用；后续 run 从服务端会话历史和 conversation-file registry 恢复。后端把该不可变 Plan 导入 `/workspace/sources/saved/<file_id>/`，runtime contract 要求先用 Bash 完整读取。Desktop Plan 直接保存在用户选择的本地 workspace，不经过上传或 `data-file`。执行结束后按钮变为“再次执行”而不是永久禁用，后续点击仍携带稳定 id，不依赖长对话里的旧计划内容。

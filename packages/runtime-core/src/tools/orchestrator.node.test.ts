@@ -36,7 +36,6 @@ import type { SessionView } from "../protocol/session-projection/tables.js";
 import { OperationRegistry } from "./executed-tool-calls.js";
 import type { ApprovalReviewDecision } from "./guardian/assessment.js";
 import type { ApprovalReviewer } from "./guardian/reviewer.js";
-import { createUIAgentToolManifests } from "./interaction/ui-agent.js";
 import { createExecutionPlane, type ExecutionPlane } from "./orchestrator.js";
 import { assertPermittedAction, type ExecutionPermit } from "./permit.js";
 import { sandboxDeniedSettlement, type SandboxViolation } from "./runtimes/escalation.js";
@@ -125,12 +124,7 @@ function reviewer(decision: ApprovalReviewDecision, requests: Parameters<Approva
   } satisfies ApprovalReviewer;
 }
 
-async function callFixture(
-  input: unknown,
-  name = "bash",
-  metadata?: JsonObject,
-  executionOwner: "client" | "runtime" = "runtime",
-) {
+async function callFixture(input: unknown, name = "bash", metadata?: JsonObject) {
   const journal = new MemoryJournal();
   const session = new StoredRuntimeSession("session", journal);
   const jsonInput = toJsonValue(input);
@@ -146,7 +140,7 @@ async function callFixture(
         callId: "call",
         capability: { kind: "tool", name, ...(metadata ? { metadata } : {}) },
         catalogRevision: "catalog",
-        executionOwner,
+        executionOwner: "runtime",
         input: jsonInput,
         inputDigest: canonicalDigest(jsonInput),
         ordinal: 0,
@@ -405,145 +399,6 @@ for (const input of [
     await resumedExecutor.close();
   });
 }
-
-test("page actions use the session reviewer for the complete batch including deletion, reads stay free", async () => {
-  const input = {
-    steps: [
-      { ref: "board", action: "createNode", args: ["text", 0, 0] },
-      { ref: "board", action: "deleteNode", args: ["node", 2] },
-    ],
-  };
-  for (const [mode, outcome, expected] of [
-    ["ask-for-approval", "approve", "approval"],
-    ["risk-based-approval", "approve", "allow"],
-    ["risk-based-approval", "deny", "deny"],
-    ["risk-based-approval", "error", "deny"],
-    ["full-access", "deny", "allow"],
-  ] as const) {
-    const requests: Parameters<ApprovalReviewer["review"]>[0][] = [];
-    const executor = createTestExecutor(mode, {
-      approvalReviewer:
-        outcome === "error"
-          ? {
-              async review(request) {
-                requests.push(request);
-                throw new Error("unavailable");
-              },
-            }
-          : reviewer({ outcome, riskLevel: "medium", userAuthorization: "high", reason: "reviewed" }, requests),
-    });
-    try {
-      for (const manifest of createUIAgentToolManifests()) {
-        const { session } = await callFixture(
-          manifest.name === "act" ? input : {},
-          manifest.name,
-          manifest.tool?.metadata as JsonObject,
-          "client",
-        );
-        const plan = await executor.freezePlan((await session.load()).view, "call", "policy");
-        assert.equal(plan.decision.type, manifest.name === "act" ? expected : "allow");
-        if (plan.decision.type === "approval")
-          assert.deepEqual(
-            plan.decision.request.options?.map((option) => option.id),
-            ["accept", "decline"],
-          );
-      }
-      assert.equal(requests.length, mode === "risk-based-approval" ? 1 : 0);
-      if (requests.length) assert.deepEqual(requests[0].action.action, input);
-    } finally {
-      await executor.close();
-    }
-  }
-});
-
-test("only accepted page actions dispatch one client result after the frozen approval resumes", async () => {
-  const input = { steps: [{ ref: "board", action: "deleteNode", args: ["node", 2] }] };
-  const metadata = createUIAgentToolManifests().find((tool) => tool.name === "act")!.tool!.metadata as JsonObject;
-  for (const option of ["accept", "decline"]) {
-    const { session } = await callFixture(input, "act", metadata, "client");
-    const executor = createTestExecutor("ask-for-approval");
-    try {
-      async function run(epoch: number) {
-        const { view, currentSettingsRevision } = await session.load();
-        const action = driveKernel(view);
-        assert.equal(action.type, "execute-calls");
-        await executor.execute(
-          action.callIds,
-          action.turnId,
-          { action, view, currentSettingsRevision },
-          {
-            supportsParallel: () => false,
-            async resolveCall(callId) {
-              return {
-                callId,
-                toolName: "act",
-                policyRevision: "policy",
-                authorizationMode: "ask-for-approval",
-                effectClass: "write",
-                async invoke() {
-                  return assert.fail("the host must never invoke a browser action");
-                },
-              };
-            },
-            async inspectEffect() {
-              return assert.fail("a page effect requires the client receipt");
-            },
-          },
-          { bindExecution: async () => execution(session, epoch), loadView: async () => (await session.load()).view },
-        );
-      }
-      await run(1);
-      const waiting = (await session.load()).view;
-      assert.equal(driveKernel(waiting).type, "wait-interaction");
-      const plan = await executor.freezePlan(waiting, "call", "policy");
-      assert.equal(plan.decision.type, "approval");
-      assert.deepEqual(waiting.attempts, {});
-      await respond(session, plan, option, "review");
-      if (option === "accept") await run(2);
-      const { view } = await session.load();
-      assert.equal(Object.keys(view.attempts).length, option === "accept" ? 1 : 0);
-      assert.equal(Object.keys(view.effects).length, option === "accept" ? 1 : 0);
-      const pending = Object.values(view.interactions).filter((row) => row.status === "open");
-      assert.deepEqual(
-        pending.map((row) => row.request.kind),
-        option === "accept" ? ["client-result"] : [],
-      );
-      if (option === "accept") {
-        assert.equal(driveKernel(view).type, "wait-interaction");
-        const attempt = Object.values(view.attempts)[0]!;
-        const effect = Object.values(view.effects)[0]!;
-        assert.equal(attempt.clearanceInteractionId, plan.decision.interactionId);
-        assert.equal(effect.status, "dispatched");
-        assert.equal(effect.inputDigest, canonicalDigest({ toolName: "act", input }));
-        const result = pending[0]!;
-        const command = {
-          interactionId: result.interactionId,
-          subjectRevision: result.subjectRevision,
-          idempotencyKey: "result",
-          value: {
-            data: {
-              ok: true,
-              status: "completed",
-              data: { ok: true, steps: [{ step: 0, ref: "board" }], appeared: [], values: {} },
-            },
-          },
-        };
-        const sender = { principal: { type: "user" as const, id: "user" }, source: { channel: "test" } };
-        await session.respondToInteraction(command, sender);
-        await session.respondToInteraction(command, sender);
-        const settled = (await session.load()).view;
-        assert.equal(settled.calls.call?.outcome, "completed");
-        assert.equal(settled.effects[effect.effectId]?.status, "settled");
-        assert.equal(
-          Object.values(settled.interactions).some((row) => row.status === "open"),
-          false,
-        );
-      }
-    } finally {
-      await executor.close();
-    }
-  }
-});
 
 test("risk-based approval maps reviewer approve and deny before execution", async () => {
   const policy = new ExecPolicy([{ prefix: ["echo"], decision: "prompt", reason: "rule requires review" }]);

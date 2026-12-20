@@ -18,11 +18,10 @@ import { getErrorMessage, randomId } from "@repo/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 
-import type { CanvasBridge } from "../pages/studio/agent/bridge";
 import { canvasQueries, canvasQueryKeys } from "../queries/canvas";
 
 const host: ConversationProduct = { product: "canvas", api: canvas };
-type Props = { projectId: string; canvasId: string; page: CanvasBridge };
+type Props = { projectId: string; canvasId: string };
 
 export function CanvasConversation(props: Props) {
   return (
@@ -32,7 +31,7 @@ export function CanvasConversation(props: Props) {
   );
 }
 
-function Assistant({ projectId, canvasId, page }: Props) {
+function Assistant({ projectId, canvasId }: Props) {
   const client = useQueryClient();
   const query = useQuery(canvasQueries.conversation(projectId, canvasId));
   const [request, setRequest] = useState<ExternalChatRequest | null>(null);
@@ -59,7 +58,7 @@ function Assistant({ projectId, canvasId, page }: Props) {
     );
   return (
     <div className="relative flex h-full min-w-0 min-h-0 flex-col overflow-hidden [&_[role=log]>div]:[-ms-overflow-style:none] [&_[role=log]>div]:[scrollbar-width:none] [&_[role=log]>div::-webkit-scrollbar]:hidden">
-      <ChatSession key={id} conversationId={id} externalRequest={request} clientToolExecutor={page.execute} />
+      <ChatSession key={id} conversationId={id} externalRequest={request} />
       <ChatWorkspacePanel conversationId={id} />
     </div>
   );

@@ -3,7 +3,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 
-import { createCanvasBridge } from "../pages/studio/agent/bridge";
 import { CanvasConversation } from "./CanvasConversation";
 
 const requests = vi.hoisted(() => ({ lookup: vi.fn(), start: vi.fn() }));
@@ -54,7 +53,7 @@ test("opening an empty canvas only reads, the first submit binds once, reopening
   const open = () =>
     render(
       <QueryClientProvider client={client}>
-        <CanvasConversation projectId="project" canvasId="canvas" page={createCanvasBridge()} />
+        <CanvasConversation projectId="project" canvasId="canvas" />
       </QueryClientProvider>,
     );
   const first = open();

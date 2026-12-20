@@ -1,7 +1,6 @@
 import type * as AIElements from "@repo/ai-elements";
 import type { PromptInputValue } from "@repo/ai-elements/prompt-input";
 import type * as Api from "@repo/api";
-import * as canvas from "@repo/api/canvas";
 import { getConversation, type InteractionPresentationBinding } from "@repo/api/chat";
 import type * as DesignSystem from "@repo/design-system";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -18,7 +17,6 @@ import type { ChatMessageViewProps } from "../../components/ChatMessageView";
 import { ChatToolPart } from "../../components/ChatToolPart";
 import type * as ConversationModule from "../../hooks/useConversationChat";
 import type { InteractionResponseController } from "../../hooks/useInteractionResponseController";
-import { ConversationProductContext } from "../../lib/product";
 import { ChatTestHost } from "../../test/render";
 import { ChatSession } from "./Chat";
 
@@ -447,35 +445,6 @@ test("first request preserves composer parts after conversation creation", async
   );
 
   await waitFor(() => expect(state.sendMessage).toHaveBeenCalledWith({ parts }));
-});
-
-test("hydrating an advertised UI tool never executes an action or submits a result", async () => {
-  const executor = vi.fn(async () => []);
-  render(
-    <MemoryRouter>
-      <ConversationProductContext.Provider value={{ api: canvas, product: "canvas" }}>
-        <ChatSession conversationId="conversation" clientToolExecutor={executor} />
-      </ConversationProductContext.Provider>
-    </MemoryRouter>,
-  );
-  await waitFor(() => expect(screen.getByText("Test")).toBeTruthy());
-  state.messages = [
-    {
-      id: "ui-tool",
-      role: "assistant",
-      parts: [
-        {
-          type: "tool-snapshot",
-          toolCallId: "snapshot-one",
-          state: "input-available",
-          input: {},
-          toolMetadata: { agent: { execution: "client", uiKind: "agent-ui" } },
-        },
-      ],
-    } as UIMessage,
-  ];
-  await publish();
-  expect(executor).not.toHaveBeenCalled();
 });
 
 test.each([

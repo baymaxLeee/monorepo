@@ -31,14 +31,7 @@ export interface InteractionPresentationBinding {
   readonly idempotencyKey: string;
   readonly status: "open" | "settled";
   readonly request: {
-    readonly kind:
-      | "approval"
-      | "network-approval"
-      | "permission-grant"
-      | "question"
-      | "client-result"
-      | "sign-in"
-      | "budget";
+    readonly kind: "approval" | "network-approval" | "permission-grant" | "question" | "sign-in" | "budget";
     readonly prompt: string;
     readonly proposedExecPolicyAmendment?: { readonly command: readonly string[] };
     readonly title?: string;
@@ -140,11 +133,7 @@ function sameBinding(left: InteractionPresentationBinding, right: InteractionPre
     left.interactionId === right.interactionId &&
     left.subjectRevision === right.subjectRevision &&
     left.idempotencyKey === right.idempotencyKey &&
-    // A client action may finish after the stream closes and the same open
-    // request is decoded from conversation detail. Its object identity changes.
-    (left.request.kind === "client-result"
-      ? right.request.kind === "client-result" && left.request.prompt === right.request.prompt
-      : left.request === right.request) &&
+    left.request === right.request &&
     left.status === right.status
   );
 }

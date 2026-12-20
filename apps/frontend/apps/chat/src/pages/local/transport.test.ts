@@ -139,7 +139,7 @@ describe("native UIMessage IPC transport", () => {
     expect(await stream.getReader().read()).toEqual({ done: true, value: undefined });
   });
 
-  test("refuses to replay an assistant message that is not a completed client tool", async () => {
+  test("refuses to submit an assistant message as user input", async () => {
     const value = snapshot();
     value.segment = null;
     const f = fixture(value);

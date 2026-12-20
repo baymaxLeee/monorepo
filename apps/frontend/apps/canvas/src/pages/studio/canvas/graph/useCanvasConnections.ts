@@ -40,7 +40,7 @@ export function useCanvasConnections({
 
   const pendingConnectionKeysRef = useRef(new Set<string>());
   const deleteNodes = useCallback(
-    async (items: canvasnode.CanvasNode[], beforeSave?: () => void) => {
+    async (items: canvasnode.CanvasNode[]) => {
       if (!items.length) return false;
       const draftItems = items.filter((item) => item.Type === canvasnode.CanvasNodeType.STORYBOARD_DRAFT);
       for (const item of draftItems) {
@@ -72,7 +72,6 @@ export function useCanvasConnections({
       }
       try {
         await enqueueCanvasMutation(async () => {
-          beforeSave?.();
           const result = await BatchDeleteCanvasNodes(
             {
               ProjectID: projectId,
@@ -100,7 +99,7 @@ export function useCanvasConnections({
   );
 
   const persistConnection = useCallback(
-    async (source: canvasnode.CanvasNode, target: canvasnode.CanvasNode, beforeSave?: () => void) => {
+    async (source: canvasnode.CanvasNode, target: canvasnode.CanvasNode) => {
       const connectionKey = `${source.NodeID}\u0000${target.NodeID}`;
       if (
         edgesRef.current.some((edge) => edge.source === source.NodeID && edge.target === target.NodeID) ||
@@ -121,7 +120,6 @@ export function useCanvasConnections({
       pendingConnectionKeysRef.current.add(connectionKey);
       try {
         await enqueueCanvasMutation(async () => {
-          beforeSave?.();
           const connected = await ConnectCanvasNodes(
             {
               ProjectID: projectId,
@@ -225,5 +223,5 @@ export function useCanvasConnections({
     [byID, deleteCanvasEdge, deleteNodes],
   );
 
-  return { connect, persistConnection, deleteNodes, deleteSelectedElements };
+  return { connect, persistConnection, deleteSelectedElements };
 }

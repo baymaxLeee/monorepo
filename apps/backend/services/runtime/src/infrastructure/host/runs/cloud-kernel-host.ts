@@ -16,7 +16,6 @@ import { sessionFileUrl } from "../../../application/agent/context/file-parts.js
 import type { RuntimeProviderCapability, TurnCapabilities } from "../../../application/agent/runs/capabilities.js";
 import type { RunLeaseToken } from "../../../application/agent/runs/ports.js";
 import type { ModelRunSettings } from "../../../application/model-run-settings.js";
-import { isCanvasSession } from "../../../application/product.js";
 import { resolveStepProvider } from "../../clients/step-provider.js";
 import { canvasTurnActor, delegationRootSessionId } from "../../persistence/delegation.js";
 import { currentModelRunSettings, parkTurnAttempt } from "../../persistence/physical.js";
@@ -109,7 +108,6 @@ export class CloudKernelHost implements SessionRuntimeHost {
       input.pluginSnapshot,
       { activeSkillName: input.activeSkillName, skills },
       input.initialSettings.authorizationMode,
-      { uiAgent: isCanvasSession(input.lease.sessionId) && input.capabilities.client?.uiAgent === "ui-sdk" },
     );
     const toolContext = {
       runId: input.lease.runId,

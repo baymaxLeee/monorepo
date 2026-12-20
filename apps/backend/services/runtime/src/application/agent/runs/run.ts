@@ -82,7 +82,6 @@ export function createRuns(
     currentModelRunSettings,
     bootCloudTurn,
     claimSessionTurn,
-    latestTurnRecoveryBoundary,
     persistAgentRunPluginSnapshot,
     persistTurnRecoveryBoundary,
     readAgentRunPluginSnapshot,
@@ -145,7 +144,6 @@ export function createRuns(
       const source = parent?.sessionId ?? sessionId;
       const turnId = (await runtimeSession(source).load()).view.session.latestTurnId;
       if (!turnId) throw new TurnPreparationRejectedError("Queued Turn has no capability source");
-      const boundary = await latestTurnRecoveryBoundary(source, turnId);
       const root = await delegationRootSessionId(sessionId);
       const renewed = await turnHost.renew(
         root,
@@ -155,8 +153,7 @@ export function createRuns(
       );
       if (!matchesModel(renewed.provider, selected))
         throw new TurnPreparationRejectedError("Queued provider differs from Session settings");
-      const client = inherited?.client ?? (!parent ? boundary.snapshot.execution.clientCapabilities : undefined);
-      return client ? { ...renewed, client } : renewed;
+      return renewed;
     }
   }
 
@@ -302,7 +299,7 @@ export function createRuns(
       throw new RequestError("agent prompt is required");
     }
     if (latestMessage.role !== "user" && latestMessage.role !== "assistant") {
-      throw new RequestError("the last chat message must be a user message or completed client tool call");
+      throw new RequestError("the last chat message must be a user or assistant message");
     }
     const operation = requestedOperation(input, latestMessage);
     if ((operation === "submit-message" || operation === "edit-message") && latestMessage.role !== "user") {
@@ -364,12 +361,7 @@ export function createRuns(
           { status: 409, headers: { "x-agent-run-id": claim.runId, "x-agent-run-state": "settled" } },
         );
       }
-      return duplicateActiveRunResponse(
-        sessionId,
-        claim.runId,
-        claim.attemptEpoch,
-        input.capabilities.client?.uiAgent === "ui-sdk",
-      );
+      return duplicateActiveRunResponse(sessionId, claim.runId, claim.attemptEpoch);
     }
     const liveStream = await launchAdmittedTurn(claim, capabilities, turnHost);
     const response = activeRunStreamResponse(liveStream);

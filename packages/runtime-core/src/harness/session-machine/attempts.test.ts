@@ -21,7 +21,7 @@ function apply(view: SessionView, change: Transition): SessionView {
   return view;
 }
 
-function requestedCall(): SessionView {
+function requestedCall(executionOwner: "runtime" | "client" | "provider" = "runtime"): SessionView {
   const view = emptySessionView();
   return apply(
     view,
@@ -42,7 +42,7 @@ function requestedCall(): SessionView {
           callId: "call",
           capability: { kind: "tool", name: "bash" },
           catalogRevision: "catalog-1",
-          executionOwner: "runtime",
+          executionOwner,
           input: { command: action.command },
           inputDigest: canonicalDigest({ command: action.command }),
           ordinal: 0,
@@ -103,6 +103,22 @@ function acceptApproval(view: SessionView): SessionView {
   if ("replayOf" in response) throw new Error("unexpected response replay");
   return apply(view, response);
 }
+
+test("only Runtime calls can start an execution attempt", () => {
+  for (const owner of ["client", "provider"] as const) {
+    const view = requestedCall(owner);
+    assert.throws(
+      () =>
+        planExecution(view, {
+          attemptId: "attempt",
+          decision: { type: "allow", policy: "policy-1" },
+          plan: executionPlan({ network: true }),
+          turnAttemptEpoch: 1,
+        }),
+      /cannot start a Runtime Attempt/,
+    );
+  }
+});
 
 test("approval planning opens an exact interaction without starting execution", () => {
   const view = requestedCall();

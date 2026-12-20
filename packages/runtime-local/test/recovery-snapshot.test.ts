@@ -1,18 +1,7 @@
 import type { PersistedTurnPluginSnapshot } from "@repo/runtime-core";
 import { describe, expect, it } from "vitest";
 
-import type { LocalSessionSnapshot } from "../contracts/bridge.generated";
-import {
-  localRecoverySnapshot,
-  restoreLocalRecoverySnapshot,
-  validateLocalRecoverySnapshot,
-} from "../src/runtime/recovery-snapshot";
-
-function session(): LocalSessionSnapshot {
-  return {
-    clientCapabilities: { uiAgent: "ui-sdk" },
-  } as unknown as LocalSessionSnapshot;
-}
+import { localRecoverySnapshot, validateLocalRecoverySnapshot } from "../src/runtime/recovery-snapshot";
 
 const plugins: PersistedTurnPluginSnapshot = {
   schemaVersion: 1,
@@ -52,34 +41,26 @@ const capabilities = {
 } as const;
 
 describe("Local provisional recovery snapshot", () => {
-  it("records the host plugins and restores only the admitted client capabilities", () => {
-    const admitted = session();
-    const snapshot = localRecoverySnapshot(admitted, "delivery", capabilities);
-    const stale = { ...admitted, clientCapabilities: {} };
-
-    restoreLocalRecoverySnapshot(stale, snapshot);
-
+  it("records the admitted plugin activations", () => {
+    const snapshot = localRecoverySnapshot("delivery", capabilities);
     expect(snapshot.execution.pluginActivations).toEqual([{ pluginId: "plugin", bindings: { project: "one" } }]);
-    expect(stale.clientCapabilities).toEqual({ uiAgent: "ui-sdk" });
   });
 
   it("fails closed when the gateway binding changes even for the same model", () => {
-    const admitted = session();
-    const snapshot = localRecoverySnapshot(admitted, "delivery", capabilities);
+    const snapshot = localRecoverySnapshot("delivery", capabilities);
     const changed = {
       ...capabilities,
       provider: { ...capabilities.provider, binding: "b".repeat(64) },
     };
 
-    expect(() => validateLocalRecoverySnapshot(admitted, snapshot, changed)).toThrow("context capabilities changed");
+    expect(() => validateLocalRecoverySnapshot(snapshot, changed)).toThrow("context capabilities changed");
   });
 
   it("fails closed when provider limits drift before the first full boundary", () => {
-    const admitted = session();
-    const snapshot = localRecoverySnapshot(admitted, "delivery", capabilities);
+    const snapshot = localRecoverySnapshot("delivery", capabilities);
 
     expect(() =>
-      validateLocalRecoverySnapshot(admitted, snapshot, {
+      validateLocalRecoverySnapshot(snapshot, {
         ...capabilities,
         provider: { ...capabilities.provider, contextWindow: capabilities.provider.contextWindow + 1 },
       }),
@@ -87,11 +68,10 @@ describe("Local provisional recovery snapshot", () => {
   });
 
   it("ignores resolver instance identity while binding the canonical plugin projection", () => {
-    const admitted = session();
-    const snapshot = localRecoverySnapshot(admitted, "delivery", capabilities);
+    const snapshot = localRecoverySnapshot("delivery", capabilities);
 
     expect(() =>
-      validateLocalRecoverySnapshot(admitted, snapshot, {
+      validateLocalRecoverySnapshot(snapshot, {
         ...capabilities,
         plugins: { ...plugins, snapshotId: "renewed", snapshotDigest: "renewed" },
       }),

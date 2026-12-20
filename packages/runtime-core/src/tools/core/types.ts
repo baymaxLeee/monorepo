@@ -50,7 +50,7 @@ export interface AgentToolPolicy {
   pluginApprovalKey?: { readonly digest: string; readonly session: boolean };
   sourceProjection?: ToolSourceProjection;
   streaming?: boolean;
-  uiKind?: "artifact" | "ask-user" | "todo-list" | "terminal" | "subagent" | "agent-ui";
+  uiKind?: "artifact" | "ask-user" | "todo-list" | "terminal" | "subagent";
 }
 
 export interface AgentToolPlanning {

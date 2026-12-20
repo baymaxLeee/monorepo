@@ -1,7 +1,7 @@
 import type { ChatUIDataTypes } from "./chat-message";
 
 export type SessionIssue = {
-  kind: "connection" | "history" | "cancel" | "session" | "local" | "page";
+  kind: "connection" | "history" | "cancel" | "session" | "local";
   message: string;
 };
 

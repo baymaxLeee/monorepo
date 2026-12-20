@@ -57,7 +57,6 @@ export async function executeCalls(
             return { input, decision };
           }
           await execution.planCallExecution({ ...input, decision });
-          if (call.executionOwner === "client") return;
           const current = await options.loadView();
           if (current.attempts[input.attemptId!]?.status === "running")
             await runClearedToolCall(execution, plan, input, scope.signal);

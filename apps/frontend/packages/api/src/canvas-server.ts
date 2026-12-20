@@ -2108,7 +2108,6 @@ export const InteractionPresentationRequestKind = {
   "network-approval": "network-approval",
   "permission-grant": "permission-grant",
   question: "question",
-  "client-result": "client-result",
   "sign-in": "sign-in",
   budget: "budget",
 } as const;
