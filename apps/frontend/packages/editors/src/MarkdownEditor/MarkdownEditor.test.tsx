@@ -260,6 +260,39 @@ describe("MarkdownEditor content and lifecycle", () => {
     expect(editor.can().undo()).toBe(true);
   });
 
+  it("keeps report paths out of the DOM when the image loader fails or the editor closes", async () => {
+    const path = "./en-date-label.png";
+    const preview = "data:image/png;base64,cG5n";
+    const ref = createRef<MarkdownEditorRef>();
+    const failure = new Error("Image unavailable");
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const attributes = vi.spyOn(HTMLImageElement.prototype, "setAttribute");
+    try {
+      const view = render(
+        <MarkdownEditor
+          ref={ref}
+          features={compactFeatures}
+          contentType="markdown"
+          value={`![Evidence](${path})\n\n![Missing](./missing.png)`}
+          imageLoader={async (src) => {
+            if (src !== path) throw failure;
+            return preview;
+          }}
+        />,
+      );
+      await waitFor(() => expect(view.getByAltText("Evidence").getAttribute("src")).toBe(preview));
+      expect(error).toHaveBeenCalledWith(expect.any(String), failure);
+      expect(view.getByAltText("Missing").hasAttribute("src")).toBe(false);
+      expect(ref.current!.editor!.getMarkdown()).toContain(path);
+      view.unmount();
+      expect(attributes).not.toHaveBeenCalledWith("src", path);
+      expect(attributes).not.toHaveBeenCalledWith("src", "./missing.png");
+    } finally {
+      attributes.mockRestore();
+      error.mockRestore();
+    }
+  });
+
   it("uses the latest upload callback without rebuilding the editor", async () => {
     const ref = createRef<MarkdownEditorRef>();
     const firstUpload = vi.fn(async () => "https://example.com/first.png");

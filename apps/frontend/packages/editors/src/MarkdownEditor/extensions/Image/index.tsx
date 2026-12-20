@@ -1,6 +1,6 @@
 import { cn } from "@repo/shared";
 import { Image as TiptapImage } from "@tiptap/extension-image";
-import { TextSelection } from "@tiptap/pm/state";
+import { Plugin, TextSelection } from "@tiptap/pm/state";
 import { type NodeViewProps, NodeViewWrapper, ReactNodeViewRenderer } from "@tiptap/react";
 import { Loader2 } from "lucide-react";
 import type React from "react";
@@ -76,7 +76,7 @@ export const ImageNodeView: React.FC<NodeViewProps> = (props) => {
         if (cancelled) {
           return;
         }
-        setImgSrc(src);
+        setImgSrc(undefined);
         setLoading(false);
       }
     };
@@ -258,6 +258,17 @@ export const createImageExtension = ({
             return true;
           },
       };
+    },
+
+    addProseMirrorPlugins() {
+      if (!(this.options.getImageLoader?.() ?? this.options.imageLoader)) return [];
+      // EditorContent clears React node views before removing the editor DOM.
+      // Keep the fallback inert so the browser never fetches a workspace path.
+      return [
+        new Plugin({
+          props: { nodeViews: { image: () => ({ dom: document.createElement("img") }) } },
+        }),
+      ];
     },
 
     addNodeView() {
