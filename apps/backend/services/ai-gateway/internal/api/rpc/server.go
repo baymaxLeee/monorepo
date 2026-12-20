@@ -266,7 +266,7 @@ func rpcError(err error) error {
 	return status.Error(code, appError.Message)
 }
 
-func (s *Server) ResolveToolGrant(ctx context.Context, request *aigatewayv1.ResolveToolGrantRequest) (*commonv1.ActorContext, error) {
+func (s *Server) ResolveToolGrant(ctx context.Context, request *aigatewayv1.ResolveToolGrantRequest) (*aigatewayv1.ResolveToolGrantResponse, error) {
 	if innerruntime.CallerFromContext(ctx) != "tools" {
 		return nil, status.Error(codes.PermissionDenied, "tool service required")
 	}
@@ -274,5 +274,5 @@ func (s *Server) ResolveToolGrant(ctx context.Context, request *aigatewayv1.Reso
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	return &commonv1.ActorContext{UserId: a.UserID, WorkspaceId: a.WorkspaceID, TenantId: a.TenantID}, nil
+	return &aigatewayv1.ResolveToolGrantResponse{UserId: a.UserID, WorkspaceId: a.WorkspaceID, TenantId: a.TenantID}, nil
 }

@@ -5,7 +5,6 @@ isort:skip_file
 
 from ai_gateway.v1 import ai_gateway_pb2 as _ai_gateway_pb2
 from collections import abc as _abc
-from common.v1 import context_pb2 as _context_pb2
 from grpc import aio as _aio
 import abc as _abc_1
 import grpc as _grpc
@@ -38,7 +37,7 @@ class CapabilityServiceStub:
     def __new__(cls, channel: _aio.Channel) -> CapabilityServiceAsyncStub: ...
     IssueProviderCapability: _grpc.UnaryUnaryMultiCallable[_ai_gateway_pb2.IssueProviderCapabilityRequest, _ai_gateway_pb2.IssueProviderCapabilityResponse]
     ListProviderCapabilities: _grpc.UnaryUnaryMultiCallable[_ai_gateway_pb2.ListProviderCapabilitiesRequest, _ai_gateway_pb2.ListProviderCapabilitiesResponse]
-    ResolveToolGrant: _grpc.UnaryUnaryMultiCallable[_ai_gateway_pb2.ResolveToolGrantRequest, _context_pb2.ActorContext]
+    ResolveToolGrant: _grpc.UnaryUnaryMultiCallable[_ai_gateway_pb2.ResolveToolGrantRequest, _ai_gateway_pb2.ResolveToolGrantResponse]
     ListProviderCatalog: _grpc.UnaryUnaryMultiCallable[_ai_gateway_pb2.ListProviderCatalogRequest, _ai_gateway_pb2.ListProviderCatalogResponse]
 
 @_typing.type_check_only
@@ -50,7 +49,7 @@ class CapabilityServiceAsyncStub(CapabilityServiceStub):
     def __init__(self, channel: _aio.Channel) -> None: ...
     IssueProviderCapability: _aio.UnaryUnaryMultiCallable[_ai_gateway_pb2.IssueProviderCapabilityRequest, _ai_gateway_pb2.IssueProviderCapabilityResponse]  # type: ignore[assignment]
     ListProviderCapabilities: _aio.UnaryUnaryMultiCallable[_ai_gateway_pb2.ListProviderCapabilitiesRequest, _ai_gateway_pb2.ListProviderCapabilitiesResponse]  # type: ignore[assignment]
-    ResolveToolGrant: _aio.UnaryUnaryMultiCallable[_ai_gateway_pb2.ResolveToolGrantRequest, _context_pb2.ActorContext]  # type: ignore[assignment]
+    ResolveToolGrant: _aio.UnaryUnaryMultiCallable[_ai_gateway_pb2.ResolveToolGrantRequest, _ai_gateway_pb2.ResolveToolGrantResponse]  # type: ignore[assignment]
     ListProviderCatalog: _aio.UnaryUnaryMultiCallable[_ai_gateway_pb2.ListProviderCatalogRequest, _ai_gateway_pb2.ListProviderCatalogResponse]  # type: ignore[assignment]
 
 class CapabilityServiceServicer(metaclass=_abc_1.ABCMeta):
@@ -77,7 +76,7 @@ class CapabilityServiceServicer(metaclass=_abc_1.ABCMeta):
         self,
         request: _ai_gateway_pb2.ResolveToolGrantRequest,
         context: _ServicerContext,
-    ) -> _typing.Union[_context_pb2.ActorContext, _abc.Awaitable[_context_pb2.ActorContext]]: ...
+    ) -> _typing.Union[_ai_gateway_pb2.ResolveToolGrantResponse, _abc.Awaitable[_ai_gateway_pb2.ResolveToolGrantResponse]]: ...
 
     @_abc_1.abstractmethod
     def ListProviderCatalog(

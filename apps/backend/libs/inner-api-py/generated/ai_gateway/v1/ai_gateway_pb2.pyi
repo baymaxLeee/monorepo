@@ -108,6 +108,16 @@ class ResolveToolGrantRequest(_message.Message):
     grant: str
     def __init__(self, grant: _Optional[str] = ...) -> None: ...
 
+class ResolveToolGrantResponse(_message.Message):
+    __slots__ = ("user_id", "tenant_id", "workspace_id")
+    USER_ID_FIELD_NUMBER: _ClassVar[int]
+    TENANT_ID_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
+    user_id: str
+    tenant_id: str
+    workspace_id: str
+    def __init__(self, user_id: _Optional[str] = ..., tenant_id: _Optional[str] = ..., workspace_id: _Optional[str] = ...) -> None: ...
+
 class IssueProviderCapabilityResponse(_message.Message):
     __slots__ = ("provider", "tool_grant")
     PROVIDER_FIELD_NUMBER: _ClassVar[int]

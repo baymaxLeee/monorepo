@@ -537,6 +537,67 @@ func (x *ResolveToolGrantRequest) GetGrant() string {
 	return ""
 }
 
+// Keep the actor fields at their original wire numbers for rolling deployments.
+type ResolveToolGrantResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	UserId        string                 `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	TenantId      string                 `protobuf:"bytes,2,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	WorkspaceId   string                 `protobuf:"bytes,3,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResolveToolGrantResponse) Reset() {
+	*x = ResolveToolGrantResponse{}
+	mi := &file_ai_gateway_v1_ai_gateway_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResolveToolGrantResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResolveToolGrantResponse) ProtoMessage() {}
+
+func (x *ResolveToolGrantResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ai_gateway_v1_ai_gateway_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResolveToolGrantResponse.ProtoReflect.Descriptor instead.
+func (*ResolveToolGrantResponse) Descriptor() ([]byte, []int) {
+	return file_ai_gateway_v1_ai_gateway_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *ResolveToolGrantResponse) GetUserId() string {
+	if x != nil {
+		return x.UserId
+	}
+	return ""
+}
+
+func (x *ResolveToolGrantResponse) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *ResolveToolGrantResponse) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
 type IssueProviderCapabilityResponse struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Provider *ProviderCapability    `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
@@ -548,7 +609,7 @@ type IssueProviderCapabilityResponse struct {
 
 func (x *IssueProviderCapabilityResponse) Reset() {
 	*x = IssueProviderCapabilityResponse{}
-	mi := &file_ai_gateway_v1_ai_gateway_proto_msgTypes[5]
+	mi := &file_ai_gateway_v1_ai_gateway_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -560,7 +621,7 @@ func (x *IssueProviderCapabilityResponse) String() string {
 func (*IssueProviderCapabilityResponse) ProtoMessage() {}
 
 func (x *IssueProviderCapabilityResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ai_gateway_v1_ai_gateway_proto_msgTypes[5]
+	mi := &file_ai_gateway_v1_ai_gateway_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -573,7 +634,7 @@ func (x *IssueProviderCapabilityResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IssueProviderCapabilityResponse.ProtoReflect.Descriptor instead.
 func (*IssueProviderCapabilityResponse) Descriptor() ([]byte, []int) {
-	return file_ai_gateway_v1_ai_gateway_proto_rawDescGZIP(), []int{5}
+	return file_ai_gateway_v1_ai_gateway_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *IssueProviderCapabilityResponse) GetProvider() *ProviderCapability {
@@ -602,7 +663,7 @@ type ListProviderCapabilitiesRequest struct {
 
 func (x *ListProviderCapabilitiesRequest) Reset() {
 	*x = ListProviderCapabilitiesRequest{}
-	mi := &file_ai_gateway_v1_ai_gateway_proto_msgTypes[6]
+	mi := &file_ai_gateway_v1_ai_gateway_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -614,7 +675,7 @@ func (x *ListProviderCapabilitiesRequest) String() string {
 func (*ListProviderCapabilitiesRequest) ProtoMessage() {}
 
 func (x *ListProviderCapabilitiesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ai_gateway_v1_ai_gateway_proto_msgTypes[6]
+	mi := &file_ai_gateway_v1_ai_gateway_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -627,7 +688,7 @@ func (x *ListProviderCapabilitiesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListProviderCapabilitiesRequest.ProtoReflect.Descriptor instead.
 func (*ListProviderCapabilitiesRequest) Descriptor() ([]byte, []int) {
-	return file_ai_gateway_v1_ai_gateway_proto_rawDescGZIP(), []int{6}
+	return file_ai_gateway_v1_ai_gateway_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ListProviderCapabilitiesRequest) GetActor() *v1.ActorContext {
@@ -667,7 +728,7 @@ type ListProviderCapabilitiesResponse struct {
 
 func (x *ListProviderCapabilitiesResponse) Reset() {
 	*x = ListProviderCapabilitiesResponse{}
-	mi := &file_ai_gateway_v1_ai_gateway_proto_msgTypes[7]
+	mi := &file_ai_gateway_v1_ai_gateway_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -679,7 +740,7 @@ func (x *ListProviderCapabilitiesResponse) String() string {
 func (*ListProviderCapabilitiesResponse) ProtoMessage() {}
 
 func (x *ListProviderCapabilitiesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ai_gateway_v1_ai_gateway_proto_msgTypes[7]
+	mi := &file_ai_gateway_v1_ai_gateway_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -692,7 +753,7 @@ func (x *ListProviderCapabilitiesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListProviderCapabilitiesResponse.ProtoReflect.Descriptor instead.
 func (*ListProviderCapabilitiesResponse) Descriptor() ([]byte, []int) {
-	return file_ai_gateway_v1_ai_gateway_proto_rawDescGZIP(), []int{7}
+	return file_ai_gateway_v1_ai_gateway_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ListProviderCapabilitiesResponse) GetProviders() []*ProviderCapability {
@@ -711,7 +772,7 @@ type ListProviderCatalogRequest struct {
 
 func (x *ListProviderCatalogRequest) Reset() {
 	*x = ListProviderCatalogRequest{}
-	mi := &file_ai_gateway_v1_ai_gateway_proto_msgTypes[8]
+	mi := &file_ai_gateway_v1_ai_gateway_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -723,7 +784,7 @@ func (x *ListProviderCatalogRequest) String() string {
 func (*ListProviderCatalogRequest) ProtoMessage() {}
 
 func (x *ListProviderCatalogRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ai_gateway_v1_ai_gateway_proto_msgTypes[8]
+	mi := &file_ai_gateway_v1_ai_gateway_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -736,7 +797,7 @@ func (x *ListProviderCatalogRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListProviderCatalogRequest.ProtoReflect.Descriptor instead.
 func (*ListProviderCatalogRequest) Descriptor() ([]byte, []int) {
-	return file_ai_gateway_v1_ai_gateway_proto_rawDescGZIP(), []int{8}
+	return file_ai_gateway_v1_ai_gateway_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ListProviderCatalogRequest) GetActor() *v1.ActorContext {
@@ -755,7 +816,7 @@ type ListProviderCatalogResponse struct {
 
 func (x *ListProviderCatalogResponse) Reset() {
 	*x = ListProviderCatalogResponse{}
-	mi := &file_ai_gateway_v1_ai_gateway_proto_msgTypes[9]
+	mi := &file_ai_gateway_v1_ai_gateway_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -767,7 +828,7 @@ func (x *ListProviderCatalogResponse) String() string {
 func (*ListProviderCatalogResponse) ProtoMessage() {}
 
 func (x *ListProviderCatalogResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ai_gateway_v1_ai_gateway_proto_msgTypes[9]
+	mi := &file_ai_gateway_v1_ai_gateway_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -780,7 +841,7 @@ func (x *ListProviderCatalogResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListProviderCatalogResponse.ProtoReflect.Descriptor instead.
 func (*ListProviderCatalogResponse) Descriptor() ([]byte, []int) {
-	return file_ai_gateway_v1_ai_gateway_proto_rawDescGZIP(), []int{9}
+	return file_ai_gateway_v1_ai_gateway_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *ListProviderCatalogResponse) GetProviders() []*ProviderCatalogItem {
@@ -842,7 +903,11 @@ const file_ai_gateway_v1_ai_gateway_proto_rawDesc = "" +
 	"\x05_kindB\v\n" +
 	"\t_audience\"/\n" +
 	"\x17ResolveToolGrantRequest\x12\x14\n" +
-	"\x05grant\x18\x01 \x01(\tR\x05grant\"\x7f\n" +
+	"\x05grant\x18\x01 \x01(\tR\x05grant\"s\n" +
+	"\x18ResolveToolGrantResponse\x12\x17\n" +
+	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x1b\n" +
+	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12!\n" +
+	"\fworkspace_id\x18\x03 \x01(\tR\vworkspaceId\"\x7f\n" +
 	"\x1fIssueProviderCapabilityResponse\x12=\n" +
 	"\bprovider\x18\x01 \x01(\v2!.ai_gateway.v1.ProviderCapabilityR\bprovider\x12\x1d\n" +
 	"\n" +
@@ -870,11 +935,11 @@ const file_ai_gateway_v1_ai_gateway_proto_rawDesc = "" +
 	"\vPricingUnit\x12\x1c\n" +
 	"\x18PRICING_UNIT_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bPRICING_UNIT_GENERATED_ITEM\x10\x01\x12!\n" +
-	"\x1dPRICING_UNIT_GENERATED_SECOND\x10\x022\xcd\x03\n" +
+	"\x1dPRICING_UNIT_GENERATED_SECOND\x10\x022\xdd\x03\n" +
 	"\x11CapabilityService\x12x\n" +
 	"\x17IssueProviderCapability\x12-.ai_gateway.v1.IssueProviderCapabilityRequest\x1a..ai_gateway.v1.IssueProviderCapabilityResponse\x12{\n" +
-	"\x18ListProviderCapabilities\x12..ai_gateway.v1.ListProviderCapabilitiesRequest\x1a/.ai_gateway.v1.ListProviderCapabilitiesResponse\x12S\n" +
-	"\x10ResolveToolGrant\x12&.ai_gateway.v1.ResolveToolGrantRequest\x1a\x17.common.v1.ActorContext\x12l\n" +
+	"\x18ListProviderCapabilities\x12..ai_gateway.v1.ListProviderCapabilitiesRequest\x1a/.ai_gateway.v1.ListProviderCapabilitiesResponse\x12c\n" +
+	"\x10ResolveToolGrant\x12&.ai_gateway.v1.ResolveToolGrantRequest\x1a'.ai_gateway.v1.ResolveToolGrantResponse\x12l\n" +
 	"\x13ListProviderCatalog\x12).ai_gateway.v1.ListProviderCatalogRequest\x1a*.ai_gateway.v1.ListProviderCatalogResponseBHZFgithub.com/example/monorepo/inner-api-go/gen/ai_gateway/v1;aigatewayv1b\x06proto3"
 
 var (
@@ -890,7 +955,7 @@ func file_ai_gateway_v1_ai_gateway_proto_rawDescGZIP() []byte {
 }
 
 var file_ai_gateway_v1_ai_gateway_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_ai_gateway_v1_ai_gateway_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
+var file_ai_gateway_v1_ai_gateway_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
 var file_ai_gateway_v1_ai_gateway_proto_goTypes = []any{
 	(ProviderKind)(0),                        // 0: ai_gateway.v1.ProviderKind
 	(PricingUnit)(0),                         // 1: ai_gateway.v1.PricingUnit
@@ -899,12 +964,13 @@ var file_ai_gateway_v1_ai_gateway_proto_goTypes = []any{
 	(*ProviderCapability)(nil),               // 4: ai_gateway.v1.ProviderCapability
 	(*IssueProviderCapabilityRequest)(nil),   // 5: ai_gateway.v1.IssueProviderCapabilityRequest
 	(*ResolveToolGrantRequest)(nil),          // 6: ai_gateway.v1.ResolveToolGrantRequest
-	(*IssueProviderCapabilityResponse)(nil),  // 7: ai_gateway.v1.IssueProviderCapabilityResponse
-	(*ListProviderCapabilitiesRequest)(nil),  // 8: ai_gateway.v1.ListProviderCapabilitiesRequest
-	(*ListProviderCapabilitiesResponse)(nil), // 9: ai_gateway.v1.ListProviderCapabilitiesResponse
-	(*ListProviderCatalogRequest)(nil),       // 10: ai_gateway.v1.ListProviderCatalogRequest
-	(*ListProviderCatalogResponse)(nil),      // 11: ai_gateway.v1.ListProviderCatalogResponse
-	(*v1.ActorContext)(nil),                  // 12: common.v1.ActorContext
+	(*ResolveToolGrantResponse)(nil),         // 7: ai_gateway.v1.ResolveToolGrantResponse
+	(*IssueProviderCapabilityResponse)(nil),  // 8: ai_gateway.v1.IssueProviderCapabilityResponse
+	(*ListProviderCapabilitiesRequest)(nil),  // 9: ai_gateway.v1.ListProviderCapabilitiesRequest
+	(*ListProviderCapabilitiesResponse)(nil), // 10: ai_gateway.v1.ListProviderCapabilitiesResponse
+	(*ListProviderCatalogRequest)(nil),       // 11: ai_gateway.v1.ListProviderCatalogRequest
+	(*ListProviderCatalogResponse)(nil),      // 12: ai_gateway.v1.ListProviderCatalogResponse
+	(*v1.ActorContext)(nil),                  // 13: common.v1.ActorContext
 }
 var file_ai_gateway_v1_ai_gateway_proto_depIdxs = []int32{
 	1,  // 0: ai_gateway.v1.ProviderPricing.unit:type_name -> ai_gateway.v1.PricingUnit
@@ -912,22 +978,22 @@ var file_ai_gateway_v1_ai_gateway_proto_depIdxs = []int32{
 	2,  // 2: ai_gateway.v1.ProviderCatalogItem.pricing:type_name -> ai_gateway.v1.ProviderPricing
 	0,  // 3: ai_gateway.v1.ProviderCapability.provider_kind:type_name -> ai_gateway.v1.ProviderKind
 	2,  // 4: ai_gateway.v1.ProviderCapability.pricing:type_name -> ai_gateway.v1.ProviderPricing
-	12, // 5: ai_gateway.v1.IssueProviderCapabilityRequest.actor:type_name -> common.v1.ActorContext
+	13, // 5: ai_gateway.v1.IssueProviderCapabilityRequest.actor:type_name -> common.v1.ActorContext
 	0,  // 6: ai_gateway.v1.IssueProviderCapabilityRequest.kind:type_name -> ai_gateway.v1.ProviderKind
 	4,  // 7: ai_gateway.v1.IssueProviderCapabilityResponse.provider:type_name -> ai_gateway.v1.ProviderCapability
-	12, // 8: ai_gateway.v1.ListProviderCapabilitiesRequest.actor:type_name -> common.v1.ActorContext
+	13, // 8: ai_gateway.v1.ListProviderCapabilitiesRequest.actor:type_name -> common.v1.ActorContext
 	0,  // 9: ai_gateway.v1.ListProviderCapabilitiesRequest.kinds:type_name -> ai_gateway.v1.ProviderKind
 	4,  // 10: ai_gateway.v1.ListProviderCapabilitiesResponse.providers:type_name -> ai_gateway.v1.ProviderCapability
-	12, // 11: ai_gateway.v1.ListProviderCatalogRequest.actor:type_name -> common.v1.ActorContext
+	13, // 11: ai_gateway.v1.ListProviderCatalogRequest.actor:type_name -> common.v1.ActorContext
 	3,  // 12: ai_gateway.v1.ListProviderCatalogResponse.providers:type_name -> ai_gateway.v1.ProviderCatalogItem
 	5,  // 13: ai_gateway.v1.CapabilityService.IssueProviderCapability:input_type -> ai_gateway.v1.IssueProviderCapabilityRequest
-	8,  // 14: ai_gateway.v1.CapabilityService.ListProviderCapabilities:input_type -> ai_gateway.v1.ListProviderCapabilitiesRequest
+	9,  // 14: ai_gateway.v1.CapabilityService.ListProviderCapabilities:input_type -> ai_gateway.v1.ListProviderCapabilitiesRequest
 	6,  // 15: ai_gateway.v1.CapabilityService.ResolveToolGrant:input_type -> ai_gateway.v1.ResolveToolGrantRequest
-	10, // 16: ai_gateway.v1.CapabilityService.ListProviderCatalog:input_type -> ai_gateway.v1.ListProviderCatalogRequest
-	7,  // 17: ai_gateway.v1.CapabilityService.IssueProviderCapability:output_type -> ai_gateway.v1.IssueProviderCapabilityResponse
-	9,  // 18: ai_gateway.v1.CapabilityService.ListProviderCapabilities:output_type -> ai_gateway.v1.ListProviderCapabilitiesResponse
-	12, // 19: ai_gateway.v1.CapabilityService.ResolveToolGrant:output_type -> common.v1.ActorContext
-	11, // 20: ai_gateway.v1.CapabilityService.ListProviderCatalog:output_type -> ai_gateway.v1.ListProviderCatalogResponse
+	11, // 16: ai_gateway.v1.CapabilityService.ListProviderCatalog:input_type -> ai_gateway.v1.ListProviderCatalogRequest
+	8,  // 17: ai_gateway.v1.CapabilityService.IssueProviderCapability:output_type -> ai_gateway.v1.IssueProviderCapabilityResponse
+	10, // 18: ai_gateway.v1.CapabilityService.ListProviderCapabilities:output_type -> ai_gateway.v1.ListProviderCapabilitiesResponse
+	7,  // 19: ai_gateway.v1.CapabilityService.ResolveToolGrant:output_type -> ai_gateway.v1.ResolveToolGrantResponse
+	12, // 20: ai_gateway.v1.CapabilityService.ListProviderCatalog:output_type -> ai_gateway.v1.ListProviderCatalogResponse
 	17, // [17:21] is the sub-list for method output_type
 	13, // [13:17] is the sub-list for method input_type
 	13, // [13:13] is the sub-list for extension type_name
@@ -943,14 +1009,14 @@ func file_ai_gateway_v1_ai_gateway_proto_init() {
 	file_ai_gateway_v1_ai_gateway_proto_msgTypes[1].OneofWrappers = []any{}
 	file_ai_gateway_v1_ai_gateway_proto_msgTypes[2].OneofWrappers = []any{}
 	file_ai_gateway_v1_ai_gateway_proto_msgTypes[3].OneofWrappers = []any{}
-	file_ai_gateway_v1_ai_gateway_proto_msgTypes[6].OneofWrappers = []any{}
+	file_ai_gateway_v1_ai_gateway_proto_msgTypes[7].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ai_gateway_v1_ai_gateway_proto_rawDesc), len(file_ai_gateway_v1_ai_gateway_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   10,
+			NumMessages:   11,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

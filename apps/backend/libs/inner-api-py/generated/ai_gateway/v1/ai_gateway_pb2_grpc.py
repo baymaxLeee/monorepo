@@ -4,7 +4,6 @@ import grpc
 import warnings
 
 from ai_gateway.v1 import ai_gateway_pb2 as ai__gateway_dot_v1_dot_ai__gateway__pb2
-from common.v1 import context_pb2 as common_dot_v1_dot_context__pb2
 
 GRPC_GENERATED_VERSION = '1.85.1'
 GRPC_VERSION = grpc.__version__
@@ -50,7 +49,7 @@ class CapabilityServiceStub:
         self.ResolveToolGrant = channel.unary_unary(
                 '/ai_gateway.v1.CapabilityService/ResolveToolGrant',
                 request_serializer=ai__gateway_dot_v1_dot_ai__gateway__pb2.ResolveToolGrantRequest.SerializeToString,
-                response_deserializer=common_dot_v1_dot_context__pb2.ActorContext.FromString,
+                response_deserializer=ai__gateway_dot_v1_dot_ai__gateway__pb2.ResolveToolGrantResponse.FromString,
                 _registered_method=True)
         self.ListProviderCatalog = channel.unary_unary(
                 '/ai_gateway.v1.CapabilityService/ListProviderCatalog',
@@ -104,7 +103,7 @@ def add_CapabilityServiceServicer_to_server(servicer, server):
             'ResolveToolGrant': grpc.unary_unary_rpc_method_handler(
                     servicer.ResolveToolGrant,
                     request_deserializer=ai__gateway_dot_v1_dot_ai__gateway__pb2.ResolveToolGrantRequest.FromString,
-                    response_serializer=common_dot_v1_dot_context__pb2.ActorContext.SerializeToString,
+                    response_serializer=ai__gateway_dot_v1_dot_ai__gateway__pb2.ResolveToolGrantResponse.SerializeToString,
             ),
             'ListProviderCatalog': grpc.unary_unary_rpc_method_handler(
                     servicer.ListProviderCatalog,
@@ -194,7 +193,7 @@ class CapabilityService:
             target,
             '/ai_gateway.v1.CapabilityService/ResolveToolGrant',
             ai__gateway_dot_v1_dot_ai__gateway__pb2.ResolveToolGrantRequest.SerializeToString,
-            common_dot_v1_dot_context__pb2.ActorContext.FromString,
+            ai__gateway_dot_v1_dot_ai__gateway__pb2.ResolveToolGrantResponse.FromString,
             options,
             channel_credentials,
             insecure,

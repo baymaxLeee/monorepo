@@ -8,7 +8,6 @@ package aigatewayv1
 
 import (
 	context "context"
-	v1 "github.com/example/monorepo/inner-api-go/gen/common/v1"
 	grpc "google.golang.org/grpc"
 	codes "google.golang.org/grpc/codes"
 	status "google.golang.org/grpc/status"
@@ -35,7 +34,7 @@ const (
 type CapabilityServiceClient interface {
 	IssueProviderCapability(ctx context.Context, in *IssueProviderCapabilityRequest, opts ...grpc.CallOption) (*IssueProviderCapabilityResponse, error)
 	ListProviderCapabilities(ctx context.Context, in *ListProviderCapabilitiesRequest, opts ...grpc.CallOption) (*ListProviderCapabilitiesResponse, error)
-	ResolveToolGrant(ctx context.Context, in *ResolveToolGrantRequest, opts ...grpc.CallOption) (*v1.ActorContext, error)
+	ResolveToolGrant(ctx context.Context, in *ResolveToolGrantRequest, opts ...grpc.CallOption) (*ResolveToolGrantResponse, error)
 	ListProviderCatalog(ctx context.Context, in *ListProviderCatalogRequest, opts ...grpc.CallOption) (*ListProviderCatalogResponse, error)
 }
 
@@ -67,9 +66,9 @@ func (c *capabilityServiceClient) ListProviderCapabilities(ctx context.Context, 
 	return out, nil
 }
 
-func (c *capabilityServiceClient) ResolveToolGrant(ctx context.Context, in *ResolveToolGrantRequest, opts ...grpc.CallOption) (*v1.ActorContext, error) {
+func (c *capabilityServiceClient) ResolveToolGrant(ctx context.Context, in *ResolveToolGrantRequest, opts ...grpc.CallOption) (*ResolveToolGrantResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(v1.ActorContext)
+	out := new(ResolveToolGrantResponse)
 	err := c.cc.Invoke(ctx, CapabilityService_ResolveToolGrant_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
@@ -96,7 +95,7 @@ func (c *capabilityServiceClient) ListProviderCatalog(ctx context.Context, in *L
 type CapabilityServiceServer interface {
 	IssueProviderCapability(context.Context, *IssueProviderCapabilityRequest) (*IssueProviderCapabilityResponse, error)
 	ListProviderCapabilities(context.Context, *ListProviderCapabilitiesRequest) (*ListProviderCapabilitiesResponse, error)
-	ResolveToolGrant(context.Context, *ResolveToolGrantRequest) (*v1.ActorContext, error)
+	ResolveToolGrant(context.Context, *ResolveToolGrantRequest) (*ResolveToolGrantResponse, error)
 	ListProviderCatalog(context.Context, *ListProviderCatalogRequest) (*ListProviderCatalogResponse, error)
 	mustEmbedUnimplementedCapabilityServiceServer()
 }
@@ -114,7 +113,7 @@ func (UnimplementedCapabilityServiceServer) IssueProviderCapability(context.Cont
 func (UnimplementedCapabilityServiceServer) ListProviderCapabilities(context.Context, *ListProviderCapabilitiesRequest) (*ListProviderCapabilitiesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListProviderCapabilities not implemented")
 }
-func (UnimplementedCapabilityServiceServer) ResolveToolGrant(context.Context, *ResolveToolGrantRequest) (*v1.ActorContext, error) {
+func (UnimplementedCapabilityServiceServer) ResolveToolGrant(context.Context, *ResolveToolGrantRequest) (*ResolveToolGrantResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ResolveToolGrant not implemented")
 }
 func (UnimplementedCapabilityServiceServer) ListProviderCatalog(context.Context, *ListProviderCatalogRequest) (*ListProviderCatalogResponse, error) {

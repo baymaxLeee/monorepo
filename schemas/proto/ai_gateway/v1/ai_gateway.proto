@@ -11,7 +11,7 @@ option go_package = "github.com/example/monorepo/inner-api-go/gen/ai_gateway/v1;
 service CapabilityService {
   rpc IssueProviderCapability(IssueProviderCapabilityRequest) returns (IssueProviderCapabilityResponse);
   rpc ListProviderCapabilities(ListProviderCapabilitiesRequest) returns (ListProviderCapabilitiesResponse);
-  rpc ResolveToolGrant(ResolveToolGrantRequest) returns (common.v1.ActorContext);
+  rpc ResolveToolGrant(ResolveToolGrantRequest) returns (ResolveToolGrantResponse);
   rpc ListProviderCatalog(ListProviderCatalogRequest) returns (ListProviderCatalogResponse);
 }
 
@@ -75,6 +75,13 @@ message IssueProviderCapabilityRequest {
 
 message ResolveToolGrantRequest {
   string grant = 1;
+}
+
+// Keep the actor fields at their original wire numbers for rolling deployments.
+message ResolveToolGrantResponse {
+  string user_id = 1;
+  string tenant_id = 2;
+  string workspace_id = 3;
 }
 
 message IssueProviderCapabilityResponse {
