@@ -5,13 +5,21 @@ import {
   type AgentBrowserMcpClient,
   type AgentBrowserMcpProcess,
 } from "@agent-browser/sandbox";
+import { z } from "zod";
 
 import { inlineScreenshot } from "./screenshot.js";
-import { SharedTabs } from "./tabs.js";
+import { AmbiguousTabsError, SharedTabs, webPage } from "./tabs.js";
+
+export interface BrowserTabEvents {
+  opened(opener: string, target: string): void;
+  navigated(target: string): void;
+  closed(target: string): void;
+}
 
 export interface BrowserProcess extends AgentBrowserMcpProcess {
   /** Supplied only by a host already configured to attach to this browser. */
   readonly cdpEndpoint?: string;
+  observeTabs?(listener: BrowserTabEvents): void;
   kill(): Promise<void>;
 }
 
@@ -26,7 +34,13 @@ export interface BrowserSandbox {
 export interface BrowserToolContext {
   sandbox: BrowserSandbox;
   abortSignal: AbortSignal;
-  call(tool: string, args: Record<string, unknown>, signal: AbortSignal): Promise<unknown>;
+  demonstrate?: boolean;
+  located?: { ref: string; origin: string; input: Record<string, unknown> };
+  ready?(): void;
+  selectedTabId?(): string | undefined;
+  waitForTab?(deadline: number, signal: AbortSignal): Promise<void> | undefined;
+  call(tool: string, args: Record<string, unknown>, signal: AbortSignal): Promise<Record<string, unknown>>;
+  waiting?(reason: "missing" | "disabled" | "moving" | "covered" | "change"): void;
 }
 
 export interface ContentBoundary {
@@ -61,6 +75,8 @@ export class BrowserSession {
       return execute({
         sandbox: this.sandbox,
         abortSignal,
+        selectedTabId: this.tabs ? () => this.tabs?.selectedTabId : undefined,
+        waitForTab: (deadline, signal) => this.tabs?.waitForTab(deadline, signal),
         call: (tool, args, signal) => this.call(tool, args, signal),
       });
     });
@@ -89,7 +105,10 @@ export class BrowserSession {
       if (client.serverInfo.name !== "agent-browser" || client.serverInfo.version !== AGENT_BROWSER_SANDBOX_VERSION) {
         throw new Error("Browser executable and tool catalog versions do not match.");
       }
-      if (process.cdpEndpoint) this.tabs = new SharedTabs(process.cdpEndpoint);
+      if (process.cdpEndpoint) {
+        const tabs = (this.tabs = new SharedTabs(process.cdpEndpoint));
+        process.observeTabs?.(tabs);
+      }
       return client;
     } catch (error) {
       await this.stop();
@@ -106,11 +125,9 @@ export class BrowserSession {
       tool === "agent_browser_tab_new" ||
       (tool === "agent_browser_read" && typeof args.url === "string");
     if (!this.opened && !opening) throw new Error("Open the authorized site with browser__open first.");
-    if (args.url !== undefined) {
+    if (args.url !== undefined && tool !== "agent_browser_wait_for_url") {
       if (typeof args.url !== "string") throw new Error("Expected a browser URL.");
-      const target = new URL(args.url);
-      if (!["http:", "https:"].includes(target.protocol) || target.username || target.password)
-        throw new Error("Use an HTTP(S) URL without credentials.");
+      if (!webPage(args.url)) throw new Error("Use an HTTP(S) URL without credentials.");
     }
     if (tool === "agent_browser_upload") {
       if (!Array.isArray(args.files) || !args.files.every((f) => typeof f === "string"))
@@ -120,13 +137,31 @@ export class BrowserSession {
     if (isolated && this.tabs) throw new Error("Close the current browser session before opening an isolated browser.");
     // Calls are serialized by run(). Only cache a successful startup.
     const client = (this.client ??= await this.start(signal, isolated === true));
-    const invoke = async (name: string, input: Record<string, unknown>) => {
+    const invoke = async (name: string, input: Record<string, unknown>): Promise<Record<string, unknown>> => {
       const result = await client
         .callTool(name, { ...input, session: SESSION }, { signal, timeout: DEADLINE_MS })
         .catch(async (error: unknown) => {
           await this.stop();
           throw error;
         });
+      if (name === "agent_browser_batch") return { rows: result.structuredContent?.response };
+      if (name === "agent_browser_click" && result.isError && typeof input.selector === "string") {
+        const response = clickRefusal.safeParse(result.structuredContent?.response).data;
+        // Only classify structured native hit-test refusals. A free-form MCP
+        // failure, including an observation failure after dispatch, is terminal.
+        if (response) {
+          const prefix = "Element '" + input.selector + "' ";
+          if (response.error === prefix + "is disabled, so the click would not reach it")
+            throw new BlockedClick("disabled");
+          if (
+            response.error.startsWith(prefix + "is covered by <") &&
+            response.error.endsWith(
+              "> at its click point, so the input would land on that element instead. Dismiss or interact with the covering element first (it is often a dialog, banner, or sticky header).",
+            )
+          )
+            throw new BlockedClick("covered");
+        }
+      }
       const data = browserResult(name, result, this.process?.cdpEndpoint);
       // Launch metadata can contain the private WebSocket URL.
       if (this.tabs) delete data.lifecycle;
@@ -134,11 +169,11 @@ export class BrowserSession {
     };
     let value: Record<string, unknown>;
     try {
-      value = this.tabs ? await this.tabs.route(invoke, tool, args, opening) : await invoke(tool, args);
+      value = this.tabs ? await this.tabs.route(invoke, tool, args, opening, signal) : await invoke(tool, args);
     } catch (error) {
       // A rejected initial connection must release its lease immediately. The
       // next model step must not be able to trigger another permission prompt.
-      if (this.tabs && !this.opened) await this.stop();
+      if (this.tabs && !this.opened && !(error instanceof AmbiguousTabsError)) await this.stop();
       signal.throwIfAborted();
       throw error;
     }
@@ -179,6 +214,19 @@ export class BrowserSession {
         await this.sandbox.dispose?.();
       }
     }
+  }
+}
+
+const clickRefusal = z.object({
+  success: z.literal(false),
+  data: z.null(),
+  error: z.string(),
+  _boundary: z.object({ origin: z.literal("unknown"), nonce: z.string().regex(/^[a-f0-9]{32}$/u) }),
+});
+
+export class BlockedClick extends Error {
+  constructor(readonly reason: "covered" | "disabled") {
+    super("Browser refused the click before dispatch.");
   }
 }
 

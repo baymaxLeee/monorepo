@@ -10,6 +10,7 @@ import type { BrowserProcess, BrowserSandbox } from "@repo/browser";
 
 import { resolveAttachmentReference } from "./attachments";
 import { acquireChrome, chromeExecutable } from "./chrome";
+import { observeChromeTabs } from "./chrome-tabs";
 
 // Follow agent-browser's dashboard kill_session for an interrupted command.
 // A second CLI "close" would queue behind the stuck command. Check the private
@@ -54,6 +55,7 @@ interface LocalBrowserOptions {
 export class LocalBrowserSandbox implements BrowserSandbox {
   private root?: string;
   private chrome?: Awaited<ReturnType<typeof acquireChrome>>;
+  private connection?: Awaited<ReturnType<typeof observeChromeTabs>>;
 
   constructor(private readonly options: LocalBrowserOptions) {}
 
@@ -68,13 +70,14 @@ export class LocalBrowserSandbox implements BrowserSandbox {
     const config = join(root, "config.json");
     await writeFile(config, "{}", { mode: 0o600 });
     if (!isolated && this.options.findChrome) this.chrome = await acquireChrome(this.options.findChrome);
+    if (this.chrome) this.connection = await observeChromeTabs(this.chrome.endpoint);
     const env = {
       HOME: root,
       PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
       TMPDIR: root,
       AGENT_BROWSER_SOCKET_DIR: join(root, "sock"),
-      ...(this.chrome
-        ? { AGENT_BROWSER_CDP: this.chrome.endpoint, AGENT_BROWSER_NO_AUTO_DIALOG: "1" }
+      ...(this.connection
+        ? { AGENT_BROWSER_CDP: this.connection.endpoint, AGENT_BROWSER_NO_AUTO_DIALOG: "1" }
         : {
             AGENT_BROWSER_PROFILE: join(root, "profile"),
             AGENT_BROWSER_EXECUTABLE_PATH: chromeExecutable,
@@ -101,7 +104,8 @@ export class LocalBrowserSandbox implements BrowserSandbox {
     });
     void exited.catch(() => {});
     return {
-      cdpEndpoint: this.chrome?.endpoint,
+      cdpEndpoint: this.connection?.endpoint,
+      observeTabs: this.connection?.observeTabs,
       stdin: Writable.toWeb(child.stdin),
       stdout: Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>,
       wait: () => exited,
@@ -130,6 +134,8 @@ export class LocalBrowserSandbox implements BrowserSandbox {
     try {
       await stopDaemon(this.root);
     } finally {
+      this.connection?.close();
+      this.connection = undefined;
       this.chrome?.release();
       this.chrome = undefined;
       await rm(this.root, { recursive: true, force: true });

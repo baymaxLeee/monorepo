@@ -38,12 +38,25 @@ export function toolResult(output: unknown, renderer: string): ToolResult {
   const session = terminal ? field(data, "session_id") : undefined;
   const fullOutputPath = terminal ? text(field(data, "full_output"), "path") : "";
   let body: string;
-  if (terminal && typeof field(data, "output") === "string") body = text(data, "output");
+  const completed = field(data, "progress");
+  if (
+    (renderer === "browser__code_mode" || renderer === "desktop__sequence") &&
+    status === "running" &&
+    typeof completed === "number" &&
+    Number.isSafeInteger(completed) &&
+    completed >= 0 &&
+    text(data, "message")
+  )
+    body = `第 ${completed + 1} 步 · ${text(data, "message")}`;
+  else if (terminal && typeof field(data, "output") === "string") body = text(data, "output");
   else if (
     (renderer === "browser__screenshot" || renderer === "desktop__screenshot") &&
     text(data, "imageDataUrl").startsWith("data:image/")
   )
     body = "Screenshot captured";
+  else if (renderer === "browser__snapshot" && field(data, "kind") === "unchanged") body = "页面无变化";
+  else if (renderer === "browser__snapshot" && field(data, "kind") === "delta")
+    body = text(data, "snapshot") || "页面结构已更新";
   else if (renderer === "browser__snapshot" && typeof field(data, "snapshot") === "string")
     body = text(data, "snapshot");
   else if (renderer === "read_file" && typeof field(data, "content") === "string")

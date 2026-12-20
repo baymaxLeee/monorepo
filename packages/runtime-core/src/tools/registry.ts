@@ -97,7 +97,7 @@ export class ToolRegistryHost implements ExecutionHost {
       };
       const options: RuntimeToolExecutionOptions<RuntimeToolContext> = {
         ...this.input.executionOptions({ callId, messages: [...messages], signal }),
-        ...(manifest.policy.source === "mcp" && { reportProgress }),
+        ...((manifest.policy.source === "mcp" || manifest.policy.source === "extension") && { reportProgress }),
         ...(permit && { executionPermit: permit, toolInvocation: this.input.invocation }),
       };
       let terminal: unknown;

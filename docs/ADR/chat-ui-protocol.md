@@ -197,7 +197,9 @@ App 和 Web 的主会话在 `metadata.status` 为 `completed`、`failed` 或 `ca
 | `output-error`                           | SDK 执行/输入/协议错误或取消收口；展示可理解原因                       |
 | `output-denied`                          | 工具被拒绝；保留拒绝事实，不伪造成功 output                            |
 
-`preliminary` 描述工具输出是否终态，业务 ToolOutcome 描述业务结果和进度。两者不能互相取代。[共享执行器](../../packages/runtime-core/src/tools/registry.ts)把流式工具的 running 快照和 MCP 请求进度发布为同一 toolCallId 的 `tool-output-available`，标记 `preliminary: true`。SDK 遍历流式工具时也会先交出最后一个值，只有 journal 结算才发布终态。进度不写入模型历史，不触发续跑。需要累计的 stdout、文件列表或子任务结果由工具在当前快照中表达。
+`preliminary` 描述工具输出是否终态，业务 ToolOutcome 描述业务结果和进度。两者不能互相取代。[共享执行器](../../packages/runtime-core/src/tools/registry.ts)把流式工具的 running 快照、MCP 请求和随包扩展的进度发布为同一 toolCallId 的 `tool-output-available`，标记 `preliminary: true`。SDK 遍历流式工具时也会先交出最后一个值，只有 journal 结算才发布终态。进度不写入模型历史，不触发续跑。需要累计的 stdout、文件列表或子任务结果由工具在当前快照中表达。
+
+[浏览器程序和桌面连续点按](agent-plugins.md)通过同一通道显示当前步骤与等待原因。`progress` 表示已完成的步数，`message` 是正在执行的动作或等待原因。折叠工具行后仍能看到当前状态。终态替换临时进度。
 
 Chat 按 `toolMetadata.agent.source` 识别 MCP，在同一工具行展示 running 快照内的 `progress`、可选的 `total` 和 `message`。进度达到总量时仍由 `preliminary` 决定是否等待。中间快照不会替换已确认计划、标记交付完成、刷新 Canvas 或挂载 MCP App。AI SDK 首次发布的工作消息仍可能原地变化，渲染投影为未结束的工具、流式文本和推理保留浅快照，已完成的内容继续复用。
 

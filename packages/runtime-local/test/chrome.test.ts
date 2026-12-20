@@ -9,9 +9,72 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { browserExtension } from "@repo/browser";
 import { expect, it, vi } from "vitest";
+import { WebSocket, WebSocketServer } from "ws";
 
 import { LocalBrowserSandbox } from "../src/runtime/browser";
 import { acquireChrome, chromeExecutable as chrome, findUserChrome } from "../src/runtime/chrome";
+import { observeChromeTabs } from "../src/runtime/chrome-tabs";
+
+it("accepts one local controller and only reports Chrome page creation with an opener", async () => {
+  const upstream = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(upstream, "listening");
+  const address = upstream.address();
+  if (!address || typeof address === "string") throw new Error("No fixture");
+  const connection = await observeChromeTabs("ws://127.0.0.1:" + address.port);
+  const opened = vi.fn();
+  const navigated = vi.fn();
+  const destroyed = vi.fn();
+  connection.observeTabs({ opened, navigated, closed: destroyed });
+  try {
+    const origin = new WebSocket(connection.endpoint, { origin: "https://example.com" });
+    await expect(once(origin, "open")).rejects.toThrow();
+    const wrong = new WebSocket(connection.endpoint + "other");
+    await expect(once(wrong, "open")).rejects.toThrow();
+    expect(upstream.clients.size).toBe(0);
+    const connected = once(upstream, "connection");
+    const controller = new WebSocket(connection.endpoint);
+    await once(controller, "open");
+    const [chrome] = (await connected) as [WebSocket];
+    const duplicate = new WebSocket(connection.endpoint);
+    await expect(once(duplicate, "open")).rejects.toThrow();
+    expect(upstream.clients.size).toBe(1);
+    const command = once(chrome, "message");
+    controller.send('{"id":1}');
+    expect(String((await command)[0])).toBe('{"id":1}');
+    for (const targetInfo of [
+      { type: "page", targetId: "personal" },
+      { type: "iframe", targetId: "frame", openerId: "home" },
+      { type: "page", targetId: "child", openerId: "home", title: "private" },
+    ]) {
+      const frame = JSON.stringify({ method: "Target.targetCreated", params: { targetInfo } });
+      const received = once(controller, "message");
+      chrome.send(frame);
+      expect(String((await received)[0])).toBe(frame);
+    }
+    expect(opened.mock.calls).toEqual([["home", "child"]]);
+    for (const url of ["about:blank", "https://example.com/report"]) {
+      const received = once(controller, "message");
+      chrome.send(
+        JSON.stringify({
+          method: "Target.targetInfoChanged",
+          params: { targetInfo: { type: "page", targetId: "child", url } },
+        }),
+      );
+      await received;
+    }
+    expect(navigated.mock.calls).toEqual([["child"]]);
+    const removed = once(controller, "message");
+    chrome.send(JSON.stringify({ method: "Target.targetDestroyed", params: { targetId: "child" } }));
+    await removed;
+    expect(destroyed.mock.calls).toEqual([["child"]]);
+    const closed = once(chrome, "close");
+    controller.close();
+    await closed;
+  } finally {
+    connection.close();
+    upstream.close();
+  }
+});
 
 it.runIf(process.platform === "darwin")(
   "finds only the daily Chrome on its actual port without profile access",
@@ -117,7 +180,12 @@ it.runIf(process.platform === "darwin" && existsSync(chrome))(
       if (req.url === "/app?workspace=1") {
         loads++;
         res.setHeader("Set-Cookie", "fixture=yes; HttpOnly; Path=/");
-        res.end(`<input value="original"><button>Check draft</button><script>
+        res.end(`<input value="original"><button>Check draft</button>
+          <a id="manage" target="_blank" href="/admin">Product management</a>
+          <button id="later" onclick="setTimeout(()=>window.open('/admin?later','_blank','noopener'),2200)">Later</button>
+          <button id="export" onclick="const w=window.open('about:blank'); setTimeout(()=>w.location='/admin?export',2450)">Export</button>
+          <script>
+          document.addEventListener("keydown", e => { if (e.key === "F2") window.open("/admin?shortcut", "_blank") });
           localStorage.setItem("user","local");
           const input = document.querySelector("input");
           input.oninput = () => sessionStorage.setItem("draft", input.value);
@@ -126,6 +194,8 @@ it.runIf(process.platform === "darwin" && existsSync(chrome))(
           };
           document.title="ready";
         </script>`);
+      } else if (req.url?.startsWith("/admin")) {
+        res.end('<title>Management</title><button id="save">Save product</button>');
       } else {
         res.end(`<button>${req.headers.cookie === "fixture=yes" ? "Signed in" : "Guest"}</button>
           <script>document.querySelector("button").textContent+=" "+localStorage.getItem("user")</script>`);
@@ -220,7 +290,7 @@ it.runIf(process.platform === "darwin" && existsSync(chrome))(
       });
       expect(
         await next.call("code_mode", {
-          js: 'await tools.click({selector:"button"}); return (await tools.get_text({selector:"button"})).text',
+          js: 'await tools.click({selector:"button:first-of-type"}); return (await tools.get_text({selector:"button:first-of-type"})).text',
         }),
       ).toMatchObject({ result: "Draft unsaved" });
       expect(loads).toBe(1);
@@ -229,6 +299,58 @@ it.runIf(process.platform === "darwin" && existsSync(chrome))(
       expect(fresh).toMatchObject({ observation: { snapshot: { tree: expect.stringContaining("Signed in local") } } });
       expect(await pages()).toHaveLength(initial.length + 1);
       await next.call("open", { url });
+      expect(loads).toBe(1);
+      const manage = await next.call("click", { selector: "#manage", observe: true });
+      expect(manage).toMatchObject({
+        openedTabs: [{ url: base + "/admin", active: true }],
+        observation: { snapshot: { tree: expect.stringContaining("Save product") } },
+      });
+      const list = await next.call("tab_list");
+      expect(list.tabs).toHaveLength(3);
+      expect(JSON.stringify(list)).not.toContain(other);
+      await expect(next.call("tab_close")).rejects.toThrow();
+      expect(
+        await next.call("code_mode", {
+          js: `const {tabs} = await tools.tab_list();
+            await tools.tab_switch({tab:tabs.find(t=>t.url===${JSON.stringify(url)}).tabId});
+            const draft = (await tools.get_value({selector:"input"})).value;
+            await tools.click({selector:"#later"});
+            await tools.wait_for_new_tab({previous:tabs.map(t=>t.tabId),timeoutMs:5000});
+            const dest = {draft, url:(await tools.get_url()).url, text:(await tools.get_text({selector:"#save"})).text};
+            await tools.tab_switch({tab:tabs.find(t=>t.url===${JSON.stringify(url)}).tabId});
+            return dest`,
+        }),
+      ).toMatchObject({
+        result: { draft: "unsaved", url: base + "/admin?later", text: "Save product" },
+        openedTabs: [{ url: base + "/admin?later" }],
+        activeTabId: resumed.tabId,
+      });
+      expect((await pages()).filter((p) => p.url.startsWith(base + "/admin"))).toHaveLength(2);
+      expect(await next.call("get_url")).toMatchObject({ url });
+      const shortcut = await next.call("code_mode", {
+        js: 'await tools.press({key:"F2"}); return (await tools.snapshot()).snapshot',
+      });
+      expect(shortcut).toMatchObject({
+        openedTabs: [{ url: base + "/admin?shortcut" }],
+        result: expect.stringContaining("Save product"),
+      });
+      expect(
+        await next.call("code_mode", {
+          js: `await tools.tab_switch({tab:${JSON.stringify(resumed.tabId)}}); return (await tools.get_value({selector:"input"})).value`,
+        }),
+      ).toMatchObject({ activeTabId: resumed.tabId, result: "unsaved" });
+      const exported = await next.call("code_mode", {
+        js: `const previous = (await tools.tab_list()).tabs.map(t=>t.tabId);
+          await tools.click({selector:"#export"});
+          const tab = await tools.wait_for_new_tab({previous,timeoutMs:5000});
+          return {id:tab.tabId, url:(await tools.get_url()).url}`,
+      });
+      expect(exported).toMatchObject({
+        openedTabs: [{ url: base + "/admin?export" }],
+        result: { id: exported.activeTabId, url: base + "/admin?export" },
+      });
+      await next.call("tab_switch", { tab: resumed.tabId });
+      expect((await pages()).filter((p) => p.url.startsWith(base + "/admin"))).toHaveLength(4);
       expect(loads).toBe(1);
       await fetch(endpoint + "/close/" + target.id);
       await vi.waitFor(async () => expect((await pages()).some((p) => p.id === target.id)).toBe(false));
@@ -252,6 +374,19 @@ it.runIf(process.platform === "darwin" && existsSync(chrome))(
         options.findChrome.mockClear();
         const isolated = await temporary.call("open", { url: other, isolated: true, observe: true });
         expect(isolated).toMatchObject({ observation: { snapshot: { tree: expect.stringContaining("Guest") } } });
+        await temporary.call("open", { url });
+        expect(
+          await temporary.call("code_mode", {
+            js: `const previous = (await tools.tab_list()).tabs.map(t=>t.tabId);
+              await tools.click({selector:"#manage"});
+              await tools.wait_for_new_tab({previous});
+              return (await tools.get_url()).url`,
+          }),
+        ).toMatchObject({
+          result: base + "/admin",
+          openedTabs: [{ url: base + "/admin" }],
+          activeTabId: expect.any(String),
+        });
         expect(options.findChrome).not.toHaveBeenCalled();
       } finally {
         await temporary.resources.disposeAsync();

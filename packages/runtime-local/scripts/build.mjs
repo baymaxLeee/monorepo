@@ -87,6 +87,8 @@ export async function buildLocalApp(output, entries = {}) {
       for (const file of ["LICENSE", "NOTICE"])
         await copyFile(path.resolve(root, "..", extension, file), path.join(output, extension + "-" + file));
     await copyFile(path.join(root, "LICENSE.local"), path.join(output, "LICENSE.local"));
+    const ws = path.dirname(fileURLToPath(import.meta.resolve("ws/package.json")));
+    await copyFile(path.join(ws, "LICENSE"), path.join(output, "ws-LICENSE"));
     for (const name of ["NOTICE", "LICENSE"])
       await copyFile(path.resolve(root, "../runtime-core", name), path.join(output, name));
     // A cleaned child environment must still start Node via process.execPath.

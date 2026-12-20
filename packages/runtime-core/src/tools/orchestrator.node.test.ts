@@ -28,6 +28,7 @@ import {
   type RuntimeTurnAttemptRecord,
   type RuntimeTurnAttemptSettlement,
 } from "../hosts/fenced/storage.js";
+import { defineExtension } from "../plugins/extension.js";
 import { canonicalDigest } from "../protocol/canonical.js";
 import type { JsonObject } from "../protocol/session-events/envelope.js";
 import { emptySessionView, foldLine } from "../protocol/session-projection/index.js";
@@ -1593,8 +1594,33 @@ async function probe(names: string[], freeze?: string, cancel = false) {
     started = barrier();
   const abort = new AbortController();
   const plane = createTestExecutor("ask-for-approval");
-  const manifests = [...new Set(names)].map((name) =>
-    defineAgentTool(
+  await using resources = new AsyncDisposableStack();
+  const manifests = [...new Set(names)].map((name) => {
+    if (name === "program__steps") {
+      return defineExtension({
+        namespace: "program",
+        version: "1.0.0",
+        displayName: "Program",
+        description: "Program",
+        instructions: "Run steps.",
+        activate: () => {},
+        tools: [
+          {
+            name: "steps",
+            description: "Steps",
+            effect: "read",
+            inputSchema: { type: "object" },
+            async execute(_args, _ctx, _signal, report) {
+              report?.({ progress: 0, message: "checking" });
+              return "done";
+            },
+          },
+        ],
+      })
+        .mount(undefined)
+        .bind(resources, abort.signal)[0]!;
+    }
+    return defineAgentTool(
       name,
       {
         description: name,
@@ -1630,8 +1656,8 @@ async function probe(names: string[], freeze?: string, cancel = false) {
         effect: name === "test_read" ? "read" : "write",
       },
       { summary: name, parallelizable: name === "test_read" },
-    ),
-  );
+    );
+  });
   const catalog = buildAgentToolRouter(manifests, []);
   const loadout = new ModelCatalog(catalog);
   const digest = (await loadout.project((await session.load()).view)).digest;
@@ -1723,6 +1749,20 @@ test("running tool outputs are previews and only the final SDK result enters the
   const messages = JSON.stringify(await projectSessionModelMessages(end));
   assert.doesNotMatch(messages, /progress/);
   assert.equal(messages.split("final output").length, 2);
+});
+test("an admitted extension can preview progress without adding journal facts or model results", async () => {
+  const { previews, store, end } = await probe(["program__steps"]);
+  assert.deepEqual(previews, [
+    {
+      type: "tool-output-available",
+      toolCallId: "program__steps0",
+      preliminary: true,
+      output: { ok: true, status: "running", progress: { progress: 0, message: "checking" } },
+    },
+  ]);
+  assert.equal(store.records.size, 1);
+  assert.deepEqual(end.calls.program__steps0?.output, { ok: true, status: "completed", data: "done" });
+  assert.doesNotMatch(JSON.stringify(await projectSessionModelMessages(end)), /checking/);
 });
 test("journal-native controls queue behind physical writes and leave no host evidence", async () => {
   const { trace, store, end } = await probe(["test_write", "send_message"]);

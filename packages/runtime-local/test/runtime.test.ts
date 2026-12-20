@@ -1433,6 +1433,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
   it.each([
     { name: "browser__code_mode", input: { js: 'await tools.click({selector:"@e1"})' } },
     { name: "browser__open", input: { url: "https://example.test/" } },
+    { name: "desktop__sequence", input: { app: "Calculator", windowId: "10", buttons: ["7", "×", "6", "="] } },
     { name: "desktop__launch", input: { app: "Calculator" } },
     { name: "desktop__snapshot", input: { app: "TextEdit" } },
     { name: "desktop__screenshot", input: { app: "Calculator" } },
@@ -1458,7 +1459,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const pending = await done(f.runtime, id);
     expect(pending.status).toBe("waiting");
     expect(pendingApproval(pending)).toBeTruthy();
-    if (name === "browser__code_mode") {
+    if (name === "browser__code_mode" || name === "desktop__sequence") {
       const binding = interactionFor(pending, (item) => item.status === "open");
       expect(binding.approvalOptions?.sessionOptionId).toBeUndefined();
     }

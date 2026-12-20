@@ -11,6 +11,7 @@ test("returns a UI preview and a native model image without leaking the local pa
   const result = await f.call("screenshot", { app: "TextEdit" });
   const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB";
   assert.deepEqual(result, { width: 200, height: 120, imageDataUrl: "data:image/png;base64," + data });
+  assert.ok("toModelOutput" in f.tools.screenshot);
   assert.deepEqual(f.tools.screenshot.toModelOutput?.(result), {
     type: "content",
     value: [

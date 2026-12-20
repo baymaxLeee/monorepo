@@ -20,6 +20,54 @@ async function fixture(version = AGENT_BROWSER_SANDBOX_VERSION, headed = false, 
   const reply = (name: string, args: Record<string, unknown>): unknown => {
     if (cdpEndpoint && name === "agent_browser_tab_list")
       return { isError: true, content: [{ type: "text", text: "Connection refused " + cdpEndpoint }] };
+    if (name === "agent_browser_batch") {
+      const commands = args.commands as string[][];
+      if (commands.some((args) => args[2] === "#blocked")) waiting.resolve();
+      const response = commands.map(([, field, selector], index) => {
+        const success = selector !== "@e404";
+        const value = {
+          count: selector === ".duplicate" ? 2 : 1,
+          box: { x: 1, y: 2, width: 10, height: 14 },
+          attr: { value: selector === "#styled" ? "outline:solid" : null },
+          enabled: selector !== "#blocked",
+          visible: true,
+          text: "Example",
+        }[field];
+        const result = field === "box" || field === "attr" ? value : { [field]: value };
+        return {
+          index,
+          success,
+          result: success ? { ...(result as object), lifecycle: { endpoint: "private" } } : null,
+        };
+      });
+      return { structuredContent: { response } };
+    }
+    if (name === "agent_browser_click" && args.selector === "#unknown")
+      return { isError: true, content: [{ type: "text", text: "unknown delivery" }] };
+    if (name === "agent_browser_snapshot" && args.selector === "#changing") {
+      const first = calls.filter((c) => c.name === name).length === 1;
+      return {
+        structuredContent: {
+          response: {
+            data: {
+              origin: first ? target.url : target.url + "other",
+              snapshot: "Page",
+              refs: { [first ? "e404" : "e1"]: { role: "button", name: "Save" } },
+            },
+            _boundary: boundary,
+          },
+        },
+      };
+    }
+    if (name === "agent_browser_snapshot")
+      return {
+        structuredContent: {
+          response: {
+            data: { title: "Example", snapshot: "Example", refs: { e1: { name: "Save", role: "button" } } },
+            _boundary: boundary,
+          },
+        },
+      };
     if (name === "agent_browser_get_box" && args.selector === "[role=dialog]")
       return { isError: true, content: [{ type: "text", text: "Untrusted page error" }] };
     if (name === "agent_browser_wait_ms" || args.selector === "#loading") {
@@ -151,6 +199,10 @@ test("the program advertises callable signatures and only exposes browser method
     assert.match(description, /tools\.fill\(input: .*selector: string.*text: string/u);
     assert.match(description, /tools\.select\(input: .*values: string\[\]/u);
     assert.match(description, /tools\.wait_for_load\(input:/u);
+    assert.match(description, /tools\.tab_list\(input\?:/u);
+    assert.match(description, /tools\.tab_switch\(input: .*tab: string/u);
+    assert.match(description, /tools\.wait_for_new_tab\(input: .*previous: string\[\]/u);
+    assert.doesNotMatch(description, /tools\.tab_(close|new)\(/u);
     assert.match(description, /tools\.wait_ms\(input: \{ ms: number; observe\?: boolean \}\)/u);
     assert.match(description, /tools\.search\(/u);
     assert.match(description, /tools\.is_checked\(input: .*checked: boolean/u);
@@ -403,7 +455,7 @@ test("cancelling a pending call disposes only its own process and drops queued a
     first.lifetime.abort();
     await Promise.allSettled([waiting, queued]);
     assert.equal(first.calls.length, 2);
-    assert.deepEqual(await second.call("snapshot"), { title: "Example", _boundary: boundary });
+    assert.equal(((await second.call("snapshot")) as { title: string }).title, "Example");
     assert.equal(second.starts(), 1);
   } finally {
     await Promise.all([first.resources.disposeAsync(), second.resources.disposeAsync()]);
@@ -426,7 +478,10 @@ test("one browser program branches, loops and reports only completed actions ins
     assert.notEqual(output._boundary.nonce, boundary.nonce);
     assert.match(f.tools.code_mode!.toModelOutput(output).value, /AGENT_BROWSER_PAGE_CONTENT/u);
     assert.deepEqual(
-      f.calls.slice(1).map((c) => c.name),
+      f.calls
+        .slice(1)
+        .map((c) => c.name)
+        .filter((name) => name !== "agent_browser_batch"),
       output.steps.map((s) => "agent_browser_" + s),
     );
     assert.equal(f.calls.at(-1)?.arguments.observe, true);
@@ -476,7 +531,7 @@ test("programs cannot escape browser scope or execute a second action after a fa
       /get_title/u,
     );
     assert.deepEqual(
-      f.calls.map((c) => c.name),
+      f.calls.map((c) => c.name).filter((name) => name !== "agent_browser_batch"),
       ["agent_browser_open", "agent_browser_click", "agent_browser_get_title"],
     );
   } finally {
@@ -504,7 +559,7 @@ test("a missing layout target reports completed actions without replaying the ch
       },
     );
     assert.deepEqual(
-      f.calls.map((c) => c.name),
+      f.calls.map((c) => c.name).filter((name) => name !== "agent_browser_batch"),
       ["agent_browser_open", "agent_browser_select", "agent_browser_snapshot", "agent_browser_get_box"],
     );
   } finally {
@@ -548,4 +603,86 @@ test("program exceptions cannot turn page content into an unmarked model error",
   } finally {
     await f.resources.disposeAsync();
   }
+});
+
+test("only typed observations reach the batch and clicks with unknown delivery are never resent", async () => {
+  const f = await fixture();
+  await using resources = f.resources;
+  await f.call("open", target);
+  for (const js of [
+    'await tools.read_elements({selectors:["--cdp"],fields:["box"]})',
+    'await tools.read_elements({selectors:["#ok"],fields:["eval"]})',
+    'await tools.read_elements({selectors:Array(21).fill("#ok"),fields:["text"]})',
+    'await tools.batch({commands:[["eval","1"]]})',
+  ])
+    await assert.rejects(f.call("code_mode", { js }));
+  assert.equal(f.calls.length, 1);
+  const output = (await f.call("code_mode", {
+    js: `const {selector}=await tools.locate({role:"button",name:"Save"});
+    return await tools.read_elements({selectors:[selector,".duplicate","@e404"],fields:["visible","text"]});`,
+  })) as { result: unknown };
+  assert.deepEqual(output.result, [{ visible: true, text: "Example" }, null, null]);
+  assert.equal(f.calls.filter((call) => call.name === "agent_browser_batch").length, 1);
+  await assert.rejects(f.call("click", { selector: ".duplicate" }), /Multiple/);
+  await assert.rejects(f.call("click", { selector: "@e404" }), /Stale/);
+  await assert.rejects(f.call("click", { selector: "#unknown" }), /unknown delivery/);
+  assert.equal(f.calls.filter((call) => call.name === "agent_browser_click").length, 1);
+});
+
+test("demonstration pacing is opt-in and action timeouts never reach the MCP process", async () => {
+  const f = await fixture();
+  await using resources = f.resources;
+  await f.call("open", target);
+  await f.call("code_mode", {
+    demonstrate: true,
+    js: 'await tools.type({selector:"input",text:"ok"}); await tools.click({selector:"button",timeoutMs:800})',
+  });
+  assert.equal(f.calls.find((call) => call.name === "agent_browser_type")?.arguments.delayMs, 35);
+  assert.deepEqual(f.calls.at(-1)?.arguments, { selector: "button", human: true, session: "browser" });
+  await f.call("code_mode", {
+    demonstrate: true,
+    js: 'await tools.click({selector:"#styled"}); await tools.scroll({amount:313,observe:true})',
+  });
+  assert.deepEqual(
+    f.calls.filter((c) => c.name === "agent_browser_highlight").map((c) => c.arguments.selector),
+    ["button"],
+  );
+  const scrolls = f.calls.filter((c) => c.name === "agent_browser_scroll");
+  assert.ok(scrolls.length > 1);
+  assert.equal(
+    scrolls.reduce((sum, c) => sum + Number(c.arguments.amount), 0),
+    313,
+  );
+  assert.equal(scrolls.filter((c) => c.arguments.observe).length, 1);
+});
+
+test("a stale locator cannot follow navigation or survive an intervening page operation", async () => {
+  for (const read of ["", "await tools.snapshot();"]) {
+    const f = await fixture();
+    await using resources = f.resources;
+    await f.call("open", target);
+    await assert.rejects(
+      f.call("code_mode", {
+        js: `const target=await tools.locate({role:"button",name:"Save",selector:"#changing"});
+      ${read}
+      await tools.click(target)`,
+      }),
+      read ? /Stale ref/ : /page changed/,
+    );
+    assert.equal(f.calls.filter((c) => c.name === "agent_browser_click").length, 0);
+  }
+});
+
+test("cancellation while a button is disabled cannot leak a delayed or queued click", { timeout: 5000 }, async () => {
+  const f = await fixture();
+  await using resources = f.resources;
+  await f.call("open", target);
+  const program = f.call("code_mode", {
+    js: 'await tools.click({selector:"#blocked"}); await tools.click({selector:"#submit"})',
+  });
+  await f.waiting.promise;
+  const queued = f.call("click", { selector: "#next" });
+  f.lifetime.abort();
+  await Promise.all([assert.rejects(program, /abort/iu), assert.rejects(queued, /abort/iu)]);
+  assert.ok(!f.calls.some((c) => c.name === "agent_browser_click"));
 });

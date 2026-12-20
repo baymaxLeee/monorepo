@@ -6,7 +6,7 @@ import { dynamicTool, type ToolSet } from "ai";
 
 import { canonicalDigest } from "../protocol/canonical.js";
 import { defineAgentTool } from "../tools/core/manifest.js";
-import type { AgentToolManifest, ToolEffect } from "../tools/core/types.js";
+import type { AgentToolManifest, RuntimeToolExecutionOptions, ToolEffect } from "../tools/core/types.js";
 import type { AgentPluginManifest, ResolvedTurnPluginSnapshot } from "./types.js";
 import { validateResolvedSnapshot } from "./validation.js";
 
@@ -18,7 +18,12 @@ export interface ExtensionTool<Context> {
   readonly effect: ToolEffect;
   readonly deferred?: boolean;
   readonly approval?: "once";
-  execute(input: Record<string, unknown>, context: Context, signal: AbortSignal): Promise<unknown>;
+  execute(
+    input: Record<string, unknown>,
+    context: Context,
+    signal: AbortSignal,
+    reportProgress?: RuntimeToolExecutionOptions["reportProgress"],
+  ): Promise<unknown>;
   toModelOutput?(output: unknown): ToolResultOutput;
 }
 
@@ -83,10 +88,17 @@ export function defineExtension<Port, Context>(definition: {
               dynamicTool({
                 description: tool.description,
                 inputSchema: jsonSchema(tool.inputSchema),
-                execute(input, options) {
+                async execute(input, options: RuntimeToolExecutionOptions) {
                   const callSignal = options.abortSignal ? AbortSignal.any([signal, options.abortSignal]) : signal;
                   callSignal.throwIfAborted();
-                  return tool.execute(input as Record<string, unknown>, ctx, callSignal);
+                  let active = true;
+                  try {
+                    return await tool.execute(input as Record<string, unknown>, ctx, callSignal, (progress) => {
+                      if (active && !callSignal.aborted) options.reportProgress?.(progress);
+                    });
+                  } finally {
+                    active = false;
+                  }
                 },
                 ...(tool.toModelOutput
                   ? { toModelOutput: ({ output }: { output: unknown }) => tool.toModelOutput!(output) }

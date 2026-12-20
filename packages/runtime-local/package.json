@@ -28,12 +28,14 @@
     "@repo/runtime-core": "workspace:*",
     "ai": "catalog:",
     "guarded-fetch": "catalog:",
+    "ws": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {
     "@rspack/core": "catalog:",
     "@swc/helpers": "catalog:",
     "@types/node": "^24.0.0",
+    "@types/ws": "catalog:",
     "@typescript/native": "catalog:",
     "agent-browser": "catalog:",
     "vitest": "catalog:"

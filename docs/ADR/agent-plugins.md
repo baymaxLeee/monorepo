@@ -50,11 +50,17 @@ Admin 发布的系统工具范围如下。
 
 [浏览器包](../../packages/browser/src/extension.ts)沿用[上游扩展目录](../../packages/browser/NOTICE)的组织方式。单步操作的参数与描述以同版本的 `@agent-browser/sandbox` 目录为基础。[工具注册](../../packages/browser/src/lib/catalog.ts)首轮只展示 `browser__open`、`browser__code_mode`、`browser__snapshot`、`browser__read`、`browser__screenshot` 和 `browser__close`。另外 37 个单步工具通过 `tool_search` 发现。浏览器提示词、工具策略、截图和页面内容边界只在扩展内定义。
 
-程序内直接展示上游 `core` 分类中已许可的方法，以及刷新、语义定位、元素计数、HTML、可见性和勾选状态查询的签名。可见性和勾选状态查询只在程序内提供。其余可用方法通过 `await tools.search({query})` 查询。空查询返回全部补充方法。查询仅在程序白名单内匹配名称和描述，返回方法名、描述和签名，不访问页面、不计入页面操作，也不会授予新能力。已知方法可直接调用。外层 `tool_search` 发现的单步工具不会自动获得程序内权限。
+程序内直接展示已许可的常用操作、定位、批量读取、控件状态和条件等待的签名。其余可用方法通过 `await tools.search({query})` 查询。空查询返回全部补充方法。查询仅在程序白名单内匹配名称和描述，返回方法名、描述和签名，不访问页面、不计入页面操作，也不会授予新能力。已知方法可直接调用。外层 `tool_search` 发现的单步工具不会自动获得程序内权限。
 
-等待文字、选择器或加载状态时，对外只提供 `timeoutMs`，默认 2 秒，已知慢页面可显式延长。[目录适配器](../../packages/browser/src/lib/catalog.ts)将其传给浏览器条件参数 `waitTimeoutMs`。MCP 的同名 `timeoutMs` 只控制子进程，提前结束子进程会让后台等待继续占用命令队列。先用快照确认页面状态，只等待有依据的新条件。失败后先检查页面，不重放已生效的动作。
+[交互等待](../../packages/browser/src/lib/interaction.ts)由单步工具和程序共用。点击、双击、悬停、拖动、输入、选择和勾选先查目标，拒绝多义选择器。等控件可见、可用，可编辑字段还要解除只读。勾选和取消勾选允许操作隐藏的复选框。悬停、拖动和双击比对连续的边界框。单击由原生工具在发出输入前检查位置和遮挡。只有固定版本明确返回尚未投递的遮挡或禁用错误才会继续等。投递不明、观察失败或取消都停止，禁止重发。`tools.locate` 按已知角色和完整名称定位唯一控件，可限定容器。如果紧接的操作在投递前发现引用失效，可在同一网址、同一范围内重新定位一次。匹配不唯一、网址改变、已尝试投递或只提供裸引用时停止。
 
-模型打开网址时用 `observe: true` 取得初始控件，在 `browser__code_mode` 里把可预期的操作、等待和验证合并到一次调用，把多个视图的快照一起返回，遇到意外状态时提前结束。连续操作之间不插入固定等待。验证刷新持久化时调用 `tools.reload()`，丢弃旧引用后再读页面。程序在前台运行，整段结束后向模型返回一个 JSON 结果。扩展按同一份参数定义[生成方法签名](../../packages/browser/src/lib/signature.ts)并校验输入。程序在同一页面上串行执行，每个 `await tools.<方法>(参数)` 直接取得操作数据。两端的 [国际化巡检 Skill](../../packages/browser/src/instructions.ts)按需加载，用新快照的控件引用批量测量页面，单独截图。普通表单操作可直接使用浏览器。
+等待文字、选择器、网址或加载状态时，对外只提供 `timeoutMs`，默认 2 秒，已知慢页面可显式延长。[目录适配器](../../packages/browser/src/lib/catalog.ts)将其传给浏览器条件参数 `waitTimeoutMs`。MCP 的同名 `timeoutMs` 只控制子进程，提前结束子进程会让后台等待继续占用命令队列。先用快照确认页面状态，只等待有依据的新条件。失败后先检查页面，不重放已生效的动作。
+
+交互前的检查和 `tools.wait_for_change` 共用相同的默认等待时长，轮询只读条件，支持取消。已知状态区可比较上次文本，已知弹窗或提示条用选择器的出现和消失验证，导航用 `tools.wait_for_url` 验证。等待的网址模式只参与匹配。需要目视演示时，程序参数 `demonstrate: true` 启用曲线移动、分段滚动和按键节奏。单击或双击时，仅对无内联样式的目标调用浏览器的临时轮廓标记，避免清除原有轮廓。
+
+[批量读取](../../packages/browser/src/lib/reads.ts)在一个浏览器请求里按序执行固定只读命令。模型只能指定选择器和要读取的字段。逐条核对位置和结构，仅返回选定字段，缺失或多义目标对应 `null`。不开放原始批命令。程序内的读取结果统一沿用程序返回的内容边界。区域快照可指定 `selector`。同一范围先取 `full: true` 再取 `delta: true`，[结果](../../packages/browser/src/lib/snapshot.ts)区分全量、差异和无变化。只有完整视图提供全量引用。差异的 `snapshot` 只含新行，删除位置和数量见 `treeChange`。基线变化时按浏览器返回的全量结果重建。
+
+模型打开网址时用 `observe: true` 取得初始控件，在 `browser__code_mode` 里把可预期的操作、等待和验证合并到一次调用，把多个视图的快照一起返回，遇到意外状态时提前结束。连续操作之间不插入固定等待。验证刷新持久化时调用 `tools.reload()`，丢弃旧引用后再读页面。程序在前台运行，整段结束后向模型返回一个 JSON 结果。扩展按同一份参数定义[生成方法签名](../../packages/browser/src/lib/signature.ts)并校验输入。程序按顺序操作当前选中的任务标签，每个 `await tools.<方法>(参数)` 直接取得操作数据。两端的 [国际化巡检 Skill](../../packages/browser/src/instructions.ts)按需加载，用新快照的控件引用批量测量页面，单独截图。普通表单操作可直接使用浏览器。
 
 ```mermaid
 flowchart LR
@@ -66,13 +72,17 @@ flowchart LR
     Policy --> Remote[远端 MCP]
     Policy -->|打开、观察、截图、关闭和按需单步操作| Browser[浏览器扩展]
     Policy -->|一次审批覆盖整段程序| Program[QuickJS 浏览器程序]
-    Program -->|按顺序调用已选操作| Browser
+    Program -->|等待目标就绪后按序操作| Browser
+    Program -->|固定字段的批量读取| Browser
+    Program -->|当前步骤和等待原因| Progress[临时工具进度]
     Browser --> Local[本机 supervisor]
-    Local -->|本人 Chrome 允许连接| Tabs[复用目标标签或新建]
+    Local -->|本人 Chrome 允许连接| Tabs[严格绑定本次任务标签]
+    Tabs -->|同一连接报告新页与来源 ID| Browser
     Local -->|无端点或明确要求隔离| Private[临时 Chrome]
     Browser --> Cloud[云端沙箱与 Chromium]
     Policy -->|仅本地会话| Desktop[桌面扩展]
-    Desktop --> Mac[本机 macOS 应用]
+    Desktop -->|单步操作或同一窗口连续点按| Mac[本机 macOS 应用]
+    Desktop -->|连续点按进度| Progress
 ```
 
 [云端装配](../../apps/backend/services/runtime/src/bootstrap/turn-host.ts)和[本机装配](../../packages/runtime-local/src/runtime/local-plugins.ts)在冻结前追加同一个发布版本。工具名为 `browser__<操作>`。普通对话、搜索工具和读取 Skill 均无需启动浏览器。首次授权操作通过 [官方客户端](../../packages/browser/src/lib/browser.ts)启动固定版本的 `agent-browser mcp` 前台进程。该内部通信由扩展管理，插件清单不接受 stdio 地址。镜像与应用构建时准备可执行文件，启动时核对版本。升级时同步更新工作区目录、锁文件和[沙箱镜像](../../apps/backend/services/runtime/sandbox-assets/runtime/Dockerfile)。
@@ -80,6 +90,8 @@ flowchart LR
 启动参数、会话、浏览器配置、输出目录和关闭范围归宿主。只允许显式打开无凭据的 HTTP(S) 网址。导航、点击、脚本和上传使用共享的外部副作用审批。读取页面、等待和截图需要先打开目标。上传限制在当前工作区。浏览器反馈保留 CLI 的内容边界，页面文本作为不可信输入。单张内联截图上限 4 MiB，[截图结果](../../packages/browser/src/tools/screenshot.ts)向客户端提供 `imageDataUrl`，模型只收到已随结果交付的确认。按用户指定的视图各截一次，不查找或复制临时文件。需要判断布局时读取页面和元素尺寸。
 
 [浏览器程序](../../packages/browser/src/tools/code_mode.ts)用 [AI SDK Code Mode](https://ai-sdk.dev/docs/ai-sdk-core/code-mode) 在已打开的页面上连续执行已知步骤，支持分支和循环。整段程序作为一个有外部副作用的 Call，用脚本和扩展注册摘要参与审批。需要人工审批时只能批准本次程序，不能为会话批量授权。宿主记录一次执行和终态，成功结果附已完成的操作名。脚本内的步骤共用这次许可，不单独挂起、恢复或重放。通用 `code_mode` 仍只允许显式标记的只读工具。
+
+浏览器程序和桌面连续点按通过[随包扩展入口](../../packages/runtime-core/src/plugins/extension.ts)上报已完成的步骤数和当前动作或等待原因。只传固定提示，不传页面内容、选择器或脚本。[工具进度](chat-ui-protocol.md)沿用同一调用的临时输出，取消或结束后停止发布，只有终态写入日志。程序误用并发时拒绝新调用，让已发出的短读取结束再释放队列。用户取消和真实传输中断仍回收进程。
 
 程序独占本次浏览器队列，按[扩展声明](../../packages/browser/src/extension.ts)中的操作清单逐步校验参数并调用同一浏览器。禁止通过程序启动浏览器、执行页面脚本、上传、截图或访问其他插件。程序返回内容使用新生成的页面内容边界。操作失败或取消后停止后续步骤，已完成的操作保留。程序报错时只描述可信的进度和纠正方法，避免把页面提供的错误原文当成系统指令。中断后先核对页面状态，避免重复提交。参见[取消和失败测试](../../packages/browser/src/extension.test.ts)和[实际浏览器测试](../../packages/runtime-local/test/browser.test.ts)。
 
@@ -89,13 +101,23 @@ flowchart LR
 
 首次打开指定 `isolated: true` 时直接使用临时窗口。未发现候选时也使用临时窗口。多个候选、进程查询失败或已有任务占用时报告失败。查询失败不会缓存为连接，后续明确请求的隔离测试仍可启动。Chrome 拒绝授权后立即释放控制进程和锁，同一轮不再发起连接。调试端点、配置和启动参数由宿主持有。
 
-[标签选择](../../packages/browser/src/lib/tabs.ts)在扩展内完成。先列出页面，再在当前连接启用[严格的标签绑定](https://agent-browser.dev/cdp-mode#tab-pinning)，避免初次绑定额外创建空白页。`open` 和带网址的 `read` 按完整网址匹配，包括查询和片段。命中时按目标 ID 切换，核实网址后直接读取现场。未命中时先新建空白页，再在新页导航一次。`tab_new` 总是新建。标签列表和切换限本次已认领的页，只允许关闭本次新建的页。目标丢失时停止当前操作。个人 Chrome 禁用页面脚本、诊断日志和隐式新建标签参数。见[真实 Chrome 回归测试](../../packages/runtime-local/test/chrome.test.ts)。
+[标签选择](../../packages/browser/src/lib/tabs.ts)在扩展内完成。先列出页面，再在当前连接启用[严格的标签绑定](https://agent-browser.dev/cdp-mode#tab-pinning)，避免初次绑定额外创建空白页。`open` 和带网址的 `read` 按完整网址匹配，包括查询和片段。同址多页时优先选择任务已认领的候选，仍有多页时只接受唯一活动页，否则停止并要求选定标签。命中时按目标 ID 切换，核实网址后直接读取现场。未命中时先新建空白页，再在新页导航一次。`tab_new` 总是新建。标签列表和切换限本次已认领的页。只有扩展显式新建的页允许关闭，用户原有和网页打开的标签都保留。目标丢失时停止当前操作。个人 Chrome 禁用页面脚本、诊断日志和隐式新建标签参数。
+
+个人 Chrome 的控制器固定在选中页，标签列表不含来源。[本机宿主](../../packages/runtime-local/src/runtime/chrome-tabs.ts)通过仅限本机、随机路径、单次接入的 WebSocket 转发同一条授权连接。按 `Target.targetCreated`、`Target.targetInfoChanged`、`Target.targetDestroyed` 通知创建、导航和关闭，传给扩展的只有来源和目标 ID。网址、标题及活动状态由控制器的标签清单和切换结果核实。
+
+[操作分类](../../packages/browser/src/lib/operations.ts)区分观察、操作前检查和页面操作。页面操作发出前记录当前标签，默认在操作返回后继续接收 2 秒内由它打开的新页。普通操作不会额外轮询。先创建空白页时保留目标 ID，导航后才让无凭据的 HTTP(S) 页面出现在任务清单。等待时可由浏览器事件唤醒。关闭即移除，丢失选中页时禁止将输入自动转给其他标签。
+
+操作后只有一个明确的新页时可自动跟随。要求观察时读取新页，多个候选保留原选择。若延迟切换发生在下次输入或命中检查前，停止操作并要求重新观察。`tools.tab_list()` 只列出任务标签，不改变选择。`tools.tab_switch({tab})` 按目标 ID 切换，即使网址相同也使用不同的标签身份。切换后用新快照定位。
+
+已知操作会延迟开页时，在同一浏览器程序中先记下标签 ID，操作后用 `tools.wait_for_new_tab({previous, timeoutMs})` 等待唯一新页，超时停止，禁止重放操作。个人 Chrome 按明确等待时间延长来源匹配窗口。临时浏览器沿用控制器原生的开页行为。程序返回 `openedTabs` 记录新发现的页面，已知最终选择时附 `activeTabId`。见[标签隔离测试](../../packages/browser/src/lib/tabs.test.ts)和[真实 Chrome 回归测试](../../packages/runtime-local/test/chrome.test.ts)。
 
 本机对打开和切换的目标标签设置 `tab keep live`，让窗口最小化后动画帧仍可推进。页面会报告可见和聚焦，后台渲染会消耗额外资源。[云端](../../apps/backend/services/runtime/src/infrastructure/host/adapters/cloud-sandbox.ts)使用沙箱内无头 Chromium，网络受[出口策略](../微服务/sandbox.md)约束。云端不连接个人 Chrome。内网访问和人工登录取决于实际执行环境。
 
 ## 随包桌面扩展
 
-[桌面扩展](../../packages/desktop/src/extension.ts)沿用[上游工具目录](../../packages/desktop/NOTICE)，由[本机宿主](../../packages/runtime-local/src/runtime/local-plugins.ts)将 44 项操作注册为 `desktop__<操作>`。24 项直接可见，窗口管理、剪贴板和鼠标等 20 项通过 `tool_search` 发现。云端只装配浏览器，既不分发本机桌面程序，也不向个人电脑转发请求。
+[桌面扩展](../../packages/desktop/src/extension.ts)沿用[上游工具目录](../../packages/desktop/NOTICE)，由[本机宿主](../../packages/runtime-local/src/runtime/local-plugins.ts)将 45 项操作注册为 `desktop__<操作>`。25 项直接可见，窗口管理、剪贴板和鼠标等 20 项通过 `tool_search` 发现。云端只装配浏览器，既不分发本机桌面程序，也不向个人电脑转发请求。
+
+[连续点按](../../packages/desktop/src/tools/sequence.ts)只接受目标应用、窗口 ID 和有序的按钮名称。整段占用同一队列位置，需要审批时只对本次生效。每步在目标窗口重新读取辅助功能树并按完整名称匹配唯一按钮。目标变化、树不完整、出现对话框、按钮歧义或投递失败立即停止，不自动重发。完成后返回点按数和最终窗口树。键盘、剪贴板、截图、脚本和任意命令不进入连续点按。
 
 [原生控制进程](../../packages/runtime-local/src/runtime/desktop.ts)按需启动随包的 `agent-desktop --headed mcp` 和同版本的 macOS helper。每次执行尝试使用独立的临时状态目录和连接，操作串行执行。应用、窗口、指针、键盘和剪贴板属于当前 Mac 用户。取消或退出时监督程序回收工具进程，清理临时引用，用户应用和已生效的操作保留。界面变化后重新获取引用，投递结果不明时不自动补发动作。见[生命周期测试](../../packages/desktop/test/integration/extension.test.ts)。
 

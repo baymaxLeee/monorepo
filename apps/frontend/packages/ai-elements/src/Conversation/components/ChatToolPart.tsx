@@ -2,6 +2,7 @@ import { Tool, ToolContent, ToolHeader, ToolJsonBlock } from "@repo/ai-elements"
 import { Skeleton } from "@repo/design-system";
 import { getToolName, type UIMessage } from "ai";
 import type { ReactNode } from "react";
+import { z } from "zod";
 
 import { FileTag } from "../../FileTag";
 import type {
@@ -22,6 +23,11 @@ import { ChatTerminalTool } from "./ChatTerminalTool";
 import { MCPAppView, readMCPAppView } from "./MCPAppView";
 import { MCPToolProgress, readMCPProgress } from "./MCPToolProgress";
 import { useToolDisclosure } from "./useToolDisclosure";
+
+const stepProgress = z.object({
+  progress: z.number().int().nonnegative(),
+  message: z.string().min(1).max(48),
+});
 
 export function ChatToolPart({
   part,
@@ -156,6 +162,13 @@ export function ChatToolPart({
       ? capture
       : null;
   const progress = readMCPProgress(part, outcome);
+  const step =
+    (toolName === "browser__code_mode" || toolName === "desktop__sequence") &&
+    part.state === "output-available" &&
+    part.preliminary &&
+    outcome?.status === "running"
+      ? stepProgress.safeParse(outcome.progress).data
+      : undefined;
   const outputErrorReason = outcome?.ok === false ? outcome.error.message : null;
   const askUserInput =
     kind === "ask-user" && toolName === "ask_user" && !part.providerExecuted && isClientTool(part)
@@ -179,15 +192,17 @@ export function ChatToolPart({
         <ToolHeader
           title={part.title}
           statusLabel={
-            outcome?.status === "partial" && part.state === "output-available" && !part.preliminary
-              ? "部分成功"
-              : askUserInput && part.state === "input-available"
-                ? interactionResponseState === "submitting"
-                  ? "提交中"
-                  : interactionResponseState === "accepted"
-                    ? "已回答"
-                    : "等待回答"
-                : undefined
+            step
+              ? step.message
+              : outcome?.status === "partial" && part.state === "output-available" && !part.preliminary
+                ? "部分成功"
+                : askUserInput && part.state === "input-available"
+                  ? interactionResponseState === "submitting"
+                    ? "提交中"
+                    : interactionResponseState === "accepted"
+                      ? "已回答"
+                      : "等待回答"
+                  : undefined
           }
           preliminary={!hasError && part.state === "output-available" && part.preliminary}
           type={part.type}
@@ -223,7 +238,11 @@ export function ChatToolPart({
               {errorText?.trim() || outputErrorReason || "工具调用失败，未返回错误详情。"}
             </div>
           ) : null}
-          {progress ? (
+          {step ? (
+            <div role="status" className="text-compact text-muted-foreground tabular-nums">
+              第 {step.progress + 1} 步 · {step.message}
+            </div>
+          ) : progress ? (
             <MCPToolProgress {...progress} />
           ) : kind === "ask-user" ? null : (
             <>

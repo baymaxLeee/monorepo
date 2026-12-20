@@ -13,6 +13,7 @@
 - 恢复云端消息流时，持久化消息加载并确认 `active_run_id` 后才调用 `resumeStream()`；空闲会话不做探针。`GET /conversations/{id}/stream` 先完整 replay 当前 active message 的语义投影，再接同一 Run 的 live tail；`204 active-detached` 只以 2 秒起步、最长 30 秒退避重试轻量 GET，不轮询完整会话，`204 idle` 才从 PostgreSQL journal 补读一次已提交状态。若两次探测之间出现新的页面调用，[原 Canvas 页面](../ADR/chat-stream-resumption.md)仍可按同一轮的开放绑定执行一次。重复 POST 遇到 `409 active_run_detached` 时转入同一 GET resume 流程。
 - 新会话、云端和本地输入框通过[同一查询](../../apps/frontend/packages/ai-elements/src/Conversation/hooks/useChatModels.ts)读取启用的对话模型。模型列表按用户、租户和工作区隔离，沿用平台 QueryClient 的有效期。切换会话复用新鲜数据，首次加载失败可原地重试。各会话独立保留所选模型、推理深度和授权策略。
 - 新建会话时，云端和此计算机各自默认「请求批准」。每个位置都需单独确认「完全访问」。切换位置保留当前草稿和各自的选择，创建请求只使用所选位置的策略。
+- [工具行](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatToolPart.tsx)展示浏览器程序和桌面连续点按当前的步骤和等待原因，折叠后保留状态。只显示最新进度，收到终态时清除。
 - 普通 MCP 调用和知识库检索复用[工具进度](../../apps/frontend/packages/ai-elements/src/Conversation/components/MCPToolProgress.tsx)。同一调用只显示最新的进度数值、可选总量和消息，总量未知时不推算百分比。进度达到总量后仍等待终态。失败或取消时移除进度，保留可查看的原因。
 - 窄屏下输入区工具可以换行。侧栏和文件预览切换为 Sheet 时，正文与输入草稿保持挂载。云端执行标识确认前允许编辑，确认后由用户发送补充。等待投递和正文中的补充共用[会话样式](../../DESIGN.md)，已投递内容只显示一次。
 - 展开[子任务](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatDelegatedTask.tsx)即可按对话顺序阅读委派、补充和回复。每层都以当前子会话为准，新一轮输入靠右，轮内补充靠左。主会话中的发送回执只说明投递状态，子会话按实际收到的消息展示。

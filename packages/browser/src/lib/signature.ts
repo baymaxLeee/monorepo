@@ -13,7 +13,10 @@ function renderType(schema: JSONSchema7 | boolean): string {
     case "boolean":
       return schema.type;
     case "array":
-      return schema.items && !Array.isArray(schema.items) ? `${renderType(schema.items)}[]` : "unknown[]";
+      if (!schema.items || Array.isArray(schema.items)) return "unknown[]";
+      return typeof schema.items !== "boolean" && schema.items.enum
+        ? `(${renderType(schema.items)})[]`
+        : `${renderType(schema.items)}[]`;
     default:
       return "unknown";
   }

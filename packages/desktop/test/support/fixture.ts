@@ -34,6 +34,27 @@ export function fixture(version = DESKTOP_VERSION, access = { accessibility: "gr
         content: [],
         structuredContent: { ok: false, error: { code: "PERM_DENIED", message: "Access revoked" } },
       };
+    if (name === "desktop_snapshot" && args.window_id === "10") {
+      const seq = calls.filter((item) => item.name === "desktop_snapshot").length;
+      const snapshot_id = "s" + seq;
+      const children = ["7", "×", "6", "=", "duplicate", "duplicate"].map((name, index) => ({
+        name,
+        role: "button",
+        ref_id: "@" + snapshot_id + ":e" + (index + 1),
+      }));
+      return {
+        content: [],
+        structuredContent: {
+          ok: true,
+          data: {
+            snapshot_id,
+            complete: true,
+            window: { id: "10", app_name: "Calculator" },
+            tree: { role: "window", children },
+          },
+        },
+      };
+    }
     if (name === "desktop_click" && args.ref_id === "@stale:e1") {
       return {
         isError: true,

@@ -37,6 +37,7 @@ import toolScreenshot from "./tools/screenshot.js";
 import toolScroll from "./tools/scroll.js";
 import toolScrollTo from "./tools/scroll_to.js";
 import toolSelect from "./tools/select.js";
+import toolSequence from "./tools/sequence.js";
 import toolSetValue from "./tools/set_value.js";
 import toolSnapshot from "./tools/snapshot.js";
 import toolStatus from "./tools/status.js";
@@ -95,6 +96,7 @@ export const desktopExtension = {
     toolScroll,
     toolScrollTo,
     toolSelect,
+    toolSequence,
     toolSetValue,
     toolSnapshot,
     toolStatus,

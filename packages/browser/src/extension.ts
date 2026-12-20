@@ -4,6 +4,9 @@ import { AGENT_BROWSER_SANDBOX_VERSION } from "@agent-browser/sandbox";
 import { instructions, inspection } from "./instructions.js";
 import { BrowserSession, type BrowserSandbox } from "./lib/browser.js";
 import { catalogTool } from "./lib/catalog.js";
+import { locate, waitForChange } from "./lib/interaction.js";
+import { readElements } from "./lib/reads.js";
+import { waitForNewTab } from "./lib/tabs.js";
 import toolBack from "./tools/back.js";
 import toolCheck from "./tools/check.js";
 import toolClick from "./tools/click.js";
@@ -72,7 +75,21 @@ export const browserExtension = {
     toolClick,
     toolClose,
     codeMode([
-      [toolSnapshot, "{ snapshot: string; refs: Record<string, { name?: string; role: string }> }"],
+      [
+        toolSnapshot,
+        '{ snapshot: string; refs: Record<string, { name?: string; role: string }>; kind?: "full"|"delta"|"unchanged"; revision?: number; baseRevision?: number; changes?: unknown[]; treeChange?: {startLine:number;deleteCount:number;lines:string[]} }',
+      ],
+      [locate, "{ selector: string }"],
+      [
+        readElements,
+        "({ box?: {x:number;y:number;width:number;height:number}; styles?:Record<string,string>; text?:string; visible?:boolean; enabled?:boolean } | null)[]",
+      ],
+      [waitForChange, "{ text: string }"],
+      [toolTabList, "{ tabs: { tabId: string; active: boolean; url: string; title: string }[] }"],
+      [toolTabSwitch],
+      [waitForNewTab, "{ tabId: string; active: boolean; url: string; title: string }"],
+      [catalogTool("wait_for_url")],
+      [catalogTool("is_enabled"), "{ enabled: boolean }"],
       [toolReload, "{ url: string }"],
       [toolClick],
       [toolFill],

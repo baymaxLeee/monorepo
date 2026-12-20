@@ -392,3 +392,24 @@ it("uses the session workspace for compact resource paths, skill names and full 
   expect(read()).toContain("read /tasks/demo/src/AGENTS.md");
   expect(read()).not.toContain("[skill]");
 });
+
+it.each(["browser__code_mode", "desktop__sequence"])("replaces live step feedback for %s", (toolName) => {
+  const view = new Transcript(() => {});
+  const read = () => view.render(90).map(stripTerminalSequences).join("\n");
+  const toolCallId = "program";
+  view.tool({ type: "tool-input-available", toolCallId, toolName, input: {} });
+  view.tool({
+    type: "tool-output-available",
+    toolCallId,
+    preliminary: true,
+    output: { ok: true, status: "running", progress: { progress: 2, message: "等待控件启用", extra: "secret" } },
+  });
+  expect(read()).toContain("第 3 步 · 等待控件启用");
+  expect(read()).not.toContain("secret");
+  view.tool({
+    type: "tool-output-available",
+    toolCallId,
+    output: { ok: true, status: "completed", data: { steps: ["click"] } },
+  });
+  expect(read()).not.toContain("等待控件启用");
+});

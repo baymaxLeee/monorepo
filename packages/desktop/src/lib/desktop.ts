@@ -63,6 +63,16 @@ export class DesktopSession {
   ) {}
 
   call(name: string, args: Record<string, unknown>, signal: AbortSignal) {
+    return this.run(signal, (call) => call(name, args));
+  }
+
+  run<T>(
+    signal: AbortSignal,
+    execute: (
+      call: (name: string, args: Record<string, unknown>) => Promise<unknown>,
+      active: AbortSignal,
+    ) => Promise<T>,
+  ) {
     const active = AbortSignal.any([
       this.shutdown.signal,
       this.lifetime,
@@ -74,24 +84,34 @@ export class DesktopSession {
       if (this.stopping) throw new Error("The Mac control session ended. Start a new turn.");
       const client = await (this.client ??= this.connect(active));
       active.throwIfAborted();
-      const capture = name === "screenshot";
-      const missing = await this.checkAccess(client, active, capture, name === "status");
-      if (name === "status") return this.access;
-      if (missing) throw new Error(missing === "accessibility" ? accessibilityHelp : screenHelp);
-      active.throwIfAborted();
-      const response = await this.dispatch(client, name, args, active);
-      const envelope = response.structuredContent as Envelope | undefined;
-      // A permission can be revoked after preflight. A generic refusal alone cannot identify a settings pane.
-      if (envelope?.ok === false && envelope.error?.code === "PERM_DENIED" && !active.aborted)
-        await this.checkAccess(client, active, capture, true);
-      const data = parseEnvelope(envelope, name, response.content[0]?.text);
-      return name === "screenshot" ? inlineScreenshot(data, response.content) : data;
+      return execute((name, args) => this.invoke(client, name, args, active), active);
     });
     this.pending = result.then(
       () => undefined,
       () => undefined,
     );
     return result;
+  }
+
+  private async invoke(
+    client: AgentBrowserMcpClient,
+    name: string,
+    args: Record<string, unknown>,
+    active: AbortSignal,
+  ) {
+    active.throwIfAborted();
+    const capture = name === "screenshot";
+    const missing = await this.checkAccess(client, active, capture, name === "status");
+    if (name === "status") return this.access;
+    if (missing) throw new Error(missing === "accessibility" ? accessibilityHelp : screenHelp);
+    active.throwIfAborted();
+    const response = await this.dispatch(client, name, args, active);
+    const envelope = response.structuredContent as Envelope | undefined;
+    // A permission can be revoked after preflight. A generic refusal alone cannot identify a settings pane.
+    if (envelope?.ok === false && envelope.error?.code === "PERM_DENIED" && !active.aborted)
+      await this.checkAccess(client, active, capture, true);
+    const data = parseEnvelope(envelope, name, response.content[0]?.text);
+    return name === "screenshot" ? inlineScreenshot(data, response.content) : data;
   }
 
   private async checkAccess(client: AgentBrowserMcpClient, active: AbortSignal, capture: boolean, refresh: boolean) {

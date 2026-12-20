@@ -8,7 +8,7 @@ import { fixture } from "../support/fixture.js";
 
 test("ships the expected tools and defers the advanced ones", () => {
   const tools = Object.fromEntries(desktopExtension.tools.map((tool) => [tool.name, tool]));
-  assert.equal(desktopExtension.tools.length, 44);
+  assert.equal(desktopExtension.tools.length, 45);
   assert.equal(desktopExtension.tools.filter((tool) => tool.deferred).length, 20);
   const files = readdirSync(new URL("../../src/tools", import.meta.url)).map((f) => f.replace(/\.ts$/, ""));
   assert.deepEqual(Object.keys(tools).sort(), files.sort());
@@ -16,6 +16,7 @@ test("ships the expected tools and defers the advanced ones", () => {
     "snapshot",
     "find",
     "click",
+    "sequence",
     "type",
     "press",
     "launch",
@@ -50,6 +51,8 @@ test("invalid calls and native-only options are rejected before starting the des
     ["launch", { app: "TextEdit", env: ["HOME=/tmp"] }],
     ["launch", { app: "TextEdit", cdp: "http://example.com" }],
     ["screenshot", { output_path: "/workspace/screen.png" }],
+    ["sequence", { app: "Calculator", buttons: ["7", "="] }],
+    ["sequence", { app: "Calculator", windowId: "10", buttons: ["7", "="], command: "clipboard_get" }],
     ["press", { combo: "ctrl+s", force: true }],
     ["clipboard_set", { file_url: "file:///secret" }],
     ["wait", { condition: "window" }],
@@ -200,4 +203,20 @@ test("a native denial after a grant rechecks the actual permission without repla
     f.calls.map((call) => call.name),
     ["desktop_status", "desktop_click", "desktop_status"],
   );
+});
+
+test("a sequence owns one queue slot, resolves every button afresh and stops at an ambiguous or changed window", async () => {
+  const f = fixture();
+  await using resources = f.resources;
+  const window = { app: "Calculator", windowId: "10" };
+  const result = f.call("sequence", { ...window, buttons: ["7", "×", "6", "="] });
+  const next = f.call("list_apps");
+  assert.equal(((await result) as { completed: number }).completed, 4);
+  await next;
+  assert.equal(f.calls.at(-1)?.name, "desktop_list_apps");
+  const clicks = () => f.calls.filter((c) => c.name === "desktop_click").map((c) => c.arguments.ref_id);
+  assert.deepEqual(clicks(), ["@s1:e1", "@s2:e2", "@s3:e3", "@s4:e4"]);
+  await assert.rejects(f.call("sequence", { ...window, buttons: ["7", "duplicate", "="] }), /Completed 1 button/);
+  await assert.rejects(f.call("sequence", { ...window, app: "Other", buttons: ["7"] }), /window changed/);
+  assert.equal(clicks().length, 5);
 });

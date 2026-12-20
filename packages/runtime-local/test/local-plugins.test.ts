@@ -26,12 +26,13 @@ it("registers browser tools and the inspection skill offline, without reading us
       extensions: [browser.mount(sandbox), desktop.mount({ start })],
     });
     try {
-      expect(set.manifests).toHaveLength(87);
+      expect(set.manifests).toHaveLength(88);
       const program = set.manifests.find((tool) => tool.name === "browser__code_mode");
       expect(program?.policy).toMatchObject({ effect: "unknown", pluginApprovalKey: { session: false } });
       expect(program?.exposure).toBe("direct");
       const mac = set.manifests.filter((tool) => tool.name.startsWith("desktop__"));
-      expect(mac).toHaveLength(44);
+      expect(mac).toHaveLength(45);
+      expect(mac.find((m) => m.name === "desktop__sequence")?.policy.pluginApprovalKey?.session).toBe(false);
       expect(mac.filter((t) => t.policy.effect === "read").map((t) => t.name)).toEqual(["desktop__status"]);
       expect(mac.filter((t) => t.name !== "desktop__status").every((t) => t.policy.effect === "unknown")).toBe(true);
       expect(set.instructions?.join(" ")).toContain("desktop__launch");

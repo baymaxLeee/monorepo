@@ -57,10 +57,10 @@ const INPUTS = {
   wait: { condition: "element", target: "@s1:e1", predicate: "value", value: "-1" },
 };
 
-test("all reviewed desktop actions dispatch once to the matching native tool", async () => {
+test("single desktop actions dispatch once to the matching native tool", async () => {
   const f = fixture();
   await using resources = f.resources;
-  assert.deepEqual(Object.keys(INPUTS).sort(), Object.keys(f.tools).sort());
+  assert.deepEqual([...Object.keys(INPUTS), "sequence"].sort(), Object.keys(f.tools).sort());
   assert.equal(f.starts(), 0);
   for (const [name, input] of Object.entries(INPUTS)) {
     await f.call(name, input);

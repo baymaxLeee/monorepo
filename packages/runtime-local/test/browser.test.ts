@@ -30,6 +30,55 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
         res.end('<script>new EventSource("/stream")</script>');
         return;
       }
+      if (req.url === "/diff") {
+        res.end(`<button id="edit" onclick="document.querySelector('output').textContent='Done'">Edit</button>
+          ${"<button>Row</button>".repeat(35)}<output>Idle</output>`);
+        return;
+      }
+      if (req.url === "/replace") {
+        res.end(`<button id="edit">Edit</button><button>Save</button>
+          <section id="form"><button disabled>Save</button></section><output>Idle</output>
+          <script>
+            let saves = 0;
+            const edit = document.querySelector("#edit");
+            const form = document.querySelector("#form");
+            edit.onclick = () => setTimeout(() => {
+              const fresh = document.createElement("button");
+              fresh.textContent = "Save";
+              fresh.onclick = () => document.querySelector("output").textContent = "Saved " + (++saves);
+              form.replaceChildren(fresh);
+            }, 450);
+          </script>`);
+        return;
+      }
+      if (req.url === "/dialog") {
+        res.end(`<button id="open">Open</button><output id="status">Idle</output>
+          <script>
+            let saves = 0;
+            const statusLine = document.querySelector("#status");
+            document.querySelector("#open").onclick = () => setTimeout(() => {
+              const dialog = document.createElement("dialog");
+              dialog.innerHTML = '<button disabled id="confirm">Save</button>';
+              document.body.append(dialog);
+              dialog.showModal();
+              const button = dialog.querySelector("button");
+              const cover = document.createElement("div");
+              cover.style.cssText = "position:absolute;inset:0;background:gray";
+              dialog.append(cover);
+              setTimeout(() => {button.disabled = false}, 300);
+              setTimeout(() => cover.remove(), 700);
+              button.onclick = () => {
+                dialog.close();
+                const count = ++saves;
+                setTimeout(() => {
+                  statusLine.textContent = "Saved " + count;
+                  location.hash = "done";
+                }, 140);
+              };
+            }, 240);
+          </script>`);
+        return;
+      }
       if (req.url === "/toggle") {
         res.end('<input hidden id="flag" type="checkbox"><label for="flag">Select all</label>');
         return;
@@ -74,15 +123,21 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
         }),
       ],
     });
+    const progress: unknown[] = [];
     async function call(name: string, input: Record<string, unknown> = {}) {
       const tool = plugins.manifests.find((item) => item.name === "browser__" + name)?.tool;
       if (!tool?.execute) throw new Error(name);
-      const outcome = (await tool.execute(input as never, {
+      const options = {
+        reportProgress: (value: unknown) => progress.push(value),
         toolCallId: randomUUID(),
         context: undefined,
         abortSignal: lifetime.signal,
         messages: [],
-      })) as { status: string; data: Record<string, unknown> };
+      };
+      const outcome = (await tool.execute(input as never, options)) as {
+        status: string;
+        data: Record<string, unknown>;
+      };
       expect(outcome.status, JSON.stringify(outcome).slice(0, 400)).toBe("completed");
       return outcome.data;
     }
@@ -164,6 +219,68 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
           return {visible, states};`,
       });
       expect(checks.result).toEqual({ visible: false, states: [true, false, true, false] });
+      await call("open", { url: url + "diff" });
+      const diff = await call("code_mode", {
+        js: `const first=await tools.snapshot({full:true,interactive:false});
+        await tools.click({selector:"#edit"});
+        const next=await tools.snapshot({delta:true,interactive:false});
+        return [first.revision===next.baseRevision,next.kind,next.snapshot,next.refs,next.treeChange.deleteCount];`,
+      });
+      expect(diff.result).toEqual([true, "delta", expect.stringContaining("Done"), {}, 1]);
+      expect(JSON.stringify(diff.result)).not.toContain("Row");
+      await call("open", { url: url + "replace" });
+      await expect(
+        call("code_mode", { js: 'await tools.click(await tools.locate({role:"button",name:"Save"}))' }),
+      ).rejects.toThrow(/Multiple elements/);
+      const replaced = await call("code_mode", {
+        js: `await tools.click({selector:"#edit"});
+          const target = await tools.locate({role:"button",name:"Save",selector:"#form"});
+          await tools.click(target);
+          return (await tools.get_text({selector:"output"})).text;`,
+      });
+      expect(replaced.result).toBe("Saved 1");
+      await call("open", { url: url + "dialog" });
+      progress.length = 0;
+      const dialog = await call("code_mode", {
+        js: `await tools.click({selector:"#open"});
+          await tools.click({selector:"dialog[open] #confirm"});
+          const {text} = await tools.wait_for_change({selector:"#status",previous:"Idle"});
+          await tools.wait_for_url({url:"**/dialog#done"});
+          return text;`,
+      });
+      expect(dialog.result).toBe("Saved 1");
+      expect(progress).toEqual(
+        expect.arrayContaining([
+          { progress: 1, message: "等待控件出现" },
+          { progress: 1, message: "等待控件启用" },
+          { progress: 1, message: "等待遮挡消失" },
+          { progress: 2, message: "等待内容更新" },
+        ]),
+      );
+      expect(progress.filter((p) => (p as { message: string }).message === "等待遮挡消失")).toHaveLength(1);
+      expect(JSON.stringify(progress)).not.toMatch(/#confirm|Saved|#open/u);
+      const changes = await call("code_mode", {
+        js: `const first = await tools.snapshot({full:true, interactive:false});
+          const next = await tools.snapshot({delta:true, interactive:false});
+          const measurements = await tools.read_elements({selectors:["#open","#status"],fields:["box","text","styles"]});
+          return [first.snapshot.includes("Saved 1"),next.kind,next.refs, measurements];`,
+      });
+      expect(changes.result).toMatchObject([
+        true,
+        "unchanged",
+        {},
+        [
+          { text: "Open", box: { width: expect.any(Number) }, styles: { display: "inline-block" } },
+          { text: "Saved 1" },
+        ],
+      ]);
+      await expect(
+        call("code_mode", { js: 'await tools.click({selector:"#missing", timeoutMs:150})' }),
+      ).rejects.toThrow(/failed/i);
+      await expect(
+        call("code_mode", { js: 'await Promise.all([tools.get_title(),tools.get_text({selector:"#status"})])' }),
+      ).rejects.toThrow(/failed/i);
+      expect((await call("get_text", { selector: "#status" })).text).toBe("Saved 1");
       await call("close");
       await call("open", { url: url + "waiting" });
       await connected.promise;
@@ -181,5 +298,5 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
       await rm(workspace, { recursive: true, force: true });
     }
   },
-  15000,
+  30000,
 );

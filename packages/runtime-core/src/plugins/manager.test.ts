@@ -198,3 +198,42 @@ void test("host extensions bind only the frozen release, and release partial acq
   await loaded.dispose();
   assert.equal(disposed, 2);
 });
+
+void test("extensions publish progress only during their own live call", async () => {
+  let late: ((value: unknown) => void) | undefined;
+  const plugin = defineExtension({
+    namespace: "steps",
+    version: "1.0.0",
+    displayName: "Steps",
+    description: "Steps",
+    instructions: "Run steps.",
+    activate: () => {},
+    tools: [
+      {
+        name: "check",
+        description: "Check",
+        effect: "read",
+        inputSchema: { type: "object" },
+        async execute(_input, _context, _signal, report) {
+          late = report;
+          report?.({ progress: 0 });
+          return "done";
+        },
+      },
+    ],
+  });
+  await using resources = new AsyncDisposableStack();
+  const lifetime = new AbortController();
+  const [manifest] = plugin.mount(undefined).bind(resources, lifetime.signal);
+  const progress: unknown[] = [];
+  const options = {
+    toolCallId: "first",
+    messages: [],
+    context: undefined,
+    reportProgress: (value: unknown) => progress.push(value),
+  };
+  const output = await manifest!.tool!.execute!({} as never, options);
+  late?.({ progress: 1 });
+  assert.deepEqual(progress, [{ progress: 0 }]);
+  assert.deepEqual(output, { ok: true, status: "completed", data: "done" });
+});

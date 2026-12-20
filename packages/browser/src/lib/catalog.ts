@@ -6,34 +6,13 @@ import catalog from "@agent-browser/sandbox/mcp-tools.json" with { type: "json" 
 import type { JSONSchema7 } from "@ai-sdk/provider";
 
 import type { BrowserSession, BrowserToolContext, ContentBoundary } from "./browser.js";
+import { DEFAULT_CONDITION_MS, timeout } from "./condition.js";
+import { interact, scroll } from "./interaction.js";
+import { interactions, OBSERVATIONS, PREFIX } from "./operations.js";
+import { snapshotResult } from "./snapshot.js";
 
 // Keep the common page operations inside the program. Individual commands remain searchable.
 const DIRECT = new Set(["open", "snapshot", "screenshot", "read", "close"]);
-// A short missed condition should return control for a fresh snapshot. Slow pages
-// can request a longer wait without changing the transport's deadline.
-export const DEFAULT_CONDITION_MS = 2000;
-const OBSERVATIONS = new Set([
-  "snapshot",
-  "screenshot",
-  "get_attr",
-  "get_box",
-  "get_count",
-  "get_html",
-  "get_styles",
-  "get_text",
-  "get_title",
-  "get_url",
-  "get_value",
-  "is_checked",
-  "is_visible",
-  "tab_list",
-  "wait_ms",
-  "wait_for_load",
-  "wait_for_selector",
-  "wait_for_text",
-]);
-const PREFIX = "agent_browser_";
-
 const APP_OWNED_ARGUMENTS = new Set([
   "allowedDomains",
   "caCert",
@@ -103,6 +82,9 @@ export function catalogTool<TOutput = unknown>(name: string, options: CatalogToo
   const condition = properties.waitTimeoutMs;
   if (condition) hidden.add("waitTimeoutMs");
   const inputSchema = modelSchema({ ...tool.inputSchema, properties }, hidden) as JSONSchema7;
+  if (interactions.has(name)) {
+    inputSchema.properties = { ...inputSchema.properties, timeoutMs: timeout };
+  }
   if (condition) {
     inputSchema.properties = {
       ...inputSchema.properties,
@@ -119,7 +101,16 @@ export function catalogTool<TOutput = unknown>(name: string, options: CatalogToo
       args.waitTimeoutMs = args.timeoutMs ?? DEFAULT_CONDITION_MS;
       delete args.timeoutMs;
     }
-    let data: unknown;
+    if (ctx.demonstrate) {
+      if (["click", "dblclick", "drag"].includes(name)) args.human ??= true;
+      if (name === "type") args.delayMs ??= 35;
+      if (name === "scroll") {
+        const amount = args.amount ?? (properties.amount as JSONSchema7).default;
+        if (typeof amount === "number") return scroll(ctx, args, amount);
+      }
+    }
+    if (interactions.has(name)) return interact(name, args, input.timeoutMs, ctx);
+    let data;
     try {
       data = await ctx.call(tool.name, args, ctx.abortSignal);
     } catch (error) {
@@ -129,7 +120,7 @@ export function catalogTool<TOutput = unknown>(name: string, options: CatalogToo
       await delay(500, undefined, { signal: ctx.abortSignal });
       data = await ctx.call(tool.name, args, ctx.abortSignal);
     }
-    return data;
+    return name === "snapshot" ? snapshotResult(data) : data;
   };
   return {
     name,
