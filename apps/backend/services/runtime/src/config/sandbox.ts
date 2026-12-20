@@ -88,7 +88,7 @@ export function getSandboxSettings(env: NodeJS.ProcessEnv = process.env): Sandbo
     egressGatewayUrl,
     egressAuthSecret,
     cpu: positive("SANDBOX_CPUS", 1),
-    memoryMiB: positive("SANDBOX_MEMORY_MIB", 512),
+    memoryMiB: positive("SANDBOX_MEMORY_MIB", 2048),
     diskMiB: positive("SANDBOX_DISK_MIB", 512),
     pids: positive("SANDBOX_PIDS", 384),
     ttlSeconds: positive("SANDBOX_TTL_SECONDS", 1800),

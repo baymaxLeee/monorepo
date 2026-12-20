@@ -22,6 +22,8 @@ test("local Docker example selects runc explicitly without permitting production
   const env = parseEnv(readFileSync(new URL("../../.env.sandbox.example", import.meta.url), "utf8"));
   const local = { ...env, INTERNAL_SERVICE_TOKENS: JSON.stringify({ runtime: "dev-runtime-internal-token" }) };
   assert.equal(getSandboxSettings(local).runtime, "runc");
+  assert.equal(getSandboxSettings(local).memoryMiB, 2048);
+  assert.equal(getSandboxSettings({ ...local, SANDBOX_MEMORY_MIB: "1024" }).memoryMiB, 1024);
   assert.equal(getSandboxSettings(local).egressGatewayUrl, "unix:///run/egress/proxy.sock");
   assert.throws(
     () =>
@@ -118,6 +120,7 @@ test("Pod spec bounds compute, warm retention and finalization grace", () => {
   );
   assert.equal(pod.spec.automountServiceAccountToken, false);
   assert.equal(pod.spec.runtimeClassName, "runsc");
+  assert.equal(pod.spec.containers[0].resources.limits.memory, "2048Mi");
   assert.equal(pod.spec.containers[0].securityContext.readOnlyRootFilesystem, true);
   assert.equal(pod.spec.containers[0].securityContext.allowPrivilegeEscalation, false);
   assert.equal(pod.spec.containers[0].securityContext.procMount, "Unmasked");

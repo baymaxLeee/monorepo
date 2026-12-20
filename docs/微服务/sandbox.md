@@ -84,7 +84,9 @@ CI 分别应用执行 namespace 和业务 overlay，并 pin manager/runtime/prox
 
 `/livez` 只检查进程，`/readyz` 检查执行依赖，`/metrics` 暴露请求数、失败数、活跃请求及累计耗时；日志使用仓库 trace correlation，不记录命令正文/文件字节/凭据。监控须关注创建失败率、容量耗尽、超时、回收失败、镜像拉取与节点压力。崩溃后，[Session 恢复](../ADR/session-runtime.md)根据 journal、恢复边界与副作用记录判断是否可以继续原 Turn。不能跨节点迁移进程或恢复旧句柄与未提交的临时文件。
 
-默认资源预算见 Runtime sandbox role 的 `.env.example`；根据真实并发量与任务耗时调整，并按镜像版本测量冷/热创建耗时、命令延迟、文件吞吐、RSS 与取消回收时间。暂不引入跨用户复用可写 workspace 的热池，避免残留数据与状态污染；预拉镜像减少冷启动开销。
+每个新建沙箱的内存上限默认是 2048 MiB，由 Chromium、命令和监督进程共享。可用 `SANDBOX_MEMORY_MIB` 覆盖[默认配置](../../apps/backend/services/runtime/src/config/sandbox.ts)。已保留的沙箱在复用时沿用创建时的限制。调整 [Kubernetes 单个沙箱上限或并发数](../../infra/k8s/base/runtime/sandbox-configmap.yaml)时，同步核算[执行命名空间配额](../../infra/k8s/sandbox-runtime/base/quota.yaml)。当前 34 GiB 可容纳 16 个 2 GiB 沙箱，另留 2 GiB 给代理和余量。
+
+根据真实并发量与任务耗时调整预算，按镜像版本测量冷/热创建耗时、命令延迟、文件吞吐、RSS 与取消回收时间。暂不引入跨用户复用可写 workspace 的热池，避免残留数据与状态污染。预拉镜像减少冷启动开销。
 
 ## 依据与验证边界
 
