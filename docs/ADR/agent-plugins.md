@@ -26,6 +26,8 @@ tenant/workspace 只存在于 Admin 与宿主 resolver 的授权输入和返回�
 
 Release digest 覆盖 endpoint、贡献与策略。配置和 secret 属于 installation，不进入 release digest；resolved snapshot digest 刻意排除 connection grants。持久化 projection 使用逐字段白名单，因此未来给 resolve 结果增加敏感字段也不会默认落库。
 
+[Chat 和 Canvas 的宿主适配层](../../apps/backend/libs/inner-api-go/sessionhost/capabilities.go)把插件声明从 Protobuf 转成 JSON 时，省略空的工具约束、前置条件和绑定列表，保留非空列表。这样首次执行收到的可选字段与[恢复快照](../../packages/runtime-core/src/plugins/snapshot.ts)一致，避免把 `null` 和缺失字段算成不同的工具目录摘要。见[序列化测试](../../apps/backend/libs/inner-api-go/sessionhost/capabilities_test.go)。
+
 [`loadMcpServer`](../../packages/runtime-core/src/plugins/mcp.ts) 按工具注册范围生成审批键。它计算插件 ID、release digest、server、tool 和资源绑定的摘要，`planToolCall` 将其纳入 authority。系统插件的会话授权随身份作用域隔离。外部及本地 grant 没有可核验的稳定账号标识，需要人工批准的调用只能单次授权。建立连接与执行前核对凭据有效期。`plugins/mcp.test.ts` 和 `tools/orchestrator.node.test.ts` 覆盖凭据续期、过期及绑定变化。
 
 ## 发布、安装与产品选择

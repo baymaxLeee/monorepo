@@ -581,23 +581,32 @@ func pluginManifestCapability(manifest *adminv1.AgentPluginManifest) (map[string
 			if policy.UiKind != nil {
 				policyValue["uiKind"] = policy.GetUiKind()
 			}
+			planningValue := map[string]any{
+				"summary": planning.GetSummary(), "parallelizable": planning.GetParallelizable(),
+			}
+			if len(planning.GetConstraints()) > 0 {
+				planningValue["constraints"] = planning.GetConstraints()
+			}
+			if len(planning.GetPrerequisites()) > 0 {
+				planningValue["prerequisites"] = planning.GetPrerequisites()
+			}
 			toolValue := map[string]any{
 				"name": tool.GetName(), "description": tool.GetDescription(), "inputSchema": tool.GetInputSchema().AsMap(),
-				"policy": policyValue,
-				"planning": map[string]any{
-					"summary": planning.GetSummary(), "constraints": planning.GetConstraints(),
-					"prerequisites": planning.GetPrerequisites(), "parallelizable": planning.GetParallelizable(),
-				},
+				"policy": policyValue, "planning": planningValue,
 			}
 			if tool.GetOutputSchema() != nil {
 				toolValue["outputSchema"] = tool.GetOutputSchema().AsMap()
 			}
 			tools = append(tools, toolValue)
 		}
-		servers = append(servers, map[string]any{
-			"name": server.GetName(), "url": server.GetUrl(), "requiredBindings": server.GetRequiredBindings(),
-			"optionalBindings": server.GetOptionalBindings(), "tools": tools,
-		})
+		serverValue := map[string]any{"name": server.GetName(), "url": server.GetUrl(), "tools": tools}
+		if len(server.GetRequiredBindings()) > 0 {
+			serverValue["requiredBindings"] = server.GetRequiredBindings()
+		}
+		if len(server.GetOptionalBindings()) > 0 {
+			serverValue["optionalBindings"] = server.GetOptionalBindings()
+		}
+		servers = append(servers, serverValue)
 	}
 	skills := make([]any, 0, len(manifest.GetSkills()))
 	for _, skill := range manifest.GetSkills() {

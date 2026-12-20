@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/structpb"
 
 	adminv1 "github.com/example/monorepo/inner-api-go/gen/admin/v1"
 	innerruntime "github.com/example/monorepo/inner-api-go/runtime"
@@ -317,5 +318,46 @@ func TestResolvePluginsProjectsTenantNeutralRuntimeCapability(t *testing.T) {
 	}
 	if capability["snapshotId"] != "snapshot-1" {
 		t.Fatalf("snapshot id = %#v", capability["snapshotId"])
+	}
+}
+
+func TestPluginManifestOmitsOnlyEmptyOptionalLists(t *testing.T) {
+	planning := &adminv1.AgentPluginToolPlanning{Summary: "Search knowledge"}
+	server := &adminv1.AgentPluginMCPServer{
+		Name: "knowledge",
+		Tools: []*adminv1.AgentPluginMCPTool{{
+			Name: "knowledge_search", InputSchema: &structpb.Struct{},
+			Policy: &adminv1.AgentPluginToolPolicy{Effect: "read"}, Planning: planning,
+		}},
+	}
+	manifest := &adminv1.AgentPluginManifest{McpServers: []*adminv1.AgentPluginMCPServer{server}}
+	encode := func() string {
+		t.Helper()
+		value, err := pluginManifestCapability(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(encoded)
+	}
+	empty := encode()
+	planning.Constraints = []string{"read only"}
+	planning.Prerequisites = []string{"choose a document"}
+	server.RequiredBindings = []string{"project_id"}
+	server.OptionalBindings = []string{"document_id"}
+	populated := encode()
+	for key, value := range map[string]string{
+		"constraints": "read only", "prerequisites": "choose a document",
+		"requiredBindings": "project_id", "optionalBindings": "document_id",
+	} {
+		if strings.Contains(empty, `"`+key+`":`) {
+			t.Errorf("empty %s must be omitted: %s", key, empty)
+		}
+		if !strings.Contains(populated, `"`+key+`":["`+value+`"]`) {
+			t.Errorf("missing %s: %s", key, populated)
+		}
 	}
 }

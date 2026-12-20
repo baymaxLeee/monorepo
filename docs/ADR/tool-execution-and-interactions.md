@@ -38,7 +38,7 @@ Call 固定 `callId`、owner、tool 名称、canonical input/digest、catalog re
 
 切换授权模式时，[本地日志](../../packages/runtime-local/src/runtime/journal.ts)和[云端日志](../../apps/backend/services/runtime/src/infrastructure/persistence/session-journal.ts)在写入设置的同一事务中提交[共享内核的撤回决定](../../packages/runtime-core/src/harness/hitl/approvals.ts)。只有尚未答复、冻结模式已失效的执行审批变为 `withdrawn`，对应 Call 以 `rejected` 结束并向模型返回 `execution-denied`。不代填用户答复，不创建 Attempt 或 Effect。仍需执行时，模型按当前权限发起新 Call。问答、运行中网络审批和已启动的执行保持原状。
 
-提交后，附着的执行者通过日志继续，已挂起的 Turn 通过原恢复入口重新认领。若旧 ModelRun 在切换后才发出审批，[等待前检查](../../packages/runtime-core/src/execution/session/turn-step.ts)按同一规则撤回。迟到的按钮响应按过期处理。验证见[本地会话测试](../../packages/runtime-local/test/runtime.test.ts)与[云端并发恢复测试](../../apps/backend/services/runtime/src/infrastructure/persistence/session-journal.integration.test.ts)。
+提交后，附着的执行者通过日志继续，已挂起的 Turn 通过原恢复入口重新认领。若旧 ModelRun 在切换后才发出审批，[等待前检查](../../packages/runtime-core/src/execution/session/turn-step.ts)按同一规则撤回。迟到的按钮响应按过期处理。[云端并发测试](../../apps/backend/services/runtime/src/infrastructure/persistence/session-journal.integration.test.ts)验证只有一个执行者能认领。[云端审批恢复测试](../../apps/backend/services/runtime/src/api/http/routes/authorization-mode.integration.test.ts)和[本地会话测试](../../packages/runtime-local/test/runtime.test.ts)验证原调用未执行，同一 Turn 按新权限继续采样。
 
 [命令策略](sandbox-execution-modes.md#execpolicy-取代命令正则)拒绝 `never` 下的显式提权时，原 Call 直接以 `call.settled` 结算，向模型返回 `execution-denied`。不创建审批、Attempt 或 Effect，也不启动进程。[执行契约版本](../../packages/runtime-core/src/execution/contract.ts)参与策略摘要，旧版本的冻结批准不能在新策略下启动命令。
 
