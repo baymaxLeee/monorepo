@@ -22,6 +22,7 @@ from runner import (
     bwrap_argv,
     command_seccomp_rules,
     parse_egress_gateway,
+    parse_proxy_target,
     reset_directory,
     safe_open,
     safe_unlink,
@@ -395,6 +396,41 @@ class RuntimeTests(unittest.TestCase):
             )
         finally:
             broker.close()
+
+    def test_proxy_uses_the_requested_port_and_defaults_only_when_omitted(self):
+        self.assertEqual(parse_proxy_target("GET", "http://example.com/"), ("example.com", 80, "http"))
+        self.assertEqual(parse_proxy_target("GET", "http://example.com:1/"), ("example.com", 1, "http"))
+        self.assertEqual(parse_proxy_target("CONNECT", "example.com:65535"), ("example.com", 65535, "https"))
+
+    def test_invalid_proxy_targets_never_fall_back_to_a_default_or_request_approval(self):
+        review = mock.Mock(return_value=False)
+        broker = CommandEgressBroker(
+            "unix:///missing/proxy.sock",
+            "test-sandbox-egress-auth-secret-0001",
+            {"type": "managed", "environment_id": "test", "endpoints": []},
+            mock.Mock(),
+            review,
+        )
+        self.addCleanup(broker.close)
+        credential = base64.b64encode(f"sandbox:{broker.token}".encode()).decode()
+        for request in (
+            "GET http://example.com:0/",
+            "GET http://example.com:65536/",
+            "GET ftp://example.com:8080/",
+            "CONNECT example.com",
+            "CONNECT example.com:0",
+            "CONNECT example.com:65536",
+        ):
+            with (
+                self.subTest(request=request),
+                socket.create_connection(broker.server.server_address, timeout=1) as client,
+            ):
+                client.sendall(
+                    f"{request} HTTP/1.1\r\nHost: example.com\r\nProxy-Authorization: Basic {credential}\r\n\r\n".encode()
+                )
+                self.assertIn(b"400 Bad Request", client.recv(4096))
+        review.assert_not_called()
+        self.assertIsNone(broker.violation)
 
     def test_exact_endpoint_network_review_is_one_atomic_single_flight(self):
         process = object.__new__(Process)

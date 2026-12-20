@@ -71,5 +71,5 @@ spec:
                 240.0.0.0/4,
               ]
       ports:
-        - { protocol: TCP, port: 80 }
-        - { protocol: TCP, port: 443 }
+        # Only the proxy can dial public TCP. It checks the signed destination port.
+        - { protocol: TCP }

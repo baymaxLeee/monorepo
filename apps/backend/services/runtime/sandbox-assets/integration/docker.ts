@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHmac, randomUUID } from "node:crypto";
+import { createHmac, randomInt, randomUUID } from "node:crypto";
 import test from "node:test";
 import { setTimeout } from "node:timers/promises";
 
@@ -245,6 +245,35 @@ test(
       });
       assert.equal(exitCode(echoed), 0);
       assert.deepEqual(Buffer.from(echoed.stdout, "base64"), Buffer.from(binary));
+      await t.test("the public proxy authorizes consecutive HTTP resources from the same client", async () => {
+        const policy = sandbox();
+        const resources = await client.start(id, {
+          ...request,
+          request_id: randomUUID(),
+          command: [
+            "curl",
+            "-fsS",
+            "--max-time",
+            "10",
+            "-w",
+            "%{http_code}",
+            "-o",
+            "/dev/null",
+            "http://example.com/",
+            "-o",
+            "/dev/null",
+            "http://example.com/?resource",
+          ],
+          sandbox: {
+            ...policy,
+            launch: { ...policy.launch, network: { type: "public", environment_id: "integration" } },
+          },
+          yield_time_ms: 10_000,
+          timeout_ms: 20_000,
+        });
+        assert.equal(exitCode(resources), 0, resources.stderr);
+        assert.equal(resources.stdout, "200200");
+      });
       await t.test("live HTTP and CONNECT decisions release only the original cloud connection", async () => {
         for (const [protocol, allow] of [
           ["https", false],
@@ -409,14 +438,19 @@ test("deployed egress modes apply to environment HTTP clients and always protect
     const encoded = Buffer.from(payload).toString("base64url");
     return `${encoded}.${createHmac("sha256", authSecret).update(payload).digest("hex")}`;
   };
-  for (const mode of ["disabled", "public"]) {
-    await t.test(mode, async () => {
+  for (const { mode, isolated } of [
+    { mode: "disabled", isolated: true },
+    { mode: "public", isolated: true },
+    { mode: "public", isolated: false },
+  ]) {
+    await t.test(isolated ? `${mode} without an upstream route` : mode, async () => {
       const name = `sandbox-policy-test-${randomUUID()}`;
       await command("docker", [
         "run",
         "-d",
         "--name",
         name,
+        ...(isolated ? ["--network", "none"] : []),
         "--read-only",
         "--tmpfs",
         "/run",
@@ -437,7 +471,7 @@ test("deployed egress modes apply to environment HTTP clients and always protect
           "-ec",
           "for attempt in {1..100}; do if (: >/dev/tcp/127.0.0.1/3128) 2>/dev/null; then exit 0; fi; sleep .1; done; exit 1",
         ]);
-        const curl = (url: string) =>
+        const curl = (url: string, grant = url) =>
           command("docker", [
             "run",
             "--rm",
@@ -447,12 +481,14 @@ test("deployed egress modes apply to environment HTTP clients and always protect
             "https_proxy=http://127.0.0.1:3128",
             "-e",
             "http_proxy=http://127.0.0.1:3128",
+            "-e",
+            "ftp_proxy=http://127.0.0.1:3128",
             "--entrypoint",
             "curl",
             config.image,
             "-fsS",
             "--proxy-header",
-            `X-Sandbox-Endpoint-Authorization: ${token(url)}`,
+            `X-Sandbox-Endpoint-Authorization: ${token(grant)}`,
             "--max-time",
             "10",
             "-o",
@@ -460,9 +496,21 @@ test("deployed egress modes apply to environment HTTP clients and always protect
             url,
           ]);
         await assert.rejects(curl("http://169.254.169.254/"), /requested URL returned error: 403/i);
-        if (mode === "disabled")
-          await assert.rejects(curl("https://example.org"), /requested URL returned error: 403/i);
-        else await Promise.all([curl("https://example.org"), curl("https://example.com")]);
+        if (!isolated) {
+          await Promise.all([curl("https://example.org"), curl("https://example.com")]);
+          return;
+        }
+        if (mode === "disabled") await assert.rejects(curl("https://example.org"), /403/);
+        // With no network, an authorized dial reaches Squid's connect failure (503).
+        // A policy denial is 403. No traffic can reach the literal IP or arbitrary ports.
+        const port = randomInt(1024, 65535);
+        await assert.rejects(curl(`ftp://1.1.1.1:${port}/`, `http://1.1.1.1:${port}/`), /403/);
+        for (const scheme of ["http", "https"]) {
+          const url = `${scheme}://1.1.1.1:${port}/`;
+          await assert.rejects(curl(url, `${scheme}://1.1.1.1:${port + 1}/`), /403/);
+          await assert.rejects(curl(`${scheme}://10.0.0.1:${port}/`), /403/);
+          await assert.rejects(curl(url), mode === "disabled" ? /403/ : /503/);
+        }
       } finally {
         await command("docker", ["rm", "-f", name]);
       }

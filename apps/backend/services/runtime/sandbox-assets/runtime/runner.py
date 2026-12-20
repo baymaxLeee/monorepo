@@ -198,6 +198,25 @@ def parse_egress_gateway(value):
     raise ValueError("invalid sandbox egress gateway")
 
 
+def parse_proxy_target(method, target):
+    if method.upper() == "CONNECT":
+        host, raw_port = target.rsplit(":", 1)
+        if not raw_port.isdecimal():
+            raise ValueError("invalid CONNECT port")
+        port, protocol = int(raw_port), "https"
+    else:
+        parsed = urlsplit(target)
+        if parsed.scheme != "http" or not parsed.hostname:
+            raise ValueError("expected an absolute HTTP URL")
+        host, protocol = parsed.hostname, "http"
+        port = parsed.port
+        if port is None:
+            port = 80
+    if not 1 <= port <= 65535:
+        raise ValueError("invalid proxy destination port")
+    return host, port, protocol
+
+
 class CommandEgressBroker:
     def __init__(self, upstream, auth_secret, policy, on_denied, review=None):
         self.upstream = parse_egress_gateway(upstream)
@@ -305,21 +324,15 @@ class CommandEgressBroker:
             if headers.get("proxy-authorization") != expected:
                 self.reject_unauthorized(connection)
                 return
-            if method.upper() == "CONNECT":
-                host_text, port_text = target.rsplit(":", 1)
-                port, protocol = int(port_text), "https"
-            else:
-                parsed = urlsplit(target)
-                host_text = parsed.hostname or headers.get("host", "").split(":", 1)[0]
-                port = parsed.port or (443 if parsed.scheme == "https" else 80)
-                protocol = "https" if parsed.scheme == "https" else "http"
+            try:
+                host_text, port, protocol = parse_proxy_target(method, target)
+            except ValueError:
+                connection.sendall(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+                return
             try:
                 host = normalized_host(host_text)
             except ValueError:
                 self.deny(connection, host_text.lower().rstrip(".") or "invalid", port, protocol)
-                return
-            if not 1 <= port <= 65535:
-                self.deny(connection, host, port, protocol)
                 return
             if (
                 not self.public

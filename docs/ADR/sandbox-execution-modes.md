@@ -207,6 +207,10 @@ policy compiler 与 execution plane 跨平台共享，只有 enforcement adapter
 
 文件与网络是两个独立且同时必需的边界。Desktop Seatbelt 不允许任意网络，只允许连接随机 localhost proxy port；该 proxy 对每个 HTTP/CONNECT 请求核对本 Attempt 的 exact endpoint，并由宿主执行 DNS/connect。Cloud command 获得随机 Basic token 的逐命令 HTTP(S) broker；broker 核对 exact endpoint 后使用共享 secret 签发短期 HMAC capability，egress gateway 的 external ACL 再校验 protocol、host、port 与 expiry。Docker guest 本身 `--network none`，broker 通过只读 Unix socket 到 gateway；Kubernetes Pod 由 default-deny NetworkPolicy/Cilium policy 只允许 DNS 与 gateway。gateway 继续拒绝私网、loopback、metadata 和部署禁止的流量；逐命令 broker 负责命令环境、连接归因、拒绝时终止和进程结束撤销。`HTTP_PROXY` 环境变量不是单独的隔离证明。通用 TCP、SOCKS 和 credential broker 不进入当前权限 schema。
 
+端口属于目标授权的一部分。固定端口表会误拦公网服务，也无法证明目标协议。HTTP 和 HTTPS 使用 URL 指定的端口，省略时分别默认为 80 和 443。CONNECT 请求必须携带端口。[云端网关](../../apps/backend/services/runtime/sandbox-assets/proxy/squid.conf)校验实际目标，[集群网络策略](../../infra/k8s/sandbox-runtime/base/network.yaml)允许网关向公网发起 TCP 连接。受管命令换端口须重新核对授权。
+
+[逐命令代理](../../apps/backend/services/runtime/sandbox-assets/runtime/runner.py)只解析每条连接的第一个请求，随后转发字节。为保证每个明文 HTTP 请求都获得独立签名，客户端到网关按请求建连，网关到站点仍可复用连接。CONNECT 按隧道目标授权，不检查隧道内的协议内容。见[出口集成测试](../../apps/backend/services/runtime/sandbox-assets/integration/docker.ts)。
+
 云端因此保留独立 `sandbox-proxy` workload，但它的职责是 **egress gateway**，不是会话 controller、审批数据库或每命令 policy owner。把真实拨号塞进持有 Docker socket/Kubernetes RBAC 的 controller 会扩大攻击面，并使多副本 controller 需要共享短命连接状态；把 gateway 删除后让 guest 直连则失去部署级出网 ceiling。当前规模不需要实现透明 TCP、SOCKS、动态 policy callback、credential broker 或分布式会话规则；如果未来需要这些协议，应扩展 executor-local broker 与 gateway 的窄接口，而不是绕过它们。
 
 credential policy 独立列出文件和环境变量的 `deny | mask`。`deny` 在所有来源中单调合并；`mask` 只允许来自用户/managed 设置，并将 guest 所见 sentinel 绑定到明确 inject hosts。真实 secret 只在受信代理中对已批准目标注入；TLS 无法安全终止、格式无法可靠掩码或目标不匹配时 fail closed。首个版本若不实现 mask，就只支持 deny，不能把真实凭据注入命令环境作为临时兼容。

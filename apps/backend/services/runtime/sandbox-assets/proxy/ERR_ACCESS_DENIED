@@ -1,1 +1,1 @@
-<html><head><title>Sandbox network policy</title></head><body>Sandbox network policy denied access to %H. Check the environment network mode, allowed domains and destination port. Private destinations are blocked.</body></html>
+<html><head><title>Sandbox network policy</title></head><body>Sandbox network policy denied access to %H:%p (HTTP 403). Check the gateway network mode and authorization for this endpoint.</body></html>

@@ -13,7 +13,7 @@
 - [云端适配器](../../apps/backend/services/runtime/src/infrastructure/host/adapters/cloud-sandbox.ts)提供二进制与文本读写及 `spawn`。`stdin: true` 返回可写的 `WritableStream<Uint8Array>`，只在所属进程存活时接受输入。
 - [浏览器扩展](../ADR/agent-plugins.md#随包扩展与浏览器)在首次操作时启动固定的 [浏览器命令](../../apps/backend/services/runtime/sandbox-assets/runtime/browser)。沙箱镜像内置 Chromium、中文字体与固定版本的 agent-browser。命令只能使用宿主提供的参数和代理。它使用独立的 `/tmp` 与 `/run`，通过 Unix socket 连接本轮浏览器，不能读取宿主控制或出口 socket。普通命令保持原有 seccomp 限制。浏览器二进制输出按游标分页，沙箱默认预留 384 个进程和线程名额。
 - 浏览器只读挂载工作区。同一个执行者可以在浏览器运行期间读取文件，上传仅允许 `/workspace/work/` 下通过文件服务校验的普通文件。编辑工作区前须关闭浏览器。正常轮询读完最后一页后返回退出状态，取消请求等待进程回收后直接确认退出。[集成测试](../../apps/backend/services/runtime/sandbox-assets/integration/docker.ts)覆盖文件上传、分页截图、关闭后写文件和中途取消。
-- 公网代理继续拒绝私网目标。在内网部署时还需为目标站点配置经审核的网络路由、DNS 和出口授权。仅移动服务不能解除现行代理的私网限制。云端没有操作本机 Chrome 的回退路径。
+- 云端浏览器走公网代理。HTTP 和 HTTPS 均可使用 URL 指定的有效公网端口。网关返回 403 时应核对部署模式、目标主机和端口，不能据此判定目标属于私网。私网、回环和云元数据目标仍被拒绝。在内网部署时还需为目标站点配置经审核的网络路由、DNS 和出口授权。云端没有操作本机 Chrome 的回退路径。
 - 首次需要工作区的 Bash 或文件工具自动导入当前会话 source；`refresh_session_sources` 只导入并返回本轮其他工具随后新增或更新的路径，并通过 `tool_search` 按需加载。
 - 根执行在其他成员退出后才冻结工作区。先停止写进程并取得按 path/size/SHA-256 排序的完整业务文件清单，再自动提交新增、修改和删除。修改追加同一 Asset 的不可变 revision；删除写 tombstone 并推进路径 generation；同路径重建产生新文件身份。watcher 不是完整性依据。
 - `upload_artifacts` 批量发布当轮交付物。生成媒体已在当轮发布，可直接用返回的路径写[正文文件链接](../ADR/chat-ui-protocol.md#91-文件身份与正文引用)。用户在后续轮次再次索取文件时重新发布引用，内容未变时复用版本。草稿随工作区持久化。
@@ -45,7 +45,9 @@ Runtime Sandbox wire contract 强制传递 command argv、execution attempt、pr
 
 用户编辑前，Runtime 按 Session 检查所有未释放的执行记录。确无环境时直接通过文件版本校验保存。存在环境时，`lockWorkspaceForEdit` 用 `requireOwnedAttempt` 核对 Turn、最新 attempt、租约和数据库时钟，写入准备与提交时重新核对。过期、撤销、缺失租约或环境正在切换时，返回 `workspace_busy`。取得 guest 写屏障后，读取旧字节和上传新内容都携带 `X-Sandbox-Workspace-Edit`。guest 只允许相同 scope 和令牌的编辑者读取，流结束才释放读权限。提交失败时恢复旧字节，恢复失败时保留写屏障。
 
-Docker guest 使用 `--network none`，只挂只读 Unix socket 目录连接独立 egress gateway。 **这不是业务卷，也不能换成 Docker socket。** gateway 是唯一拥有公网拨号能力的云端 workload；controller 只管理实例与控制协议，不代理不可信字节。支持 HTTP(S) 代理的命令自动使用逐命令 loopback broker。gateway 部署只保留 `public | disabled` hard boundary；逐命令 endpoint authority 由 broker 决定。Runtime parent 与 gateway 必须配置相同且至少 32 字符的 `SANDBOX_EGRESS_AUTH_SECRET`，guest 只取得随机 command token，不能取得共享 secret。gateway 拒绝无效、过期或篡改 capability，并继续拒绝私网、回环和 metadata 目标。访问日志记录目标主机和代理结果，不记录 URL 路径、查询参数或 capability。自定义 CLI 需要支持 HTTP(S) proxy；任意 TCP/SOCKS 不受支持。
+Docker guest 使用 `--network none`，只挂只读 Unix socket 目录连接独立 egress gateway。 **这不是业务卷，也不能换成 Docker socket。** gateway 是唯一拥有公网拨号能力的云端 workload；controller 只管理实例与控制协议，不代理不可信字节。支持 HTTP(S) 代理的命令自动使用逐命令 loopback broker。gateway 部署只保留 `public | disabled` hard boundary；逐命令 endpoint authority 由 broker 决定。Runtime parent 与 gateway 必须配置相同且至少 32 字符的 `SANDBOX_EGRESS_AUTH_SECRET`，guest 只取得随机 command token，不能取得共享 secret。gateway 拒绝无效、过期或篡改 capability，并继续拒绝私网、回环和 metadata 目标。访问日志记录目标主机、端口和代理结果，不记录 URL 路径、查询参数或 capability。自定义 CLI 需要支持 HTTP(S) proxy；任意 TCP/SOCKS 不受支持。
+
+[网关](../../apps/backend/services/runtime/sandbox-assets/proxy/squid.conf)对每个明文 HTTP 请求使用独立的客户端连接，让逐命令代理为下一份页面资源重新签发授权。网关到目标站点仍可复用连接。HTTPS 在 CONNECT 建立时校验目标，隧道内无需逐个请求重新建连。[Kubernetes 出口规则](../../infra/k8s/sandbox-runtime/base/network.yaml)只给网关开放公网 TCP。部署时同步更新沙箱运行时镜像、代理镜像和集群网络策略。[Docker 集成测试](../../apps/backend/services/runtime/sandbox-assets/integration/docker.ts)覆盖同一客户端连续取资源、随机端口、跨端口授权拒绝和禁网模式。
 
 K8s guest 在独立执行 namespace，同一根 Session 的工作区成员共享一个 Pod，不挂 service account token。NetworkPolicy 默认拒绝流量，仅允许 DNS/出口代理；CiliumNetworkPolicy 额外阻断 host、remote-node 和直接 world 访问。标准 NetworkPolicy 不能独自覆盖 Pod 所在节点。提供的生产配置因此要求 **gVisor RuntimeClass + 支持该策略的 Cilium**，缺失时 readiness 失败。使用 NodeLocal DNS 或自定义集群域名时，须调整 DNS 规则并验证阻断路径。
 
