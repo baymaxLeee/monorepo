@@ -174,7 +174,6 @@ function execution(session: StoredRuntimeSession, epoch: number, policy = "polic
 
 const testEnvironment: ExecutionEnvironment = {
   id: "test",
-  location: "local",
   workspace: {
     root: "/workspace",
     access: "read-write",
@@ -184,7 +183,7 @@ const testEnvironment: ExecutionEnvironment = {
   },
   network: { access: "disabled", protocols: [] },
   process: { shell: true, lifetime: "session", backgroundServices: "session-scoped" },
-  deliverables: "workspace-reference",
+  guidance: { delivery: "Use workspace links." },
   permissions: { profileId: "workspace", enforcement: "managed", authorizationMode: "ask-for-approval" },
 };
 
@@ -1610,7 +1609,7 @@ async function probe(names: string[], freeze?: string, cancel = false) {
             description: "Steps",
             effect: "read",
             inputSchema: { type: "object" },
-            async execute(_args, _ctx, _signal, report) {
+            async execute(_args, _ctx, _signal, { reportProgress: report }) {
               report?.({ progress: 0, message: "checking" });
               return "done";
             },

@@ -54,19 +54,17 @@ interface CatalogTool {
 
 const TOOLS = new Map((catalog.tools as readonly CatalogTool[]).map((tool) => [tool.name.slice(PREFIX.length), tool]));
 
-export interface CatalogToolOptions<TOutput> {
+export interface CatalogToolOptions {
   /** Override CLI wording when the extension delivers a different result. */
   readonly description?: string;
   /** Catalog arguments of this tool the model may not set, on top of the shared app-owned ones. */
   readonly hiddenArguments?: readonly string[];
   /** Retry once after a transient CDP race, such as a snapshot taken mid-navigation. */
   readonly retryOnCdpError?: boolean;
-  /** What the model sees instead of the full output. */
-  readonly toModelOutput?: (output: TOutput) => { type: "json"; value: unknown };
 }
 
 /** A browser tool for one agent-browser MCP tool, with its schema and description from the catalog. */
-export function catalogTool<TOutput = unknown>(name: string, options: CatalogToolOptions<TOutput> = {}) {
+export function catalogTool(name: string, options: CatalogToolOptions = {}) {
   const tool = TOOLS.get(name);
   if (tool === undefined) {
     throw new Error(`agent-browser ${AGENT_BROWSER_SANDBOX_VERSION} has no MCP tool named ${PREFIX}${name}.`);
@@ -76,8 +74,11 @@ export function catalogTool<TOutput = unknown>(name: string, options: CatalogToo
   if (name === "open") {
     properties.isolated = {
       type: "boolean",
-      description: "Start a clean browser only for a requested signed-out test. Default: reuse authorized Chrome.",
+      description: "Start a clean browser for requested isolated or signed-out tests. Does not isolate server data.",
     };
+  }
+  if (name === "set_viewport") {
+    properties.width = properties.height = { type: "integer", minimum: 1 };
   }
   const condition = properties.waitTimeoutMs;
   if (condition) hidden.add("waitTimeoutMs");
@@ -133,10 +134,7 @@ export function catalogTool<TOutput = unknown>(name: string, options: CatalogToo
     },
     invoke,
     deferred: !DIRECT.has(name),
-    toModelOutput(output: unknown) {
-      const rendered = options.toModelOutput?.(output as TOutput) ?? { type: "json" as const, value: output };
-      return pageContent(output, rendered.value);
-    },
+    toModelOutput: (output: unknown) => pageContent(output),
   };
 }
 

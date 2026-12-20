@@ -47,7 +47,7 @@ export default {
     value: Record<string, unknown>,
     session: DesktopSession,
     signal: AbortSignal,
-    reportProgress?: (value: unknown) => void,
+    { reportProgress }: { reportProgress?: (value: unknown) => void },
   ) {
     const { app, windowId, buttons } = input.parse(value);
     return session.run(signal, async (call, active) => {

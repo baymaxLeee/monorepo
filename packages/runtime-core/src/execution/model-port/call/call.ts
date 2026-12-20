@@ -2,7 +2,7 @@
 import type { UIMessageChunk } from "ai";
 
 import type { SessionModelContext } from "../../../context/engine/context-engine.js";
-import { appendWorkspaceChangeEvent } from "../../../context/environment.js";
+import { appendWorkspaceChangeEvent, type PublishedFileReference } from "../../../context/environment.js";
 import type { ModelCatalog } from "../../../tools/core/loadout.js";
 import { compileAuthorizationMode, type AuthorizationMode } from "../../policy/authorization-mode.js";
 import { assertContextGeneration, type ContextProjectionBinding } from "../../session/checkpoint.js";
@@ -78,6 +78,7 @@ export function prepareModelContext(input: ModelContextInput): SessionModelConte
 
 export function prepareModelCall(
   input: ModelContextInput & {
+    readonly publishedFiles: readonly PublishedFileReference[];
     readonly sessionId: string;
     readonly turnId: string;
     readonly stepNumber: number;
@@ -105,6 +106,7 @@ export function prepareModelCall(
         trailingUserNote,
         pendingProviderCallIds: input.pendingProviderCallIds,
         messages: paths?.length ? appendWorkspaceChangeEvent(messages, paths, input.pendingProviderCallIds) : messages,
+        publishedFiles: input.publishedFiles,
         signal,
         publishChunk: input.publishChunk,
         onOutput,

@@ -43,20 +43,37 @@ function message(status: string): UIMessage {
         output: {
           status,
           ok: status === "completed",
-          data: {
-            imageDataUrl: "data:image/png;base64,iVBORw0KGgo=",
-          },
+          data: {},
         },
       },
+      ...(status === "completed"
+        ? [
+            {
+              type: "data-file" as const,
+              id: "screen",
+              data: { workspace_path: "screenshots/screen.png", media_type: "image/png" },
+            },
+          ]
+        : []),
       { type: "text", text: "Panel checked" },
     ],
   };
 }
 
-it("archives inline browser screenshots from the public tool result and only reports subsequent text", () => {
+it("uses published workspace images and only reports subsequent text", () => {
   const { images, report } = collectEvidence([message("completed")]);
-  expect(images).toEqual([{ file: "screen-1.png", bytes: Buffer.from("89504e470d0a1a0a", "hex") }]);
+  expect(images).toEqual(["screenshots/screen.png"]);
   expect(report).toBe("Panel checked");
+});
+
+it("saves the final Markdown exactly, excluding progress that mentioned the screenshot", () => {
+  const turn = message("completed");
+  turn.parts.push(
+    { type: "text", text: "Reviewing [image](./screenshots/screen.png)" },
+    { type: "step-start" },
+    { type: "text", text: "The label is clipped. ![English view](./screenshots/screen.png)" },
+  );
+  expect(collectEvidence([turn]).report).toBe("The label is clipped. ![English view](./screenshots/screen.png)");
 });
 
 it("does not present a partial tool result or narration as screenshot evidence", () => {

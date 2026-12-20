@@ -41,6 +41,7 @@ export type ArtifactPreviewProps = HTMLAttributes<HTMLDivElement> & {
   renderMarkdown?: (content: string) => ReactNode;
   renderText?: (content: string) => ReactNode;
   htmlBaseUrl?: string;
+  staticHtml?: boolean;
   onResourceError?: () => void;
 };
 
@@ -113,6 +114,7 @@ export function ArtifactPreview({
   renderMarkdown,
   renderText,
   htmlBaseUrl,
+  staticHtml,
   onResourceError,
   ...props
 }: ArtifactPreviewProps) {
@@ -171,7 +173,7 @@ export function ArtifactPreview({
             src={safeSrc && !safeHtmlBaseUrl ? safeSrc : undefined}
             srcDoc={safeSrc && !safeHtmlBaseUrl ? undefined : prepareArtifactHtml(content, safeHtmlBaseUrl)}
             referrerPolicy="no-referrer"
-            sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads"
+            sandbox={staticHtml ? "" : "allow-scripts allow-forms allow-modals allow-popups allow-downloads"}
             className="h-full min-h-[60svh] min-w-0 w-full bg-white"
           />
         ) : resolvedKind === "markdown" && renderMarkdown ? (

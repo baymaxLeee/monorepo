@@ -312,8 +312,8 @@ export function getSessionFile(sessionId: string, fileId: string, db: Pick<ChatT
 
 // The conversation viewer can read a child publication, never its private
 // workspace or a later unpublished revision. Writes and model inputs stay local.
-export function getSessionFileForPreview(sessionId: string, fileId: string) {
-  const publishedByChild = sql`EXISTS (
+function publishedByChild(sessionId: string) {
+  return sql`${sessionFiles.sessionId} IN (
     WITH RECURSIVE tree(id) AS (
       SELECT ${sessionId}::text WHERE NOT EXISTS (
         SELECT 1 FROM session_child_sessions parent WHERE parent.id = ${sessionId}
@@ -325,14 +325,33 @@ export function getSessionFileForPreview(sessionId: string, fileId: string) {
         WHERE other.id = edge.id AND other.session_id <> edge.session_id
       )
     )
-    SELECT 1 FROM session_artifact_occurrences publication JOIN tree ON tree.id = publication.session_id
+    SELECT id FROM tree WHERE id <> ${sessionId}
+  ) AND EXISTS (
+    SELECT 1 FROM session_artifact_occurrences publication
     WHERE publication.session_id = ${sessionFiles.sessionId}
       AND publication.file_id = ${sessionFiles.id}
       AND publication.asset_id = ${sessionFiles.assetId}
       AND publication.revision_id = ${sessionFiles.revisionId}
       AND publication.workspace_path = ${sessionFiles.workspacePath}
   )`;
-  return readSessionFile(sessionId, fileId, or(eq(sessionFiles.sessionId, sessionId), publishedByChild)!, getDb());
+}
+
+export function getSessionFileForPreview(sessionId: string, fileId: string) {
+  return readSessionFile(
+    sessionId,
+    fileId,
+    or(eq(sessionFiles.sessionId, sessionId), publishedByChild(sessionId))!,
+    getDb(),
+  );
+}
+
+// Only already-published, current revisions can back a new root workspace file.
+export async function listPublishedChildFiles(sessionId: string) {
+  const rows = await getDb()
+    .select()
+    .from(sessionFiles)
+    .where(and(eq(sessionFiles.workspaceState, "live"), publishedByChild(sessionId)));
+  return rows.map(toSessionFile);
 }
 
 export async function getSessionAttachment(sessionId: string, fileId: string, db?: Pick<ChatTransaction, "select">) {
@@ -886,21 +905,61 @@ export async function releaseSessionFileClaims(tx: ChatTransaction, sessionIds: 
 
 /** The source Session lock fences workspace edits until the new owners and
  * their exact-revision claims commit with the imported transcript. */
-export async function forkSessionFileRows(sql: postgres.TransactionSql, sourceId: string, targetId: string) {
-  const rows = await sql<{ source_id: string; id: string; content_etag: string }[]>`
+export async function forkSessionFileRows(
+  sql: postgres.TransactionSql,
+  sourceId: string,
+  targetId: string,
+  publicationIds: readonly string[],
+) {
+  // Lock authorized child revisions before copying them. A fork must never
+  // promote an unrelated file or a later, unpublished child edit.
+  const authorized = publicationIds.length
+    ? getDb()
+        .select({ id: sessionFiles.id })
+        .from(sessionFiles)
+        .where(and(inArray(sessionFiles.id, [...publicationIds]), publishedByChild(sourceId)))
+        .for("share")
+        .toSQL()
+    : undefined;
+  const children = authorized ? await sql.unsafe<{ id: string }[]>(authorized.sql, authorized.params.map(String)) : [];
+  const childIds = children.map(({ id }) => id);
+  if (childIds.length !== new Set(publicationIds).size) throw new ConflictError("分支文件快照不完整");
+
+  const rows = await sql<
+    {
+      source_id: string;
+      id: string;
+      content_etag: string;
+    }[]
+  >`
     WITH originals AS MATERIALIZED (
-      SELECT f.*, replace(gen_random_uuid()::text, '-', '') AS new_id
+      SELECT f.id,f.workspace_path,f.asset_id,f.revision_id,f.workspace_state, replace(gen_random_uuid()::text, '-', '') AS new_id
       FROM session_files f WHERE f.session_id = ${sourceId}
+    ), delegated AS MATERIALIZED (
+      SELECT f.id, COALESCE(matched.new_id, replace(gen_random_uuid()::text, '-', '')) AS new_id,
+        matched.new_id IS NULL AS detached
+      FROM session_files f
+      LEFT JOIN LATERAL (
+        SELECT new_id FROM originals o
+        WHERE o.workspace_path = f.workspace_path AND o.asset_id = f.asset_id AND o.revision_id = f.revision_id
+        ORDER BY (o.workspace_state = 'live') DESC, o.id LIMIT 1
+      ) matched ON true
+      WHERE f.id = ANY(${childIds}::varchar[])
+    ), sources AS (
+      SELECT id, new_id, workspace_state FROM originals
+      UNION ALL
+      -- An older publication remains addressable by ID, outside the live workspace.
+      SELECT id, new_id, 'deleted' FROM delegated WHERE detached
     ), copies AS (
       INSERT INTO session_files (
         id, session_id, asset_id, revision_id, title, filename, workspace_path, workspace_state, path_generation,
         media_type, size_bytes, sha256, idempotency_key, created_at, updated_at, content_generation, content_etag,
         last_writer_type, last_writer_id
       )
-      SELECT new_id, ${targetId}, asset_id, revision_id, title, filename, workspace_path, workspace_state,
-        path_generation, media_type, size_bytes, sha256, 'fork:' || id, now(), now(), 1,
-        replace(gen_random_uuid()::text, '-', ''), last_writer_type, last_writer_id
-      FROM originals RETURNING id, asset_id, revision_id, content_etag
+      SELECT s.new_id, ${targetId}, f.asset_id, f.revision_id, f.title, f.filename, f.workspace_path, s.workspace_state,
+        f.path_generation, f.media_type, f.size_bytes, f.sha256, 'fork:' || f.id, now(), now(), 1,
+        replace(gen_random_uuid()::text, '-', ''), f.last_writer_type, f.last_writer_id
+      FROM sources s JOIN session_files f ON f.id = s.id RETURNING id, asset_id, revision_id, content_etag
     ), claims AS (
       INSERT INTO asset_claim_intents (
         owner_type, owner_id, slot, asset_id, revision_id, kind, generation, desired_state, next_attempt_at,
@@ -909,8 +968,9 @@ export async function forkSessionFileRows(sql: postgres.TransactionSql, sourceId
       SELECT 'session_file', id, 'source', asset_id, revision_id, 'strong', 1, 'active', now(), now(), now()
       FROM copies
     )
-    SELECT originals.id AS source_id, copies.id, copies.content_etag
-    FROM copies JOIN originals ON copies.id = originals.new_id
+    SELECT refs.id AS source_id, copies.id, copies.content_etag FROM copies JOIN (
+      SELECT id, new_id FROM originals UNION ALL SELECT id, new_id FROM delegated
+    ) refs ON copies.id = refs.new_id
   `;
   return new Map(rows.map((row) => [row.source_id, { file_id: row.id, etag: formatContentEtag(row.content_etag) }]));
 }

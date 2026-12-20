@@ -1,5 +1,6 @@
 import { create } from "zustand";
 
+import type { ReportImages } from "../lib/report-images";
 import { allowArtifactNavigation } from "./artifactNavigationGuard";
 
 export type ArtifactPreviewState = {
@@ -7,6 +8,7 @@ export type ArtifactPreviewState = {
   conversationId: string | null;
   documentId: string | null;
   fileId: string | null;
+  report?: ReportImages;
   // Bumped on every open so re-opening the same in-place-edited artifact
   // (same id) still forces the panel to refetch the latest revision.
   token: number;
@@ -42,7 +44,7 @@ export type ChatUIState = {
   bumpTraceRefresh: () => void;
   artifactPreview: ArtifactPreviewState;
   openArtifactPreview: (conversationId: string, documentId: string) => void;
-  openFilePreview: (conversationId: string, fileId: string) => void;
+  openFilePreview: (conversationId: string, fileId: string, report?: ReportImages) => void;
   closeArtifactPreview: () => void;
   imagePreview: ImagePreviewState;
   openImagePreview: (conversationId: string, images: ImagePreviewRef[], index: number) => void;
@@ -134,7 +136,7 @@ export const useChatStore = create<ChatUIState>()((set) => ({
         },
       }));
     }),
-  openFilePreview: (conversationId, fileId) =>
+  openFilePreview: (conversationId, fileId, report) =>
     void allowArtifactNavigation().then((allowed) => {
       if (!allowed) return;
       set((state) => ({
@@ -145,6 +147,7 @@ export const useChatStore = create<ChatUIState>()((set) => ({
           conversationId,
           documentId: null,
           fileId,
+          report,
           token: state.artifactPreview.token + 1,
         },
       }));

@@ -1,5 +1,6 @@
 import type { ErrorInfo } from "#protocol/session-events/envelope.js";
 import type { ClearedBy } from "#protocol/session-events/families/call.js";
+import type { ImportedDataPart } from "#protocol/session-events/families/delivery.js";
 import type { SessionView } from "#protocol/session-projection/tables.js";
 
 import { queuedMessageOutput, renderAgentTaskResult } from "../../agent/prompt.js";
@@ -20,7 +21,7 @@ export interface StartTaskInput {
 }
 
 export type TaskResult =
-  | { readonly outcome: "completed"; readonly output?: unknown }
+  | { readonly outcome: "completed"; readonly output?: unknown; readonly publications?: readonly ImportedDataPart[] }
   | { readonly outcome: "failed"; readonly error: ErrorInfo }
   | { readonly outcome: "cancelled"; readonly reason?: string };
 
@@ -115,6 +116,8 @@ export function completeTaskAssignment(
   const task = view.tasks[input.taskId];
   if (!task || task.status !== "running") throw new Error(`Task ${input.taskId} is not running`);
   const { result } = input;
+  const completedAgent = task.kind === "agent" && result.outcome === "completed";
+  const publications = completedAgent ? result.publications : undefined;
   const child = Object.values(view.childSessions).find(
     (row) => "taskId" in row.owner && row.owner.taskId === task.taskId,
   );
@@ -126,15 +129,19 @@ export function completeTaskAssignment(
       ...(result.outcome === "failed" ? { error: result.error } : {}),
       ...(result.outcome === "cancelled" ? { reason: result.reason } : {}),
     }),
-    // Successful workers report through send_message themselves.
+    // Successful workers report prose through send_message themselves.
     // Completion is activity, never a second copy of the child's final text.
-    ...(task.kind === "agent" && result.outcome === "completed"
+    ...(completedAgent && !publications?.length
       ? []
       : [
           fact("delivery.admitted", {
             deliveryId: input.deliveryId,
-            source: { taskId: task.taskId, callId },
-            parts: [{ kind: "text", text: renderAgentTaskResult(task, result) }],
+            source: {
+              taskId: task.taskId,
+              callId,
+              ...(publications?.length && { publications }),
+            },
+            parts: completedAgent ? [] : [{ kind: "text", text: renderAgentTaskResult(task, result) }],
           }),
         ]),
   ]);

@@ -9,12 +9,13 @@ import { defineAgentTool, withToolExposure } from "../core/manifest.js";
 import type { AgentToolManifest } from "../core/types.js";
 import { createRequestPermissionsTool } from "../execution/request-permissions.js";
 import { type BashCommandArgs, createBashTool } from "../execution/shell-tools.js";
-import { createApplyPatchTool, type AppliedFileChange } from "../files/apply-patch.js";
+import { createApplyPatchTool } from "../files/apply-patch.js";
 import { applyPatchToText } from "../files/patch/file-update.js";
 import { parseApplyPatch } from "../files/patch/parser.js";
 import { createReadFileTool, type TextFileSnapshot } from "../files/read-file.js";
 import { createWriteFileTool, type FileWriteResult } from "../files/write-file.js";
 import type { ExecutionPermit } from "../permit.js";
+import type { PublishedWorkspaceFile } from "../publication/artifacts.js";
 import type { ToolInvocation } from "../runtimes/invocation.js";
 
 export interface HostFileSystem<CONTEXT extends Record<string, unknown>> {
@@ -32,7 +33,7 @@ export interface HostFileSystem<CONTEXT extends Record<string, unknown>> {
     input: { path: string; expectedSha256: string },
     authority: FileToolAuthority,
     options: ToolExecutionOptions<CONTEXT>,
-  ): Promise<void>;
+  ): Promise<PublishedWorkspaceFile | void>;
 }
 
 export interface HostTools<CONTEXT extends Record<string, unknown> = Record<string, unknown>> {
@@ -96,98 +97,79 @@ export function createToolManifests<CONTEXT extends Record<string, unknown> = Re
         return { path, ...snapshot };
       }),
     ),
-    createApplyPatchTool(async (input, execution) => {
-      const changes: AppliedFileChange[] = [];
-      const partial = (error: unknown): never => {
-        if (error && typeof error === "object") Object.assign(error, { changes: [...changes] });
-        else {
-          const wrapped = new Error(String(error));
-          Object.assign(wrapped, { changes: [...changes] });
-          throw wrapped;
+    createApplyPatchTool((input, execution, commit) =>
+      toolInvocation(execution).runFileTool(executionPermit(execution), "apply_patch", input, async (authority) => {
+        const patch = parseApplyPatch(input);
+        if (patch.paths.length !== authority.accesses.length) {
+          throw new Error("apply_patch admission path set changed before execution");
         }
-        throw error;
-      };
-      try {
-        return await toolInvocation(execution).runFileTool(
-          executionPermit(execution),
-          "apply_patch",
-          input,
-          async (authority) => {
-            const patch = parseApplyPatch(input);
-            if (patch.paths.length !== authority.accesses.length) {
-              throw new Error("apply_patch admission path set changed before execution");
-            }
-            const resolved = new Map(patch.paths.map((path, index) => [path, authority.accesses[index]!.path]));
-            const addFile = async (path: string, content: string) => {
-              const before = await host.files.readText({ path }, authority, execution as ToolExecutionOptions<CONTEXT>);
-              const written = await host.files.writeText(
-                {
-                  path,
-                  content,
-                  ...(before ? { mode: "overwrite", expectedSha256: before.sha256 } : { mode: "create" }),
-                },
-                authority,
-                execution as ToolExecutionOptions<CONTEXT>,
-              );
-              changes.push({
-                type: "add",
-                path,
-                sha256: written.sha256,
-                ...(before ? { before_sha256: before.sha256 } : {}),
-              });
-            };
-            for (const action of patch.actions) {
-              const path = resolved.get(action.path)!;
-              if (action.type === "add") {
-                await addFile(path, action.content);
-                continue;
-              }
-              const snapshot = await host.files.readText(
-                { path },
-                authority,
-                execution as ToolExecutionOptions<CONTEXT>,
-              );
-              if (!snapshot) {
-                const error = new Error(`File does not exist: ${path}`);
-                Object.assign(error, { code: "FILE_NOT_FOUND" });
-                throw error;
-              }
-              if (action.type === "delete") {
-                await host.files.deleteFile(
-                  { path, expectedSha256: snapshot.sha256 },
-                  authority,
-                  execution as ToolExecutionOptions<CONTEXT>,
-                );
-                changes.push({ type: "delete", path, before_sha256: snapshot.sha256 });
-                continue;
-              }
-              const content = applyPatchToText(snapshot.content, action);
-              if (action.moveTo) {
-                const destination = resolved.get(action.moveTo)!;
-                if (destination === path) throw new Error("Cannot move a file onto itself");
-                await addFile(destination, content);
-                await host.files.deleteFile(
-                  { path, expectedSha256: snapshot.sha256 },
-                  authority,
-                  execution as ToolExecutionOptions<CONTEXT>,
-                );
-                changes.push({ type: "delete", path, before_sha256: snapshot.sha256 });
-              } else if (content !== snapshot.content) {
-                const written = await host.files.writeText(
-                  { path, content, mode: "overwrite", expectedSha256: snapshot.sha256 },
-                  authority,
-                  execution as ToolExecutionOptions<CONTEXT>,
-                );
-                changes.push({ type: "update", path, sha256: written.sha256, before_sha256: snapshot.sha256 });
-              }
-            }
-            return { changes, affected: patch.actions.map(({ type, path }) => ({ type, path })) };
-          },
-        );
-      } catch (error) {
-        return partial(error);
-      }
-    }),
+        const resolved = new Map(patch.paths.map((path, index) => [path, authority.accesses[index]!.path]));
+        const addFile = async (path: string, content: string) => {
+          const before = await host.files.readText({ path }, authority, execution as ToolExecutionOptions<CONTEXT>);
+          const written = await host.files.writeText(
+            {
+              path,
+              content,
+              ...(before ? { mode: "overwrite", expectedSha256: before.sha256 } : { mode: "create" }),
+            },
+            authority,
+            execution as ToolExecutionOptions<CONTEXT>,
+          );
+          commit(
+            {
+              type: "add",
+              path,
+              sha256: written.sha256,
+              ...(before ? { before_sha256: before.sha256 } : {}),
+            },
+            written.files,
+          );
+        };
+        const removeFile = async (path: string, expectedSha256: string) => {
+          const removed = await host.files.deleteFile(
+            { path, expectedSha256 },
+            authority,
+            execution as ToolExecutionOptions<CONTEXT>,
+          );
+          commit(
+            { type: "delete", path, before_sha256: expectedSha256 },
+            removed ? [{ ...removed, deleted: true }] : undefined,
+          );
+        };
+        for (const action of patch.actions) {
+          const path = resolved.get(action.path)!;
+          if (action.type === "add") {
+            await addFile(path, action.content);
+            continue;
+          }
+          const snapshot = await host.files.readText({ path }, authority, execution as ToolExecutionOptions<CONTEXT>);
+          if (!snapshot) {
+            const error = new Error(`File does not exist: ${path}`);
+            Object.assign(error, { code: "FILE_NOT_FOUND" });
+            throw error;
+          }
+          if (action.type === "delete") {
+            await removeFile(path, snapshot.sha256);
+            continue;
+          }
+          const content = applyPatchToText(snapshot.content, action);
+          if (action.moveTo) {
+            const destination = resolved.get(action.moveTo)!;
+            if (destination === path) throw new Error("Cannot move a file onto itself");
+            await addFile(destination, content);
+            await removeFile(path, snapshot.sha256);
+          } else if (content !== snapshot.content) {
+            const written = await host.files.writeText(
+              { path, content, mode: "overwrite", expectedSha256: snapshot.sha256 },
+              authority,
+              execution as ToolExecutionOptions<CONTEXT>,
+            );
+            commit({ type: "update", path, sha256: written.sha256, before_sha256: snapshot.sha256 }, written.files);
+          }
+        }
+        return patch.actions.map(({ type, path }) => ({ type, path }));
+      }),
+    ),
     createWriteFileTool((input, execution) =>
       toolInvocation(execution).runFileTool(executionPermit(execution), "write_file", input, async (authority) => {
         const path = authority.accesses[0]?.path;

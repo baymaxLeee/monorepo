@@ -27,7 +27,11 @@ import {
   latestTurnRecoveryBoundary,
 } from "../../src/infrastructure/persistence/physical.js";
 import { sessions } from "../../src/infrastructure/persistence/schema.js";
-import { listSessionFiles, releaseSessionFileClaims } from "../../src/infrastructure/persistence/session-files.js";
+import {
+  listSessionFiles,
+  releaseSessionFileClaims,
+  getSessionFileForPreview,
+} from "../../src/infrastructure/persistence/session-files.js";
 import { PostgresRuntimeSessionJournal } from "../../src/infrastructure/persistence/session-journal.js";
 import { Engine, resourceName } from "../../src/sandbox/engine.js";
 
@@ -186,6 +190,17 @@ test("delegated Cloud attempts share and publish one workspace", async (t) => {
             assert.equal(edited.exitCode, 0, edited.stderr);
             assert.equal(edited.stdout, "parent");
             if (outcome === "parked") {
+              // A real PNG fixture keeps this storage / delegation test independent of public egress.
+              const bytes = Buffer.from(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+                "base64",
+              );
+              const file = await child.sandbox.publishScreenshot(
+                { toolCallId: "capture", filename: "view.png", bytes },
+                new AbortController().signal,
+              );
+              assert.equal(file.workspace_path, "/workspace/work/screenshots/view.png");
+              assert.equal((await getSessionFileForPreview(rootId, file.file_id)).editable, false);
               await root.sandbox.refresh();
               assert.equal(await root.sandbox.readTextFile({ path }), "parent+child");
             }
@@ -218,11 +233,20 @@ test("delegated Cloud attempts share and publish one workspace", async (t) => {
               published.workspaceDigest,
             );
           }
+          const rootFiles = await listSessionFiles({ sessionId: rootId });
+          const childFiles = await listSessionFiles({ sessionId: childId });
           assert.deepEqual(
-            (await listSessionFiles({ sessionId: rootId })).map((file) => file.workspace_path),
-            [path],
+            rootFiles.map((file) => file.workspace_path).sort(),
+            outcome === "parked" ? ["/workspace/work/screenshots/view.png", path] : [path],
           );
-          assert.deepEqual(await listSessionFiles({ sessionId: childId }), []);
+          if (outcome === "parked") {
+            assert.equal(childFiles.length, 1);
+            const capture = childFiles[0]!;
+            const copy = rootFiles.find((file) => file.workspace_path === capture.workspace_path)!;
+            assert.notEqual(copy.id, capture.id);
+            assert.equal(copy.asset_id, capture.asset_id);
+            assert.equal(copy.revision_id, capture.revision_id);
+          } else assert.deepEqual(childFiles, []);
         } finally {
           await engine.remove(resourceName({ session_id: rootId }));
           await getDb().transaction(async (tx) => {

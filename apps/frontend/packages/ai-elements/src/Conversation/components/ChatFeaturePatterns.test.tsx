@@ -291,7 +291,7 @@ test("citations match explicit source URLs without inventing references", () => 
   expect(screen.queryByText("2")).toBeNull();
 });
 
-test("local workspace Markdown links render as file tags with their full path", async () => {
+test("local Markdown links keep their label and expose their full workspace path", async () => {
   const openWorkspaceFile = vi.fn();
   const { container } = render(
     <ChatCitedResponse
@@ -304,7 +304,8 @@ test("local workspace Markdown links render as file tags with their full path", 
   );
 
   const tag = screen.getByRole("button", { name: "打开文件 本地报告" });
-  expect(container.querySelector(".lucide-book-open-text")).toBeTruthy();
+  expect(container.querySelector(".lucide-book-open-text")).toBeNull();
+  expect(tag.classList.contains("text-link")).toBe(true);
   fireEvent.focus(tag);
   await waitFor(() => {
     expect(document.querySelector('[data-slot="tooltip-content"]')?.textContent).toContain(
@@ -518,6 +519,35 @@ test.each([
     ).toBe("running");
   },
 );
+test.each(["write_file", "apply_patch", "browser__screenshot", "desktop__screenshot"])(
+  "%s does not consume a planned upload",
+  (name) => {
+    const parts: ChatUIMessage["parts"] = [
+      {
+        type: "tool-update_plan",
+        toolCallId: "plan",
+        toolMetadata: { agent: { uiKind: "todo-list" } },
+        state: "output-available",
+        input: {},
+        output: {
+          ok: true,
+          status: "completed",
+          data: { plan: [{ step: "发布报告", status: "pending", deliverable: "artifact" }] },
+        },
+      },
+      {
+        type: `tool-${name}`,
+        toolCallId: "evidence",
+        toolMetadata: { agent: { uiKind: "artifact" } },
+        state: "output-available",
+        input: {},
+        output: { ok: true, status: "completed", data: { files: [publishedReport] } },
+      },
+    ];
+    expect(projectActiveTodoList([{ id: "reply", role: "assistant", parts }])?.todos[0]?.status).toBe("pending");
+  },
+);
+
 test("a preliminary tool output cannot replace the plan or complete a deliverable", () => {
   const plan = {
     type: "tool-update_plan",

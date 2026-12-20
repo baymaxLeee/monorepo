@@ -6,17 +6,18 @@ import type { Citation } from "ai";
 import { createContext, useContext, useRef, type ComponentProps, type ReactNode } from "react";
 import { defaultComponents, type ExtraProps } from "streamdown";
 
+import { FileLink } from "../../FileTag";
 import {
   conversationRehypePlugins,
   fileRemendOptions,
   type MarkdownFileReference,
 } from "../lib/markdown-file-references";
-import { resolveFileReference, type MessageFiles } from "../lib/message-files";
+import { resolveFileReference } from "../lib/message-files";
+import { reportImages } from "../lib/report-images";
 import { workspaceFileDisplayPath } from "../lib/workspace-file-path";
-import { ChatFileTag, PublishedFileTag, type FileActions } from "./ChatFileTag";
+import { PublishedFileLink, type FileActions } from "./ChatFileLink";
 
 type CitationContextValue = FileActions & {
-  files?: MessageFiles;
   citations: Citation[];
   sources: SourceItem[];
   resolveSourceHref?: (source: SourceItem) => string | undefined;
@@ -89,16 +90,19 @@ function FileReference({ reference, children }: { reference: MarkdownFileReferen
   const actions = useContext(CitationContext);
   const match = resolveFileReference(reference, actions.files, actions.workspaceRoot);
   if (!match) return children;
-  if (match.file) return <PublishedFileTag file={match.file} label={reference.label} actions={actions} />;
+  if (match.file) return <PublishedFileLink file={match.file} label={reference.label} actions={actions} />;
   const { onOpenWorkspaceFile, workspaceRoot } = actions;
   if (!onOpenWorkspaceFile) return children;
   const { target, filename, location } = match;
   return (
-    <ChatFileTag
-      filename={filename}
+    <FileLink
       title={reference.label || filename + location}
       displayPath={workspaceFileDisplayPath(workspaceRoot, target) + location}
-      onOpen={() => onOpenWorkspaceFile(target)}
+      onOpen={() => {
+        const report = reportImages(target, actions.files);
+        if (report) onOpenWorkspaceFile(target, report);
+        else onOpenWorkspaceFile(target);
+      }}
     />
   );
 }

@@ -22,6 +22,8 @@ import {
 import {
   getSessionFile,
   getSessionFileForPreview,
+  listPublishedChildFiles,
+  forkSessionFileRows,
   saveSessionFile,
   type SessionFileSaveCandidate,
 } from "./session-files.js";
@@ -357,6 +359,52 @@ test("session file save CAS, idempotency, no-op, and Claim switch", postgres, as
       assert.equal(rows.length, 1);
       assert.equal(rows[0].revisionId, seeded.revisionId);
       const childFile = await getSessionFileForPreview(root.sessionId, seeded.fileId);
+      assert.deepEqual(
+        (await listPublishedChildFiles(root.sessionId)).map((f) => f.id),
+        [seeded.fileId],
+      );
+      assert.deepEqual(await listPublishedChildFiles(unrelated.sessionId), []);
+      const branch = await seed();
+      await getDb()
+        .update(sessionFiles)
+        .set({ workspacePath: "/workspace/branch.md" })
+        .where(eq(sessionFiles.id, branch.fileId));
+      await getDb()
+        .update(sessionFiles)
+        .set({ assetId: childFile.asset_id, revisionId: childFile.revision_id })
+        .where(eq(sessionFiles.id, root.fileId));
+      const bindings = await getSql().begin((sql) =>
+        forkSessionFileRows(sql, root.sessionId, branch.sessionId, [seeded.fileId]),
+      );
+      assert.ok(bindings.get(root.fileId));
+      assert.deepEqual(bindings.get(seeded.fileId), bindings.get(root.fileId));
+      // Once the root edits the shared path the child receipt must still open
+      // the original revision without mounting it over the new workspace file.
+      const edited = await seed();
+      await getDb()
+        .update(sessionFiles)
+        .set({ workspacePath: "/workspace/other.md" })
+        .where(eq(sessionFiles.id, edited.fileId));
+      const revisionId = randomUUID();
+      await getDb().update(sessionFiles).set({ revisionId }).where(eq(sessionFiles.id, root.fileId));
+      const afterEdit = await getSql().begin((sql) =>
+        forkSessionFileRows(sql, root.sessionId, edited.sessionId, [seeded.fileId]),
+      );
+      const reference = afterEdit.get(seeded.fileId);
+      assert.ok(reference);
+      const archived = await getSessionFile(edited.sessionId, reference.file_id);
+      assert.equal(archived.revision_id, childFile.revision_id);
+      assert.equal(archived.workspace_state, "deleted");
+      assert.equal(archived.etag, reference.etag);
+      const claims = await getDb().select().from(assetClaimIntents).where(eq(assetClaimIntents.ownerId, archived.id));
+      assert.deepEqual(
+        claims.map((c) => [c.assetId, c.revisionId, c.kind, c.desiredState]),
+        [[childFile.asset_id, childFile.revision_id, "strong", "active"]],
+      );
+      assert.equal(
+        (await getSessionFile(edited.sessionId, afterEdit.get(root.fileId)!.file_id)).revision_id,
+        revisionId,
+      );
       assert.equal(childFile.session_id, root.sessionId);
       assert.equal(childFile.editable, false);
       assert.equal((await getSessionFileForPreview(seeded.sessionId, seeded.fileId)).editable, true);
@@ -389,6 +437,10 @@ test("session file save CAS, idempotency, no-op, and Claim switch", postgres, as
       assert.equal(saved.last_writer.id, writerId);
       assert.equal(uploaded, true);
       await assert.rejects(getSessionFileForPreview(root.sessionId, seeded.fileId), NotFoundError);
+      await assert.rejects(
+        getSql().begin((sql) => forkSessionFileRows(sql, root.sessionId, unrelated.sessionId, [seeded.fileId])),
+        ConflictError,
+      );
     },
   );
 });

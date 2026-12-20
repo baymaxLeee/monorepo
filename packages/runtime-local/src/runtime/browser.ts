@@ -6,11 +6,12 @@ import { Readable, Writable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 
-import type { BrowserProcess, BrowserSandbox } from "@repo/browser";
+import type { BrowserProcess, BrowserSandbox, ScreenshotPublication } from "@repo/browser";
 
 import { resolveAttachmentReference } from "./attachments";
 import { acquireChrome, chromeExecutable } from "./chrome";
 import { observeChromeTabs } from "./chrome-tabs";
+import { publishWorkspaceScreenshot } from "./screenshots";
 
 // Follow agent-browser's dashboard kill_session for an interrupted command.
 // A second CLI "close" would queue behind the stuck command. Check the private
@@ -115,6 +116,10 @@ export class LocalBrowserSandbox implements BrowserSandbox {
         await this.dispose();
       },
     };
+  }
+
+  publishScreenshot(input: ScreenshotPublication, signal: AbortSignal) {
+    return publishWorkspaceScreenshot(this.options, input, signal);
   }
 
   async uploadFiles(files: string[], signal: AbortSignal) {

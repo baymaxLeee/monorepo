@@ -401,8 +401,10 @@ export class Engine {
   async retain(id: string, scope: Scope) {
     return this.scopedControl(id, scope, { op: "retain_scope" }, "resource") as Promise<{ retained: boolean }>;
   }
-  async acquireWorkspaceEdit(id: string, scope: Scope, token: string = randomUUID()) {
-    return this.scopedControl(id, scope, { op: "begin_workspace_edit", token }) as Promise<{ token: string }>;
+  async acquireWorkspaceEdit(id: string, scope: Scope, token: string = randomUUID(), createOnly = false) {
+    return this.scopedControl(id, scope, { op: "begin_workspace_edit", token, create_only: createOnly }) as Promise<{
+      token: string;
+    }>;
   }
   async releaseWorkspaceEdit(id: string, scope: Scope, token: string) {
     return this.scopedControl(id, scope, { op: "end_workspace_edit", token }, "resource") as Promise<{
@@ -490,9 +492,12 @@ export class Engine {
     if (conditions?.expectedSha256 && !/^[a-f0-9]{64}$/u.test(conditions.expectedSha256)) {
       throw new Error("invalid expected file SHA-256");
     }
-    const edit = workspaceEditToken
-      ? await this.acquireWorkspaceEdit(id, scope, workspaceEditToken)
-      : await this.acquireWorkspaceEdit(id, scope);
+    const edit = await this.acquireWorkspaceEdit(
+      id,
+      scope,
+      workspaceEditToken,
+      !workspaceEditToken && conditions?.mode === "create",
+    );
     const startUpload = () =>
       spawn(
         this.executable,

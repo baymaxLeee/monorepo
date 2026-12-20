@@ -1,14 +1,13 @@
 // Adapted from Vercel, Inc. under Apache-2.0. See LICENSE and NOTICE.
-export interface ScreenshotOutput extends Record<string, unknown> {
-  readonly imageDataUrl: string;
+export interface ScreenshotPublication {
+  readonly toolCallId: string;
+  readonly filename: string;
+  readonly bytes: Uint8Array;
 }
 
-const MAX_INLINE_SCREENSHOT_BYTES = 4 * 1024 * 1024;
+const MAX_SCREENSHOT_BYTES = 4 * 1024 * 1024;
 
-export function inlineScreenshot(
-  data: Record<string, unknown>,
-  content: readonly { type: string }[],
-): ScreenshotOutput {
+export function screenshotImage(content: readonly { type: string }[]) {
   const image = content.find((part) => part.type === "image");
   if (
     !image ||
@@ -18,11 +17,19 @@ export function inlineScreenshot(
     !/^image\/(png|jpeg|webp)$/.test(image.mimeType) ||
     typeof image.data !== "string" ||
     !image.data ||
-    Buffer.byteLength(image.data, "base64") > MAX_INLINE_SCREENSHOT_BYTES ||
+    Buffer.byteLength(image.data, "base64") > MAX_SCREENSHOT_BYTES ||
     !/^[a-zA-Z0-9+/]+={0,2}$/.test(image.data)
   ) {
-    throw new Error("Expected an inline browser screenshot of at most 4 MiB.");
+    throw new Error("Expected a browser screenshot of at most 4 MiB.");
   }
-  const { path: _path, ...output } = data;
-  return { ...output, imageDataUrl: "data:" + image.mimeType + ";base64," + image.data };
+  const bytes = Buffer.from(image.data, "base64");
+  const type = image.mimeType;
+  const valid =
+    type === "image/png"
+      ? bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))
+      : type === "image/jpeg"
+        ? bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255
+        : bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP";
+  if (!valid || bytes.toString("base64") !== image.data) throw new Error("Invalid browser screenshot.");
+  return { bytes, mediaType: type };
 }

@@ -214,7 +214,7 @@ void test("extensions publish progress only during their own live call", async (
         description: "Check",
         effect: "read",
         inputSchema: { type: "object" },
-        async execute(_input, _context, _signal, report) {
+        async execute(_input, _context, _signal, { reportProgress: report }) {
           late = report;
           report?.({ progress: 0 });
           return "done";
@@ -236,4 +236,32 @@ void test("extensions publish progress only during their own live call", async (
   late?.({ progress: 1 });
   assert.deepEqual(progress, [{ progress: 0 }]);
   assert.deepEqual(output, { ok: true, status: "completed", data: "done" });
+});
+
+void test("a workspace path alone cannot produce a successful extension publication", async () => {
+  const plugin = defineExtension({
+    namespace: "export",
+    version: "1.0.0",
+    displayName: "Export",
+    description: "Export",
+    instructions: "Export files.",
+    activate: () => {},
+    tools: [
+      {
+        name: "image",
+        description: "Export image",
+        effect: "add",
+        uiKind: "artifact",
+        inputSchema: { type: "object" },
+        async execute() {
+          return { files: [{ workspace_path: "/workspace/unpublished.png" }] };
+        },
+      },
+    ],
+  });
+  await using resources = new AsyncDisposableStack();
+  const [manifest] = plugin.mount(undefined).bind(resources, new AbortController().signal);
+  const output = await manifest!.tool!.execute!({} as never, { toolCallId: "image", messages: [], context: undefined });
+  assert.equal((output as { status: string }).status, "failed");
+  assert.doesNotMatch(JSON.stringify(output), /unpublished/u);
 });

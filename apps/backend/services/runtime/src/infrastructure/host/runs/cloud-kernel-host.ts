@@ -84,6 +84,7 @@ export class CloudKernelHost implements SessionRuntimeHost {
         extensions: [
           browser.mount({
             start: (signal) => sandbox.startBrowser(signal),
+            publishScreenshot: (capture, signal) => sandbox.publishScreenshot(capture, signal),
             uploadFiles: (files, signal) => sandbox.browserUploads(files, signal),
           }),
         ],

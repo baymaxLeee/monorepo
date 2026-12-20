@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { defineAgentTool } from "../core/manifest.js";
 import { toolCompleted } from "../core/outcome.js";
+import type { PublishedWorkspaceFile } from "../publication/artifacts.js";
 import { MAX_TEXT_FILE_BYTES } from "./read-file.js";
 
 export const writeFileInputSchema = z
@@ -34,6 +35,7 @@ export interface FileWriteResult {
   sha256: string;
   bytes: number;
   created: boolean;
+  files?: PublishedWorkspaceFile[];
 }
 
 export function createWriteFileTool(
@@ -45,9 +47,13 @@ export function createWriteFileTool(
       description:
         "Create or replace one complete UTF-8 text file without shell escaping. Use create for a new path. For overwrite, first call read_file and pass its exact expected_sha256 so concurrent changes fail instead of being lost.",
       inputSchema: writeFileInputSchema,
+      toModelOutput: ({ output }) => {
+        const { path, sha256, bytes, created } = output as FileWriteResult;
+        return { type: "json", value: { path, sha256, bytes, created } };
+      },
       execute: async (input, options) => toolCompleted(await run(input, options)),
     }),
-    { capability: "files", effect: "write", trust: "private-untrusted", execution: "inline" },
+    { capability: "files", effect: "write", trust: "private-untrusted", execution: "inline", uiKind: "artifact" },
     {
       summary: "Safely create or replace a complete UTF-8 file.",
       prerequisites: ["Read an existing file first and reuse its SHA-256 when overwriting."],

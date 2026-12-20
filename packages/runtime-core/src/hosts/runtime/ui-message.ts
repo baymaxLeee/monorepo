@@ -47,7 +47,6 @@ export interface RuntimeInteractionPresentationBinding {
 }
 
 export interface SessionUIMessageProjectionOptions {
-  readonly localWorkspaceRoot?: string;
   readonly providerForRevision?: (revision: number) => string | undefined;
   readonly resolveUserFileUrl?: (part: Extract<UserPart, { readonly kind: "file" }>) => string | undefined;
 }
@@ -323,7 +322,7 @@ function contentParts(row: ContentPartRow): RuntimeUIMessage["parts"] {
 
 /** A stream commit and a history projection both read each new file batch
  * exactly once. Only citations need earlier Calls from this Turn. */
-export function turnCompanions(view: SessionView, turnId: string, options: SessionUIMessageProjectionOptions) {
+export function turnCompanions(view: SessionView, turnId: string) {
   let sources: ReturnType<typeof turnToolSources> | undefined;
   return (call: CallRow): RuntimeUIMessage["parts"] => {
     if (call.status !== "settled") return [];
@@ -331,7 +330,7 @@ export function turnCompanions(view: SessionView, turnId: string, options: Sessi
     const citations = sourceProjection(metadata)
       ? ((sources ??= turnToolSources(view, turnId)).get(call.callId) ?? [])
       : [];
-    return [...citations, ...toolDataParts(call, options.localWorkspaceRoot)];
+    return [...citations, ...toolDataParts(call)];
   };
 }
 
@@ -406,7 +405,7 @@ export function projectSessionUIMessages(
       });
     } else {
       const metadata = assistantMetadata(view, entry.turnId, options);
-      const companions = turnCompanions(view, entry.turnId, options);
+      const companions = turnCompanions(view, entry.turnId);
       const parts = entry.parts.flatMap((part): RuntimeUIMessage["parts"] => {
         switch (part.type) {
           case "step-start":
@@ -417,6 +416,8 @@ export function projectSessionUIMessages(
             return [toolPart(view, part.call)];
           case "result":
             return companions(part.call);
+          case "publication":
+            return [part.file];
           case "supplement":
             return [steeringPart(visibleDeliveryId(part.delivery), part.delivery.parts ?? [], options)];
         }

@@ -127,21 +127,10 @@ const parser = unified()
   .use(fileSanitizePlugins)
   .freeze();
 
-export function createMarkdownFileIndex() {
-  // Keep only blocks in the current snapshot. A delta cannot invalidate a
-  // finished block, and a late data part needs only a fresh file lookup.
-  let previous = new Map<string, MarkdownFileReference[]>();
-  return (texts: string[]) => {
-    const blocks = new Map<string, MarkdownFileReference[]>();
-    for (const text of texts) {
-      if (!text.includes("]") && !text.includes("`")) continue;
-      for (const block of parseMarkdownIntoBlocks(remend(text, fileRemendOptions))) {
-        if ((!block.includes("]") && !block.includes("`")) || blocks.has(block)) continue;
-        const refs = previous.get(block) ?? markFileReferences(parser.runSync(parser.parse(block), block), block);
-        blocks.set(block, refs);
-      }
-    }
-    previous = blocks;
-    return blocks.values();
-  };
+export function* markdownFileReferences(text: string) {
+  if (!text.includes("]") && !text.includes("`")) return;
+  for (const block of parseMarkdownIntoBlocks(remend(text, fileRemendOptions))) {
+    if (!block.includes("]") && !block.includes("`")) continue;
+    yield* markFileReferences(parser.runSync(parser.parse(block), block), block);
+  }
 }

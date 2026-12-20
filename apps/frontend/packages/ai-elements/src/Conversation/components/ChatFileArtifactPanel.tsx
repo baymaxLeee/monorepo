@@ -1,20 +1,30 @@
 import { createStorageDownloadUrl, downloadAssetUrl } from "@repo/api";
+import { useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
 
+import { fetchCachedDocumentSource } from "../hooks/useDocumentSource";
 import { useConversationProduct } from "../lib/product";
+import { reportImageLoader } from "../lib/report-images";
 import { useChatStore } from "../store/useChatStore";
 import { FileArtifactPanel } from "./FileArtifactPanel";
 import { useConversationFileEditor } from "./useConversationFileEditor";
 
 export function ChatFileArtifactPanel({ onClose }: { onClose?: () => void }) {
-  const { product, api } = useConversationProduct();
+  const host = useConversationProduct();
+  const { product, api } = host;
   const { artifactPreview, closeArtifactPreview } = useChatStore(
     useShallow((state) => ({
       artifactPreview: state.artifactPreview,
       closeArtifactPreview: state.closeArtifactPreview,
     })),
   );
-  const { open, conversationId, fileId, token } = artifactPreview;
+  const { open, conversationId, fileId, token, report } = artifactPreview;
+  const imageLoader = useMemo(() => {
+    if (!report || !conversationId) return;
+    return reportImageLoader(report, (image) =>
+      fetchCachedDocumentSource(conversationId, image.file_id, { kind: "file", version: image.etag }, host),
+    );
+  }, [conversationId, host, report]);
   const editor = useConversationFileEditor(conversationId, fileId, open, token);
   const file = editor.file?.id === fileId ? editor.file : null;
   return (
@@ -31,6 +41,7 @@ export function ChatFileArtifactPanel({ onClose }: { onClose?: () => void }) {
           : null
       }
       editor={editor}
+      imageLoader={imageLoader}
       previewAsset={
         file && conversationId
           ? {

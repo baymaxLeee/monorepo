@@ -117,7 +117,7 @@ test("the terminating empty context line can match the final newline", () => {
 });
 
 test("the SDK rejects malformed patch input before asking for file approval", async () => {
-  const { tool } = createApplyPatchTool(async () => ({ changes: [], affected: [] }));
+  const { tool } = createApplyPatchTool(async () => []);
   assert.ok(tool && "inputSchema" in tool);
   const validate = asSchema(tool.inputSchema).validate;
   assert.ok(validate);

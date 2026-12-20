@@ -207,7 +207,8 @@ export const chatDataPartSchemas = {
     })
     .strict(),
   "skill-activation": z.object({ name: z.string().min(1).max(120) }).strict(),
-  file: publishedWorkspaceFileSchema.strict(),
+  // A local deletion replaces the same SDK part, so replay cannot revive an old path.
+  file: publishedWorkspaceFileSchema.extend({ deleted: z.literal(true).optional() }).strict(),
 };
 
 export type ChatMessageMetadata = z.infer<typeof chatMessageMetadataSchema>;

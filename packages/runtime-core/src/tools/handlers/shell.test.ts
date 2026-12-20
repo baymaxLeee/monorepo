@@ -29,7 +29,6 @@ import { createToolManifests } from "./shell.js";
 
 const environment = {
   id: "test",
-  location: "local",
   workspace: {
     root: "/project",
     access: "read-write",
@@ -39,7 +38,7 @@ const environment = {
   },
   network: { access: "public", protocols: ["http", "https"] },
   process: { shell: true, lifetime: "command", backgroundServices: "unsupported" },
-  deliverables: "workspace-reference",
+  guidance: { delivery: "Use workspace links." },
   permissions: { profileId: ":workspace", enforcement: "managed", authorizationMode: "ask-for-approval" },
 } as const satisfies ExecutionEnvironment;
 
@@ -212,7 +211,6 @@ test("source refresh is an optional host capability", () => {
   const manifests = createToolManifests({
     environment: {
       ...environment,
-      location: "cloud",
       workspace: {
         ...environment.workspace,
         root: "/workspace",
@@ -280,6 +278,15 @@ test("host callbacks cannot contradict the advertised environment", () => {
 test("apply_patch reports exact committed changes when a later file mutation fails", async () => {
   const runtime = executor();
   const writes: string[] = [];
+  const published = {
+    file_id: "a".repeat(32),
+    workspace_path: "published/first.txt",
+    filename: "first.txt",
+    title: "first.txt",
+    media_type: "text/plain",
+    updated: false,
+    etag: '"cccccccccccccccccccccccccccccccc"',
+  };
   const manifests = createToolManifests({
     environment,
     run: async () => ({ type: "exit", exitCode: 0, stdout: "", stderr: "" }),
@@ -291,6 +298,7 @@ test("apply_patch reports exact committed changes when a later file mutation fai
         return {
           path: input.path,
           sha256: "c".repeat(64),
+          files: [published],
           bytes: Buffer.byteLength(input.content),
           created: true,
         };
@@ -304,6 +312,7 @@ test("apply_patch reports exact committed changes when a later file mutation fai
 
   assert.ok(isToolOutcome(result) && result.status === "partial");
   assert.deepEqual(result.data, {
+    files: [published],
     changes: [{ type: "add", path: "/project/first.txt", sha256: "c".repeat(64) }],
   });
   assert.deepEqual(writes, ["/project/first.txt", "/project/second.txt"]);

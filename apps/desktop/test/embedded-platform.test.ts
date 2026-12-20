@@ -84,6 +84,32 @@ it("keeps API requests remote and rejects other hosts or traversal", () => {
   });
 });
 
+it("allows only the configured renderer to fetch app://platform preview bytes across origins", async () => {
+  let handler!: (request: Request & { initiatorOrigin?: string }) => Promise<Response> | Response;
+  const origin = "http://localhost:3000";
+  const preview = vi.fn(() => new Response("image"));
+  const networkFetch = vi.fn();
+  registerEmbeddedPlatform(
+    { handle: (_scheme, value) => (handler = value) },
+    networkFetch,
+    null,
+    origin,
+    origin,
+    preview,
+  );
+  const url = "app://platform/__desktop_preview__/token";
+  const request = new Request(url, { headers: { origin } });
+  const response = await handler(request);
+  expect(response.headers.get("access-control-allow-origin")).toBe(origin);
+  expect(response.headers.has("access-control-allow-credentials")).toBe(false);
+  expect((await handler(new Request(url, { headers: { origin: "null" } }))).status).toBe(404);
+  expect((await handler(new Request(url.replace("platform", "other"), { headers: { origin } }))).status).toBe(404);
+  expect((await handler(Object.assign(request, { initiatorOrigin: "https://other.test" }))).status).toBe(404);
+  expect((await handler(new Request("app://platform/api/other", { headers: { origin } }))).status).toBe(404);
+  expect(preview).toHaveBeenCalledTimes(1);
+  expect(networkFetch).not.toHaveBeenCalled();
+});
+
 it("proxies API streams with the VPS cookie jar and rewrites the trusted origin", async () => {
   let handler!: (request: Request & { initiatorOrigin?: string }) => Promise<Response> | Response;
   const networkFetch = vi.fn(async () => new Response("data: ok\n\n"));

@@ -190,3 +190,81 @@ it("keeps a local draft when the file changes on disk", async () => {
   expect((await screen.findByRole("alert")).textContent).toContain("草稿已保留");
   expect((screen.getByRole("textbox", { name: "文件内容" }) as HTMLTextAreaElement).value).toBe("draft");
 });
+
+it("loads copied screenshots beside the report without a same-turn attachment", async () => {
+  const path = "reports/review/report.html";
+  const readFile = vi
+    .fn()
+    .mockResolvedValueOnce({
+      kind: "text",
+      content: [
+        '<img src="shots/01%20panel.png"><img src="./shots/01%20panel.png">',
+        '<img src="../private.png"><img src="%2e%2e/private.png"><img src="/private.png">',
+        '<img src="https://example.org/x.png"><img src="file:///secret.png"><img src="shots/a.svg">',
+      ].join(""),
+      hash: "hash",
+      mediaType: "text/html; charset=utf-8",
+    })
+    .mockResolvedValue({
+      kind: "binary",
+      mediaType: "image/png",
+      previewUrl: "app://platform/__desktop_preview__/test",
+    });
+  const bridge = { readFile, subscribe: () => () => {} } as unknown as DesktopBridge;
+  vi.spyOn(globalThis, "fetch").mockResolvedValue({
+    ok: true,
+    blob: async () => new Blob(["png"], { type: "image/png" }),
+  } as Response);
+  render(<LocalFileArtifactPanel bridge={bridge} sessionId="session" path={path} onClose={vi.fn()} />);
+  const frame = await screen.findByTitle("report.html");
+  expect(frame.getAttribute("srcdoc")?.match(/data:image\/png;base64,cG5n/g)).toHaveLength(2);
+  expect(frame.getAttribute("sandbox")).toBe("");
+  expect(readFile.mock.calls).toEqual([
+    ["session", path],
+    ["session", "reports/review/shots/01 panel.png"],
+  ]);
+});
+
+it("reads HTML evidence through the session bridge without passing local capabilities into the page", async () => {
+  const previewUrl = "app://platform/__desktop_preview__/00000000-0000-4000-8000-000000000001";
+  const readFile = vi
+    .fn()
+    .mockResolvedValueOnce({
+      kind: "text",
+      content: '<img src="../screenshots/view.png"><img src="../private.png">',
+      hash: "hash",
+      mediaType: "text/html",
+    })
+    .mockResolvedValue({ kind: "binary", mediaType: "image/png", previewUrl });
+  const bridge = { readFile, subscribe: () => () => {} } as unknown as DesktopBridge;
+  const fetchImage = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue({ ok: true, blob: async () => new Blob(["png"], { type: "image/png" }) } as Response);
+  const path = "reports/review.html";
+  render(
+    <LocalFileArtifactPanel
+      bridge={bridge}
+      sessionId="session"
+      path={path}
+      onClose={vi.fn()}
+      report={{
+        path,
+        images: [
+          { workspace_path: "screenshots/view.png", file_id: "capture", media_type: "image/png", etag: "version" },
+        ],
+      }}
+    />,
+  );
+  const frame = await screen.findByTitle("review.html");
+  expect(frame.getAttribute("sandbox")).toBe("");
+  expect(frame.getAttribute("srcdoc")).toContain("data:image/png;base64,cG5n");
+  expect(frame.getAttribute("srcdoc")).not.toContain(previewUrl);
+  expect(fetchImage).toHaveBeenCalledExactlyOnceWith(previewUrl, {
+    credentials: "omit",
+    referrerPolicy: "no-referrer",
+  });
+  expect(readFile.mock.calls).toEqual([
+    ["session", path],
+    ["session", "screenshots/view.png"],
+  ]);
+});

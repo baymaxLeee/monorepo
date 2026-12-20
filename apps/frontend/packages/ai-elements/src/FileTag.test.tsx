@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 
-import { FileTag } from "./FileTag";
+import { FileLink, FileTag } from "./FileTag";
 
 test("chip tags use the shared file icon, compact typography and a removable action", async () => {
   const onOpen = vi.fn();
@@ -52,11 +52,10 @@ test("chip tags truncate long names in the middle and expose retry for failed up
   expect(onRetry).toHaveBeenCalledOnce();
 });
 
-test("inline tags keep the citation appearance", () => {
-  render(<FileTag filename="example.ts" variant="inline" />);
-  const label = screen.getByLabelText("文件 example.ts");
-  expect(label.classList.contains("text-link")).toBe(true);
-  expect(label.style.fontSize).toBe("");
+test("a reference without a viewer has no interactive affordance", () => {
+  render(<FileLink title="报告" displayPath="example.md" />);
+  expect(screen.getByTitle("example.md").textContent).toBe("报告");
+  expect(screen.queryByRole("button")).toBeNull();
 });
 
 test("image tags show upload status, then a thumbnail, and keep the filename when the image fails", () => {

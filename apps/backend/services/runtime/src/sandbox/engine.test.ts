@@ -211,7 +211,7 @@ test("workspace edit uses a scoped runtime fence", async () => {
   assert.deepEqual(acquired, { token: "edit-token" });
   assert.deepEqual(await engine.releaseWorkspaceEdit("sandbox", scope, acquired.token), { released: true });
   assert.deepEqual(controls, [
-    { op: "begin_workspace_edit", token: "edit-token", scope, allow_expired: false },
+    { op: "begin_workspace_edit", token: "edit-token", create_only: false, scope, allow_expired: false },
     { op: "end_workspace_edit", token: "edit-token", scope, allow_expired: true },
   ]);
 });

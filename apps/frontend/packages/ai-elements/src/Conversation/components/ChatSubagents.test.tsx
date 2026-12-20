@@ -888,7 +888,7 @@ test("collapsed/unmounted child cards still expose descendant approvals only at 
 });
 
 test.each(["cloud", "local"])(
-  "a %s child opens its inline and unreferenced files through the root viewer",
+  "a running %s child opens only its inline file references through the root viewer",
   async (host) => {
     const follow = vi.mocked(followCloudAgentTree);
     follow.mockResolvedValueOnce(undefined);
@@ -942,8 +942,8 @@ test.each(["cloud", "local"])(
     };
     await act(async () => follow.mock.calls.at(-1)![1]({ taskId: "one", name: "budget", frame }));
     fireEvent.click(await screen.findByRole("button", { name: "打开文件 预算" }));
-    fireEvent.click(screen.getByRole("button", { name: "打开文件 checklist.md" }));
-    expect(open.mock.calls).toEqual(files.map((file) => [host === "cloud" ? file.id : file.data.workspace_path]));
+    expect(screen.queryByRole("button", { name: "打开文件 checklist.md" })).toBeNull();
+    expect(open).toHaveBeenCalledExactlyOnceWith(host === "cloud" ? files[0].id : files[0].data.workspace_path);
     if (host === "local") {
       fireEvent.click(screen.getByRole("button", { name: "打开文件 清单外文件" }));
       expect(open).toHaveBeenLastCalledWith("/project/other.md");

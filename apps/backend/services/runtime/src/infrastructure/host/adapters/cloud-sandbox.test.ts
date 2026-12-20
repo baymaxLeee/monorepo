@@ -142,6 +142,7 @@ function fixture() {
       },
     }),
     files: async () => [],
+    childFiles: async () => [],
     publish: async (input) => {
       calls.push("publish");
       assert.equal(input.assetId, "saved");
@@ -1378,6 +1379,33 @@ test("run finalization persists new workspace files before retaining compute", a
   assert.ok(f.calls.indexOf("upload") < f.calls.indexOf("publish"));
   assert.equal(f.calls.includes("destroy"), false);
   assert.deepEqual(f.executionStates, ["restoring", "active", "finalizing", "released"]);
+});
+
+test("a shared workspace claims a child publication without uploading it again, only for identical bytes", async () => {
+  for (const changed of [false, true]) {
+    const f = fixture();
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    f.client.snapshot = async () => ({ files: [{ path: "work/screenshots/view.png", size: bytes.length, sha256 }] });
+    f.deps.childFiles = async () => [
+      sessionFile({
+        session_id: "child",
+        asset_id: "saved",
+        workspace_path: "/workspace/work/screenshots/view.png",
+        sha256: changed ? "old" : sha256,
+      }),
+    ];
+    const publish = f.deps.publish;
+    f.deps.publish = async (input) => {
+      assert.equal(input.sessionId, context.sessionId);
+      assert.equal(input.revisionId, changed ? "rev" : "revision");
+      return publish(input);
+    };
+    const run = new RunSandbox(context, f.deps);
+    await run.runAttempt(attempt(), { command: "inspect" });
+    await run.dispose();
+    assert.equal(f.calls.includes("upload"), changed);
+    assert.equal(f.calls.filter((c) => c === "publish").length, 1);
+  }
 });
 
 test("run finalization records deletion tombstones before retaining compute", async () => {

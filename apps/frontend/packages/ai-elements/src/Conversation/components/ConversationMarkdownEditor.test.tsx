@@ -1,7 +1,43 @@
 import { MarkdownEditor, type MarkdownEditorRef } from "@repo/editors/markdown-editor";
-import { act, render, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { createRef } from "react";
 import { expect, it, vi } from "vitest";
+
+import { workspaceReportImageLoader } from "../lib/report-images";
+
+it("shows copied workspace images and keeps relative paths when editing Markdown", async () => {
+  const ref = createRef<MarkdownEditorRef>();
+  const onChange = vi.fn();
+  const read = vi.fn(async () => new Blob(["png"], { type: "image/png" }));
+  const load = workspaceReportImageLoader("reports/review/report.md", undefined, read);
+  const original = "# Review\n\n![Panel](./shots/01-panel.png)";
+  render(
+    <MarkdownEditor
+      ref={ref}
+      value={original}
+      contentType="markdown"
+      imageLoader={load}
+      editable
+      onChange={onChange}
+    />,
+  );
+  await waitFor(() => expect(screen.getByAltText("Panel").getAttribute("src")).toBe("data:image/png;base64,cG5n"), {
+    timeout: 10_000,
+  });
+  expect(read).toHaveBeenCalledExactlyOnceWith("reports/review/shots/01-panel.png");
+  act(() => {
+    ref.current!.editor!.commands.setTextSelection(2);
+  });
+  expect(onChange).not.toHaveBeenCalled();
+  act(() => {
+    ref.current!.editor!.commands.insertContentAt(1, "Updated ");
+  });
+  await waitFor(() => expect(onChange).toHaveBeenCalled());
+  const saved = onChange.mock.lastCall![0] as string;
+  expect(saved).toContain("Updated Review");
+  expect(saved).toContain("![Panel](./shots/01-panel.png)");
+  expect(saved).not.toContain("data:image");
+});
 
 it("does not rewrite Markdown on mount and preserves links, tables and code after editing", async () => {
   const ref = createRef<MarkdownEditorRef>();

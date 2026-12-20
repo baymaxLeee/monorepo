@@ -48,6 +48,10 @@ const activity: Record<string, string> = {
   scroll: "正在滚动",
   locate: "正在定位控件",
   read_elements: "正在检查控件",
+  inspect_view: "正在检查页面文字与布局",
+  dialog_status: "正在核对确认框",
+  respond_dialog: "正在处理确认框",
+  set_viewport: "正在切换视口尺寸",
   reload: "正在刷新页面",
   find: "正在查找控件",
   tab_list: "正在查看任务标签页",
@@ -149,7 +153,7 @@ export function codeMode(actions: readonly [Action, string?][]) {
       { js, demonstrate }: Record<string, unknown>,
       session: BrowserSession,
       signal: AbortSignal,
-      reportProgress?: (value: unknown) => void,
+      { reportProgress }: { reportProgress?: (value: unknown) => void },
     ) {
       if (typeof js !== "string" || !js.trim()) throw new Error("Expected a browser program.");
       // Hold the same session queue slot for the whole program. Nested actions

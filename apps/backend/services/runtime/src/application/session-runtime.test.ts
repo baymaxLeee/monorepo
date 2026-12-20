@@ -67,7 +67,6 @@ function approvalFacts() {
         authorizationMode: "ask-for-approval",
         environment: {
           id: "cloud",
-          location: "cloud",
           workspace: {
             root: "/workspace",
             access: "read-write",
@@ -77,7 +76,7 @@ function approvalFacts() {
           },
           network: { access: "restricted", protocols: ["http", "https"] },
           process: { shell: true, lifetime: "turn", backgroundServices: "turn-scoped" },
-          deliverables: "session-file",
+          guidance: { delivery: "Use workspace links." },
           permissions: {
             profileId: "workspace-write",
             enforcement: "managed",
@@ -376,7 +375,6 @@ test("Cloud Session execution claims a Call Effect once and requires reconciliat
     "ask-for-approval",
     {
       id: "cloud",
-      location: "cloud",
       workspace: {
         root: "/workspace",
         access: "read-write",
@@ -386,7 +384,7 @@ test("Cloud Session execution claims a Call Effect once and requires reconciliat
       },
       network: { access: "restricted", protocols: ["http", "https"] },
       process: { shell: true, lifetime: "turn", backgroundServices: "turn-scoped" },
-      deliverables: "session-file",
+      guidance: { delivery: "Use workspace links." },
       permissions: { profileId: "workspace-write", enforcement: "managed", authorizationMode: "ask-for-approval" },
     },
   );

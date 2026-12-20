@@ -37,7 +37,7 @@ function deliverableKind(part: ToolPart): Deliverable | null {
   const toolName = getToolName(part);
   if (toolName === "generate_images") return "image";
   if (toolName === "generate_video") return "video";
-  return "artifact";
+  return toolName === "upload_artifacts" ? "artifact" : null;
 }
 
 function deliverablePartStatus(part: ToolPart): WorkflowStatus {

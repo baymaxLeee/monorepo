@@ -19,7 +19,7 @@ import { workspaceFileDisplayPath, workspaceFileRef } from "../lib/workspace-fil
 import { type ImagePreviewRef, useChatStore } from "../store/useChatStore";
 import { shallowEqualSnapshot, shallowEqualSnapshotList } from "./chat-render-cache";
 import { ChatCitedResponse } from "./ChatCitedResponse";
-import type { MessageFileHost } from "./ChatFileTag";
+import type { MessageFileHost } from "./ChatFileLink";
 import { ChatMessageFilePart } from "./ChatMessageFilePart";
 import { SteeringBubble } from "./SteeringBubble";
 const ToolPartView = lazy(() => import("./ChatToolPart").then((m) => ({ default: m.ChatToolPart })));

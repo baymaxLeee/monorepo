@@ -8,6 +8,7 @@ import catalog from "@agent-browser/sandbox/mcp-tools.json" with { type: "json" 
 
 import { browserExtension, type BrowserSandbox } from "./index.js";
 import { inspection, instructions } from "./instructions.js";
+import { screenshotImage } from "./lib/screenshot.js";
 
 const boundary = { nonce: "0123456789abcdef0123456789abcdef", origin: "https://example.com" };
 const target = { url: "https://example.com/" };
@@ -28,6 +29,7 @@ async function fixture(version = AGENT_BROWSER_SANDBOX_VERSION, headed = false, 
         const value = {
           count: selector === ".duplicate" ? 2 : 1,
           box: { x: 1, y: 2, width: 10, height: 14 },
+          styles: { "text-overflow": "ellipsis", width: "10px", "background-image": "private" },
           attr: { value: selector === "#styled" ? "outline:solid" : null },
           enabled: selector !== "#blocked",
           visible: true,
@@ -44,6 +46,22 @@ async function fixture(version = AGENT_BROWSER_SANDBOX_VERSION, headed = false, 
     }
     if (name === "agent_browser_click" && args.selector === "#unknown")
       return { isError: true, content: [{ type: "text", text: "unknown delivery" }] };
+    if (name === "agent_browser_get_attr" && args.name === "lang")
+      return { structuredContent: { response: { data: { value: "en" }, _boundary: boundary } } };
+    if (name === "agent_browser_snapshot" && args.selector === "#many") {
+      const refs = Object.fromEntries(
+        Array.from({ length: 43 }, (_, i) => ["e" + i, { role: "button", name: "Save" }]),
+      );
+      return { structuredContent: { response: { data: { snapshot: "Static labels", refs }, _boundary: boundary } } };
+    }
+    if (name === "agent_browser_dialog_status") {
+      const data = { hasDialog: true, type: "confirm", message: "Remove QA?", defaultPrompt: "private" };
+      return { structuredContent: { response: { data, _boundary: boundary } } };
+    }
+    if (name === "agent_browser_dialog_accept" || name === "agent_browser_dialog_dismiss") {
+      const data = { handled: true, accepted: name === "agent_browser_dialog_accept" };
+      return { structuredContent: { response: { data, _boundary: boundary } } };
+    }
     if (name === "agent_browser_snapshot" && args.selector === "#changing") {
       const first = calls.filter((c) => c.name === name).length === 1;
       return {
@@ -82,7 +100,15 @@ async function fixture(version = AGENT_BROWSER_SANDBOX_VERSION, headed = false, 
   };
   let starts = 0;
   let releases = 0;
+  const published: string[] = [];
   const sandbox: BrowserSandbox = {
+    async publishScreenshot({ filename, bytes, toolCallId }, signal) {
+      signal.throwIfAborted();
+      assert.equal(toolCallId, "fixture-call");
+      assert.equal(Buffer.from(bytes).toString("base64"), "iVBORw0KGgo=");
+      published.push(filename);
+      return { workspace_path: filename };
+    },
     headed,
     async start(_signal, options) {
       starts++;
@@ -133,10 +159,11 @@ async function fixture(version = AGENT_BROWSER_SANDBOX_VERSION, headed = false, 
   const session = browserExtension.activate(sandbox, resources, lifetime.signal);
   const tools = Object.fromEntries(browserExtension.tools.map((tool) => [tool.name, tool]));
   const call = async (name: string, input: Record<string, unknown> = {}) =>
-    tools[name]!.execute(input, session, lifetime.signal);
+    tools[name]!.execute(input, session, lifetime.signal, { toolCallId: "fixture-call" });
   return {
     resources,
     sandbox,
+    published,
     calls,
     tools,
     call,
@@ -163,7 +190,7 @@ test("offers one program for page interactions and keeps individual actions disc
     assert.ok(source);
     const tool = f.tools[name]!;
     if (name === "screenshot") {
-      assert.match(tool.description, /inline/u);
+      assert.match(tool.description, /workspace_path/u);
       assert.doesNotMatch(tool.description, /saved path/u);
     } else assert.equal(tool.description, source.description);
     const schema = tool.inputSchema;
@@ -402,19 +429,96 @@ test("model input cannot replace launch policy, an upload source or another sess
   }
 });
 
-test("preserves CLI boundaries, rejects missing metadata and hides pixels and paths from model output", async () => {
+test("ordinary screenshots keep pixels out of model output and preserve the page boundary", async () => {
   const f = await fixture();
   try {
     await f.call("open", target);
     const result = (await f.call("screenshot")) as Record<string, unknown>;
-    assert.equal(result.imageDataUrl, "data:image/png;base64,iVBORw0KGgo=");
+    assert.equal(f.published.length, 1);
+    assert.deepEqual(result.files, [{ workspace_path: f.published[0] }]);
+    assert.doesNotMatch(JSON.stringify(result), /iVBOR|capture.png|imageDataUrl/);
     assert.equal(result.path, undefined);
     const model = f.tools.screenshot!.toModelOutput(result);
     assert.equal(model.type, "text");
     assert.ok(model.value.includes("END_AGENT_BROWSER_PAGE_CONTENT nonce=" + boundary.nonce));
-    assert.match(model.value, /already delivered inline/u);
+    assert.ok(model.value.includes(f.published[0]!));
     assert.doesNotMatch(model.value, /iVBOR|capture.png/u);
     await assert.rejects(f.call("get_title"), /boundary/u);
+  } finally {
+    await f.resources.disposeAsync();
+  }
+});
+
+test("review delivers only the published path to the UI and the same capture as a native model file", async () => {
+  const f = await fixture();
+  try {
+    await f.call("open", target);
+    const result = await f.call("screenshot", { review: true, selector: "#save", format: "png" });
+    assert.deepEqual(f.calls.at(-1)?.arguments, { session: "browser", selector: "#save", format: "png" });
+    assert.equal(f.published.length, 1);
+    assert.doesNotMatch(JSON.stringify(result), /iVBOR|capture.png|imageDataUrl/);
+    const out = f.tools.screenshot!.toModelOutput(result);
+    assert.equal(out.type, "content");
+    assert.equal(out.value.length, 2);
+    const [summary, image] = out.value;
+    assert.equal(summary?.type, "text");
+    assert.match(summary.text, /AGENT_BROWSER_PAGE_CONTENT/u);
+    assert.ok(summary.text.includes(f.published[0]!));
+    assert.ok(summary.text.includes("END_AGENT_BROWSER_PAGE_CONTENT nonce=" + boundary.nonce));
+    assert.doesNotMatch(summary.text, /capture.png|iVBOR|reply now/u);
+    assert.deepEqual(image, { type: "file", mediaType: "image/png", data: { type: "data", data: "iVBORw0KGgo=" } });
+    assert.throws(() => f.tools.screenshot!.toModelOutput({ ...result, _boundary: undefined }), /boundary/u);
+  } finally {
+    await f.resources.disposeAsync();
+  }
+});
+
+test("inspection inventories all refs including duplicate names across read batches and keeps static text", async () => {
+  const f = await fixture();
+  try {
+    await f.call("open", target);
+    const output = (await f.call("code_mode", {
+      js: 'return await tools.inspect_view({selector:"#many",measure:true})',
+    })) as { result: { snapshot: string; lang: string; elements: { selector: string; styles: unknown }[] } };
+    assert.equal(output.result.lang, "en");
+    assert.equal(output.result.snapshot, "Static labels");
+    assert.deepEqual(
+      output.result.elements.map((x) => x.selector),
+      Array.from({ length: 43 }, (_, i) => "@e" + i),
+    );
+    assert.deepEqual(output.result.elements[42]?.styles, { width: "10px", "text-overflow": "ellipsis" });
+    assert.equal(f.calls.filter((c) => c.name === "agent_browser_batch").length, 3);
+    assert.ok(f.calls.some((c) => c.name === "agent_browser_snapshot" && c.arguments.interactive === false));
+    assert.doesNotMatch(JSON.stringify(output.result), /private|lifecycle/u);
+    await f.call("code_mode", { js: "return await tools.inspect_view()" });
+    assert.equal(f.calls.filter((c) => c.name === "agent_browser_batch").length, 3);
+  } finally {
+    await f.resources.disposeAsync();
+  }
+});
+
+test("native confirmations match the observed message before dispatch and never expose prompt defaults", async () => {
+  const f = await fixture();
+  try {
+    await f.call("open", { ...target, isolated: true });
+    const current = await f.call("code_mode", { js: "return await tools.dialog_status()" });
+    assert.doesNotMatch(JSON.stringify(current), /private/u);
+    await assert.rejects(
+      f.call("code_mode", {
+        js: 'await tools.respond_dialog({message:"Other",accept:true})',
+      }),
+    );
+    assert.equal(f.calls.at(-1)?.name, "agent_browser_dialog_status");
+    for (const accept of [false, true]) {
+      await f.call("code_mode", { js: 'await tools.respond_dialog({message:"Remove QA?",accept:' + accept + "})" });
+    }
+    assert.deepEqual(
+      f.calls.map((c) => c.name).filter((n) => /dialog_(accept|dismiss)$/u.test(n)),
+      ["agent_browser_dialog_dismiss", "agent_browser_dialog_accept"],
+    );
+    await assert.rejects(f.call("code_mode", { js: "await tools.dialog_accept({})" }));
+    await assert.rejects(f.call("code_mode", { js: "await tools.set_viewport({width:-1,height:800})" }));
+    assert.ok(!f.calls.some((c) => c.name === "agent_browser_set_viewport"));
   } finally {
     await f.resources.disposeAsync();
   }
@@ -476,7 +580,9 @@ test("one browser program branches, loops and reports only completed actions ins
     assert.equal(output.result, "Example");
     assert.deepEqual(output.steps, ["snapshot", "fill", "fill", "click"]);
     assert.notEqual(output._boundary.nonce, boundary.nonce);
-    assert.match(f.tools.code_mode!.toModelOutput(output).value, /AGENT_BROWSER_PAGE_CONTENT/u);
+    const model = f.tools.code_mode!.toModelOutput(output);
+    assert.equal(model.type, "text");
+    assert.match(model.value, /AGENT_BROWSER_PAGE_CONTENT/u);
     assert.deepEqual(
       f.calls
         .slice(1)
@@ -685,4 +791,32 @@ test("cancellation while a button is disabled cannot leak a delayed or queued cl
   f.lifetime.abort();
   await Promise.all([assert.rejects(program, /abort/iu), assert.rejects(queued, /abort/iu)]);
   assert.ok(!f.calls.some((c) => c.name === "agent_browser_click"));
+});
+
+test("a failed publication cannot claim delivery or trigger a second capture", async () => {
+  const f = await fixture();
+  try {
+    await f.call("open", target);
+    f.sandbox.publishScreenshot = async () => {
+      throw new Error("publication failed");
+    };
+    await assert.rejects(f.call("screenshot", { review: true }), /publication failed/);
+    assert.equal(f.calls.filter((item) => item.name === "agent_browser_screenshot").length, 1);
+  } finally {
+    await f.resources.disposeAsync();
+  }
+});
+
+test("rejects an oversized, malformed or mislabeled capture before publication", () => {
+  for (const data of [
+    "%%%",
+    "iVBORw0KGgo",
+    "iVBORw0KGgo=" + "A".repeat(6 * 1024 * 1024),
+    Buffer.from("page text").toString("base64"),
+  ]) {
+    const block = { type: "image", mimeType: "image/png", data };
+    assert.throws(() => screenshotImage([block]), /screenshot/iu);
+  }
+  const jpeg = { type: "image", mimeType: "image/jpeg", data: "iVBORw0KGgo=" };
+  assert.throws(() => screenshotImage([jpeg]), /screenshot/iu);
 });

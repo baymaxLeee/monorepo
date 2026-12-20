@@ -6,7 +6,7 @@ import { useMemo, useState } from "react";
 import type { ChildStreamSnapshot } from "../lib/agent-tree-stream";
 import type { ChatUIMessage } from "../lib/chat-message";
 import { useChildStream } from "./AgentTreeView";
-import type { MessageFileHost } from "./ChatFileTag";
+import type { MessageFileHost } from "./ChatFileLink";
 import { ChatMessageView } from "./ChatMessageView";
 import { isExecutionRequest } from "./SessionApproval";
 

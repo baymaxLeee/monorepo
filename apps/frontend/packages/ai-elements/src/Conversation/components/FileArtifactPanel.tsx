@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import type { ReportImageLoader } from "../lib/report-images";
 import { ArtifactRouteGuard, ArtifactUnsavedChanges } from "./ArtifactUnsavedChanges";
 import { ChatArtifactPreview } from "./ChatArtifactPreview";
 
@@ -62,6 +63,7 @@ export function FileArtifactPanel({
   previewSrc,
   previewUnsupported = false,
   previewAsset,
+  imageLoader,
   revision,
   onDownload,
   onClose,
@@ -72,6 +74,7 @@ export function FileArtifactPanel({
   previewSrc?: string;
   previewUnsupported?: boolean;
   previewAsset?: StorageDeliveryRef;
+  imageLoader?: ReportImageLoader;
   revision: string | number;
   onDownload?: () => Promise<void>;
   onClose: () => void;
@@ -226,6 +229,7 @@ export function FileArtifactPanel({
             <MarkdownEditor
               key={`${file.id}:${revision}`}
               value={editor.draft}
+              imageLoader={imageLoader}
               contentType="markdown"
               editable
               onChange={editor.changeDraft}
@@ -257,6 +261,7 @@ export function FileArtifactPanel({
             content={previewContent}
             src={previewSrc}
             asset={previewAsset}
+            imageLoader={imageLoader}
             showHeader={false}
             className="h-full min-h-0 min-w-0 overflow-hidden rounded-none border-0 bg-transparent shadow-none [&>div]:min-h-0 [&>div]:min-w-0 [&>div]:flex-1 [&_iframe]:h-full [&_iframe]:min-h-0 [&_iframe]:min-w-0"
           />

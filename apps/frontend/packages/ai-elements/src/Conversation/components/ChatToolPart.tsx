@@ -4,7 +4,6 @@ import { getToolName, type UIMessage } from "ai";
 import type { ReactNode } from "react";
 import { z } from "zod";
 
-import { FileTag } from "../../FileTag";
 import type {
   InteractionPresentationBinding,
   InteractionResponseController,
@@ -13,10 +12,9 @@ import type {
 import { parseAskUserInput } from "../lib/ask-user";
 import { isClientTool, toolSettled, toolUiKind } from "../lib/conversation-messages";
 import { parseToolOutcome } from "../lib/tool-outcome";
-import { useChatStore } from "../store/useChatStore";
 import { AskUserAnsweredCard } from "./AskUserAnsweredCard";
 import { AskUserToolCard } from "./AskUserToolCard";
-import type { MessageFileHost } from "./ChatFileTag";
+import type { MessageFileHost } from "./ChatFileLink";
 import { ChatSearchResults, searchResultKind } from "./ChatSearchResults";
 import { ChatSubagents } from "./ChatSubagents";
 import { ChatTerminalTool } from "./ChatTerminalTool";
@@ -145,22 +143,6 @@ export function ChatToolPart({
 
   const app = readMCPAppView(part);
   const outcome = parseToolOutcome(output);
-  const captureName =
-    toolName === "desktop__screenshot" ? "桌面截图" : toolName === "browser__screenshot" ? "浏览器截图" : null;
-  const capture =
-    captureName &&
-    part.state === "output-available" &&
-    !part.preliminary &&
-    outcome?.status === "completed" &&
-    outcome.data &&
-    typeof outcome.data === "object" &&
-    "imageDataUrl" in outcome.data
-      ? outcome.data.imageDataUrl
-      : null;
-  const image =
-    typeof capture === "string" && /^data:image\/(?:png|jpeg|webp);base64,[a-zA-Z0-9+/]+={0,2}$/u.test(capture)
-      ? capture
-      : null;
   const progress = readMCPProgress(part, outcome);
   const step =
     (toolName === "browser__code_mode" || toolName === "desktop__sequence") &&
@@ -177,16 +159,6 @@ export function ChatToolPart({
   const hasError = part.state === "output-error" || outputErrorReason !== null;
   return (
     <>
-      {image && captureName && conversationId && (
-        <FileTag
-          filename={captureName}
-          displayPath={captureName}
-          thumbnailUrl={image}
-          onOpen={() =>
-            useChatStore.getState().openImagePreview(conversationId, [{ inlineUrl: image, filename: captureName }], 0)
-          }
-        />
-      )}
       {app && <MCPAppView key={part.toolCallId} view={app} />}
       <ChatToolDisclosure part={part} settled={askUserInput !== null && interactionResponseState !== "idle"}>
         <ToolHeader
@@ -248,7 +220,7 @@ export function ChatToolPart({
             <>
               {input !== undefined ? <ToolJsonBlock value={input} /> : null}
               {input === undefined && rawInput !== undefined ? <ToolJsonBlock value={{ rawInput }} /> : null}
-              {output !== undefined && !image ? <ToolJsonBlock value={app ? app.resultFields : output} /> : null}
+              {output !== undefined ? <ToolJsonBlock value={app ? app.resultFields : output} /> : null}
             </>
           )}
         </ToolContent>

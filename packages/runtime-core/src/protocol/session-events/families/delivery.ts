@@ -29,7 +29,7 @@ export type DeliverySource =
   | { readonly turnInput: "follow-up" | "next-turn"; readonly targetTurnId: string }
   | (AgentMessageSource & { readonly turnInput: "follow-up"; readonly targetTurnId: string })
   | AgentMessageSource
-  | { readonly taskId: string; readonly callId: string }
+  | { readonly taskId: string; readonly callId: string; readonly publications?: readonly ImportedDataPart[] }
   | { readonly callback: string };
 
 /** The payload of `delivery.admitted`: the session accepted a delivery, with who sent it and from where. */
@@ -76,7 +76,7 @@ export interface ImportedFilePart {
 }
 
 /** Only the envelope belongs to the journal. The presentation owner validates its payload. */
-type ImportedDataPart = Required<DataUIPart<Record<string, JsonValue>>>;
+export type ImportedDataPart = Required<DataUIPart<Record<string, JsonValue>>>;
 
 const importedDataPart = conforming<ImportedDataPart>()(
   z.strictObject({
@@ -200,7 +200,7 @@ const deliverySource = conforming<DeliverySource>()(
       onBehalfOf: principal.optional(),
     }),
     z.strictObject({ turnInput: z.enum(["follow-up", "next-turn"]), targetTurnId: id }),
-    z.strictObject({ callId: id, taskId: id }),
+    z.strictObject({ callId: id, taskId: id, publications: z.array(importedDataPart).min(1).optional() }),
     z.strictObject({ callback: z.string() }),
   ]),
 );

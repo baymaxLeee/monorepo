@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,12 +7,19 @@ import { Readable, Writable } from "node:stream";
 
 import type { DesktopHost, DesktopProcess } from "@repo/desktop";
 
+import { publishWorkspaceScreenshot, type ScreenshotWorkspace } from "./screenshots";
+
 /** The worker owns the control process and transient refs. The user owns the Mac and its applications. */
 export class MacDesktopHost implements DesktopHost {
   constructor(
     private readonly directory: string,
+    private readonly scope: ScreenshotWorkspace,
     readonly permissionRequired: NonNullable<DesktopHost["permissionRequired"]>,
   ) {}
+
+  publishScreenshot(bytes: Uint8Array, signal: AbortSignal) {
+    return publishWorkspaceScreenshot(this.scope, { filename: "screenshot-" + randomUUID() + ".png", bytes }, signal);
+  }
 
   async start(signal: AbortSignal): Promise<DesktopProcess> {
     signal.throwIfAborted();

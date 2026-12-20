@@ -7,7 +7,7 @@ import {
 } from "@agent-browser/sandbox";
 import { z } from "zod";
 
-import { inlineScreenshot } from "./screenshot.js";
+import { screenshotImage, type ScreenshotPublication } from "./screenshot.js";
 import { AmbiguousTabsError, SharedTabs, webPage } from "./tabs.js";
 
 export interface BrowserTabEvents {
@@ -27,6 +27,7 @@ export interface BrowserProcess extends AgentBrowserMcpProcess {
 export interface BrowserSandbox {
   readonly headed?: boolean;
   start(signal: AbortSignal, options?: { isolated: boolean }): Promise<BrowserProcess>;
+  publishScreenshot(input: ScreenshotPublication, signal: AbortSignal): Promise<{ workspace_path: string }>;
   uploadFiles(files: string[], signal: AbortSignal): Promise<string[]>;
   dispose?(): Promise<void>;
 }
@@ -165,7 +166,9 @@ export class BrowserSession {
       const data = browserResult(name, result, this.process?.cdpEndpoint);
       // Launch metadata can contain the private WebSocket URL.
       if (this.tabs) delete data.lifecycle;
-      return name === "agent_browser_screenshot" ? inlineScreenshot(data, result.content) : data;
+      return name === "agent_browser_screenshot"
+        ? { _boundary: data._boundary, image: screenshotImage(result.content) }
+        : data;
     };
     let value: Record<string, unknown>;
     try {
@@ -185,7 +188,7 @@ export class BrowserSession {
       await invoke("agent_browser_tab_keep", { keep: "live" });
     }
     if (tool === "agent_browser_close") {
-      // The guest fences workspace edits while a process owns the browser.
+      // The guest fences updates to existing files while the browser is running.
       // Release the foreground server too, even if this turn continues.
       this.opened = false;
       await client.close().catch(() => undefined);

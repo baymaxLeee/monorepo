@@ -12,6 +12,7 @@ import { storageClient } from "../../clients/storage.js";
 import {
   deleteWorkspaceSessionFile,
   listSessionFiles,
+  listPublishedChildFiles,
   publishSessionFile,
   saveSessionFile,
 } from "../../persistence/session-files.js";
@@ -29,6 +30,7 @@ export interface CloudWorkspaceDependencies {
   asset: () => Pick<StorageClient, "upload" | "appendRevision" | "prepareClaim" | "activateClaim">;
   checkout: typeof readWorkspaceCheckout;
   files: typeof listSessionFiles;
+  childFiles: typeof listPublishedChildFiles;
   publish: typeof publishSessionFile;
   update: typeof saveSessionFile;
   delete: typeof deleteWorkspaceSessionFile;
@@ -39,6 +41,7 @@ const defaults: CloudWorkspaceDependencies = {
   asset: storageClient,
   checkout: readWorkspaceCheckout,
   files: listSessionFiles,
+  childFiles: listPublishedChildFiles,
   publish: publishSessionFile,
   update: saveSessionFile,
   delete: deleteWorkspaceSessionFile,
@@ -96,6 +99,7 @@ export async function persistCloudWorkspace(
   const baseline = new Map(files.map((file) => [file.workspace_path, file]));
   const livePaths = new Set<string>();
   let published: Map<string, Awaited<ReturnType<typeof listSessionFiles>>[number]> | undefined;
+  let children: typeof published;
   const summary: WorkspaceFinalizationSummary = {
     manifestSha256: createHash("sha256")
       .update(
@@ -184,19 +188,33 @@ export async function persistCloudWorkspace(
       );
     }
 
-    const body = await deps.sandbox().download(sandboxId, scope, entry.path);
+    // Delegated tools share this workspace. Reuse the exact bytes already
+    // claimed by a child, with an independent claim for the root owner.
+    children ??= new Map((await deps.childFiles(context.sessionId)).map((file) => [file.workspace_path, file]));
+    const child = children.get(workspacePath);
+    const reuse = child && child.sha256 === entry.sha256 && child.size === entry.size ? child : undefined;
     const filename = workspacePath.split("/").at(-1) ?? "file";
     const idempotencyKey = createHash("sha256")
       .update(`${context.runId}:workspace-create:${workspacePath}:${entry.sha256}`)
       .digest("hex");
+    const body = reuse ? undefined : await deps.sandbox().download(sandboxId, scope, entry.path);
     try {
-      const asset = await deps.asset().upload({
-        filename,
-        mediaType: workspaceMediaType(filename),
-        category: "sandbox-workspace",
-        body,
-        idempotencyKey,
-      });
+      const asset = reuse
+        ? {
+            assetId: reuse.asset_id,
+            revisionId: reuse.revision_id,
+            filename: reuse.filename,
+            mediaType: reuse.mime_type,
+            sizeBytes: reuse.size,
+            sha256: reuse.sha256,
+          }
+        : await deps.asset().upload({
+            filename,
+            mediaType: workspaceMediaType(filename),
+            category: "sandbox-workspace",
+            body: body!,
+            idempotencyKey,
+          });
       verifySnapshot(entry, asset);
       await deps.publish({
         sessionId: context.sessionId,
@@ -216,7 +234,7 @@ export async function persistCloudWorkspace(
       });
       summary.created += 1;
     } finally {
-      if (!body.locked) await body.cancel().catch(() => {});
+      if (body && !body.locked) await body.cancel().catch(() => {});
     }
   }
 

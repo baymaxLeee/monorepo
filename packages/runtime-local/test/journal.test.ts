@@ -489,7 +489,7 @@ it("commits one canonical Session line and every projection atomically", async (
           turnId: "turn-1",
           modelRunId: "run-1",
           authorizationMode: "ask-for-approval",
-          environment: { location: "local" },
+          environment: { id: "test" },
           callId: "call-1",
           tool: { name: "write_file", catalogRevision: "catalog-1" },
           inputDigest: canonicalDigest({ path: "a.txt" }),

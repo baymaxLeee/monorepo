@@ -11,6 +11,7 @@ import type { ExecutionEnvironment } from "../../context/environment.js";
 import { sessionModelHistoryDigest } from "../../harness/messages.js";
 import { runTrackedPolicyReview } from "../../harness/session-machine/context-execution.js";
 import type { RuntimeTurnAttemptOwnership } from "../../hosts/fenced/storage.js";
+import { turnPublications } from "../../hosts/runtime/transcript.js";
 import { SessionUIStream } from "../../hosts/runtime/ui-message-stream.js";
 import { canonicalDigest } from "../../protocol/canonical.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
@@ -240,6 +241,7 @@ export class ActiveTurn implements SessionHostPorts {
     const generation = await this.#boundary(before, view, catalog.digest);
     signal.throwIfAborted();
     return prepareModelCall({
+      publishedFiles: turnPublications(view, this.owner.turnId).map(({ data }) => data),
       sessionId: this.session.sessionId,
       turnId: this.owner.turnId,
       stepNumber,

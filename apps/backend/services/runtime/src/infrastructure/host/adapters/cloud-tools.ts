@@ -16,7 +16,6 @@ import { requireRunSandbox } from "./cloud-sandbox.js";
 
 export const CLOUD_EXECUTION_ENVIRONMENT = {
   id: "cloud",
-  location: "cloud",
   workspace: {
     root: "/workspace",
     access: "read-write",
@@ -26,7 +25,10 @@ export const CLOUD_EXECUTION_ENVIRONMENT = {
   },
   network: { access: "restricted", protocols: ["http", "https"] },
   process: { shell: true, lifetime: "turn", backgroundServices: "turn-scoped" },
-  deliverables: "session-file",
+  guidance: {
+    delivery:
+      "Use upload_artifacts for deliverables you link in this reply, including requested unchanged files from earlier turns. Skip unchanged files already published in this turn. Only link successful results, e.g. [Report](/workspace/work/final%20report.md).",
+  },
   permissions: { profileId: ":workspace", enforcement: "managed", authorizationMode: "ask-for-approval" },
 } as const satisfies ExecutionEnvironment;
 

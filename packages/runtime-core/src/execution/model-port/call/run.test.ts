@@ -32,6 +32,7 @@ test("preserves the provider stream error instead of replacing it with a missing
         tools: {},
       },
       messages: [{ role: "user", content: "hello" }],
+      publishedFiles: [],
       signal,
       publishChunk: (chunk) => assert.notEqual(chunk.type, "error"),
       onOutput: () => undefined,
@@ -123,6 +124,7 @@ for (const rounds of [0, 1, 2, "completed after approval"] as const)
       },
       pendingProviderCallIds,
       messages: appendWorkspaceChangeEvent(messages, ["notes.txt"], pendingProviderCallIds),
+      publishedFiles: [{ workspace_path: "/work/report.md", media_type: "text/markdown" }],
       trailingUserNote: "length continuation",
       signal,
       publishChunk() {},
@@ -140,5 +142,56 @@ for (const rounds of [0, 1, 2, "completed after approval"] as const)
     }
     assert.ok(captured.indexOf("length continuation") < captured.indexOf("initial"));
     assert.ok(captured.indexOf("initial") < captured.indexOf("notes.txt"));
-    assert.ok(captured.indexOf("notes.txt") < captured.indexOf("server"));
+    assert.ok(captured.indexOf("notes.txt") < captured.indexOf("report.md"));
+    assert.ok(captured.indexOf("report.md") < captured.indexOf("server"));
   });
+
+test("published destinations fit the remaining budget and leave room for output", async () => {
+  const signal = new AbortController().signal;
+  const files = Array.from({ length: 100 }, (_, i) => ({
+    media_type: "text/markdown",
+    workspace_path: "报告/报告/" + "文".repeat(74) + i + ".md",
+  }));
+  const seen = new Error("captured");
+  for (const inputTokens of [0, 28000, 29490]) {
+    let prompt = "";
+    let maxOutputTokens: number | undefined;
+    await assert.rejects(
+      executeSessionModelRun({
+        sessionId: "s",
+        turnId: "t",
+        stepNumber: 1,
+        inputTokens,
+        contextLimits: { contextWindow: 32768, maxOutputTokens: 8192 },
+        retry: createModelStreamRetryPolicy({ signal, emit() {} }),
+        rootOnlyToolNames: [],
+        takenCallIds: [],
+        pendingProviderCallIds: new Set(),
+        modelRun: {
+          model: new MockLanguageModelV4({
+            doStream: async (request) => {
+              prompt = JSON.stringify(request.prompt);
+              maxOutputTokens = request.maxOutputTokens;
+              throw seen;
+            },
+          }),
+          tools: {},
+        },
+        messages: [{ role: "user", content: "Report" }],
+        publishedFiles: files,
+        signal,
+        publishChunk() {},
+        onOutput() {},
+      }),
+      (e) => e === seen,
+    );
+    if (inputTokens === 28000) assert.ok(maxOutputTokens && maxOutputTokens < 32768 - inputTokens);
+    if (inputTokens === 29490) assert.doesNotMatch(prompt, /published_files/);
+    else {
+      assert.match(prompt, /published_files/);
+      const links = prompt.match(/\[file\]\([^)]*\.md\)/gu) ?? [];
+      assert.ok(links.length > 0 && links.length < files.length);
+      assert.ok(links.at(-1)?.endsWith("99.md)"));
+    }
+  }
+});

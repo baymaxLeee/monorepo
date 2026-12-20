@@ -45,8 +45,12 @@ export class PrintMode implements SessionMode {
   }
   onHistory(message: SessionMessage) {
     const text = messageText(message.parts, false);
-    if (text)
-      this.print({ type: "history", id: message.id, role: message.role, text }, message.role + "> " + text + "\n");
+    const files = message.parts.filter((part) => part.type === "data-file");
+    if (text || (this.json && files.length))
+      this.print(
+        { type: "history", id: message.id, role: message.role, text, ...(files.length && { files }) },
+        message.role + "> " + text + "\n",
+      );
   }
   onBinding(binding: LocalInteractionBinding, input: unknown) {
     if (binding.status !== "open") return;
@@ -66,6 +70,7 @@ export class PrintMode implements SessionMode {
   onChunk(chunk: SessionChunk) {
     if (chunk.type === "tool-input-start") this.print(chunk, "\nTool " + chunk.toolName + "\n", true);
     else if (chunk.type === "text-delta") this.print(chunk, chunk.delta);
+    else if (chunk.type === "data-file" && this.json) this.print(chunk, "");
     else if (chunk.type === "data-context-compaction") {
       const { state } = chunk.data as { state: string };
       this.print(chunk, state === "started" ? "Compacting context\n" : "Context compacted\n", true);

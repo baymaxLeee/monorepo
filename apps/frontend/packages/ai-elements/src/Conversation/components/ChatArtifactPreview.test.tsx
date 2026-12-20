@@ -2,6 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useStorageResource } from "../hooks/useStorageResource";
+import { reportImageLoader, reportImages, workspaceReportImageLoader } from "../lib/report-images";
 import { ChatArtifactPreview } from "./ChatArtifactPreview";
 
 vi.mock("../hooks/useStorageResource", () => ({ useStorageResource: vi.fn() }));
@@ -103,4 +104,92 @@ describe("conversation artifact rendering", () => {
     expect(container.querySelector(".cm-content")?.textContent).toContain("original source");
     expect(container.querySelector(".cm-content")?.getAttribute("aria-readonly")).toBe("true");
   });
+});
+
+const capture = { file_id: "shot", workspace_path: "screenshots/view.png", etag: "1", media_type: "image/png" };
+const image = () => Promise.resolve(new Blob(["png"], { type: "image/png" }));
+
+it("does not reopen a withdrawn or ambiguous image as an unregistered report resource", async () => {
+  const path = "reports/report.html";
+  const report = reportImages(path, { paths: new Map([["reports/old.png", null]]), items: [], names: new Map() });
+  const read = vi.fn(image);
+  const load = workspaceReportImageLoader(path, report, read);
+  expect(await load("./old.png")).toBe("");
+  expect(read).not.toHaveBeenCalled();
+});
+
+it("checks each relative image reference before reusing its cached bytes", async () => {
+  const read = vi.fn(image);
+  const load = workspaceReportImageLoader("/project/reports/report.md", undefined, read);
+  expect(await load("./shots/panel.png")).toBe("data:image/png;base64,cG5n");
+  expect(await load("shots/panel.png")).toBe("data:image/png;base64,cG5n");
+  for (const path of [
+    "/project/reports/shots/panel.png",
+    "../reports/shots/panel.png",
+    "shots/%2e%2e/%2e%2e/private.png",
+    "%2eprivate/info.png",
+    "shots%2fpanel.png",
+    "file:///project/reports/shots/panel.png",
+    "data:image/svg+xml;base64,AAAA",
+  ])
+    expect(await load(path)).toBe("");
+  expect(await load("data:image/png;base64,cG5n")).toBe("data:image/png;base64,cG5n");
+  expect(read).toHaveBeenCalledExactlyOnceWith("/project/reports/shots/panel.png");
+});
+
+it("resolves a relative Markdown image in the editor without replacing the source path", async () => {
+  const read = vi.fn(image);
+  const load = reportImageLoader({ path: "reports/review.md", images: [capture] }, read);
+  render(
+    <ChatArtifactPreview
+      title="Review"
+      filename="review.md"
+      content="![Evidence](../screenshots/view.png)"
+      imageLoader={load}
+    />,
+  );
+  await waitFor(() => expect(screen.getByAltText("Evidence").getAttribute("src")).toBe("data:image/png;base64,cG5n"));
+  expect(read).toHaveBeenCalledExactlyOnceWith(capture);
+});
+
+it("embeds only published raster images in a static HTML preview, without exposing a capability", async () => {
+  const read = vi.fn(image);
+  const file = { ...capture, workspace_path: "/workspace/work/screenshots/view.png" };
+  const load = reportImageLoader({ path: "/workspace/work/report.html", images: [file] }, read);
+  render(
+    <ChatArtifactPreview
+      title="Evidence"
+      filename="report.html"
+      imageLoader={load}
+      content={
+        '<base href="https://example.test"><img src="./screenshots/view.png" srcset="alternate"><img src="/workspace/work/screenshots/view.png"><img src="secret.png"><script>fetch("/")</script>'
+      }
+    />,
+  );
+  const frame = await screen.findByTitle("Evidence");
+  expect(frame.getAttribute("sandbox")).toBe("");
+  const doc = frame.getAttribute("srcdoc")!;
+  expect(doc.match(/data:image\/png;base64,cG5n/gu)).toHaveLength(2);
+  expect(doc).toContain("default-src 'none'");
+  expect(doc).not.toMatch(/secret.png|srcset|<base/u);
+  expect(read).toHaveBeenCalledExactlyOnceWith(file);
+});
+
+it("does not read paths outside the reply or fall back to remote and local resources on error", async () => {
+  const read = vi.fn().mockRejectedValue(new Error("expired"));
+  const load = reportImageLoader({ path: "report.md", images: [capture] }, read);
+  for (const path of [
+    "../screenshots/view.png",
+    "/screenshots/view.png",
+    "//screenshots/view.png",
+    "screenshots%2fview.png",
+    "file:///private",
+    "https://example.test/view.png",
+    "screenshots/view.png#foo",
+    "other/view.png",
+  ])
+    expect(await load(path)).toBe("");
+  expect(read).not.toHaveBeenCalled();
+  expect(await load("screenshots/view.png")).toBe("");
+  expect(read).toHaveBeenCalledExactlyOnceWith(capture);
 });

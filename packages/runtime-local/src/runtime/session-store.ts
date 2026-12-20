@@ -251,7 +251,6 @@ export class LocalSessionStore {
     const allTurns = Object.values(view.turns).sort((a, b) => a.introducedAt - b.introducedAt);
     const turns = selectedTurns(view);
     const messages = projectSessionUIMessages(view, {
-      localWorkspaceRoot: host.workspace,
       providerForRevision: (revision) => this.journal.settings(id, revision).providerId,
       resolveUserFileUrl: (part) => (part.ref ? pathToFileURL(part.ref).href : undefined),
     });

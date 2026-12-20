@@ -1,4 +1,4 @@
-export { importedSessionHistory } from "./hosts/runtime/history.js";
+export { delegatedPublicationIds, importedSessionHistory } from "./hosts/runtime/history.js";
 export { importSessionFork } from "./execution/session/pending-history.js";
 export { SessionUIStream } from "./hosts/runtime/ui-message-stream.js";
 export { ActiveStreamProjection } from "./hosts/runtime/active-stream.js";
@@ -36,7 +36,7 @@ export { prepareTurnInstructions, type InstructionRecoveryBoundary } from "./con
 export { buildAgentToolRouter, createPortableToolRegistry } from "./tools/core/catalog.js";
 export type { AgentToolManifest } from "./tools/core/types.js";
 export { ToolBlockedError, isToolOutcome, toolOutcomeData } from "./tools/core/outcome.js";
-export { createUploadArtifactsTool, localWorkspaceFile, workspaceMediaType } from "./tools/publication/artifacts.js";
+export { createUploadArtifactsTool, workspaceMediaType } from "./tools/publication/artifacts.js";
 export type { SkillFileResource, SkillSource, SkillSourceEntry } from "./tools/skills/loader.js";
 export type { AgentToolPort } from "./tools/delegation/agent-tools.js";
 export {

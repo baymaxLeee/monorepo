@@ -36,24 +36,16 @@ export class DelegatedStreams {
     const subscriptionId = randomUUID();
     const controller = new AbortController();
     const stored = this.store.has(childSessionId);
-    const projectionOptions = {
-      localWorkspaceRoot: this.store.snapshot(stored ? childSessionId : parentSessionId).workspace,
-    };
     const initialFrame = projectDelegatedTaskStreamFrame(
       childSessionId,
       stored ? this.journal.loadProjection(childSessionId) : null,
-      projectionOptions,
     );
     if (initialFrame.status === "ended") return { subscriptionId, frame: initialFrame };
     const done = (async () => {
       try {
         for await (const _line of this.journal.subscribe(childSessionId, initialFrame.cursor, controller.signal)) {
           if (controller.signal.aborted) break;
-          const frame = projectDelegatedTaskStreamFrame(
-            childSessionId,
-            this.journal.loadProjection(childSessionId),
-            projectionOptions,
-          );
+          const frame = projectDelegatedTaskStreamFrame(childSessionId, this.journal.loadProjection(childSessionId));
           this.options.emit({
             type: "delegated-task-stream",
             subscriptionId,

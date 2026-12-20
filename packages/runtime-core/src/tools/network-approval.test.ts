@@ -113,7 +113,6 @@ async function networkFixture(mode: "ask-for-approval" | "risk-based-approval") 
   );
   const environment = {
     id: "environment",
-    location: "local" as const,
     workspace: {
       root: "/workspace",
       access: "read-write" as const,
@@ -123,7 +122,7 @@ async function networkFixture(mode: "ask-for-approval" | "risk-based-approval") 
     },
     network: { access: "restricted" as const, protocols: ["http" as const, "https" as const] },
     process: { shell: true, lifetime: "turn" as const, backgroundServices: "unsupported" as const },
-    deliverables: "workspace-reference" as const,
+    guidance: { delivery: "Use workspace links." },
     permissions: {
       profileId: ":workspace",
       enforcement: "managed" as const,

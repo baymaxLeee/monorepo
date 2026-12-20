@@ -22,7 +22,7 @@ import { getErrorMessage, randomId } from "@repo/shared";
 import type { DesktopBridge, LocalSessionSnapshot } from "@repo/shared/desktop";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { selectLocalArtifact, useLocalArtifact } from "../../stores/useLocalArtifact";
+import { type LocalArtifact, selectLocalArtifact, useLocalArtifact } from "../../stores/useLocalArtifact";
 import { localSessionState } from "./local-session-state";
 import { localPromptMessageParts, localUIMessageParts } from "./local-user-message";
 import { LocalComposerEndControls, LocalComposerStartControls } from "./LocalComposerControls";
@@ -205,13 +205,13 @@ export function LocalSession({
     [bridge, initial.id],
   );
   const openWorkspaceFile = useCallback(
-    (path: string) => {
+    (path: string, report?: LocalArtifact["report"]) => {
       if (/\.(?:avif|bmp|gif|ico|jpe?g|png|svg|webp)$/iu.test(path)) {
         useChatStore
           .getState()
           .openImagePreview(initial.id, [{ workspacePath: path, filename: path.split(/[\\/]/u).at(-1) }], 0);
       } else {
-        void selectLocalArtifact({ sessionId: initial.id, path });
+        void selectLocalArtifact({ sessionId: initial.id, path, report });
       }
     },
     [initial.id],

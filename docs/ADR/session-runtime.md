@@ -116,7 +116,7 @@ workspace 是 Session 的持久文件状态，guest 是临时计算资源。物�
 
 [TurnStep.run](../../packages/runtime-core/src/execution/session/turn-step.ts)区分两种等待。等待子任务或已绑定工作区时，当前 owner 保留执行权并等待 journal 推进。[本地宿主](../../packages/runtime-local/src/runtime/local-kernel-host.ts)始终按已绑定处理。云端尚未绑定工作区且等待交互时，[parkTurnAttempt](../../apps/backend/services/runtime/src/infrastructure/persistence/physical.ts)核对日志位置和执行权，保存恢复边界并将物理 attempt 置为 waiting。位置已变化则重新决策。
 
-响应提交给 source Session。仍在线的 owner 从原 attempt 继续。已挂起的 Turn 由新 attempt 从持久边界恢复。子任务结果按 mailbox 关系投递给 parent。接管时旧进程的执行权必须失效，不能沿用旧进程句柄。
+响应提交给 source Session。仍在线的 owner 从原 attempt 继续。已挂起的 Turn 由新 attempt 从持久边界恢复。子任务结果按 mailbox 关系投递给 parent。成功任务的文字仍由子会话主动发送。文件更新随 `task.idled` 一次入账，只有 `delivery.consumed` 才把引用带入父级回复。纯文件更新不触发模型续跑。父级分支按[文件快照规则](editable-conversation-files.md#分支引用与回收)绑定所选历史中的子任务文件。接管时旧进程的执行权必须失效，不能沿用旧进程句柄。
 
 Cloud 的 `session_turn_sandbox_executions` 区分进程执行权和环境存续期。父任务退出或失租时，只要会话树内仍有运行中的 assignment 或尚未释放的环境成员，根记录就从 `active` 进入 `detaching`。guest 确认只回收该执行者的进程后进入 `detached`。已派发但尚未使用工具的子会话也能加入原代际。最后一个成员释放且所有 assignment 已结算后，`reconcileSandboxExecutions` 才把根记录推进到 `finalizing`。该记录进入 `released` 前不能给根 Session 分配下一代。失租不会续期旧执行者，也不延长 guest 的硬期限。
 

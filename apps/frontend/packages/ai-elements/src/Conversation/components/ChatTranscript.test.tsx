@@ -367,6 +367,52 @@ test("a shorter viewport follows the pinned end but leaves a reader in history a
   }
 });
 
+test("the active reply only shows screenshots referenced in prose until the composer leaves running mode", () => {
+  const captures = ["a", "b"].map((id) => {
+    const filename = "screenshot-" + id + ".png";
+    return {
+      type: "data-file" as const,
+      id: id.repeat(32),
+      data: {
+        file_id: id.repeat(32),
+        filename,
+        title: filename,
+        workspace_path: "screenshots/" + filename,
+        media_type: "image/png",
+        etag: '"' + id.repeat(32) + '"',
+        updated: false,
+      },
+    };
+  });
+  const parts: ChatUIMessage["parts"] = [
+    ...captures,
+    { type: "text", text: "检查完成，见![界面证据](./screenshots/screenshot-a.png)。" },
+  ];
+  const reply: ChatUIMessage = { id: "reply", role: "assistant", metadata: { status: "completed" }, parts };
+  function transcript(message: ChatUIMessage, status: "streaming" | "ready", runActive: boolean) {
+    return (
+      <ChatTranscript
+        conversationId="chat"
+        messages={[message]}
+        status={status}
+        runActive={runActive}
+        loading={false}
+        branches={[]}
+        onOpenWorkspaceFile={vi.fn()}
+      />
+    );
+  }
+  const links = () => screen.getAllByRole("button", { name: /^打开文件/ }).map((button) => button.textContent);
+  const view = renderTranscript(transcript({ ...reply, metadata: { status: "streaming" } }, "streaming", true));
+  expect(links()).toEqual(["界面证据"]);
+  view.rerender(transcript(reply, "streaming", false));
+  expect(links()).toEqual(["界面证据"]);
+  view.rerender(transcript(reply, "ready", true));
+  expect(links()).toEqual(["界面证据"]);
+  view.rerender(transcript(reply, "ready", false));
+  expect(links()).toEqual(["screenshot-b.png", "界面证据"]);
+});
+
 test("a settled turn folds its intermediate steps, keeping all final text and one duration", async () => {
   function transcript(status: "streaming" | "failed" | "cancelled" | "completed") {
     const message: ChatUIMessage = {

@@ -1394,6 +1394,18 @@ it("folds the completed turn once across steps and keeps the result and its file
       etag: '"' + "a".repeat(32) + '"',
     },
   };
+  const shot = {
+    ...file,
+    id: "b".repeat(32),
+    data: {
+      ...file.data,
+      file_id: "b".repeat(32),
+      filename: "view.png",
+      title: "view",
+      workspace_path: "screenshots/view.png",
+      media_type: "image/png",
+    },
+  };
   const user = { id: "question", role: "user" as const, parts: [{ type: "text" as const, text: "整理出行清单" }] };
   const command = { toolName: "bash", toolCallId: "a", input: { command: "pwd" } };
   const result = { ok: true, status: "completed", data: { exit_code: 0, output: "当前目录" } };
@@ -1403,7 +1415,14 @@ it("folds the completed turn once across steps and keeps the result and its file
     { type: "tool-input-available" as const, ...command },
     { type: "tool-output-available" as const, toolCallId: "a", output: result },
     file,
+    shot,
+    { ...file, id: "c".repeat(32), data: { ...file.data, file_id: "c".repeat(32), workspace_path: "draft.md" } },
     { type: "start-step" as const },
+    {
+      ...file,
+      id: "c".repeat(32),
+      data: { ...file.data, file_id: "c".repeat(32), workspace_path: "draft.md", deleted: true },
+    },
     { type: "text-delta" as const, id: "notes", delta: "下一步生成清单" },
     { type: "text-end" as const, id: "notes" },
     { type: "start-step" as const },
@@ -1415,6 +1434,7 @@ it("folds the completed turn once across steps and keeps the result and its file
     segment: { id: "live", nextIndex: chunks.length, chunks },
   });
   expect(read()).toContain("先查看目录");
+  expect(read()).not.toContain("screenshots/view.png");
   expect(read()).toContain("pwd");
   expect(read()).not.toContain("Steps");
   output.receive({
@@ -1432,6 +1452,8 @@ it("folds the completed turn once across steps and keeps the result and its file
   expect(folded).toContain("清单已完成");
   expect(folded).toContain("路线.md");
   expect(folded).not.toMatch(/查看目录|pwd|下一步/);
+  expect(folded).toContain("screenshots/view.png");
+  expect(folded).not.toContain("draft.md");
   expect(ui.chatContainer.lastReply).toBe("清单已完成");
   key("\x0f");
   expect(read()).toContain("pwd");
@@ -1456,6 +1478,7 @@ it("folds the completed turn once across steps and keeps the result and its file
             { type: "text", text: "先查看目录" },
             { type: "dynamic-tool", ...command, state: "output-available", output: result },
             file,
+            shot,
             { type: "step-start" },
             { type: "text", text: "下一步生成清单" },
             { type: "step-start" },
@@ -1467,6 +1490,7 @@ it("folds the completed turn once across steps and keeps the result and its file
     segment: null,
   });
   expect(replay.read()).toBe(folded);
+  expect(replay.ui.chatContainer.lastReply).toBe(ui.chatContainer.lastReply);
   replay.key("\x0f");
   expect(replay.read()).toContain("pwd");
 });

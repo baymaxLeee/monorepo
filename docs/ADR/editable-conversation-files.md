@@ -134,13 +134,19 @@ Claim intent 的 generation 随内容切换递增并绑定同 Asset 的新精确
 
 HTML iframe 预览最近一次保存成功的原文件；源码草稿不自动注入宿主页，也不新增草稿脚本执行环境。保存成功重新解析当前 revision 并续签 URL，保持现有 CSP/iframe 隔离、资源加载与下载规则。切换预览不等于保存。
 
+打开 Markdown 或 HTML 报告后，[图片解析器](../../apps/frontend/packages/ai-elements/src/Conversation/lib/report-images.ts)按报告目录解析图片地址。文件面板只接收宿主提供的图片加载函数。两端支持 PNG、JPEG、WebP 和 GIF。
+
+- 云端按当前消息中路径唯一的已发布文件 ID 和版本读取，支持报告相对路径和已发布的工作区绝对路径。
+- [Desktop](../../apps/frontend/apps/chat/src/components/LocalFileArtifactPanel.tsx)通过当前会话读取工作区文件。报告目录及子目录中的相对图片可以是前几轮截图的改名副本，无需再次发布。未发布的图片不能使用绝对路径、隐藏路径或向上跳出报告目录。目录外的图片需命中当前消息的发布记录。已撤回或有歧义的路径不能通过目录内的相对引用重新打开。
+- 每个引用先检查路径再复用图片。Markdown 编辑器保留原始路径。只移动光标时，编辑器为末尾图片补出的空段落不计入草稿修改。解析配图的 HTML 预览用静态沙箱和内容安全策略隔离脚本与外部请求，只有预览副本包含图片数据。授权地址和图像编码不写回源文件。复制报告时保留图片的相对目录结构。见 [Markdown 保存测试](../../apps/frontend/packages/ai-elements/src/Conversation/components/ConversationMarkdownEditor.test.tsx)和 [Desktop 预览测试](../../apps/frontend/apps/chat/src/components/LocalFileArtifactPanel.test.tsx)。
+
 CodeEditor 保存原始文本，不做 JSON parse/stringify 或默认格式化；支持的编码须明确，不能用替换字符静默解码后覆盖原件。Markdown 使用已有 MarkdownEditor，初始化和外部赋值不触发保存；实际编辑才更新草稿。源码回退只依据首次加载的原文判断，不随输入或保存响应自动切换编辑器。编辑器支持的下划线 `<u>` 保持富文本编辑，包括保存后重新打开；其他原始 HTML 使用源码回退以免解析丢失标签。用户可显式切换源码。保真测试覆盖代码围栏、链接和表格。
 
 保存成功刷新文件详情、列表/卡片元数据、预览和下载缓存。历史消息中的 file_id 仍打开当前文件；历史工具结果记录当时操作事实，不批量改写旧消息。其他标签页不要求实时同步，重新聚焦/打开可刷新，旧编辑页由 CAS 防止覆盖。优先复用现有工具完成事件和查询失效，不另建一条 SSE；确需新增 stream 字段时遵守 [stream contract](../../schemas/streaming/chat-uimessage-stream.md)。
 
 ## 分支、引用与回收
 
-[云端会话分叉](../../apps/backend/services/runtime/src/infrastructure/persistence/session-fork.ts)为每个文件创建独立的 file_id、ETag 和强 Claim 意图，引用分支时的精确 Asset/revision，共享不可变字节。原生附件、消息里的 `data-file` 和历史工具结果中的发布引用都改指分支自己的文件。再次分叉也只从当前分支绑定文件。任一所需文件缺失时整笔事务回滚。分支随后可向共享 Asset 追加 revision，但仅更新本分支的 Runtime 引用；另一分支不得跟随 Storage head。用户另存为与会话 fork 是不同操作，前者创建新 Asset，后者保留既有快照共享。
+[云端会话分叉](../../apps/backend/services/runtime/src/infrastructure/persistence/session-fork.ts)为每个文件创建独立的 file_id、ETag 和强 Claim 意图，引用分支时的精确 Asset/revision，共享不可变字节。原生附件、消息里的 `data-file` 和历史工具结果中的发布引用都改指分支自己的文件。子任务文件只从所选历史中已经消费的交付取 ID，并校验唯一的任务归属和仍匹配的发布版本。若工作区路径、Asset 和 revision 全部匹配，就复用根文件的分支副本。否则为子任务的发布版本创建独立的文件和强 Claim，沿用 `workspace_state=deleted` 表示该版本不占工作区路径。历史仍可按 ID 访问，不会覆盖工作区的新内容。再次分叉也只从当前分支绑定文件。任一所需文件缺失时整笔事务回滚。分支随后可向共享 Asset 追加 revision，但仅更新本分支的 Runtime 引用；另一分支不得跟随 Storage head。用户另存为与会话 fork 是不同操作，前者创建新 Asset，后者保留既有快照共享。
 
 首期明确沿用现有 **Asset 级回收**：只要 Asset 仍有阻塞 Claim，其 revisions 均保留；旧 revision 以及上传完成但未赢得 Runtime CAS 的 revision 不立即删除。整个 Asset 无保留引用、upload lease 到期并满足保留窗口后，再按现有 fencing 与共享 Blob 检查回收。首期不顺带引入 revision 级 GC。
 

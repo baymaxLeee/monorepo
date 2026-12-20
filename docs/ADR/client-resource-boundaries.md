@@ -83,6 +83,8 @@ flowchart LR
 
 [Desktop 启动](../../apps/desktop/electron/embedded-platform.ts)按 [Electron 的启动方式](https://www.electronjs.org/docs/latest/api/process#processdefaultapp-readonly)确定站点来源。`just app` 只启动 Desktop，与 CLI 共用[平台配置](single-sign-on.md#用户切换入口时会发生什么)。本机开发环境由 `just dev` 独立管理。[安装包](../../apps/desktop/scripts/package.mjs)从 `app://platform` 读取内置页面，浏览器授权、凭据分区与 API 使用包内同一个固定站点。缺失或无效的包内配置会阻止启动，避免意外接入开发站点。
 
+[主进程](../../apps/desktop/electron/main.ts)在 Electron 就绪前注册支持 Fetch 和 CORS 的 `app` 协议。开发时页面跨源读取本机图片，仅 `app://platform/__desktop_preview__/` 下的临时预览地址对本次启动的页面来源返回跨域许可，不携带凭据。主进程核对请求来源和[文件身份](../../apps/desktop/electron/local-preview.ts)。安装包内置页面同源读取。见[来源测试](../../apps/desktop/test/embedded-platform.test.ts)和 [Electron 图片解码测试](../../apps/desktop/test/electron-smoke.mjs)。
+
 CLI 的 [npm 包名](../../apps/cli/package.json)为 `@comer-ai/cli`，命令为 `comer`。本地开发用 `just install-cli` 将 `~/.local/bin/comer` 链接到构建产物。`just cli-package` 在[独立临时目录](../../apps/cli/scripts/package.mjs)复用相同构建，生成限定 macOS 和当前 CPU 架构的 npm 压缩包。安装包自带运行时，安装时无需下载内部 workspace 依赖。
 
 CLI 与 Desktop 各自产出完整的本地执行资源。[CLI 构建](../../apps/cli/scripts/build.mjs)将当前 macOS 架构的原生剪贴板组件随独立 Node 发行，终端按需加载，脚本命令不读取系统剪贴板。安装路径、启动顺序、窗口和进程 ID 不参与会话寻址。两端可以分别发布、更新和卸载。客户端版本可不同，共用运行中的宿主要求[本地协议](../../schemas/desktop/app-server.ts)版本一致。[本机宿主](local-app-server.md#冷启动和排他)在持锁期间独立保留工作进程需要的文件。

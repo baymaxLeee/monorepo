@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { defineAgentTool } from "../core/manifest.js";
 import { normalizeToolIssue, toolCompleted, toolFailed, toolPartial } from "../core/outcome.js";
+import type { WorkspaceFileUpdate } from "../publication/artifacts.js";
 import { parseApplyPatch } from "./patch/parser.js";
 
 const applyPatchGrammar = String.raw`start: begin_patch hunk+ end_patch
@@ -43,11 +44,16 @@ export interface AppliedFileChange {
 }
 export interface ApplyPatchResult {
   changes: AppliedFileChange[];
+  files?: WorkspaceFileUpdate[];
   affected: Array<Pick<AppliedFileChange, "type" | "path">>;
 }
 
 export function createApplyPatchTool(
-  run: (input: string, options: ToolExecutionOptions<unknown>) => Promise<ApplyPatchResult>,
+  run: (
+    input: string,
+    options: ToolExecutionOptions<unknown>,
+    commit: (change: AppliedFileChange, files?: WorkspaceFileUpdate[]) => void,
+  ) => Promise<ApplyPatchResult["affected"]>,
 ) {
   return defineAgentTool(
     "apply_patch",
@@ -68,22 +74,24 @@ export function createApplyPatchTool(
           ].join("\n"),
         }),
         execute: async (input, options) => {
+          const changes: AppliedFileChange[] = [];
+          const files: WorkspaceFileUpdate[] = [];
+          const committed = () => ({ changes, ...(files.length && { files }) });
           try {
-            const result = await run(input, options);
-            return toolCompleted(result);
+            const affected = await run(input, options, (change, published) => {
+              changes.push(change);
+              if (published) files.push(...published);
+            });
+            return toolCompleted({ ...committed(), affected });
           } catch (error) {
-            const changes =
-              error && typeof error === "object" && "changes" in error
-                ? (error as { changes: AppliedFileChange[] }).changes
-                : [];
             const issue = normalizeToolIssue(error, { source: "apply_patch" });
-            return changes.length > 0 ? toolPartial({ changes }, issue) : toolFailed(issue);
+            return changes.length > 0 ? toolPartial(committed(), issue) : toolFailed(issue);
           }
         },
       }),
       inputSchema: patchInputSchema,
     },
-    { capability: "files", effect: "write", trust: "private-untrusted", execution: "inline" },
+    { capability: "files", effect: "write", trust: "private-untrusted", execution: "inline", uiKind: "artifact" },
     {
       summary: "Apply targeted multi-file text changes with path preflight and partial-commit reporting.",
       prerequisites: ["Read relevant existing files before constructing update or delete actions."],

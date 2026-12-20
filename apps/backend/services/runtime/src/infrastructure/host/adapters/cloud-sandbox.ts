@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 
+import type { ScreenshotPublication } from "@repo/browser";
 import {
   type CommandOutputMetadata,
   type SandboxAttempt,
@@ -23,7 +24,7 @@ import type { SandboxProcess } from "#runtime/transport";
 
 import type { ArtifactToolContext } from "../../../application/agent/tools/context.js";
 import type { SessionFile } from "../../../application/session-file.js";
-import { ATTACHMENT_ROOT, isValidWorkspacePath } from "../../../application/workspace-paths.js";
+import { ATTACHMENT_ROOT, isValidWorkspacePath, workspaceFilename } from "../../../application/workspace-paths.js";
 import { sandboxClient } from "../../clients/sandbox.js";
 import type { RuntimeSandboxAdapter, SandboxScope } from "../../clients/sandbox.js";
 import { storageClient, type StorageClient } from "../../clients/storage.js";
@@ -31,6 +32,7 @@ import { logger } from "../../observability/logger.js";
 import {
   deleteWorkspaceSessionFile,
   listSessionFiles,
+  listPublishedChildFiles,
   publishSessionFile,
   saveSessionFile,
 } from "../../persistence/session-files.js";
@@ -59,6 +61,7 @@ export interface SandboxDependencies {
   >;
   asset: () => Pick<StorageClient, "content" | "upload" | "appendRevision" | "prepareClaim" | "activateClaim">;
   files: typeof listSessionFiles;
+  childFiles: typeof listPublishedChildFiles;
   checkout: typeof readWorkspaceCheckout;
   recordCheckout: typeof recordWorkspaceCheckout;
   publish: typeof publishSessionFile;
@@ -71,6 +74,7 @@ const defaults: SandboxDependencies = {
   sandbox: sandboxClient,
   asset: storageClient,
   files: listSessionFiles,
+  childFiles: listPublishedChildFiles,
   checkout: readWorkspaceCheckout,
   recordCheckout: recordWorkspaceCheckout,
   publish: publishSessionFile,
@@ -912,6 +916,20 @@ rm -- ${shellQuote(absolute)}`,
   spawn(options: SpawnOptions): Promise<Experimental_SandboxProcess>;
   async spawn(options: SpawnOptions): Promise<Experimental_SandboxProcess | WritableProcess> {
     return this.spawnHelper(options);
+  }
+
+  async publishScreenshot({ filename, bytes, toolCallId }: ScreenshotPublication, signal: AbortSignal) {
+    if (workspaceFilename(filename) !== filename) throw new Error("Invalid screenshot filename");
+    const path = "/workspace/work/screenshots/" + filename;
+    const relative = writableSandboxPath(path);
+    this.checkFileAccess(relative, "write");
+    const session = await this.ensure(signal);
+    const active = this.operationSignal(signal);
+    await this.deps
+      .sandbox()
+      .upload(session.id, this.scope, relative, new Blob([bytes]).stream(), active, undefined, { mode: "create" });
+    active.throwIfAborted();
+    return this.save(path, { toolCallId, artifactIndex: 0 }, active);
   }
 
   async browserUploads(files: string[], signal: AbortSignal) {

@@ -250,6 +250,8 @@ export class SharedTabs implements BrowserTabEvents {
       return result;
     }
     if (!this.selected) throw new Error("Open the authorized Chrome page first.");
+    if (tool.startsWith("agent_browser_dialog_") || tool === "agent_browser_set_viewport")
+      throw new ConditionError("Native dialogs and viewport changes require a temporary browser.");
     if (
       [
         "agent_browser_eval",

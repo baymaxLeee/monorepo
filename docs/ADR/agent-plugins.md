@@ -60,7 +60,13 @@ Admin 发布的系统工具范围如下。
 
 [批量读取](../../packages/browser/src/lib/reads.ts)在一个浏览器请求里按序执行固定只读命令。模型只能指定选择器和要读取的字段。逐条核对位置和结构，仅返回选定字段，缺失或多义目标对应 `null`。不开放原始批命令。程序内的读取结果统一沿用程序返回的内容边界。区域快照可指定 `selector`。同一范围先取 `full: true` 再取 `delta: true`，[结果](../../packages/browser/src/lib/snapshot.ts)区分全量、差异和无变化。只有完整视图提供全量引用。差异的 `snapshot` 只含新行，删除位置和数量见 `treeChange`。基线变化时按浏览器返回的全量结果重建。
 
-模型打开网址时用 `observe: true` 取得初始控件，在 `browser__code_mode` 里把可预期的操作、等待和验证合并到一次调用，把多个视图的快照一起返回，遇到意外状态时提前结束。连续操作之间不插入固定等待。验证刷新持久化时调用 `tools.reload()`，丢弃旧引用后再读页面。程序在前台运行，整段结束后向模型返回一个 JSON 结果。扩展按同一份参数定义[生成方法签名](../../packages/browser/src/lib/signature.ts)并校验输入。程序按顺序操作当前选中的任务标签，每个 `await tools.<方法>(参数)` 直接取得操作数据。两端的 [国际化巡检 Skill](../../packages/browser/src/instructions.ts)按需加载，用新快照的控件引用批量测量页面，单独截图。普通表单操作可直接使用浏览器。
+模型打开网址时用 `observe: true` 取得初始控件，在 `browser__code_mode` 里把可预期的操作、等待和验证合并到一次调用，把多个视图的快照一起返回，遇到意外状态时提前结束。连续操作之间不插入固定等待。验证刷新持久化时调用 `tools.reload()`，丢弃旧引用后再读页面。程序在前台运行，整段结束后向模型返回一个 JSON 结果。扩展按同一份参数定义[生成方法签名](../../packages/browser/src/lib/signature.ts)并校验输入。程序按顺序操作当前选中的任务标签，每个 `await tools.<方法>(参数)` 直接取得操作数据。普通表单操作可直接使用浏览器。
+
+两端按需加载[国际化巡检 Skill](../../packages/browser/src/instructions.ts)。按角色、数据、语言、视口和界面状态追踪每个相关操作，继续探索交互后才出现的分支。以各分支已检查或有明确阻塞原因为结束条件。只报告漏翻与国际化引起的布局问题。每次离开需要取证的视图前单独截图。模型根据实测内容记录复现步骤、截图顺序和相关计算样式，区分已确认和待核实项。
+
+[视图检查](../../packages/browser/src/lib/inspection.ts)在程序内通过 `tools.inspect_view()` 返回页面语言、含静态文字的快照和本次引用。`measure: true` 按批读取所有引用的边界框和布局样式，保留同名控件及测量失败的记录。只投影布局相关属性。无障碍名称完整或声明省略号都不能单独证明文字已截断。
+
+临时浏览器支持在程序内切换视口和[处理原生确认框](../../packages/browser/src/lib/dialog.ts)。`tools.dialog_status()` 返回类型和提示文字，省略预填值。`tools.respond_dialog` 在提交前重新核对当前确为 confirm 且消息完全匹配。未匹配不投递，结果不明不重试。[个人 Chrome](../../packages/browser/src/lib/tabs.ts)在派发前拒绝这些原生操作。浏览器隔离不代表后台数据隔离。走查只有在用户授权的可重置测试数据上才实际提交业务变更，沿用整段程序的审批与取消机制。
 
 ```mermaid
 flowchart LR
@@ -73,7 +79,13 @@ flowchart LR
     Policy -->|打开、观察、截图、关闭和按需单步操作| Browser[浏览器扩展]
     Policy -->|一次审批覆盖整段程序| Program[QuickJS 浏览器程序]
     Program -->|等待目标就绪后按序操作| Browser
-    Program -->|固定字段的批量读取| Browser
+    Program -->|页面语言、控件和布局样式| Browser
+    Browser -->|截图原始字节| HostFiles[宿主工作区]
+    HostFiles -->|发布成功| Evidence[文件引用]
+    Evidence -->|data-file| Reply[本轮回复]
+    Reply -->|已发布图片| Report[报告预览]
+    HostFiles -->|Desktop 授权读取报告目录内的相对图片| Report
+    Browser -->|请求视觉复核| Review[按模型能力投影图片]
     Program -->|当前步骤和等待原因| Progress[临时工具进度]
     Browser --> Local[本机 supervisor]
     Local -->|本人 Chrome 允许连接| Tabs[严格绑定本次任务标签]
@@ -87,7 +99,7 @@ flowchart LR
 
 [云端装配](../../apps/backend/services/runtime/src/bootstrap/turn-host.ts)和[本机装配](../../packages/runtime-local/src/runtime/local-plugins.ts)在冻结前追加同一个发布版本。工具名为 `browser__<操作>`。普通对话、搜索工具和读取 Skill 均无需启动浏览器。首次授权操作通过 [官方客户端](../../packages/browser/src/lib/browser.ts)启动固定版本的 `agent-browser mcp` 前台进程。该内部通信由扩展管理，插件清单不接受 stdio 地址。镜像与应用构建时准备可执行文件，启动时核对版本。升级时同步更新工作区目录、锁文件和[沙箱镜像](../../apps/backend/services/runtime/sandbox-assets/runtime/Dockerfile)。
 
-启动参数、会话、浏览器配置、输出目录和关闭范围归宿主。只允许显式打开无凭据的 HTTP(S) 网址。导航、点击、脚本和上传使用共享的外部副作用审批。读取页面、等待和截图需要先打开目标。上传限制在当前工作区。浏览器反馈保留 CLI 的内容边界，页面文本作为不可信输入。单张内联截图上限 4 MiB，[截图结果](../../packages/browser/src/tools/screenshot.ts)向客户端提供 `imageDataUrl`，模型只收到已随结果交付的确认。按用户指定的视图各截一次，不查找或复制临时文件。需要判断布局时读取页面和元素尺寸。
+启动参数、会话、浏览器配置、输出目录和关闭范围归宿主。只允许显式打开无凭据的 HTTP(S) 网址。导航、点击、脚本和上传使用共享的外部副作用审批。读取页面、等待和截图需要先打开目标。上传限制在当前工作区。浏览器反馈保留 CLI 的内容边界，页面文本作为不可信输入。[截图工具](../../packages/browser/src/tools/screenshot.ts)按新增文件审批。扩展校验 PNG、JPEG 或 WebP，单张上限 4 MiB。宿主按调用身份在工作区的 `screenshots/` 下独占新建文件，云端目录为 `/workspace/work/screenshots/`。发布成功才返回 `files[]`，模型获得工作区路径，客户端从 [持久文件引用](chat-ui-protocol.md)打开图片。浏览器关闭后文件保留。失败和取消不得产生虚假交付。视觉复核时 `review: true` 由扩展消费，使用 SDK 原生图片文件部分传递像素，保留页面内容边界，禁止把图片编码、临时路径或签名地址写入文本。[模型投影](../../packages/runtime-core/src/harness/messages.ts)对纯文本模型明确提示图片已省略，像素相关项标为未验证。截图可能进入会话和模型输入，避免敏感内容。按指定视图取证，不查找或复制临时文件。见[本机浏览器集成测试](../../packages/runtime-local/test/browser.test.ts)。
 
 [浏览器程序](../../packages/browser/src/tools/code_mode.ts)用 [AI SDK Code Mode](https://ai-sdk.dev/docs/ai-sdk-core/code-mode) 在已打开的页面上连续执行已知步骤，支持分支和循环。整段程序作为一个有外部副作用的 Call，用脚本和扩展注册摘要参与审批。需要人工审批时只能批准本次程序，不能为会话批量授权。宿主记录一次执行和终态，成功结果附已完成的操作名。脚本内的步骤共用这次许可，不单独挂起、恢复或重放。通用 `code_mode` 仍只允许显式标记的只读工具。
 
@@ -125,7 +137,7 @@ flowchart LR
 
 授权状态以实际控制进程为准。首次检查或直接操作遇到缺少辅助功能时，由扩展通知本机宿主。状态查询不接受参数，返回录屏状态供查看。只有实际调用指定窗口的截图工具且缺少录屏权限时才提示录屏，其他操作不受影响。对新的操作，先复查所需权限中上次未授权的项。一次执行尝试中同一权限只提示一次。原生操作中途被拒时，只复查权限，不重放动作。[桌面主进程](../../apps/desktop/electron/desktop-permissions.ts)在弹窗前和跳转设置前静默检查 Comer 的对应权限。若已授权则不打扰用户，主进程的检查不替代控制进程的执行判断。批量授权还会请求无关的自动化权限，因此这里按用途分开。用户返回后重新检查，打开设置本身不能作为授权凭据。见[扩展测试](../../packages/desktop/test/integration/extension.test.ts)和[引导测试](../../apps/desktop/test/desktop-permissions.test.ts)。
 
-[桌面截图](../../packages/desktop/src/lib/screenshot.ts)向客户端提供预览，向视觉模型提供原生 PNG 文件部分。超过 3 MiB 或无法读取时只返回说明。纯文本模型可继续读取辅助功能树。截图可能包含敏感信息，会写入会话。
+[桌面截图](../../packages/desktop/src/lib/screenshot.ts)经本机宿主在工作区 `screenshots/` 下保存 PNG，返回与浏览器截图相同的文件引用，供主会话、分支和报告预览使用。有效图片在 3 MiB 内时额外向视觉模型提供原生 PNG 文件部分。较大图片保留文件链接，模型只收到路径和说明。纯文本模型可继续读取辅助功能树。截图可能包含敏感信息，关闭会话后工作区中的文件仍会保留。
 
 ## Turn resolve 与执行生命周期
 

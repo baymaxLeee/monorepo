@@ -53,7 +53,7 @@ SDK API 与协议机制属于官方能力。下文的权限校验、文件发布
 | 权威历史与分支 | Runtime 的 Session journal 持有历史与分支选择。云端写入 PostgreSQL，本地写入 SQLite。两端按相同规则投影 UIMessage。 |
 | schema 与交互响应 | [共享 metadata/data schema](../../schemas/streaming/chat-ui.ts) 经 `just sync` 生成双端校验器，与 SDK `validateUIMessages` 校验结构；[Session response machine](../../packages/runtime-core/src/harness/hitl/responses.ts) 持有不可变 subject、响应 schema、去重与 settlement，Cloud/Desktop 只提交结构化 command。 |
 | 来源与引用 | 搜索 ToolOutcome 保留给模型并投影原生 source part；正文消费原生 citations。文档来源只通过 workspace ACL resolver 和 journal 关系生成可打开链接。 |
-| 文件与产物 | 原生 `file` 和 `reasoning-file` 保留附件语义。工具交付的文件由共享 Runtime 投影为持久 `data-file`，Chat 在正文引用处展示可点击标签，未引用的文件列在消息末尾。授权和读取归宿主。 |
+| 文件与产物 | 原生 `file` 和 `reasoning-file` 保留附件语义。工具交付的文件由共享 Runtime 投影为持久 `data-file`，Chat 在正文引用处展示可点击的文字链接，遗漏的交付文件在最终总结中展示。授权和读取归宿主。 |
 | 工具生命周期 | static/dynamic、preliminary、provider-executed、审批和 client tool 使用 SDK 原生状态；业务 ToolOutcome 只承载业务成功/失败数据。委派工具返回任务受理、等待或中断结果。 |
 | 并发与持久化 | [云端准入](../../apps/backend/services/runtime/src/infrastructure/persistence/physical.ts)校验请求身份与历史版本。工具结果按调用提交。Runtime 在同一事务中结算 Turn 和物理 attempt。 |
 | 恢复与取消 | 断连只释放订阅。显式 Stop 请求取消指定 Turn。恢复依据见[活动流恢复](chat-stream-resumption.md)。 |
@@ -111,7 +111,7 @@ flowchart LR
 
 `text-start/delta/end`、`reasoning-start/delta/end`、工具输入/输出 chunk、 `start-step/finish-step`、`start/finish`、`error/abort`、`message-metadata` 是流事件；由 SDK 归并为消息和状态，不能要求每个事件都落成一个持久化 part。SSE 的 `[DONE]` 是传输结束标记，不是业务成功证明。
 
-App 和 Web 的主会话在 `metadata.status` 为 `completed`、`failed` 或 `cancelled` 且工具均已结束时收起 Turn 的中间过程。失败或停止提示独立于过程显示。保留最后一个步骤、工具调用或轮内补充之后的全部正文，以及独立的交付文件。文件引用按当前可见的正文匹配，收起时仍补列只在中间说明中引用的产物。用时来自 `metadata.durationMs`。展开沿用原始 parts 顺序和调用身份。开关只改变视图，不写回消息或触发续跑。
+App 和 Web 的主会话在 `metadata.status` 为 `completed`、`failed` 或 `cancelled` 且工具均已结束时收起 Turn 的中间过程。失败或停止提示独立于过程显示。保留最后一个步骤、工具调用或轮内补充之后的全部正文，以及独立的交付文件。文件按最终正文匹配，展开和收起过程不影响总结里的文件。用时来自 `metadata.durationMs`。展开沿用原始 parts 顺序和调用身份。开关只改变视图，不写回消息或触发续跑。
 
 渲染器对原生联合类型做穷尽处理。`custom`、`step-start` 的“不展示”是明确规则；不能通过默认 `return null` 隐藏新增的文件、工具或引用类型。需要诊断的信息进入按需展开的界面，不默认倾倒 provider metadata。
 
@@ -211,9 +211,9 @@ Chat 按 `toolMetadata.agent.source` 识别 MCP，在同一工具行展示 runni
 
 每层子会话复用主会话的消息布局和文件打开入口。子消息只匹配自己的文件。云端主会话只能只读预览子任务已经发布且当前版本仍匹配的文件，不能借此编辑或挂载子会话的工作区。卡片用 `spawn_agent` 的输入展示唯一的首条右侧气泡，排除导入历史和框架派发指令。后续按子会话快照中的顺序和消息类型呈现。`followup_task` 开启新 Turn 的 `role:user` 输入靠右。运行期间送达的 `send_message` 在当前回复的 `steering-message` 位置靠左显示为虚线「补充」。发送工具的回执不生成子会话消息，任务状态变化也不改变已有消息的位置。
 
-子任务成功时由子 agent 通过 `send_message(parent)` 主动汇报，Runtime 更新任务生命周期。失败或取消时，Runtime 向 parent mailbox 投递 typed `task_result` framework message，由后续 parent ModelRun 消费。
+子任务成功时通过 `send_message(parent)` 主动汇报文字。Runtime 结算时随任务通知传递文件更新。只有文件时正文为空，父级消费后更新回复，不要求模型再次作答。失败或取消时，Runtime 向 parent mailbox 投递 typed `task_result` framework message，由后续 parent ModelRun 消费。
 
-云端 `upload_artifacts` 和两端 `generate_images`、`generate_video` 使用相同的 `uiKind: artifact` 和终态 `files[]`。调用、审批、进度和错误仍由工具 part 表达。[计划清单](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatPlanState.ts)按最近一次有效 `update_plan` 的 `deliverable` 区分普通文件、图片和视频。每次后续调用只对应同类的一个未完成步骤，按步骤顺序匹配，整批图片算一次。成功且非空的有效批次才计为完成。部分成功的批次保留失败提示，已发布文件仍可打开。拒绝审批会取消对应步骤，取消 Turn 只把仍待处理或执行中的步骤标为已取消。
+工具以 `uiKind: artifact` 声明可以发布文件。只有 `upload_artifacts`、`generate_images` 和 `generate_video` 分别对应计划里的文件、图片和视频交付步骤。截图与工作区写入不会消耗计划中的上传步骤。调用、审批、进度和错误仍由工具 part 表达。[计划清单](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatPlanState.ts)按最近一次有效 `update_plan` 的 `deliverable` 区分普通文件、图片和视频。每次后续调用只对应同类的一个未完成步骤，按步骤顺序匹配，整批图片算一次。成功且非空的有效批次才计为完成。部分成功的批次保留失败提示，已发布文件仍可打开。拒绝审批会取消对应步骤，取消 Turn 只把仍待处理或执行中的步骤标为已取消。
 
 ### 7.2 客户端工具
 
@@ -266,15 +266,17 @@ Provider 提供的来源由 `sendSources: true` 进入原生 parts；原生 cita
 | 用户上传附件 | user `file` part | 上传/授权成功后发送一个稳定引用；Cloud 与 Desktop 都用共享 `FileTag` 展示；草稿和历史图片通过 ImagePreview 查看原图，其他历史文件进入受权文件面板，由 context host adapter 决定模型读取方式 |
 | 模型直接输出图片/文件 | assistant `file` part | 文件发布后展示预览/下载卡，保留 MIME、filename 和原生 metadata |
 | `generate_images` / `generate_video` 发布媒体 | 一个普通 `tool-*` 终态 `files[]` output + 每文件一个 `data-file` | 与其他产物使用同一文件结果；工具结果保留生命周期和诊断，预览只由 MIME 决定 |
-| 云端 `upload_artifacts` 发布产物 | 一个批量 `tool-*` 终态 output + 每文件一个 `data-file` | 工具结果保留调用、审批、失败与执行记录；成功文件在正文显示紧凑 file tag |
+| `browser__screenshot` 和 `desktop__screenshot` 发布图片 | 一次成功调用返回一个文件，投影一个 `data-file` | 视觉复核的像素仅进入模型回执。父级消费子任务结果时沿用已发布的图片引用 |
+| 云端 `upload_artifacts` 发布产物 | 一个批量 `tool-*` 终态 output + 每文件一个 `data-file` | 工具结果保留调用、审批、失败与执行记录；成功文件在正文按位置展示文字链接 |
 
-[共享投影](../../packages/runtime-core/src/tools/publication/artifacts.ts)从已提交的工具输出产生持久 `data-file`。Desktop 的 `write_file` 和 `apply_patch` 也从工作区内的已提交写入产生同一引用。媒体生成工具直接发布结果，内部下载地址只用于宿主交接。同一轮中无需重复上传未变的内容。新一轮需要再次交付云端文件时，模型调用 `upload_artifacts` 在当前消息建立引用，内容未变时沿用既有版本。同一提交内按照工具结果的完成顺序更新文件，首次出现的位置不变。分支沿用消息中已合并的文件顺序。共享投影只允许已声明并校验通过的持久数据进入分支，按完整的 `(type, id)` 区分不同类型的同名结果。文件身份、版本和同 ID 更新遵循[流协议](../../schemas/streaming/chat-uimessage-stream.md#file-identity-and-placement)。同一工具调用只展示一次执行详情，文件展示由消息统一处理。
+[共享投影](../../packages/runtime-core/src/tools/publication/artifacts.ts)只从声明了发布能力的工具已提交的 `files[]` 产生持久 `data-file`。Desktop 的文件端口在工作区内写入成功后返回文件身份，`write_file` 和 `apply_patch` 随结果提交它。本地删除成功后用同一 ID 的 `deleted: true` 更新撤下文件，移动操作先提交新文件，原路径删除成功后再撤下。撤下的路径不参与正文打开、图片预览或总结，重新写入后恢复。云端普通写入只修改沙箱文件。媒体生成和浏览器截图工具直接发布结果，内部下载地址只用于宿主交接。同一轮中无需重复上传未变的内容。新一轮需要再次交付云端文件时，模型调用 `upload_artifacts` 在当前消息建立引用，内容未变时沿用既有版本。同一提交内按照工具结果的完成顺序更新文件，首次出现的位置不变。分支沿用消息中已合并的文件顺序。共享投影只允许已声明并校验通过的持久数据进入分支，按完整的 `(type, id)` 区分不同类型的同名结果。文件身份、版本和同 ID 更新遵循[流协议](../../schemas/streaming/chat-uimessage-stream.md#file-identity-and-placement)。同一工具调用只展示一次执行详情，文件展示由消息统一处理。
 
-[执行环境指令](../../packages/runtime-core/src/context/environment.ts)要求模型用工具返回的路径写普通 Markdown 链接，放在相关语句、列表、表格或结尾。正文保留原文和 citation 偏移。模型不生成业务 part、特殊协议或 HTML 控件。
+[执行环境指令](../../packages/runtime-core/src/context/environment.ts)要求模型在最终答复中用 Markdown 链接交付各个文件和证据截图，放在相应语句、列表或表格中。每次采样按[剩余输入空间](agent-runtime.md#文件artifact-与命令输出)补充本轮仍有效的链接。正文保留原文和 citation 偏移。模型不生成业务 part、特殊协议或 HTML 控件。
 
-- [正文解析](../../apps/frontend/packages/ai-elements/src/Conversation/lib/markdown-file-references.ts)对形如 `report.md:12:3` 的 Markdown 目标先转义数字位置中的冒号，避免清洗器将文件名当成协议。Streamdown 清洗后、URL 规范化前保留路径。Markdown 路径链接和图片语法变成无网络请求的候选节点，图片使用替代文字。文件标签沿用整个 Markdown 节点的位置。原生引用落在标签内部时仍显示在标签旁边。行内代码只按完整字面值匹配。代码块、公式、原始 HTML 属性、外部链接的标签和未写完的链接不形成文件操作。流恰好停在标签末尾时，标签里的反引号也不单独触发文件操作。外部 URL 继续通过 harden，受阻目标只保留可读文字。
-- [文件匹配](../../apps/frontend/packages/ai-elements/src/Conversation/lib/message-files.ts)只查当前 assistant 消息。链接目标按 URL 解码一次，先匹配完整工作区路径，未命中时才去掉 `:行号` 或 `:行号:列号`。只写文件名时必须唯一。显式路径不按末段猜测，歧义、越界或非法路径不触发文件操作。Desktop 的 shell 文件可能没有发布记录，此时只接受明确的 `./` 路径或工作区内绝对链接，仍由宿主受限 helper 授权读取。
-- [消息视图](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatMessageView.tsx)保留每个正文引用，按发布顺序在末尾补列未引用文件。文件 part 不占独立虚拟行。未挂载的文本也用相同的 Markdown 块与语法树规则计算。文件先到或后到、断线重连、终止与重新打开均按当前消息计算。图片按原始 part 位置进入 ImagePreview，视频、音频、文档和代码进入对应宿主的 ArtifactPanel。
+- [正文解析](../../apps/frontend/packages/ai-elements/src/Conversation/lib/markdown-file-references.ts)对形如 `report.md:12:3` 的 Markdown 目标先转义数字位置中的冒号，避免清洗器将文件名当成协议。Streamdown 清洗后、URL 规范化前保留路径。Markdown 路径链接和图片语法变成无网络请求的候选节点，图片使用替代文字。文字链接沿用整个 Markdown 节点的位置。原生引用落在链接内部时仍显示在链接旁边。行内代码只按完整字面值匹配。代码块、公式、原始 HTML 属性、外部链接的标签和未写完的链接不形成文件操作。流恰好停在标签末尾时，标签里的反引号也不单独触发文件操作。外部 URL 继续通过 harden，受阻目标只保留可读文字。
+- [文件匹配](../../apps/frontend/packages/ai-elements/src/Conversation/lib/message-files.ts)只查当前 assistant 消息。链接目标按 URL 解码一次，依据宿主传入的工作目录匹配相对路径和绝对路径。先匹配完整工作区路径，未命中时才去掉 `:行号` 或 `:行号:列号`。只写文件名时必须唯一。显式路径不按末段猜测，歧义、越界或非法路径不触发文件操作。Desktop 的 shell 文件可能没有发布记录，此时只接受明确的 `./` 路径或工作区内绝对链接，仍由宿主受限 helper 授权读取。
+- [报告图片](../../apps/frontend/packages/ai-elements/src/Conversation/lib/report-images.ts)由用户打开文件时按需读取。云端使用本条消息内路径唯一的已发布图片。Desktop 还能从已授权的工作区读取报告目录内的相对图片。正文链接本身不授予文件权限。见[文件预览](editable-conversation-files.md)。
+- [消息视图](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatMessageView.tsx)在两端用相同的文字链接保留每个正文引用。运行和等待期间只显示正文引用。最后一条回复收到完成、失败或取消标记，且消息流和宿主执行均已结束后，最终正文没有引用的文件在总结开头按发布顺序各显示一次。只在进度中出现的文件也遵循这一规则。没有最终文字时，链接本身形成交付内容。文件 part 不占独立虚拟行。未挂载的文本也用相同的 Markdown 块与语法树规则计算。文件先到或后到、断线重连、终止与重新打开均按当前消息计算。图片按原始 part 位置进入 ImagePreview，视频、音频、文档和代码进入对应宿主的 ArtifactPanel。
 
 ### 9.2 文件发布与访问
 
@@ -406,7 +408,7 @@ Runtime 不保存 active run 的累计原生 SSE。`GET /conversations/{id}/stre
 | Interaction 恢复 | 人工回答与浏览器结果成功/失败；篡改名称、input、metadata、subject revision、重复 ID、伪造 server output 全部拒绝 | [Session runtime tests](../../apps/backend/services/runtime/src/application/session-runtime.test.ts)；[useConversationChat tests](../../apps/frontend/packages/ai-elements/src/Conversation/hooks/useConversationChat.test.tsx) |
 | 审批 | 允许、拒绝、重复点击、并发提交、reviewer 检查；拒绝不会执行工具 | [AI Elements transport test](../../apps/frontend/packages/ai-elements/src/AiChat/transport.test.tsx)、[执行与审批测试](../../packages/runtime-core/src/tools/orchestrator.node.test.ts)、[Chat page tests](../../apps/frontend/packages/ai-elements/src/Conversation/pages/chat/Chat.test.tsx) |
 | citations | 无独立 source chunk 的 citation、晚到 citation、同源多位置、原生/URL fallback 不重复、全局编号、文档来源、emoji 索引与 Markdown 结构不破坏 | [citation tests](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatFeaturePatterns.test.tsx)、[source relationship tests](../../apps/backend/services/runtime/src/application/message-branches.test.ts) |
-| 文件 | 用户附件、模型 file/reasoning-file、工具 Artifact；用户 providerReference 拒绝、图片投影预算、发布失败、链接过期、资源越权、取消预览、行内引用与末尾补列 | [model file tests](../../apps/backend/services/runtime/src/infrastructure/host/context/model-files.test.ts)、[模型流投影](../../packages/runtime-core/src/execution/model-port/stream/emission.node.test.ts)、[正文文件测试](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatMessageFiles.test.tsx)、[ChatMessageView tests](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatMessageView.test.tsx) |
+| 文件 | 用户附件、模型 file/reasoning-file、工具 Artifact；用户 providerReference 拒绝、图片投影预算、发布失败、链接过期、资源越权、取消预览、行内引用、进度与最终总结 | [model file tests](../../apps/backend/services/runtime/src/infrastructure/host/context/model-files.test.ts)、[模型流投影](../../packages/runtime-core/src/execution/model-port/stream/emission.node.test.ts)、[正文文件测试](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatMessageFiles.test.tsx)、[ChatMessageView tests](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatMessageView.test.tsx) |
 | metadata/data | schema 验证、fork provenance、metadata 合并、同 ID 更新、不同 ID 独立对象、瞬时通知不持久化、非法业务类型拒绝 | [real SDK producer/consumer tests](../../packages/runtime-core/src/hosts/runtime/ui-message-stream.integration.test.ts)、[共享校验器](../../packages/runtime-core/src/protocol/generated/chat-ui.ts)、[frontend schemas](../../apps/frontend/packages/ai-elements/src/Conversation/lib/chat-message.ts)、[hydration tests](../../apps/frontend/packages/ai-elements/src/Conversation/hooks/useConversationChat.test.tsx) |
 | 编辑与重新生成 | 正确选择历史前缀，原候选保留，刷新可选，新回复不混入旧分支 delta；副作用不因选择历史执行 | [transport tests](../../apps/frontend/packages/ai-elements/src/Conversation/lib/transport.test.ts)、[message branch tests](../../apps/backend/services/runtime/src/application/message-branches.test.ts)、[history selection tests](../../apps/frontend/packages/ai-elements/src/Conversation/hooks/useConversationChat.test.tsx) |
 | 请求并发 | 双提交、模糊网络失败、同请求单 replay、旧 revision、迟到 history/detail 响应、pointer/graph 一致快照、陈旧 lease 回收；只认领一次执行 | [Session journal integration](../../apps/backend/services/runtime/src/infrastructure/persistence/session-journal.integration.test.ts)、[transport tests](../../apps/frontend/packages/ai-elements/src/Conversation/lib/transport.test.ts)、[late response tests](../../apps/frontend/packages/ai-elements/src/Conversation/hooks/useConversationChat.test.tsx) |

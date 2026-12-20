@@ -1,4 +1,5 @@
 import type { TaskResult } from "../harness/session-machine/tasks.js";
+import { turnFileUpdates } from "../hosts/runtime/transcript.js";
 import { isParentInput } from "../protocol/session-projection/selectors.js";
 import type { DeliveryRow, SessionView } from "../protocol/session-projection/tables.js";
 import { TASK_INTERRUPT_TOOL_NAME } from "../protocol/task-tools.js";
@@ -39,7 +40,10 @@ export function assignmentCompletion(view: SessionView, delivery: DeliveryRow | 
   }
   const turn = delivery.turnId && view.turns[delivery.turnId];
   if (!turn || turn.status !== "settled") return undefined;
-  if (turn.outcome === "completed") return { outcome: "completed" };
+  if (turn.outcome === "completed") {
+    const publications = turnFileUpdates(view, turn.turnId);
+    return { outcome: "completed", ...(publications.length && { publications }) };
+  }
   if (turn.outcome === "cancelled") return { outcome: "cancelled", reason: turn.error?.message ?? "child-cancelled" };
   return {
     outcome: "failed",

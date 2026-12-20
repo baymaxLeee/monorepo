@@ -24,7 +24,6 @@ import { HostTransitions } from "./host-transitions.js";
 
 const testEnvironment: ExecutionEnvironment = {
   id: "test",
-  location: "local",
   workspace: {
     root: "/workspace",
     access: "read-write",
@@ -34,7 +33,7 @@ const testEnvironment: ExecutionEnvironment = {
   },
   network: { access: "disabled", protocols: [] },
   process: { shell: true, lifetime: "session", backgroundServices: "session-scoped" },
-  deliverables: "workspace-reference",
+  guidance: { delivery: "Use workspace links." },
   permissions: { profileId: "workspace-write", enforcement: "managed", authorizationMode: "ask-for-approval" },
 };
 

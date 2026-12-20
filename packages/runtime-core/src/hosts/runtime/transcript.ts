@@ -8,8 +8,11 @@ import {
   openingDelivery,
 } from "../../protocol/session-projection/selectors.js";
 import type { CallRow, ContentPartRow, DeliveryRow, SessionView } from "../../protocol/session-projection/tables.js";
+import { reconcileDataParts } from "./data-parts.js";
+import { deliveredPublications, toolDataParts } from "./tool-presentation.js";
 
 type TranscriptPart =
+  | { type: "publication"; file: ReturnType<typeof deliveredPublications>[number] }
   | { type: "step-start" }
   | { type: "content"; row: ContentPartRow }
   | { type: "result"; call: CallRow }
@@ -39,6 +42,39 @@ type TranscriptEntry =
   | { type: "user"; delivery: DeliveryRow }
   | { type: "assistant"; turnId: string; parts: TranscriptPart[] };
 
+function transcriptOrder(left: PlacedPart, right: PlacedPart) {
+  return (
+    left.position - right.position || left.ordinal - right.ordinal || left.rank - right.rank || left.index - right.index
+  );
+}
+
+// Settlements follow journal order, independent of the original request ordinal.
+function settlements(deliveries: readonly DeliveryRow[], calls: readonly CallRow[]) {
+  const placed: PlacedPart[] = [];
+  for (const delivery of deliveries) {
+    for (const file of deliveredPublications(delivery)) {
+      placed.push({
+        position: delivery.consumedAt!,
+        index: delivery.consumedIndex!,
+        rank: 1,
+        ordinal: Number.MAX_SAFE_INTEGER,
+        part: { type: "publication", file },
+      });
+    }
+  }
+  for (const call of calls) {
+    if (call.status !== "settled" || isSupersededCall(call)) continue;
+    placed.push({
+      position: call.closedAt!,
+      index: call.closedIndex!,
+      rank: 1,
+      ordinal: Number.MAX_SAFE_INTEGER,
+      part: { type: "result", call },
+    });
+  }
+  return placed;
+}
+
 /** Order journal facts once. Keep Calls and Deliveries intact until each consumer has read its own fields. */
 export function* sessionTranscript(view: SessionView): Generator<TranscriptEntry> {
   const deliveriesByTurn = Map.groupBy(Object.values(view.deliveries), (delivery) => delivery.turnId);
@@ -64,7 +100,8 @@ export function* sessionTranscript(view: SessionView): Generator<TranscriptEntry
       }
     }
 
-    const placed: PlacedPart[] = [];
+    const calls = callsByTurn.get(turn.turnId) ?? [];
+    const placed = settlements(deliveries, calls);
     for (const model of modelsByTurn.get(turn.turnId) ?? []) {
       if (model.status !== "requested") {
         placed.push({
@@ -106,7 +143,7 @@ export function* sessionTranscript(view: SessionView): Generator<TranscriptEntry
         part: { type: "content", row },
       });
     }
-    for (const call of callsByTurn.get(turn.turnId) ?? []) {
+    for (const call of calls) {
       if (isSupersededCall(call)) continue;
       placed.push({
         position: call.introducedAt,
@@ -115,25 +152,30 @@ export function* sessionTranscript(view: SessionView): Generator<TranscriptEntry
         ordinal: call.ordinal,
         part: { type: "call", call },
       });
-      // Results have a journal commit position and index, not a model request ordinal.
-      if (call.status === "settled")
-        placed.push({
-          position: call.closedAt!,
-          index: call.closedIndex!,
-          rank: 1,
-          ordinal: Number.MAX_SAFE_INTEGER,
-          part: { type: "result", call },
-        });
     }
-    placed.sort(
-      (left, right) =>
-        left.position - right.position ||
-        left.ordinal - right.ordinal ||
-        left.rank - right.rank ||
-        left.index - right.index,
-    );
+    placed.sort(transcriptOrder);
     if (placed.length > 0 || turn.status === "running" || turn.status === "settled") {
       yield { type: "assistant", turnId: turn.turnId, parts: placed.map((item) => item.part) };
     }
   }
+}
+
+/** Model requests and task receipts need only this turn's committed results, never its prose. */
+export function turnFileUpdates(view: SessionView, turnId: string) {
+  const results = settlements(
+    Object.values(view.deliveries).filter((row) => row.turnId === turnId),
+    Object.values(view.calls).filter((row) => callTurn(view, row) === turnId),
+  );
+  return reconcileDataParts(
+    results.sort(transcriptOrder).flatMap(({ part }) => {
+      if (part.type === "publication") return [part.file];
+      if (part.type === "result") return toolDataParts(part.call);
+      return [];
+    }),
+  );
+}
+
+/** Forward deletions to ancestors, but never suggest a removed file to the model. */
+export function turnPublications(view: SessionView, turnId: string) {
+  return turnFileUpdates(view, turnId).filter(({ data }) => !data.deleted);
 }

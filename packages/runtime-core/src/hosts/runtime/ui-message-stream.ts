@@ -15,6 +15,7 @@ import {
 } from "../../protocol/session-projection/selectors.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
 import type { RuntimeSessionSettings, RuntimeSessionProjection, RuntimeSessionCommit } from "../fenced/storage.js";
+import { deliveredPublications } from "./tool-presentation.js";
 import { isSupersededCall, visibleDeliveryId } from "./transcript.js";
 import {
   assistantMetadata,
@@ -119,7 +120,7 @@ export function* committedSessionChunks(
   turnId: string,
   options: SessionUIMessageProjectionOptions = {},
 ): Generator<UIMessageChunk> {
-  const companions = turnCompanions(view, turnId, options);
+  const companions = turnCompanions(view, turnId);
   const events = line.facts;
   // Remove withdrawn prompts and superseded client calls from the live SDK step.
   const rebuild = events.some((event) => {
@@ -144,7 +145,9 @@ export function* committedSessionChunks(
     if (rebuild && event.type !== "interaction.settled" && event.type !== "interaction.opened") continue;
     if (event.type === "delivery.consumed") {
       const { deliveryId, parts } = event.data;
-      const source = view.deliveries[deliveryId]?.source;
+      const delivery = view.deliveries[deliveryId];
+      if (delivery && event.data.turnId === turnId) yield* deliveredPublications(delivery);
+      const source = delivery?.source;
       const opensTurn = openingDelivery(view, event.data.turnId)?.deliveryId === deliveryId;
       if (
         event.data.turnId === turnId &&

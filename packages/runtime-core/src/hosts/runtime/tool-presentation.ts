@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { chatDataPartSchemas, publishedWorkspaceFileSchema } from "../../protocol/generated/chat-ui.js";
 import type { ImportedToolPart, JsonValue } from "../../protocol/session-events/index.js";
-import type { CallRow } from "../../protocol/session-projection/tables.js";
+import type { CallRow, DeliveryRow } from "../../protocol/session-projection/tables.js";
 import { isToolOutcome, toolOutcomeData } from "../../tools/core/outcome.js";
 import { fileDataParts, publishesFiles } from "../../tools/publication/artifacts.js";
 
@@ -14,20 +14,9 @@ export function hasToolOutput(call: CallRow): boolean {
 }
 
 /** The same pure projection serves a live settlement, a reconnect and a detached transcript. */
-export function toolDataParts(call: CallRow, localWorkspaceRoot?: string) {
+export function toolDataParts(call: CallRow) {
   if (call.status !== "settled" || call.executionOwner === "provider" || !hasToolOutput(call)) return [];
-  const metadata = call.capability.metadata;
-  const agent = metadata?.agent;
-  const localWrite =
-    localWorkspaceRoot &&
-    call.executionOwner === "runtime" &&
-    agent &&
-    typeof agent === "object" &&
-    "source" in agent &&
-    agent.source === "builtin"
-      ? { root: localWorkspaceRoot, tool: call.capability.name }
-      : undefined;
-  return fileDataParts(call.output, metadata, localWrite);
+  return fileDataParts(call.output, call.capability.metadata);
 }
 
 export type PublicationBinding = (fileId: string) => { file_id: string; etag: string };
@@ -93,4 +82,11 @@ export function bindToolPart(part: ImportedToolPart, publication?: PublicationBi
           : modelOutput,
     }),
   };
+}
+
+/** Only consumed task mail contributes files to the receiving reply. */
+export function deliveredPublications(delivery: DeliveryRow) {
+  const { source } = delivery;
+  if (delivery.consumedAt === undefined || !source || !("taskId" in source)) return [];
+  return source.publications?.map((part) => persistentPart(part)) ?? [];
 }

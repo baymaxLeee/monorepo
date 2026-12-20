@@ -31,7 +31,7 @@ function cacheKey(conversationId: string, documentId: string, version: string, m
   return `${docPrefix(conversationId, documentId)}${variant}:${version}`;
 }
 
-function fetchCachedDocumentSource(
+export function fetchCachedDocumentSource(
   conversationId: string,
   documentId: string,
   versionOrOptions: string | DocumentSourceOptions | undefined,

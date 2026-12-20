@@ -205,6 +205,9 @@ void test("cloud mounts the same bundled browser tools and reads the inspection 
     async start() {
       throw new Error("Unexpected process");
     },
+    async publishScreenshot() {
+      throw new Error("Unexpected capture");
+    },
     async uploadFiles() {
       throw new Error("Unexpected upload");
     },
@@ -239,6 +242,9 @@ void test("cloud mounts the same bundled browser tools and reads the inspection 
         "browser__snapshot",
       ],
     );
+    const screenshot = tools.find((tool) => tool.name === "browser__screenshot");
+    assert.equal(screenshot?.policy.uiKind, "artifact");
+    assert.equal(screenshot?.policy.effect, "add");
     const program = tools.find((tool) => tool.name === "browser__code_mode");
     assert.equal(program?.policy.effect, "unknown");
     assert.equal(program?.policy.pluginApprovalKey?.session, false);

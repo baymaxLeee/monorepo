@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -31,7 +31,7 @@ if (
 if (!["preview", "release", "site"].includes(scenario)) throw new Error("Expected preview, release or site.");
 const output = await mkdtemp(join(tmpdir(), "i18n-report-"));
 const root = await mkdtemp(join(tmpdir(), "i18n-session-"));
-const workspace = join(root, "workspace");
+const workspace = output;
 const origin = configuredPlatform().origin;
 const controller = new AbortController();
 const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(300_000)]);
@@ -51,7 +51,9 @@ async function inspect(url: URL) {
   const { accessToken, expiresAt, user } = await login.authenticate();
   const selected = (await providers(origin, accessToken, signal)).find((p) => p.model.startsWith(model));
   if (!selected) throw new Error("No matching enabled model.");
-  console.log("The inspection uses a temporary Chrome window. Keep credentials out of screenshots.");
+  console.log(
+    "The inspection uses temporary Chrome. Screenshots are included for visual review. Keep sensitive data out of view.",
+  );
   const connection = await LocalClient.open(
     join(here, "../../dist"),
     join(root, "home"),
@@ -88,7 +90,7 @@ async function inspect(url: URL) {
   const task = external
     ? "检查登录页，停在登录前。用一次只读 browser__eval 核对 html.lang、方向和各控件文字是否放得下。不要读取输入值、URL 或资源地址。若有敏感数据，停止截图。"
     : "打开用户设置，在面板里用语言下拉框切换到 English。切换后立即核对语言标记、设置面板文案和按钮尺寸。不要保存、读取源码或运行页面脚本。";
-  const text = `在 ${url.href} 做国际化巡检。首次调用 browser__open 时必须设置 isolated: true，使用临时窗口。${external ? "用界面切换到 English。" : ""}${task} 只在英文生效后截一张整屏图。只报告有证据的漏翻、语言标记错误和翻译引起的布局问题。没有就说明检查范围和未发现问题。跳过通用无障碍、页面结构和设计建议。宿主会附图，报告中不要写文件链接。`;
+  const text = `在 ${url.href} 做国际化巡检。首次调用 browser__open 时必须设置 isolated: true，使用临时窗口。${external ? "用界面切换到 English。" : ""}${task} 只在英文生效后截一张整屏图，调用 browser__screenshot 时设置 review: true 看图复核。只报告有证据的漏翻和翻译引起的布局问题。图片不可见时说明缺失的验证。没有就说明检查范围和未发现问题。跳过通用无障碍、页面结构和设计建议。`;
   await connection.call("send", { id, messageId: randomUUID(), parts: [{ type: "text", text }] });
   for (;;) {
     await delay(250, undefined, { signal });
@@ -130,7 +132,6 @@ async function inspect(url: URL) {
     for (const call of calls) {
       if (call.name === "browser__code_mode") console.log(call.name, call.state, call.steps.join(" → "));
     }
-    for (const image of images) await writeFile(join(output, image.file), image.bytes);
     const stats = {
       scenario,
       model: session.model,
@@ -141,9 +142,8 @@ async function inspect(url: URL) {
       screenshots: images.length,
     };
     await writeFile(join(output, "run.json"), JSON.stringify(stats, null, 2) + "\n");
-    const evidence = images.map(({ file }) => `![Inspection screenshot](./${file})`).join("\n\n");
     const summary = report.replaceAll(url.origin, external ? "[QA]" : "[local]");
-    await writeFile(join(output, "report.md"), [summary, evidence].join("\n\n") + "\n");
+    await writeFile(join(output, "report.md"), summary + "\n");
     console.log(stats.ms, "ms", summary);
     const succeeded = (name: string) =>
       calls.some((c) => c.status === "completed" && (c.name === "browser__" + name || c.steps.includes(name)));
@@ -152,6 +152,7 @@ async function inspect(url: URL) {
       session.error ||
       !report ||
       !images.length ||
+      images.some((path) => !report.includes("](" + path + ")") && !report.includes("](./" + path + ")")) ||
       !succeeded("screenshot") ||
       !succeeded("open") ||
       !succeeded("click") ||
@@ -164,7 +165,6 @@ async function inspect(url: URL) {
 }
 
 try {
-  await mkdir(workspace);
   if (target) await inspect(target);
   else {
     const html = await readFile(join(here, "settings.html"));

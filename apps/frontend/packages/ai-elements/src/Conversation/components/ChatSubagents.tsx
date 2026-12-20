@@ -5,7 +5,7 @@ import { useId } from "react";
 
 import { parseToolOutcome, toolOutcomePayload } from "../lib/tool-outcome";
 import { ChatDelegatedTask } from "./ChatDelegatedTask";
-import type { MessageFileHost } from "./ChatFileTag";
+import type { MessageFileHost } from "./ChatFileLink";
 import { useToolDisclosure } from "./useToolDisclosure";
 
 type ToolPart = Extract<UIMessage["parts"][number], { toolCallId: string }>;

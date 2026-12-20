@@ -5,10 +5,13 @@ import { jsonSchema, type ToolResultOutput } from "@ai-sdk/provider-utils";
 import { dynamicTool, type ToolSet } from "ai";
 
 import { canonicalDigest } from "../protocol/canonical.js";
+import { publishedWorkspaceFileSchema } from "../protocol/generated/chat-ui.js";
 import { defineAgentTool } from "../tools/core/manifest.js";
 import type { AgentToolManifest, RuntimeToolExecutionOptions, ToolEffect } from "../tools/core/types.js";
 import type { AgentPluginManifest, ResolvedTurnPluginSnapshot } from "./types.js";
 import { validateResolvedSnapshot } from "./validation.js";
+
+const publishedFiles = publishedWorkspaceFileSchema.strict().array().min(1);
 
 /** Only the host can bind executable code. The journal stores the content-addressed release. */
 export interface ExtensionTool<Context> {
@@ -18,11 +21,12 @@ export interface ExtensionTool<Context> {
   readonly effect: ToolEffect;
   readonly deferred?: boolean;
   readonly approval?: "once";
+  readonly uiKind?: "artifact";
   execute(
     input: Record<string, unknown>,
     context: Context,
     signal: AbortSignal,
-    reportProgress?: RuntimeToolExecutionOptions["reportProgress"],
+    options: Pick<RuntimeToolExecutionOptions, "toolCallId" | "reportProgress">,
   ): Promise<unknown>;
   toModelOutput?(output: unknown): ToolResultOutput;
 }
@@ -53,10 +57,18 @@ export function defineExtension<Port, Context>(definition: {
     bodies.set(name, body);
     return { name, description, id: name, assetId: id + ":" + name, sha256, revisionId: sha256 };
   });
-  const declarations = tools.map(({ name, description, inputSchema, effect, deferred, approval }) => {
+  const declarations = tools.map(({ name, description, inputSchema, effect, deferred, approval, uiKind }) => {
     if (!/^[a-z][a-z0-9_]*$/.test(name) || name.includes("__") || !description.trim())
       throw new Error("Invalid extension tool");
-    return { name, description, inputSchema, effect, deferred: !!deferred, ...(approval && { approval }) };
+    return {
+      name,
+      description,
+      inputSchema,
+      effect,
+      deferred: !!deferred,
+      ...(approval && { approval }),
+      ...(uiKind && { uiKind }),
+    };
   });
   if (new Set(declarations.map((tool) => tool.name)).size !== tools.length) throw new Error("Duplicate extension tool");
   const release = {
@@ -93,9 +105,23 @@ export function defineExtension<Port, Context>(definition: {
                   callSignal.throwIfAborted();
                   let active = true;
                   try {
-                    return await tool.execute(input as Record<string, unknown>, ctx, callSignal, (progress) => {
-                      if (active && !callSignal.aborted) options.reportProgress?.(progress);
+                    const result = await tool.execute(input as Record<string, unknown>, ctx, callSignal, {
+                      toolCallId: options.toolCallId,
+                      reportProgress(progress) {
+                        if (active && !callSignal.aborted) options.reportProgress?.(progress);
+                      },
                     });
+                    // Fail at the extension boundary before a malformed receipt can
+                    // promise a file that the persistent projection would discard.
+                    if (
+                      tool.uiKind === "artifact" &&
+                      (!result ||
+                        typeof result !== "object" ||
+                        !("files" in result) ||
+                        !publishedFiles.safeParse(result.files).success)
+                    )
+                      throw new Error("The extension did not publish a valid workspace file.");
+                    return result;
                   } finally {
                     active = false;
                   }
@@ -111,6 +137,7 @@ export function defineExtension<Port, Context>(definition: {
                 trust: "open-world",
                 execution: "inline",
                 effect: tool.effect,
+                uiKind: tool.uiKind,
                 pluginApprovalKey: { digest: canonicalDigest({ id, digest, name }), session: tool.approval !== "once" },
               },
               { summary: tool.description },

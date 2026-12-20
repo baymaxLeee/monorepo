@@ -71,6 +71,8 @@ test("cloud Bash adapter cannot be invoked outside the shared Runtime", async ()
 test("cloud execution environment describes behavior without exposing transport details", () => {
   assert.equal(CLOUD_EXECUTION_ENVIRONMENT.network.access, "restricted");
   assert.equal(CLOUD_EXECUTION_ENVIRONMENT.workspace.persistence, "session");
+  assert.match(CLOUD_EXECUTION_ENVIRONMENT.guidance.delivery, /upload_artifacts.*earlier turns/);
+  assert.match(CLOUD_EXECUTION_ENVIRONMENT.guidance.delivery, /unchanged files already published in this turn/);
   assert.doesNotMatch(JSON.stringify(CLOUD_EXECUTION_ENVIRONMENT), /proxy|squid|socket/i);
 });
 

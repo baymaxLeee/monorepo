@@ -551,7 +551,7 @@ test("structured tool failures drive the native header state", async () => {
   expect(screen.queryByRole("button", { name: /fetch\s*已完成/ })).toBeNull();
 });
 
-test("cloud upload stays observable beside the persistent file tag", () => {
+test("cloud upload stays observable alongside the final file link", () => {
   const fileId = "a".repeat(32);
   const file = {
     file_id: fileId,
@@ -565,9 +565,11 @@ test("cloud upload stays observable beside the persistent file tag", () => {
   render(
     <ChatMessageView
       {...props}
+      streaming={false}
       onOpenWorkspaceFile={undefined}
       message={{
         id: "message",
+        metadata: { status: "completed" },
         role: "assistant",
         parts: [
           {
@@ -587,13 +589,14 @@ test("cloud upload stays observable beside the persistent file tag", () => {
       }}
     />,
   );
+  fireEvent.click(screen.getByRole("button", { name: /执行过程/ }));
   expect(screen.getByRole("button", { name: /upload_artifacts\s*已完成/ })).toBeTruthy();
   expect(screen.getAllByText("demo.js")).toHaveLength(1);
   fireEvent.click(screen.getByRole("button", { name: "打开文件 demo.js" }));
   expect(props.onOpenFile).toHaveBeenCalledWith(fileId);
 });
 
-test("generated media stays observable beside one persistent file tag without a preview card", () => {
+test("generated media stays observable alongside one final file link without a preview card", () => {
   const fileId = "e".repeat(32);
   const file = {
     file_id: fileId,
@@ -607,8 +610,10 @@ test("generated media stays observable beside one persistent file tag without a 
   render(
     <ChatMessageView
       {...props}
+      streaming={false}
       message={{
         id: "message",
+        metadata: { status: "completed" },
         role: "assistant",
         parts: [
           {
@@ -629,6 +634,7 @@ test("generated media stays observable beside one persistent file tag without a 
     />,
   );
 
+  fireEvent.click(screen.getByRole("button", { name: /执行过程/ }));
   expect(screen.getByRole("button", { name: /generate_images\s*已完成/ })).toBeTruthy();
   expect(screen.getAllByText("sunset.png")).toHaveLength(1);
   expect(screen.queryByRole("button", { name: "预览" })).toBeNull();
@@ -662,9 +668,11 @@ test("cloud file data opens the durable conversation file", () => {
   render(
     <ChatMessageView
       {...props}
+      streaming={false}
       onOpenWorkspaceFile={undefined}
       message={{
         id: "message",
+        metadata: { status: "completed" },
         role: "assistant",
         parts: [
           {
@@ -1282,23 +1290,45 @@ test("an assistant segment renders only its selected tool part", async () => {
   expect(screen.getAllByRole("button", { name: /read_\d+/ })).toHaveLength(1);
 });
 
-test.each([
-  ["browser__screenshot", "浏览器截图"],
-  ["desktop__screenshot", "桌面截图"],
-])("%s opens the existing preview without printing image bytes", async (toolName, filename) => {
-  const url = "data:image/png;base64,aGVsbG8=";
+test("a desktop screenshot uses only the shared published link in the reply", () => {
+  const file = {
+    file_id: "d".repeat(32),
+    filename: "window.png",
+    title: "window.png",
+    media_type: "image/png",
+    workspace_path: "screenshots/window.png",
+    etag: '"' + "a".repeat(32) + '"',
+    updated: false,
+  };
   const capture: DynamicToolUIPart = {
     ...running,
-    toolName,
-    input: {},
+    toolName: "desktop__screenshot",
+    input: { app: "Calculator" },
     state: "output-available",
-    output: { ok: true, status: "completed", data: { imageDataUrl: url } },
+    toolMetadata: { agent: { uiKind: "artifact" } },
+    output: { ok: true, status: "completed", data: { files: [file] } },
   };
-  const view = render(message({ ...capture, preliminary: true }));
-  expect(screen.queryByRole("button", { name: "打开文件 " + filename })).toBeNull();
-  view.rerender(message(capture));
-  fireEvent.click(await screen.findByRole("button", { name: "打开文件 " + filename }));
-  expect(useChatStore.getState().imagePreview).toMatchObject({ open: true, images: [{ inlineUrl: url }] });
-  expect(screen.queryByText(/aGVsbG8=/)).toBeNull();
+  render(
+    <ChatMessageView
+      {...props}
+      message={{
+        id: "message",
+        role: "assistant",
+        parts: [
+          capture,
+          { type: "data-file", id: file.file_id, data: file },
+          { type: "text", text: "![计算器窗口](./screenshots/window.png)" },
+        ],
+      }}
+    />,
+  );
+  const [link] = screen.getAllByRole("button", { name: /^打开文件/ });
+  expect(link.textContent).toBe("计算器窗口");
+  expect(screen.queryByRole("img")).toBeNull();
+  fireEvent.click(link);
+  expect(useChatStore.getState().imagePreview).toMatchObject({
+    open: true,
+    images: [{ workspacePath: file.workspace_path }],
+  });
   useChatStore.getState().closeImagePreview();
 });

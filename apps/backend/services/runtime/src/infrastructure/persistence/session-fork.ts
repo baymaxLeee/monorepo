@@ -1,5 +1,6 @@
 import {
   canonicalDigest,
+  delegatedPublicationIds,
   importedSessionHistory,
   importSessionFork,
   isSessionForkImport,
@@ -38,7 +39,7 @@ export async function forkSession(sourceId: string, messageId: string, requestId
       WHERE session_id=${sourceId} AND state <> 'released' LIMIT 1`;
     if (busy) throw new ConflictError("工作区正在保存，请稍后再创建分支", "workspace_busy");
     await journal.createSession({ sessionId: id, settings: source.settings });
-    const files = await forkSessionFileRows(sql, sourceId, id);
+    const files = await forkSessionFileRows(sql, sourceId, id, delegatedPublicationIds(view, messageId));
     function publication(fileId: string) {
       const file = files.get(fileId);
       if (!file) throw new ConflictError("分支文件快照不完整");

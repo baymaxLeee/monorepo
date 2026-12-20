@@ -4,6 +4,8 @@ import { AGENT_BROWSER_SANDBOX_VERSION } from "@agent-browser/sandbox";
 import { instructions, inspection } from "./instructions.js";
 import { BrowserSession, type BrowserSandbox } from "./lib/browser.js";
 import { catalogTool } from "./lib/catalog.js";
+import { dialogStatus, respondDialog } from "./lib/dialog.js";
+import { inspectView } from "./lib/inspection.js";
 import { locate, waitForChange } from "./lib/interaction.js";
 import { readElements } from "./lib/reads.js";
 import { waitForNewTab } from "./lib/tabs.js";
@@ -59,13 +61,13 @@ export const browserExtension = {
   namespace: "browser",
   displayName: "Browser",
   description: "Operate authorized browser tabs, inspect web applications and capture screenshots.",
-  version: "1.0.0+cli." + AGENT_BROWSER_SANDBOX_VERSION,
+  version: "2.0.0+cli." + AGENT_BROWSER_SANDBOX_VERSION,
   instructions,
   skills: [
     {
       name: "i18n-inspect",
       description:
-        "Only for explicit internationalization or layout audits (国际化巡检、翻译和排版走查). Skip for ordinary browsing, searches and forms.",
+        "Explore web app flows for missing translations and localized layout defects (国际化走查、漏翻、排版巡检). Collect screenshots and report findings. Skip ordinary browsing, form completion and code fixes.",
       body: inspection,
     },
   ],
@@ -80,6 +82,13 @@ export const browserExtension = {
         '{ snapshot: string; refs: Record<string, { name?: string; role: string }>; kind?: "full"|"delta"|"unchanged"; revision?: number; baseRevision?: number; changes?: unknown[]; treeChange?: {startLine:number;deleteCount:number;lines:string[]} }',
       ],
       [locate, "{ selector: string }"],
+      [
+        inspectView,
+        "{ lang:string|null; snapshot:string; elements:{selector:string; role:string; name?:string; box?:{x:number;y:number;width:number;height:number}|null; styles?:Record<string,string>|null}[] }",
+      ],
+      [dialogStatus, "{hasDialog: boolean; type?:string; message?:string}"],
+      [respondDialog, "{accepted:boolean}"],
+      [catalogTool("set_viewport", { hiddenArguments: ["scale"] }), "{width:number;height:number}"],
       [
         readElements,
         "({ box?: {x:number;y:number;width:number;height:number}; styles?:Record<string,string>; text?:string; visible?:boolean; enabled?:boolean } | null)[]",

@@ -78,7 +78,18 @@ export function registerEmbeddedPlatform(
   protocol.handle(APP_SCHEME, async (request) => {
     if (request.initiatorOrigin && request.initiatorOrigin !== rendererOrigin)
       return new Response("Not found", { status: 404 });
-    if (preview && new URL(request.url).pathname.startsWith(LOCAL_PREVIEW_PREFIX)) return preview(request);
+    const url = new URL(request.url);
+    if (preview && url.pathname.startsWith(LOCAL_PREVIEW_PREFIX)) {
+      const origin = request.headers.get("origin");
+      if (url.host !== "platform" || (origin !== null && origin !== rendererOrigin))
+        return new Response("Not found", { status: 404 });
+      const response = await preview(request);
+      if (origin && rendererOrigin !== APP_ORIGIN) {
+        response.headers.set("access-control-allow-origin", rendererOrigin);
+        response.headers.set("vary", "Origin");
+      }
+      return response;
+    }
     if (!root) return new Response("Not found", { status: 404 });
     const resolved = resolveEmbeddedRequest(root, request.url);
     if (resolved.kind === "reject") return new Response("Not found", { status: resolved.status });

@@ -14,10 +14,12 @@ import { APP_ORIGIN, APP_SCHEME, APP_URL, desktopPlatform, registerEmbeddedPlatf
 import { LocalPreviewRegistry } from "./local-preview";
 import { PlatformSession } from "./platform-session";
 
-if (!app.isReady())
-  protocol.registerSchemesAsPrivileged([
-    { scheme: APP_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
-  ]);
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: APP_SCHEME,
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true },
+  },
+]);
 
 app.setName(manifest.productName);
 const directory = __dirname;

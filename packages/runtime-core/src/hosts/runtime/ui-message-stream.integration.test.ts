@@ -14,19 +14,23 @@ import {
   type UIMessageChunk,
 } from "ai";
 
+import { assignmentCompletion } from "../../agent/completion.js";
 import { freezeToolResultOutput } from "../../execution/ai-sdk-values.js";
+import { driveKernel } from "../../execution/core/kernel-host.js";
 import { completedSettlement } from "../../execution/tool-port/call-executor.js";
 import { callSettled, unknownEffectOutput } from "../../harness/call-facts.js";
 import { projectSessionModelMessages } from "../../harness/messages.js";
 import { fact, toRuntimeSessionCommit, transition } from "../../harness/session-machine/commit.js";
+import { completeTaskAssignment } from "../../harness/session-machine/tasks.js";
 import { chatDataPartSchemas } from "../../protocol/generated/chat-ui.js";
 import { emptySessionView, foldLine } from "../../protocol/session-projection/index.js";
 import { createPlanningToolManifests } from "../../tools/interaction/plan.js";
 import { createUploadArtifactsTool } from "../../tools/publication/artifacts.js";
 import { ActiveStreamProjection } from "./active-stream.js";
 import { reconcileDataParts } from "./data-parts.js";
-import { importedSessionHistory } from "./history.js";
+import { delegatedPublicationIds, importedSessionHistory } from "./history.js";
 import { persistentPart } from "./tool-presentation.js";
+import { turnPublications } from "./transcript.js";
 import { committedSessionChunks, SessionUIStream } from "./ui-message-stream.js";
 import { projectSessionUIMessages } from "./ui-message.js";
 
@@ -260,6 +264,15 @@ test("published files reconcile by ID in the SDK stream, reconnect snapshot and 
     );
   }
   const expected = [edited, report].map((data) => ({ type: "data-file", id: data.file_id, data }));
+  f.apply(
+    fact("delivery.admitted", { deliveryId: "assignment", parts: [] }),
+    fact("delivery.consumed", { deliveryId: "assignment", turnId: "turn", parts: [] }),
+    fact("turn.settled", { turnId: "turn", outcome: "completed" }),
+  );
+  assert.deepEqual(assignmentCompletion(f.view, f.view.deliveries.assignment), {
+    outcome: "completed",
+    publications: expected,
+  });
   assert.equal(f.live.filter((c) => c.type === "data-file").length, 3);
   assert.deepEqual(
     f.snapshot().filter((c) => c.type === "data-file"),
@@ -430,6 +443,14 @@ test("live publication reads only the new Call and history uses settlement order
   assert.equal(reads, 0);
   Object.defineProperty(previous, "output", { value: saved });
   const emitted = (await reconnect(f.live)).files;
+  const withoutText = {
+    ...f.view,
+    get contentParts(): never {
+      throw new Error("Collecting publications must not read unrelated conversation content");
+    },
+  };
+  assert.deepEqual(turnPublications(withoutText, "turn"), emitted);
+  assert.deepEqual(turnPublications(withoutText, "another-turn"), []);
   const messages = projectSessionUIMessages(f.view);
   assert.deepEqual(
     messages.at(-1)?.parts.filter((p) => p.type === "data-file"),
@@ -712,4 +733,126 @@ test("an unresolved model receipt never falls back to the displayed tool result"
     callSettled({ callId: "lookup", outcome: "completed", output: "display", modelOutputRef: { ref: "stored" } }),
   );
   assert.throws(() => importedSessionHistory(f.view, "source"), /without its frozen model output/);
+});
+
+test("a child capture reaches the consuming reply once through live, reconnect and branch projections", async () => {
+  const child = journal();
+  const file = {
+    file_id: "a".repeat(32),
+    filename: "screen.png",
+    title: "screen.png",
+    media_type: "image/png",
+    workspace_path: "/workspace/work/screenshots/screen.png",
+    etag: '"' + "c".repeat(32) + '"',
+    updated: false,
+  };
+  const capture = { type: "data-file" as const, id: file.file_id, data: file };
+  for (const [ordinal, declared] of [false, true].entries()) {
+    const callId = "shot-" + ordinal;
+    const output = {
+      ok: true,
+      status: "completed",
+      data: { files: [declared ? file : { ...file, file_id: "b".repeat(32) }] },
+    };
+    child.apply(
+      fact("call.requested", {
+        callId,
+        capability: {
+          kind: "tool",
+          name: "browser__screenshot",
+          metadata: { agent: { source: "extension", ...(declared && { uiKind: "artifact" }) } },
+        },
+        catalogRevision: "c",
+        executionOwner: "runtime",
+        input: {},
+        inputDigest: "i",
+        ordinal,
+        owner: { modelRunId: "m" },
+      }),
+      fact("call.settled", {
+        callId,
+        modelOutput: { type: "text", value: "private receipt" },
+        outcome: "completed",
+        output,
+      }),
+    );
+  }
+  assert.deepEqual((await reconnect(child.live)).files, [capture]);
+  child.apply(
+    fact("delivery.admitted", { deliveryId: "assign", parts: [] }),
+    fact("delivery.consumed", { deliveryId: "assign", turnId: "turn", parts: [] }),
+    fact("turn.settled", { turnId: "turn", outcome: "completed" }),
+  );
+  const result = assignmentCompletion(child.view, child.view.deliveries.assign)!;
+  const parent = journal();
+  parent.apply(
+    fact("task.started", { kind: "agent", taskId: "task", startedBy: { callId: "spawn" }, name: "inspection" }),
+  );
+  parent.apply(fact("model.settled", { modelRunId: "m", outcome: "completed", finishReason: "stop" }));
+  const completed = completeTaskAssignment(parent.view, { taskId: "task", deliveryId: "receipt", result });
+  parent.apply(...completed.events);
+  const parts = parent.view.deliveries.receipt!.parts!;
+  assert.deepEqual(parts, []);
+  assert.equal(driveKernel(parent.view).type, "receive-task-messages");
+  assert.deepEqual(delegatedPublicationIds(parent.view, "turn"), []);
+  assert.deepEqual((await reconnect(parent.live)).files, []);
+  parent.apply(fact("delivery.consumed", { turnId: "turn", deliveryId: "receipt", parts }));
+  assert.equal(driveKernel(parent.view).type, "complete-turn");
+  assert.deepEqual(delegatedPublicationIds(parent.view, "turn"), [file.file_id]);
+  for (const frames of [parent.live, parent.snapshot()]) {
+    const reply = await reconnect(frames);
+    assert.deepEqual(reply.errors, []);
+    assert.deepEqual(reply.tools, []);
+    assert.deepEqual(reply.files, [capture]);
+  }
+  assert.deepEqual(
+    projectSessionUIMessages(parent.view)
+      .at(-1)!
+      .parts.filter((p) => p.type === "data-file"),
+    [capture],
+  );
+  assert.deepEqual(
+    importedSessionHistory(parent.view, "parent").flatMap((m) => m.parts.filter((p) => p.type === "data-file")),
+    [],
+  );
+  const binding = { file_id: "d".repeat(32), etag: file.etag };
+  const fork = importedSessionHistory(parent.view, "parent", {
+    through: "turn",
+    attachmentRef: () => undefined,
+    publication(id) {
+      assert.equal(id, file.file_id);
+      return binding;
+    },
+  });
+  assert.deepEqual(
+    fork.at(-1)?.parts.filter((p) => p.type === "data-file"),
+    [{ ...capture, id: binding.file_id, data: { ...file, ...binding } }],
+  );
+  assert.doesNotMatch(JSON.stringify(parent.view), /private receipt/);
+
+  // A later child assignment can withdraw a path already shown to its parent.
+  const removed = { ...capture, data: { ...file, deleted: true } };
+  parent.apply(fact("task.resumed", { taskId: "task" }));
+  const removal = completeTaskAssignment(parent.view, {
+    taskId: "task",
+    deliveryId: "withdraw",
+    result: { outcome: "completed", publications: [removed] },
+  });
+  parent.apply(...removal.events);
+  parent.apply(fact("delivery.consumed", { turnId: "turn", deliveryId: "withdraw", parts: [] }));
+  assert.deepEqual(turnPublications(parent.view, "turn"), []);
+  for (const frames of [parent.live, parent.snapshot()]) {
+    const reply = await reconnect(frames);
+    assert.deepEqual(reply.errors, []);
+    assert.deepEqual(reply.files, [removed]);
+  }
+  parent.apply(
+    fact("delivery.admitted", { deliveryId: "parent-assignment", parts: [] }),
+    fact("delivery.consumed", { deliveryId: "parent-assignment", turnId: "turn", parts: [] }),
+    fact("turn.settled", { turnId: "turn", outcome: "completed" }),
+  );
+  assert.deepEqual(assignmentCompletion(parent.view, parent.view.deliveries["parent-assignment"]), {
+    outcome: "completed",
+    publications: [removed],
+  });
 });

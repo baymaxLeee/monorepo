@@ -142,7 +142,8 @@ it.runIf(process.platform === "darwin")(
     );
     try {
       const tool = browserExtension.tools.find((t) => t.name === "open")!;
-      const open = () => tool.execute({ url: "https://example.invalid/" }, session, lifetime.signal);
+      const open = () =>
+        tool.execute({ url: "https://example.invalid/" }, session, lifetime.signal, { toolCallId: "test-call" });
       await expect(open()).rejects.toThrow(/无法连接现有 Chrome/u);
       await expect(open()).rejects.toThrow(/ended/u);
       expect(requests).toEqual(["/devtools/browser"]);
@@ -233,7 +234,9 @@ it.runIf(process.platform === "darwin" && existsSync(chrome))(
         lifetime,
         async call(name: string, input: Record<string, unknown> = {}) {
           const tool = browserExtension.tools.find((tool) => tool.name === name)!;
-          return tool.execute(input, session, lifetime.signal) as Promise<Record<string, unknown>>;
+          return tool.execute(input, session, lifetime.signal, { toolCallId: "test-call" }) as Promise<
+            Record<string, unknown>
+          >;
         },
       };
     }

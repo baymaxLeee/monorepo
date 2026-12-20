@@ -26,7 +26,7 @@ export function desktopTool(
     async execute(input: Record<string, unknown>, session: DesktopSession, signal: AbortSignal) {
       return session.call(name, commandArguments(name, schema.parse(input)), signal);
     },
-    ...(name === "screenshot" ? { toModelOutput: screenshotModelOutput } : {}),
+    ...(name === "screenshot" ? { uiKind: "artifact" as const, toModelOutput: screenshotModelOutput } : {}),
   };
 }
 

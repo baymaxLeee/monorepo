@@ -14,5 +14,5 @@ Use browser__ tools for web pages. Use desktop__ tools only when the user asks y
 - Use \`type\` to insert text and \`press\` for keys such as \`cmd+s\` and \`return\`. Only retry when the error explicitly says retry is safe and the input is still valid. Otherwise check live state with \`get\`, \`is\` or a new snapshot before acting again. A click or keystroke may already have landed.
 - Use \`wait\` for the expected window, text or element. After moving, resizing or restoring a window, refresh it with \`list_windows\` and wait until it is visible before capturing it. If a screenshot fails with \`STALE_REF\`, refresh the window and retake only the screenshot.
 - Discover window, clipboard, pointer and surface tools with \`tool_search\`.
-- Prefer the accessibility tree for text. Limit an authorized \`screenshot\` to one window. It is saved in the conversation. Describe your observations in plain language. Keep refs, local paths and tool names private.
+- Prefer the accessibility tree for text. Limit an authorized \`screenshot\` to one window. Use the published workspace_path as a Markdown image next to the finding in your final answer. Keep control refs, native paths and tool names private.
 </desktop_instructions>`;

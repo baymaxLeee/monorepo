@@ -104,9 +104,10 @@ export class Transcript extends Container {
       return;
     const path = safeText(data.workspace_path).replace(/\s+/gu, " ").trim();
     if (!path) return;
-    this.streamingMessage = undefined;
-    this.turn().file(id ?? path, new ThemedText(() => accent("File  ") + path, 1, 0));
-    this.refresh();
+    this.turn().publication(
+      id ?? path,
+      field(data, "deleted") === true ? new Container() : new ThemedText(() => accent("File  ") + path, 1, 0),
+    );
   }
 
   override clear() {

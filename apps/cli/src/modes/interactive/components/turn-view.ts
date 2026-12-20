@@ -30,6 +30,7 @@ export class TurnView extends Container implements Expandable {
   private readonly answers = new Set<Component>();
   private readonly files = new Map<string, Container>();
   private stepStart = 0;
+  private settled = false;
   private readonly replacedFiles = new Map<Container, Component>();
   constructor(
     private expanded: boolean,
@@ -51,6 +52,15 @@ export class TurnView extends Container implements Expandable {
     this.boundary();
     if (view instanceof ToolExecutionComponent) view.setExpanded(this.expanded);
     this.full.addChild(view);
+  }
+
+  // Reserve the publication's original row for replay and step rollback,
+  // but let the model choose which files to mention during execution.
+  publication(id: string, item: Component) {
+    this.file(id, {
+      render: (width) => (this.settled ? item.render(width) : []),
+      invalidate: () => item.invalidate(),
+    });
   }
 
   file(id: string, item: Component) {
@@ -107,6 +117,7 @@ export class TurnView extends Container implements Expandable {
     for (const thought of this.thoughts) thought.setHideThinkingBlock(hide);
   }
   finish({ status, time }: NonNullable<ReturnType<typeof turnSummary>>) {
+    this.settled = true;
     this.replacedFiles.clear();
     if (status !== "completed") {
       for (const child of this.full.children) if (child instanceof ToolExecutionComponent) child.stop(status);

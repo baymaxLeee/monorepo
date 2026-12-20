@@ -470,7 +470,6 @@ test("client result admission settles its claimed Effect, Attempt and Call in on
       "ask-for-approval",
       {
         id: "test",
-        location: "local",
         workspace: {
           root: "/workspace",
           access: "read-write",
@@ -480,7 +479,7 @@ test("client result admission settles its claimed Effect, Attempt and Call in on
         },
         network: { access: "disabled", protocols: [] },
         process: { shell: true, lifetime: "session", backgroundServices: "session-scoped" },
-        deliverables: "workspace-reference",
+        guidance: { delivery: "Use workspace links." },
         permissions: { profileId: "browser", enforcement: "managed", authorizationMode: "ask-for-approval" },
       },
     );

@@ -1176,6 +1176,14 @@ class Runtime:
                 member.requests += 1
             return member
 
+    def blocks_file_access(self, scope, *, allow_browser):
+        # Only the fixed, read-only browser can coexist with a read or an
+        # exclusive create by its own execution. Never overlap a replacement.
+        return any(
+            process.termination is None and not (allow_browser and process.browser and process.scope == scope)
+            for process in self.processes.values()
+        )
+
     def scoped_request(self, request):
         op = request["op"]
         if op == "assert_scope":
@@ -1237,12 +1245,7 @@ class Runtime:
                 edit = request.get("workspace_edit")
                 if edit != self.workspace_edit or (edit is not None and self.edit_owner != scope):
                     raise ValueError("workspace edit in progress")
-                # A browser in this scope has a read-only workspace. Keep fencing
-                # every other process and all workspace edits during file reads.
-                if any(
-                    process.termination is None and not (process.browser and process.scope == scope)
-                    for process in self.processes.values()
-                ):
+                if self.blocks_file_access(scope, allow_browser=True):
                     raise ValueError("workspace has an active process")
                 if token in self.file_reads and self.file_reads[token] != scope:
                     raise ValueError("workspace read token mismatch")
@@ -1268,7 +1271,7 @@ class Runtime:
             deadline = time.monotonic() + self.workspace_edit_wait
             while True:
                 with self.lock:
-                    if not any(process.termination is None for process in self.processes.values()):
+                    if not self.blocks_file_access(scope, allow_browser=request.get("create_only") is True):
                         return {"token": token}
                     if time.monotonic() >= deadline:
                         if self.workspace_edit == token:

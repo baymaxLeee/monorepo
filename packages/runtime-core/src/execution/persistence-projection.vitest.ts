@@ -128,7 +128,6 @@ describe("the Runtime persistence projection", () => {
             authorizationMode: "ask-for-approval",
             environment: {
               id: "test",
-              location: "local",
               workspace: {
                 root: "/workspace",
                 access: "read-write",
@@ -138,7 +137,7 @@ describe("the Runtime persistence projection", () => {
               },
               network: { access: "disabled", protocols: [] },
               process: { shell: true, lifetime: "session", backgroundServices: "session-scoped" },
-              deliverables: "workspace-reference",
+              guidance: { delivery: "Use workspace links." },
               permissions: {
                 profileId: "workspace-write",
                 enforcement: "managed",
@@ -239,7 +238,7 @@ describe("the Runtime persistence projection", () => {
             turnId: "turn-1",
             modelRunId: "run-1",
             authorizationMode: "ask-for-approval",
-            environment: { location: "local" },
+            environment: { id: "test" },
             callId: "call-1",
             tool: { name: "write_file", catalogRevision: "catalog-1" },
             inputDigest: canonicalDigest({ path: "a.txt" }),

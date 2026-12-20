@@ -4,6 +4,7 @@ import { createToolManifests, type ExecutionEnvironment, type compilePermissionP
 
 import type { LocalSessionSnapshot } from "../../contracts/bridge.generated";
 import type { LocalWorkspaces } from "./workspace";
+import { localWorkspaceFile } from "./workspace-files";
 
 export function localExecutionEnvironment(
   sessionSnapshot: Pick<LocalSessionSnapshot, "workspace" | "authorizationMode">,
@@ -11,7 +12,6 @@ export function localExecutionEnvironment(
 ) {
   return {
     id: `local:${createHash("sha256").update(sessionSnapshot.workspace).digest("hex").slice(0, 32)}`,
-    location: "local",
     workspace: {
       root: sessionSnapshot.workspace,
       access: "read-write",
@@ -29,7 +29,11 @@ export function localExecutionEnvironment(
       protocols: ["http", "https"],
     },
     process: { shell: true, lifetime: "turn", backgroundServices: "turn-scoped" },
-    deliverables: "workspace-reference",
+    guidance: {
+      delivery:
+        "For local files created by write_file, apply_patch or shell commands, link the workspace-relative path, e.g. [Report](./reports/final%20report.md).",
+      onRequest: `Request approval before launching a GUI app to open a browser or file. On macOS this includes Chrome and Chromium app bundles even with --headless. Keep the launch separate from project setup and use a temporary --user-data-dir for browser verification.`,
+    },
     permissions: {
       profileId: activePermission.id,
       enforcement: activePermission.profile.type,
@@ -107,7 +111,14 @@ export function localExecutionTools(
         ) {
           throw new Error("文件 helper 返回了无效写入结果");
         }
+        const file = localWorkspaceFile({
+          root: sessionSnapshot.workspace,
+          path,
+          sha256: result.hash,
+          updated: mode === "overwrite",
+        });
         return {
+          ...(file && { files: [file] }),
           path,
           sha256: result.hash,
           bytes: Buffer.byteLength(content),
@@ -131,6 +142,7 @@ export function localExecutionTools(
           });
           current.flushChanges();
         });
+        return localWorkspaceFile({ root: sessionSnapshot.workspace, path, sha256: expectedSha256, updated: true });
       },
     },
     run: async (input, attempt, options, io) => {

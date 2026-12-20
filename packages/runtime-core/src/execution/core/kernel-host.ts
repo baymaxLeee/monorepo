@@ -5,7 +5,12 @@ import { callsForTurn, modelRunsForTurn, runningTasksForTurn } from "#kernel/pro
 
 import { prepareBoundary } from "../../harness/inbox.js";
 import type { ErrorInfo } from "../../protocol/session-events/envelope.js";
-import { activeTurn, openInteractions, subjectTurn } from "../../protocol/session-projection/selectors.js";
+import {
+  activeTurn,
+  isTaskMessage,
+  openInteractions,
+  subjectTurn,
+} from "../../protocol/session-projection/selectors.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
 import { runtimeWork } from "./runtime-work.js";
 
@@ -154,7 +159,11 @@ function afterModel(
     (call) => "modelRunId" in call.owner && call.owner.modelRunId === latest.modelRunId,
   );
   const receivedAfterModel = Object.values(view.deliveries).some(
-    (delivery) => delivery.turnId === turnId && (delivery.consumedAt ?? -1) > latest.introducedAt,
+    // A file-only receipt updates the reply but supplies no new model input.
+    (delivery) =>
+      delivery.turnId === turnId &&
+      (delivery.consumedAt ?? -1) > latest.introducedAt &&
+      (!isTaskMessage(delivery.source) || !!delivery.parts?.length),
   );
   const lastOutcome = Math.max(
     -1,

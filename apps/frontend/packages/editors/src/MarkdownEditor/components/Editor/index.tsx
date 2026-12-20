@@ -1,5 +1,5 @@
 import { cn } from "@repo/shared";
-import { type AnyExtension, flattenExtensions, type JSONContent } from "@tiptap/core";
+import { type AnyExtension, type EditorEvents, flattenExtensions, type JSONContent } from "@tiptap/core";
 import Code from "@tiptap/extension-code";
 import { Color } from "@tiptap/extension-color";
 import Highlight from "@tiptap/extension-highlight";
@@ -195,9 +195,21 @@ const MarkdownEditorInner = forwardRef<MarkdownEditorRef, MarkdownEditorProps>((
   }, [blockDragEnabled, codeBlockEnabled, contentType, stableExtensions]);
 
   const handleEditorUpdate = useCallback(
-    ({ editor }: { editor: Editor }) => {
+    ({ editor, transaction }: EditorEvents["update"]) => {
       if (editor.isDestroyed || typeof onChange !== "function") {
         return;
+      }
+      // StarterKit can append an empty paragraph after a final image on the
+      // first selection change. Moving the caret must not dirty the source.
+      if (contentType === "markdown" && !transaction.docChanged) {
+        const { doc } = editor.state;
+        const last = doc.lastChild;
+        if (
+          last?.type.name === "paragraph" &&
+          !last.content.size &&
+          doc.cut(0, doc.content.size - last.nodeSize).eq(transaction.before)
+        )
+          return;
       }
       const data = serializeEditorContent(editor, contentType);
       onChange(data);

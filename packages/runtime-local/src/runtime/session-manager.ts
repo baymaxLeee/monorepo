@@ -424,7 +424,6 @@ export class LocalSessionManager {
       });
       const history = importedSessionHistory(view, id, {
         through: target,
-        localWorkspaceRoot: source.workspace,
         attachmentRef({ ref, url }) {
           const path = ref ?? (url?.startsWith("file:") ? fileURLToPath(url) : undefined);
           if (!path) return;
@@ -838,13 +837,17 @@ export class LocalSessionManager {
                 ...context,
                 extensions: [
                   desktop.mount(
-                    new MacDesktopHost(dirname(this.options.fileWorker), (permission) => {
-                      this.options.emit({
-                        type: "desktop-permission-required",
-                        sessionId: sessionSnapshot.id,
-                        permission,
-                      });
-                    }),
+                    new MacDesktopHost(
+                      dirname(this.options.fileWorker),
+                      { workspace: sessionSnapshot.workspace, controlDirectories: this.options.controlDirectories },
+                      (permission) => {
+                        this.options.emit({
+                          type: "desktop-permission-required",
+                          sessionId: sessionSnapshot.id,
+                          permission,
+                        });
+                      },
+                    ),
                   ),
                   browser.mount(
                     new LocalBrowserSandbox({

@@ -7,13 +7,34 @@ import { type StorageDeliveryRef } from "@repo/api";
 import { Button } from "@repo/design-system";
 import { CodeEditor } from "@repo/editors/code-editor";
 import { MarkdownEditor } from "@repo/editors/markdown-editor";
+import { useEffect, useState } from "react";
 
 import { useStorageResource } from "../hooks/useStorageResource";
+import { reportHtml, type ReportImageLoader } from "../lib/report-images";
 
-export function ChatArtifactPreview({ asset, ...props }: ArtifactPreviewProps & { asset?: StorageDeliveryRef }) {
+export function ChatArtifactPreview({
+  asset,
+  imageLoader,
+  ...props
+}: ArtifactPreviewProps & { asset?: StorageDeliveryRef; imageLoader?: ReportImageLoader }) {
   const kind = resolveArtifactPreviewKind(props.kind, props.mimeType, props.filename);
   const resource = useStorageResource(asset, kind === "text" || kind === "markdown" || kind === "html");
-  if (asset && resource.loading)
+  const content = asset ? (resource.content ?? "") : props.content;
+  const load = kind === "html" ? imageLoader : undefined;
+  const [resolved, setResolved] = useState<{ content: string; load: ReportImageLoader; html?: string }>();
+  useEffect(() => {
+    if (!load || !content) return;
+    let active = true;
+    void reportHtml(content, load).then((html) => {
+      if (active) setResolved({ content, load, html });
+    });
+    return () => {
+      active = false;
+    };
+  }, [content, load]);
+  const pending = load && content && (resolved?.load !== load || resolved?.content !== content);
+  const html = load && content && !pending ? resolved?.html : undefined;
+  if ((asset && resource.loading) || pending)
     return <div className="flex h-full items-center justify-center text-sm text-muted-foreground">加载中…</div>;
   if (asset && resource.error)
     return (
@@ -31,12 +52,14 @@ export function ChatArtifactPreview({ asset, ...props }: ArtifactPreviewProps & 
     <ArtifactPreview
       {...props}
       src={asset && kind !== "html" ? resource.capability?.url : props.src}
-      htmlBaseUrl={asset && kind === "html" ? resource.capability?.url : undefined}
-      content={asset ? (resource.content ?? "") : props.content}
+      staticHtml={Boolean(html)}
+      htmlBaseUrl={!html && asset && kind === "html" ? resource.capability?.url : undefined}
+      content={html ?? content}
       onResourceError={asset ? resource.onResourceError : undefined}
       renderMarkdown={(content) => (
         <MarkdownEditor
           value={content}
+          imageLoader={imageLoader}
           contentType="markdown"
           editable={false}
           features={{ blockDrag: false, blockMenu: false, codeBlock: true }}

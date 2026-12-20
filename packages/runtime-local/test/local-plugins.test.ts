@@ -23,7 +23,7 @@ it("registers browser tools and the inspection skill offline, without reading us
     const start = vi.spyOn(sandbox, "start");
     const set = await new PluginManager().load(snapshot, {
       signal,
-      extensions: [browser.mount(sandbox), desktop.mount({ start })],
+      extensions: [browser.mount(sandbox), desktop.mount({ start, publishScreenshot: vi.fn() })],
     });
     try {
       expect(set.manifests).toHaveLength(88);

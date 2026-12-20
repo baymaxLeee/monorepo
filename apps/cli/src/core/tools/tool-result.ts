@@ -39,6 +39,7 @@ export function toolResult(output: unknown, renderer: string): ToolResult {
   const fullOutputPath = terminal ? text(field(data, "full_output"), "path") : "";
   let body: string;
   const completed = field(data, "progress");
+  const files = field(data, "files");
   if (
     (renderer === "browser__code_mode" || renderer === "desktop__sequence") &&
     status === "running" &&
@@ -48,12 +49,9 @@ export function toolResult(output: unknown, renderer: string): ToolResult {
     text(data, "message")
   )
     body = `第 ${completed + 1} 步 · ${text(data, "message")}`;
+  else if (Array.isArray(files) && files.length && files.every((file) => text(file, "workspace_path")))
+    body = files.map((file) => text(file, "workspace_path")).join("\n");
   else if (terminal && typeof field(data, "output") === "string") body = text(data, "output");
-  else if (
-    (renderer === "browser__screenshot" || renderer === "desktop__screenshot") &&
-    text(data, "imageDataUrl").startsWith("data:image/")
-  )
-    body = "Screenshot captured";
   else if (renderer === "browser__snapshot" && field(data, "kind") === "unchanged") body = "页面无变化";
   else if (renderer === "browser__snapshot" && field(data, "kind") === "delta")
     body = text(data, "snapshot") || "页面结构已更新";

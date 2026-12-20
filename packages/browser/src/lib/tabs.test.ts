@@ -39,6 +39,14 @@ async function popupFixture() {
   return { shared, pages, calls, run };
 }
 
+test("personal Chrome refuses viewport changes and native dialog operations before dispatch", async () => {
+  const { calls, run } = await popupFixture();
+  for (const name of ["set_viewport", "dialog_status", "dialog_accept", "dialog_dismiss"]) {
+    await assert.rejects(run(name), /temporary browser/u);
+  }
+  assert.deepEqual(calls, []);
+});
+
 test("normal clicks never poll, expose preexisting children or adopt unrelated foreground tabs", async () => {
   const { shared, pages, calls, run } = await popupFixture();
   pages.push(page("older"));

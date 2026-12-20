@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, symlink, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -17,7 +17,16 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
   async () => {
     const connected = Promise.withResolvers<void>();
     const disconnected = Promise.withResolvers<void>();
+    // Advance the dialog only after the browser has actually encountered each wait.
+    // Under load a timer can fire before Chrome even dispatches the next command.
+    const phases = ["等待控件出现", "等待控件启用", "等待遮挡消失", "等待内容更新"];
+    const gates = phases.map(() => Promise.withResolvers<void>());
     const server = createServer((req, res) => {
+      if (req.url?.startsWith("/phase/")) {
+        const gate = gates[Number(req.url.slice("/phase/".length))]!;
+        void gate.promise.then(() => res.end());
+        return;
+      }
       if (req.url === "/stream") {
         res.writeHead(200, { "Content-Type": "text/event-stream" });
         res.write(": connected\n\n");
@@ -26,6 +35,17 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
         return;
       }
       res.setHeader("Content-Type", "text/html");
+      if (req.url === "/inspection") {
+        res.end(`<!doctype html><html lang="zh"><meta charset="UTF-8">
+          <button onclick="document.documentElement.lang='en'; document.querySelector('main').hidden=false">English</button>
+          <main hidden><span>帮助中心</span>
+            <button style="width:90px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis"
+              onclick="if (confirm('Remove QA?')) { this.remove(); document.querySelector('output').textContent='Removed' }">
+              Remove installed plugin
+            </button>
+          </main><output>Installed</output></html>`);
+        return;
+      }
       if (req.url === "/waiting") {
         res.end('<script>new EventSource("/stream")</script>');
         return;
@@ -56,7 +76,8 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
           <script>
             let saves = 0;
             const statusLine = document.querySelector("#status");
-            document.querySelector("#open").onclick = () => setTimeout(() => {
+            document.querySelector("#open").onclick = async () => {
+              await fetch("/phase/0");
               const dialog = document.createElement("dialog");
               dialog.innerHTML = '<button disabled id="confirm">Save</button>';
               document.body.append(dialog);
@@ -65,17 +86,18 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
               const cover = document.createElement("div");
               cover.style.cssText = "position:absolute;inset:0;background:gray";
               dialog.append(cover);
-              setTimeout(() => {button.disabled = false}, 300);
-              setTimeout(() => cover.remove(), 700);
-              button.onclick = () => {
+              button.onclick = async () => {
                 dialog.close();
                 const count = ++saves;
-                setTimeout(() => {
-                  statusLine.textContent = "Saved " + count;
-                  location.hash = "done";
-                }, 140);
+                await fetch("/phase/3");
+                statusLine.textContent = "Saved " + count;
+                location.hash = "done";
               };
-            }, 240);
+              await fetch("/phase/1");
+              button.disabled = false;
+              await fetch("/phase/2");
+              cover.remove();
+            };
           </script>`);
         return;
       }
@@ -117,6 +139,9 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
       extensions: [
         browser.mount(sandbox),
         desktop.mount({
+          async publishScreenshot() {
+            throw new Error("Unexpected Mac screenshot");
+          },
           async start() {
             throw new Error("Unexpected Mac operation");
           },
@@ -124,11 +149,15 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
       ],
     });
     const progress: unknown[] = [];
-    async function call(name: string, input: Record<string, unknown> = {}) {
+    async function call(name: string, input: Record<string, unknown> = {}, onProgress?: (message: string) => void) {
       const tool = plugins.manifests.find((item) => item.name === "browser__" + name)?.tool;
       if (!tool?.execute) throw new Error(name);
       const options = {
-        reportProgress: (value: unknown) => progress.push(value),
+        reportProgress: (value: unknown) => {
+          progress.push(value);
+          if (value && typeof value === "object" && "message" in value && typeof value.message === "string")
+            onProgress?.(value.message);
+        },
         toolCallId: randomUUID(),
         context: undefined,
         abortSignal: lifetime.signal,
@@ -155,7 +184,11 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
       });
       expect(persistence.result).toEqual({ before: "Clicked", after: "Open" });
       const shot = await call("screenshot", { path: join(workspace, "escape.png") });
-      expect(shot.imageDataUrl).toMatch(/^data:image\/png;base64,iVBOR/u);
+      const [file] = shot.files as { workspace_path: string }[];
+      expect(file.workspace_path).toMatch(/^screenshots\/screenshot-[a-f0-9-]+\.png$/u);
+      expect(JSON.stringify(shot)).not.toContain("iVBOR");
+      const original = await readFile(join(workspace, file.workspace_path));
+      expect(original.toString("base64")).toMatch(/^iVBOR/u);
       expect(shot).not.toHaveProperty("path");
       expect(existsSync(join(workspace, "escape.png"))).toBe(false);
       await call("upload", { selector: "input", files: ["fixture.txt"] });
@@ -241,13 +274,17 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
       expect(replaced.result).toBe("Saved 1");
       await call("open", { url: url + "dialog" });
       progress.length = 0;
-      const dialog = await call("code_mode", {
-        js: `await tools.click({selector:"#open"});
+      const dialog = await call(
+        "code_mode",
+        {
+          js: `await tools.click({selector:"#open"});
           await tools.click({selector:"dialog[open] #confirm"});
           const {text} = await tools.wait_for_change({selector:"#status",previous:"Idle"});
           await tools.wait_for_url({url:"**/dialog#done"});
           return text;`,
-      });
+        },
+        (message) => gates[phases.indexOf(message)]?.resolve(),
+      );
       expect(dialog.result).toBe("Saved 1");
       expect(progress).toEqual(
         expect.arrayContaining([
@@ -281,6 +318,64 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
         call("code_mode", { js: 'await Promise.all([tools.get_title(),tools.get_text({selector:"#status"})])' }),
       ).rejects.toThrow(/failed/i);
       expect((await call("get_text", { selector: "#status" })).text).toBe("Saved 1");
+      await call("open", { url: url + "inspection" });
+      const audit = await call("code_mode", {
+        js: `const viewport=await tools.set_viewport({width:390,height:844});
+          const entry=await tools.inspect_view();
+          await tools.click({selector:entry.elements.find(el=>el.name==="English").selector});
+          const view=await tools.inspect_view({measure:true});
+          return {width:viewport.width,before:entry.lang,view};`,
+      });
+      expect(audit.result).toMatchObject({
+        width: 390,
+        before: "zh",
+        view: {
+          lang: "en",
+          snapshot: expect.stringContaining("帮助中心"),
+          elements: expect.arrayContaining([
+            expect.objectContaining({
+              name: "Remove installed plugin",
+              box: expect.objectContaining({ width: 90 }),
+              styles: expect.objectContaining({ "text-overflow": "ellipsis" }),
+            }),
+          ]),
+        },
+      });
+      const evidence = await call("screenshot", { review: true });
+      const screenshot = plugins.manifests.find((item) => item.name === "browser__screenshot")!.tool;
+      const [review] = evidence.files as { workspace_path: string }[];
+      expect(review.workspace_path).not.toEqual(file.workspace_path);
+      const pixels = await readFile(join(workspace, review.workspace_path));
+      expect(screenshot?.metadata?.agent).toMatchObject({ uiKind: "artifact", effect: "add" });
+      expect(JSON.stringify(evidence)).not.toContain("iVBOR");
+      const model = await screenshot!.toModelOutput!({
+        toolCallId: "review",
+        input: { review: true },
+        output: { status: "completed", data: evidence },
+      });
+      expect(model).toMatchObject({
+        type: "content",
+        value: [
+          { type: "text", text: expect.stringContaining("AGENT_BROWSER_PAGE_CONTENT") },
+          {
+            type: "file",
+            mediaType: "image/png",
+            data: { type: "data", data: pixels.toString("base64") },
+          },
+        ],
+      });
+      for (const accept of [false, true]) {
+        const opened = await call("code_mode", {
+          js: `await tools.click(await tools.locate({role:"button",name:"Remove installed plugin"}));
+            return await tools.dialog_status();`,
+        });
+        expect(opened.result).toEqual({ hasDialog: true, type: "confirm", message: "Remove QA?" });
+        const updated = await call("code_mode", {
+          js: `await tools.respond_dialog({message:"Remove QA?",accept:${accept}});
+            return (await tools.inspect_view()).snapshot;`,
+        });
+        expect(updated.result).toContain(accept ? "Removed" : "Installed");
+      }
       await call("close");
       await call("open", { url: url + "waiting" });
       await connected.promise;
@@ -291,6 +386,8 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
       await plugins.dispose();
       // The browser must actually disappear, even while its command queue is blocked.
       await disconnected.promise;
+      expect(await readFile(join(workspace, file.workspace_path))).toEqual(original);
+      expect(await readdir(join(workspace, "screenshots"))).toHaveLength(2);
     } finally {
       server.closeAllConnections();
       server.close();
@@ -300,3 +397,30 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
   },
   30000,
 );
+
+it("publishes captures exclusively inside the workspace and leaves no partial file", async () => {
+  const workspace = await realpath(await mkdtemp(join(tmpdir(), "capture-test-")));
+  const sandbox = new LocalBrowserSandbox({
+    workspace,
+    controlDirectories: [],
+    binary: "unused",
+    supervisor: "unused",
+  });
+  const input = { filename: "test.png", toolCallId: "capture", bytes: Buffer.from("first") };
+  const directory = join(workspace, "screenshots");
+  const signal = new AbortController().signal;
+  try {
+    await symlink(tmpdir(), directory);
+    await expect(sandbox.publishScreenshot(input, signal)).rejects.toThrow(/symlink/);
+    await rm(directory);
+    await expect(sandbox.publishScreenshot({ ...input, filename: "../test.png" }, signal)).rejects.toThrow();
+    await expect(sandbox.publishScreenshot(input, AbortSignal.abort())).rejects.toThrow();
+    const file = await sandbox.publishScreenshot(input, signal);
+    expect(file).toMatchObject({ workspace_path: "screenshots/test.png", media_type: "image/png" });
+    await expect(sandbox.publishScreenshot({ ...input, bytes: Buffer.from("second") }, signal)).rejects.toThrow();
+    expect(await readFile(join(workspace, file.workspace_path))).toEqual(input.bytes);
+    expect(await readdir(directory)).toEqual(["test.png"]);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});

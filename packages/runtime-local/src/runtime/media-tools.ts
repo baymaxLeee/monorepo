@@ -7,7 +7,6 @@ import { downloadMedia } from "@repo/platform-client/media-download";
 import type { RemoteMediaResult, RemoteMediaReference, remoteFileSchema } from "@repo/platform-client/tools";
 import {
   publishMediaBatch,
-  localWorkspaceFile,
   type GenerateImagesInput,
   type GenerateVideoInput,
   type GeneratedMediaOutput,
@@ -18,6 +17,7 @@ import type { LocalSessionSnapshot } from "../../contracts/bridge.generated";
 import { MAX_FILE_BYTES } from "../local-user-message";
 import { within } from "../sandboxing/path";
 import { localFileMediaType } from "./media-types";
+import { localWorkspaceFile } from "./workspace-files";
 
 async function fileReference(sessionSnapshot: LocalSessionSnapshot, candidate: string, attachmentRoot: string) {
   const workspace = await realpath(sessionSnapshot.workspace);

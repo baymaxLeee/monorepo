@@ -205,7 +205,7 @@ delegation 是父 Call 创建的 Session-owned Task actor 与 ChildSession，Chi
 
 每个 Cloud Runtime 宿主和 Desktop manager 各持有一个 [AgentTreeController](../../packages/runtime-core/src/agent/control.ts)。工具调用、启动恢复与周期扫描共享它。同一个 Task 同时最多有一次协调或退避等待，其间到达的新 Delivery 留给下一轮读取。宿主关闭时停止调度，取消退避并等待在途协调退出。瞬时故障保留已有的子会话和调度状态，按有界退避重试。禁止根据一次读取结果删除可能已由另一 owner 启动的 child。跨实例或重启时，journal 提交身份、child Delivery 身份和物理 Turn 准入保证同一委派只创建一个 child、同时只有一个执行者，且只结算一次。明确的[启动拒绝](session-runtime.md#sandbox-边界)也要结算并释放名额。
 
-父任务只接受当前最新委派投递的结果。一次委派完成写入 `task.idled`，失败或取消同时向父 mailbox 投递一条 QueueOnly 通知。成功时只有 child 显式调用 `send_message(parent)` 才会寄回报告。派单方在初始请求写清回传内容和接收方，中间层整合结果并逐级汇报，只有 root 对用户总结。父上下文不复制 child 的完整 transcript。普通消息不会启动空闲 root Turn，也不复用 spawn Call 的输出通道。
+父任务只接受当前最新委派投递的结果。一次委派完成写入 `task.idled`，失败或取消同时向父 mailbox 投递一条 QueueOnly 通知。成功时 child 通过 `send_message(parent)` 寄回文字报告。若本次委派有已发布文件或已接收的下级文件，包括报告、数据、媒体和截图，[完成投影](../../packages/runtime-core/src/agent/completion.ts)在同一次结算中投递文件更新，删除也沿这条路径传递。父级消费后，引用进入对应回复。文件通知的正文为空，既不复制路径到模型历史，也不触发额外采样。没有文件更新时不发送完成通知。派单方在初始请求写清回传内容和接收方，中间层整合结果并逐级汇报，只有 root 对用户总结。父上下文不复制 child 的完整 transcript。普通消息不会启动空闲 root Turn，也不复用 spawn Call 的输出通道。
 
 `wait_agent` 观察[本会话的任务完成与收件](session-runtime.md#sandbox-边界)，只返回本会话的 Task 状态。即使 child 静默完成，父级也能通过 `followup_task` 在同一 ChildSession 继续询问，原子写入 `task.resumed + child.sent`。只有显式终止 actor 或 Session tree 终结才写 `task.ended`。
 
@@ -213,7 +213,11 @@ delegation 是父 Call 创建的 Session-owned Task actor 与 ChildSession，Chi
 
 ## 文件、Artifact 与命令输出
 
-Cloud 在工作区最后一个成员退出后冻结并写回文件。显式发布绑定稳定文件身份和不可变 revision。Desktop 直接使用选定的工作区，生成媒体和原生文件工具在同一路径上共用文件身份。工具在共享 manifest 声明结果用途。[展示投影](../../packages/runtime-core/src/hosts/runtime/tool-presentation.ts)读取已提交结果，校验允许持久化的业务数据，并在分支中绑定目标资源。通用 Delivery 只校验 SDK 数据部件的类型、身份和 JSON 结构。新的展示类型在协议和投影中定义。只有需要改变执行、等待或恢复语义时，才调整相应的状态转换和执行权限。两端从[同一份协议](../../schemas/streaming/chat-ui.ts)校验并投影已提交的 `data-file`。模型用返回的 `workspace_path` 在回答中写普通 Markdown 链接。[媒体工具](../../packages/runtime-core/src/tools/media/media.ts)写入前为同批文件分配互不冲突的名称，等待全部写入结束，再按请求顺序返回已发布文件。仅部分图片成功时返回不可自动重试的 `partial`，全部失败或取消时不构造成功批次。当轮已发布的内容没有变化时直接引用。后续 Turn 需要再次交付云端文件时，通过 `upload_artifacts` 发布当轮引用。[正文引用与预览](chat-ui-protocol.md#91-文件身份与正文引用)由 Chat 处理，文件定位不依赖模型编写 ID、流标记或临时下载地址。
+Cloud 在工作区最后一个成员退出后冻结并写回文件。显式发布绑定稳定文件身份和不可变 revision。Desktop 直接使用选定的工作区，生成媒体和原生文件工具在同一路径上共用文件身份。工具在共享 manifest 声明结果用途。[展示投影](../../packages/runtime-core/src/hosts/runtime/tool-presentation.ts)读取已提交结果，校验允许持久化的业务数据，并在分支中绑定目标资源。通用 Delivery 只校验 SDK 数据部件的类型、身份和 JSON 结构。新的展示类型在协议和投影中定义。只有需要改变执行、等待或恢复语义时，才调整相应的状态转换和执行权限。两端从[同一份协议](../../schemas/streaming/chat-ui.ts)校验并投影已提交的 `data-file`。模型用返回的 `workspace_path` 在最终回答的相关段落写普通 Markdown 链接。[媒体工具](../../packages/runtime-core/src/tools/media/media.ts)写入前为同批文件分配互不冲突的名称，等待全部写入结束，再按请求顺序返回已发布文件。仅部分图片成功时返回不可自动重试的 `partial`，全部失败或取消时不构造成功批次。当轮已发布的内容没有变化时直接引用。后续 Turn 需要再次交付云端文件时，通过 `upload_artifacts` 发布当轮引用。[正文引用与预览](chat-ui-protocol.md#91-文件身份与正文引用)由 Chat 处理，文件定位不依赖模型编写 ID、流标记或临时下载地址。
+
+宿主通过同一个 `ExecutionEnvironment.guidance` 注入当前环境的交付说明和按需审批提示。内核只解释通用能力和权限，宿主身份用于隔离授权范围。工具提交时，宿主决定写入是否同时发布文件。投影、恢复和分支只读提交结果，无需重建原宿主的路径规则。
+
+[本轮文件投影](../../packages/runtime-core/src/hosts/runtime/transcript.ts)按提交顺序读取已发布文件和已消费的子任务交付。同一身份保留首次位置，内容取最新版本。本地删除和移动成功后撤下原路径，同路径再次写入恢复引用。[模型请求](../../packages/runtime-core/src/execution/model-port/call/run.ts)在正常采样时按历史估算与实际 SDK 请求估算中的较大值计算到自动压缩阈值的剩余空间。[文件提示](../../packages/runtime-core/src/context/environment.ts)只选能完整放下的 Markdown 链接，从列表末尾优先选择，按原顺序放入 `published_files`。放不下时省略提示，界面仍按完整的文件记录交付。路径按不可信数据编码，省略文件内容和内部身份。该上下文从本轮事实重建，压缩与恢复后仍有效。它不产生用户消息、额外采样或第二条文件记录。
 
 Bash 保持一个模型工具，支持启动、轮询和 stdin；完整 stdout/stderr 由 host 从进程开始持续保留，模型只看有界窗口。只有实际截断时才返回可读取的完整日志引用。terminal/process service 严格属于创建它的 logical Turn 和当前 live physical owner。等待子任务或已绑定工作区的交互时，原 owner 保持进程与 journal 订阅。未绑定工作区的交互可挂起当前 attempt。详见[会话等待与恢复](session-runtime.md#sandbox-边界)。Turn 结束、取消、失败、显式 Stop 或 owner 丢失时关闭全部句柄并 fence 旧 authority；replacement physical attempt 只能从 journal 与完整 boundary 重建语义状态，不能继承或重新绑定旧 PID、PTY、stream、输出 handle 或内存 registry。后续 Turn 同样不能续接旧 `session_id`。并发 poll/stdin 由 cancellation-safe 的串行 gate 管理，排队 waiter 取消不能毒化后续请求。生命周期、取消和句柄回收由 shared command session contract 管理，宿主不能暴露第二个进程协议。
 

@@ -1,11 +1,13 @@
 import { streamText, type ModelMessage, type UIMessageChunk } from "ai";
 
 import { estimateModelContextTokens } from "../../../context/active-context.js";
-import type { ModelContextLimits } from "../../../context/budget.js";
+import { resolveContextWindow, type ModelContextLimits } from "../../../context/budget.js";
+import { publishedFileContext, type PublishedFileReference } from "../../../context/environment.js";
 import { estimateTextTokens } from "../../../context/token-estimate.js";
 import { historyCallNames } from "../../../harness/execute-call.js";
 import type { RuntimeModelRunResult } from "../../../harness/session-machine/runs.js";
 import { normalizeProviderToolHistory } from "../../../shared/provider-tool-history.js";
+import { clientContextIndex } from "../../step/prompt.js";
 import { ModelRunPreview, type PublishModelFile } from "../stream/emission.js";
 import { modelRequest } from "./model.js";
 import type { ModelRequest } from "./request.js";
@@ -40,6 +42,7 @@ export async function executeSessionModelRun(input: {
   readonly modelRun: Omit<ModelRequest, "middleware" | "instructions"> & { readonly instructions?: string };
   readonly trailingUserNote?: string;
   readonly messages: ModelMessage[];
+  readonly publishedFiles: readonly PublishedFileReference[];
   readonly signal: AbortSignal;
   publishChunk(chunk: UIMessageChunk): void;
   onOutput(chunk: UIMessageChunk): void;
@@ -57,9 +60,17 @@ export async function executeSessionModelRun(input: {
           const { contextWindow, maxOutputTokens } = input.contextLimits;
           const envelope = { tools, toolChoice, responseFormat, reasoning, temperature, topP, maxOutputTokens };
           const wireTokens = estimateModelContextTokens(prompt) + estimateTextTokens(JSON.stringify(envelope));
-          const remaining = contextWindow - Math.max(input.inputTokens, wireTokens);
+          // Account for the actual SDK envelope after history selection and any
+          // compaction. Optional file hints must never force another compaction.
+          const { compactAt } = resolveContextWindow(input.contextLimits);
+          const used = Math.max(input.inputTokens, wireTokens);
+          const note = publishedFileContext(input.publishedFiles, compactAt - used);
+          const framed = note
+            ? prompt.toSpliced(clientContextIndex(prompt, input.pendingProviderCallIds), 0, note)
+            : prompt;
+          const remaining = contextWindow - used - (note ? estimateModelContextTokens([note]) : 0);
           if (remaining <= 0) throw Object.assign(new Error("模型上下文超出窗口"), { code: "context_length_exceeded" });
-          return { ...params, maxOutputTokens: Math.min(maxOutputTokens, remaining) };
+          return { ...params, prompt: framed, maxOutputTokens: Math.min(maxOutputTokens, remaining) };
         },
       },
       input.retry.middleware,

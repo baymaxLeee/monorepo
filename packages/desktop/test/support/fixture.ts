@@ -79,7 +79,13 @@ export function fixture(version = DESKTOP_VERSION, access = { accessibility: "gr
   };
   let starts = 0;
   const permissions: string[] = [];
+  const captures: Uint8Array[] = [];
   const host: DesktopHost = {
+    async publishScreenshot(bytes, signal) {
+      signal.throwIfAborted();
+      captures.push(bytes);
+      return { workspace_path: "screenshots/view.png" };
+    },
     permissionRequired(permission) {
       permissions.push(permission);
     },
@@ -125,9 +131,10 @@ export function fixture(version = DESKTOP_VERSION, access = { accessibility: "gr
   const session = desktopExtension.activate(host, resources, lifetime.signal);
   const tools = Object.fromEntries(desktopExtension.tools.map((tool) => [tool.name, tool]));
   const call = async (name: string, input: Record<string, unknown> = {}) =>
-    tools[name]!.execute(input, session, lifetime.signal);
+    tools[name]!.execute(input, session, lifetime.signal, {});
   return {
     resources,
+    captures,
     permissions,
     calls,
     tools,

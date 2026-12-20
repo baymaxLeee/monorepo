@@ -20,6 +20,7 @@ import { buildUserFilePart } from "../../lib/file-parts";
 import { createMCPAppContext } from "../../lib/mcp-app-context";
 import type { ClientToolExecutor } from "../../lib/page-tools";
 import { type ConversationFile, type ReasoningEffort, useConversationProduct } from "../../lib/product";
+import type { ReportImages } from "../../lib/report-images";
 import { useChatStore } from "../../store/useChatStore";
 
 const EMPTY_ATTACHMENTS: ConversationFile[] = [];
@@ -302,11 +303,11 @@ export function ChatSession({
   );
 
   const openFile = useCallback(
-    (fileId: string) => {
+    (fileId: string, report?: ReportImages) => {
       if (!id) {
         return;
       }
-      openFilePreview(id, fileId);
+      openFilePreview(id, fileId, report);
     },
     [id, openFilePreview],
   );
@@ -378,6 +379,7 @@ export function ChatSession({
       onStatusChange={setStatus}
       onOpenArtifact={openArtifact}
       onOpenFile={openFile}
+      workspaceRoot="/workspace/work"
       onSelectBranch={selectHistory}
       onEditMessage={editMessage}
       onRegenerate={regenerateMessage}

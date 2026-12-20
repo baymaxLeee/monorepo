@@ -1,6 +1,8 @@
 // Adapted from Vercel, Inc. under Apache-2.0. See packages/desktop/NOTICE.
 import { randomUUID } from "node:crypto";
-import { resolve } from "node:path";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 import { PluginManager } from "@repo/runtime-core";
 import { expect, it } from "vitest";
@@ -11,6 +13,7 @@ import { browser, defaultLocalPlugins, desktop } from "../src/runtime/local-plug
 it.runIf(process.platform === "darwin")(
   "uses the bundled Mac binary and helper, and checks privacy permissions before any app access",
   async () => {
+    const workspace = await mkdtemp(join(tmpdir(), "desktop-test-"));
     const lifetime = new AbortController();
     const prompts: string[] = [];
     const plugins = await new PluginManager().load(await defaultLocalPlugins(lifetime.signal), {
@@ -20,11 +23,18 @@ it.runIf(process.platform === "darwin")(
           async start() {
             throw new Error("Unexpected browser");
           },
+          async publishScreenshot() {
+            throw new Error("Unexpected capture");
+          },
           async uploadFiles() {
             throw new Error("Unexpected upload");
           },
         }),
-        desktop.mount(new MacDesktopHost(resolve("dist"), (permission) => prompts.push(permission))),
+        desktop.mount(
+          new MacDesktopHost(resolve("dist"), { workspace, controlDirectories: [] }, (permission) =>
+            prompts.push(permission),
+          ),
+        ),
       ],
     });
     async function call(name: string, input: Record<string, unknown> = {}, denied = false) {
@@ -77,10 +87,17 @@ it.runIf(process.platform === "darwin")(
       const tree = await call("snapshot", { app, windowId });
       expect(tree.window).toMatchObject({ id: windowId });
       expect(tree.ref_count).toBeGreaterThan(0);
-      expect((await call("screenshot", { app, windowId })).imageDataUrl).toMatch(/^data:image\/png;base64,iVBOR/u);
+      const result = await call("screenshot", { app, windowId });
+      expect(result.files).toMatchObject([
+        { media_type: "image/png", workspace_path: expect.stringMatching(/^screenshots\//u) },
+      ]);
+      expect(JSON.stringify(result)).not.toContain("iVBOR");
+      const path = (result.files as { workspace_path: string }[])[0]!.workspace_path;
+      expect((await readFile(join(workspace, path))).subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
     } finally {
       lifetime.abort();
       await plugins.dispose();
+      await rm(workspace, { recursive: true, force: true });
     }
   },
   30000,

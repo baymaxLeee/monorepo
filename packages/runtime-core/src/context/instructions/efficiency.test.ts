@@ -16,7 +16,6 @@ const input = {
   skills: [],
   environment: {
     id: "test",
-    location: "local",
     workspace: {
       root: "/project",
       access: "read-write",
@@ -26,7 +25,7 @@ const input = {
     },
     network: { access: "restricted", protocols: ["https"] },
     process: { shell: true, lifetime: "turn", backgroundServices: "turn-scoped" },
-    deliverables: "workspace-reference",
+    guidance: { delivery: "Use workspace links." },
     permissions: { profileId: ":workspace", enforcement: "managed", authorizationMode: "ask-for-approval" },
   },
 } satisfies Parameters<typeof prepareTurnInstructions>[0];
@@ -74,6 +73,7 @@ test("multi-step turns receive user update instructions", () => {
   assert.match(instructions, /Before tool work, give a short commentary update/i);
   assert.match(instructions, /evidence, scope or direction materially changes/i);
   assert.match(instructions, /final response self-contained/i);
+  assert.match(instructions, /links to the files and evidence.*progress updates/i);
   assert.doesNotMatch(instructions, /web_search|code_mode/i);
 });
 

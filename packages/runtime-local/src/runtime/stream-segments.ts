@@ -49,7 +49,7 @@ export class StreamSegmentRegistry {
   }
 
   private create(initialPage: LocalSessionSnapshot): Segment {
-    const { id: sessionId, turnId, workspace } = initialPage;
+    const { id: sessionId, turnId } = initialPage;
     if (!turnId) throw new Error("Local segment has no Turn");
     const last = initialPage.messages.at(-1);
     if (last?.role === "assistant" && last.id === turnId)
@@ -67,7 +67,6 @@ export class StreamSegmentRegistry {
         turnId,
         initialModel: { providerId: settings.providerId, model: settings.model },
         keepOpenWhileWaiting: true,
-        localWorkspaceRoot: workspace,
         providerForRevision: (revision) => this.journal.settings(sessionId, revision).providerId,
         resolveUserFileUrl: (part) => (part.ref ? pathToFileURL(part.ref).href : undefined),
         write: (chunk) => {

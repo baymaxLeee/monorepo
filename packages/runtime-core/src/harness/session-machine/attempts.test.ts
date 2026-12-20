@@ -71,7 +71,6 @@ function executionPlan(authority: unknown) {
     authorizationMode: "ask-for-approval" as const,
     environment: {
       id: "test",
-      location: "local" as const,
       workspace: {
         root: "/workspace",
         access: "read-write" as const,
@@ -81,7 +80,7 @@ function executionPlan(authority: unknown) {
       },
       network: { access: "disabled" as const, protocols: [] },
       process: { shell: true as const, lifetime: "session" as const, backgroundServices: "session-scoped" as const },
-      deliverables: "workspace-reference" as const,
+      guidance: { delivery: "Use workspace links." },
       permissions: {
         profileId: "workspace-network",
         enforcement: "managed" as const,

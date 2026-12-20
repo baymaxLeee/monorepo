@@ -648,6 +648,24 @@ class RuntimeTests(unittest.TestCase):
             self.request({"op": "begin_workspace_edit", "token": "edit-1"})
         self.request({"op": "cancel", "session_id": first["session_id"]})
 
+    def test_only_same_scope_read_only_browser_can_overlap_exclusive_creation(self):
+        first = self.start("sleep 30", yield_time_ms=0)
+        process = self.runtime.processes[first["session_id"]]
+        create = {"op": "begin_workspace_edit", "token": "new", "create_only": True}
+        with self.assertRaisesRegex(ValueError, "active process"):
+            self.request(create)
+        process.browser = True
+        with self.assertRaisesRegex(ValueError, "active process"):
+            self.request({"op": "begin_workspace_edit", "token": "edit"})
+        with (
+            mock.patch.object(process, "scope", {**self.scope, "attempt_epoch": "2"}),
+            self.assertRaisesRegex(ValueError, "active process"),
+        ):
+            self.request(create)
+        self.assertEqual(self.request(create), {"token": "new"})
+        self.request({"op": "end_workspace_edit", "token": "new"})
+        self.request({"op": "cancel", "session_id": first["session_id"]})
+
     def test_workspace_edit_waits_for_an_admitted_process(self):
         runtime = Runtime(self.root, uid=os.getuid(), gid=os.getgid(), output_limit=128, workspace_edit_wait=1)
         try:

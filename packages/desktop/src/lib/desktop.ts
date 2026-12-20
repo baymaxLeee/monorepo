@@ -7,7 +7,7 @@ import {
 import cli from "agent-desktop/package.json" with { type: "json" };
 import { z } from "zod";
 
-import { inlineScreenshot } from "./screenshot.js";
+import { publishScreenshot } from "./screenshot.js";
 
 export const DESKTOP_VERSION = cli.version;
 const CALL_DEADLINE_MS = 300_000;
@@ -44,6 +44,7 @@ export interface DesktopProcess extends AgentBrowserMcpProcess {
 
 export interface DesktopHost {
   start(signal: AbortSignal): Promise<DesktopProcess>;
+  publishScreenshot(bytes: Uint8Array, signal: AbortSignal): Promise<{ workspace_path: string }>;
   permissionRequired?(permission: Permission): void;
 }
 
@@ -111,7 +112,7 @@ export class DesktopSession {
     if (envelope?.ok === false && envelope.error?.code === "PERM_DENIED" && !active.aborted)
       await this.checkAccess(client, active, capture, true);
     const data = parseEnvelope(envelope, name, response.content[0]?.text);
-    return name === "screenshot" ? inlineScreenshot(data, response.content) : data;
+    return capture ? publishScreenshot(this.host, data, response.content, active) : data;
   }
 
   private async checkAccess(client: AgentBrowserMcpClient, active: AbortSignal, capture: boolean, refresh: boolean) {

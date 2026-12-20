@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHmac, randomInt, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomInt, randomUUID } from "node:crypto";
 import test from "node:test";
 import { setTimeout } from "node:timers/promises";
 
@@ -550,18 +550,62 @@ test(
     );
     const scope = { session_id: randomUUID(), run_id: randomUUID(), attempt_epoch: "1", workspace_generation: "1" };
     const unexpected = (): never => {
-      throw new Error("Browser should not touch persisted files");
+      throw new Error("Unexpected existing file operation");
     };
     const lifetime = new AbortController();
+    const captures: Buffer[] = [];
     const run = new RunSandbox(
       { sessionId: scope.session_id, runId: scope.run_id, attemptEpoch: "1" },
       {
         sandbox: () => client,
         files: async () => [],
-        asset: unexpected,
-        checkout: unexpected,
+        childFiles: async () => [],
+        asset: () => ({
+          content: unexpected,
+          appendRevision: unexpected,
+          prepareClaim: unexpected,
+          activateClaim: unexpected,
+          async upload({ filename, mediaType, body }) {
+            const bytes = Buffer.from(await new Response(body).arrayBuffer());
+            captures.push(bytes);
+            return {
+              assetId: randomUUID(),
+              revisionId: randomUUID(),
+              filename,
+              mediaType,
+              sizeBytes: bytes.length,
+              sha256: createHash("sha256").update(bytes).digest("hex"),
+            };
+          },
+        }),
+        checkout: async () => [],
         recordCheckout: unexpected,
-        publish: unexpected,
+        publish: async (input) => {
+          assert.equal(input.publication?.artifactIndex, 0);
+          assert.equal(input.publication?.callId, input.workspaceEffect?.callId);
+          assert.equal(input.mediaType, "image/png");
+          const now = new Date().toISOString();
+          return {
+            id: randomUUID().replaceAll("-", ""),
+            session_id: scope.session_id,
+            filename: input.filename,
+            workspace_path: input.workspacePath,
+            workspace_state: "live",
+            path_generation: 1,
+            title: input.filename,
+            mime_type: input.mediaType,
+            size: input.sizeBytes,
+            asset_id: input.assetId,
+            revision_id: input.revisionId,
+            sha256: input.sha256,
+            editable: false,
+            edit_max_bytes: 2097152,
+            etag: '"11111111111111111111111111111111"',
+            last_writer: { type: "agent", id: scope.run_id },
+            created_at: now,
+            updated_at: now,
+          };
+        },
         update: unexpected,
         delete: unexpected,
         execution: {
@@ -591,6 +635,7 @@ test(
         browser.mount({
           start: (signal) => run.startBrowser(signal),
           uploadFiles: (files, signal) => run.browserUploads(files, signal),
+          publishScreenshot: (input, signal) => run.publishScreenshot(input, signal),
         }),
       ],
     });
@@ -612,7 +657,13 @@ test(
       await call("open", { url: "https://example.com/" });
       assert.match(String((await call("get_title")).title), /Example Domain/i);
       assert.match(String((await call("snapshot")).snapshot), /Learn more/i);
-      assert.match(String((await call("screenshot")).imageDataUrl), /^data:image\/png;base64,iVBOR/u);
+      const shot = await call("screenshot");
+      assert.match(
+        (shot.files as { workspace_path: string }[])[0]!.workspace_path,
+        /^\/workspace\/work\/screenshots\/screenshot-.*\.png$/u,
+      );
+      assert.doesNotMatch(JSON.stringify(shot), /iVBOR/);
+      assert.match(captures[0]!.toString("base64"), /^iVBOR/);
       // Exercise paging through multiple control replies without altering the external page.
       await call("tab_new");
       await call("eval", { script: "document.body.innerHTML = '<input type=\"file\">'" });
@@ -650,9 +701,10 @@ test(
           ctx.putImageData(pixels, 0, 0);
         })()`,
       });
-      const png = String((await call("screenshot")).imageDataUrl);
-      assert.ok(png.length > 512 * 1024);
-      assert.ok(Buffer.from(png.split(",")[1]!, "base64").subarray(-8, -4).toString() === "IEND");
+      await call("screenshot");
+      assert.equal(captures.length, 2);
+      assert.ok(captures[1]!.length > 384 * 1024);
+      assert.equal(captures[1]!.subarray(-8, -4).toString(), "IEND");
       await call("close");
       await run.writeTextFile({ path: "after-close.txt", content: "browser released the workspace" });
       await call("tab_new");

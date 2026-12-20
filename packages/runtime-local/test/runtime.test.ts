@@ -22,6 +22,7 @@ import { afterEach, describe, expect, expectTypeOf, it, onTestFinished, vi } fro
 import { z } from "zod";
 
 import type { LocalEvent, LocalContextUsage } from "../contracts/bridge.generated";
+import { LocalBrowserSandbox } from "../src/runtime/browser";
 import { type ModelCallInput, platformModelCall } from "../src/runtime/local-model";
 import { defaultLocalPlugins } from "../src/runtime/local-plugins";
 import { LocalSessionManager, type LocalSessionOptions } from "../src/runtime/session-manager";
@@ -45,9 +46,9 @@ function reply(parts: LanguageModelV4StreamPart[]) {
     },
   });
 }
-const text = (): LanguageModelV4StreamPart[] => [
+const text = (delta = "已完成"): LanguageModelV4StreamPart[] => [
   { type: "text-start", id: "t" },
-  { type: "text-delta", id: "t", delta: "已完成" },
+  { type: "text-delta", id: "t", delta },
   { type: "text-end", id: "t" },
 ];
 const user = (value: string) => [{ type: "text" as const, text: value }];
@@ -146,8 +147,12 @@ function interactionFor(
   return binding;
 }
 
-async function submitApproval(runtime: LocalSessionManager, id: string, approved: boolean) {
-  const binding = interactionFor(runtime.get(id), (candidate) => candidate.approvalOptions !== undefined);
+async function submitApproval(
+  runtime: LocalSessionManager,
+  id: string,
+  approved: boolean,
+  binding = interactionFor(runtime.get(id), (candidate) => candidate.approvalOptions !== undefined),
+) {
   return runtime.submitInteractionResponse(id, {
     sourceSessionId: binding.sourceSessionId,
     interactionId: binding.interactionId,
@@ -1312,6 +1317,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
         .map((message) => message.content)
         .join("\n"),
     );
+    expect(systems[0]).toMatch(/write_file.*apply_patch.*workspace-relative path/);
+    expect(systems[0]).not.toContain("upload_artifacts");
     expect(systems[0]).toContain("GUI app");
     expect(systems[1]).toMatch(/never.*require_escalated.*rejected/);
     expect(systems[1]).not.toContain("GUI app");
@@ -1759,7 +1766,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
   it("resumes the same development agent after a silent completion and receives its explicit report", async () => {
     const events: LocalEvent[] = [];
     const childRequests: ModelCallInput[] = [];
-    let parentStep = 0;
+    let spawned = false;
+    let followed = false;
     let childStep = 0;
     const f = await fixture(
       async (request) => {
@@ -1792,23 +1800,23 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
               ])
             : reply(text());
         }
-        parentStep += 1;
-        return parentStep === 1 || parentStep === 3
-          ? reply([
-              {
-                type: "tool-call",
-                toolCallId: parentStep === 1 ? "spawn-developer" : "followup-developer",
-                toolName: parentStep === 1 ? "spawn_agent" : "followup_task",
-                input: JSON.stringify({
-                  ...(parentStep === 1 ? { task_name: "developer", fork_turns: "none" } : { target: "developer" }),
-                  message:
-                    parentStep === 1
-                      ? "create child-marker.txt with the requested content"
-                      : "create followup-marker.txt from the follow-up",
-                }),
-              },
-            ])
-          : reply(text());
+        const followup = prompt.includes("ask the existing developer to continue");
+        if (followup ? followed : spawned) return reply(text());
+        if (followup) followed = true;
+        else spawned = true;
+        return reply([
+          {
+            type: "tool-call",
+            toolCallId: !followup ? "spawn-developer" : "followup-developer",
+            toolName: !followup ? "spawn_agent" : "followup_task",
+            input: JSON.stringify({
+              ...(!followup ? { task_name: "developer", fork_turns: "none" } : { target: "developer" }),
+              message: !followup
+                ? "create child-marker.txt with the requested content"
+                : "create followup-marker.txt from the follow-up",
+            }),
+          },
+        ]);
       },
       { emit: (event) => events.push(event) },
     );
@@ -1859,6 +1867,17 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
         ({ source }) => source && "agentMessage" in source,
       );
     expect(childReports()).toHaveLength(0);
+    const publications = () =>
+      f.runtime
+        .get(f.sessionSnapshot.id)
+        .messages.flatMap((message) =>
+          message.parts.flatMap((part) =>
+            part.type === "data-file" && part.data && typeof part.data === "object" && "workspace_path" in part.data
+              ? [part.data.workspace_path]
+              : [],
+          ),
+        );
+    expect(publications()).toEqual(["child-marker.txt"]);
     const firstChildTurnId = f.runtime.journal.loadProjection(childSessionId).view.session.latestTurnId;
     await f.runtime.send(f.sessionSnapshot.id, user("ask the existing developer to continue"), randomUUID());
     await expect.poll(() => childRequests.length, { timeout: 8000 }).toBeGreaterThanOrEqual(4);
@@ -1903,6 +1922,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(() => f.runtime.openDelegatedTaskStream(f.sessionSnapshot.id, "unknown")).toThrow();
     await done(f.runtime, f.sessionSnapshot.id);
     expect(f.runtime.journal.loadProjection(childSessionId).view.session.latestTurnId).not.toBe(firstChildTurnId);
+    expect(publications()).toEqual(["child-marker.txt", "followup-marker.txt"]);
     expect(childReports()).toMatchObject([
       {
         source: { agentMessage: { sender: "child", callId: "developer-report" } },
@@ -2257,6 +2277,130 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ redirect: "error" });
     expect(fetchMock.mock.calls[0]?.[1]?.signal).toBeDefined();
   });
+
+  it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrome.app")).each([false, true])(
+    "supplies published links to the final model step and preserves its Markdown through replay and fork (delegated=%s)",
+    async (delegated) => {
+      const server = http.createServer((_req, res) => {
+        res.setHeader("content-type", "text/html");
+        res.end("<h1>Evidence</h1>");
+      });
+      await new Promise<void>((resolve) => {
+        server.listen(0, "127.0.0.1", resolve);
+      });
+      onTestFinished(() => {
+        server.close();
+      });
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("No fixture server");
+      const headed = vi.spyOn(LocalBrowserSandbox.prototype, "headed", "get").mockReturnValue(false);
+      onTestFinished(() => headed.mockRestore());
+      const events: LocalEvent[] = [];
+      let parentStep = 0,
+        childStep = 0;
+      let path = "";
+      let reviewed = false;
+      let finalContext = "";
+      const f = await fixture(
+        async (request) => {
+          const prompt = JSON.stringify(request.options.prompt);
+          const child = delegated && !prompt.includes("inspect the local fixture");
+          const step = child ? ++childStep : ++parentStep;
+          function call(toolName: string, input: object) {
+            return reply([{ type: "tool-call", toolName, toolCallId: "call-" + step, input: JSON.stringify(input) }]);
+          }
+          if (delegated && !child && step === 1)
+            return call("spawn_agent", { task_name: "inspector", message: "Capture a test page", fork_turns: "none" });
+          if (delegated && !child && step === 2) return call("wait_agent", { timeout_ms: 30000 });
+          switch (step) {
+            case 1:
+              return call("browser__open", { url: "http://127.0.0.1:" + address.port + "/", isolated: true });
+            case 2:
+              return call("browser__screenshot", { review: true });
+            case 3: {
+              if (!delegated || child) reviewed = prompt.includes("iVBOR");
+              if (child) return reply(text());
+              path = prompt.match(/screenshots\/screenshot-[a-f0-9-]+\.png/u)?.[0] ?? "";
+              return call("write_file", { path: "report.md", content: "![View](" + path + ")", mode: "create" });
+            }
+            case 4:
+              return call("write_file", {
+                path: "report.html",
+                content: '<img alt="View" src="' + path + '">',
+                mode: "create",
+              });
+            default: {
+              const context = request.options.prompt.find(
+                (message) => message.role === "user" && JSON.stringify(message.content).includes("published_files"),
+              );
+              finalContext = context ? JSON.stringify(context.content) : "";
+              const links = finalContext.match(/!?\[(?:file|image)\]\(\.\/[^)]+\)/gu);
+              return reply(text(links?.join("、")));
+            }
+          }
+        },
+        { emit: (event) => events.push(event) },
+      );
+      const { id } = f.sessionSnapshot;
+      if (delegated) await f.runtime.setAuthorizationMode(id, "full-access");
+      await f.runtime.send(id, user("inspect the local fixture"), randomUUID());
+      let completed = await done(f.runtime, id);
+      for (let i = 0; i < 4 && completed.status === "waiting"; i++) {
+        await submitApproval(
+          f.runtime,
+          id,
+          true,
+          interactionFor(
+            completed,
+            (candidate) => candidate.status === "open" && candidate.approvalOptions !== undefined,
+          ),
+        );
+        completed = await done(f.runtime, id);
+      }
+      expect(completed.status, JSON.stringify(completed.interactionBindings).slice(0, 1000)).toBe("idle");
+      const parts = completed.messages.at(-1)!.parts;
+      expect(reviewed).toBe(true);
+      expect(path, JSON.stringify(parts).slice(0, 1600)).toMatch(/^screenshots\//u);
+      const live = events.flatMap((event) =>
+        event.type === "stream" && event.sessionId === id && event.chunk?.type === "data-file" ? [event.chunk] : [],
+      );
+      expect(live.map((chunk) => chunk.data)).toMatchObject([
+        { workspace_path: path, media_type: "image/png" },
+        { workspace_path: "report.md" },
+        { workspace_path: "report.html" },
+      ]);
+      expect(parts.filter((part) => part.type === "data-file")).toEqual(live);
+      expect(finalContext).toContain("final answer");
+      expect(finalContext).not.toMatch(/iVBORw|imageDataUrl|file_id|etag/u);
+      const answer = parts.filter((part) => part.type === "text").at(-1)?.text;
+      expect(answer).toContain("(./" + path + ")");
+      expect(answer).toContain("(./report.md)");
+      expect(answer).toContain("(./report.html)");
+      expect(
+        events
+          .flatMap((event) =>
+            event.type === "stream" && event.sessionId === id && event.chunk?.type === "text-delta"
+              ? [event.chunk.delta]
+              : [],
+          )
+          .join(""),
+      ).toContain(answer);
+      expect(JSON.stringify(parts)).not.toMatch(/iVBORw|imageDataUrl/u);
+      for (const report of ["report.md", "report.html"])
+        expect(await readFile(join(completed.workspace, report), "utf8")).toContain(path);
+      expect((await readFile(join(completed.workspace, path))).subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+      const fork = f.runtime.get(await f.runtime.forkSession(id, completed.messages.at(-1)!.id));
+      expect(fork.messages.at(-1)!.parts.filter((part) => part.type === "data-file")).toEqual(live);
+      expect(
+        fork.messages
+          .at(-1)!
+          .parts.filter((part) => part.type === "text")
+          .at(-1)?.text,
+      ).toEqual(answer);
+      expect(JSON.stringify(fork.messages)).not.toContain("published_files");
+    },
+    30000,
+  );
 
   it("editing generated media keeps the same file identity in the live Turn and restored conversation", async () => {
     const original = '<svg width="20"/>';
@@ -2761,6 +2905,62 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     runtimes.push(reopened);
     expect(reopened.get(f.sessionSnapshot.id).messages.filter((message) => message.role === "user")).toHaveLength(2);
     expect(await readFile(join(f.sessionSnapshot.workspace, "demo.js"), "utf8")).toBe("user edited");
+  });
+
+  it("withdraws a moved file even when a later patch action fails, then allows its recreation", async () => {
+    const events: LocalEvent[] = [];
+    const prompts: string[] = [];
+    const f = await fixture(
+      async (request) => {
+        prompts.push(
+          JSON.stringify(
+            request.options.prompt.filter((message) => JSON.stringify(message.content).includes("published_files")),
+          ),
+        );
+        const call = (toolName: string, input: unknown) =>
+          reply([{ type: "tool-call", toolCallId: "file-" + prompts.length, toolName, input: JSON.stringify(input) }]);
+        switch (prompts.length) {
+          case 1:
+            return call("write_file", { path: "draft.md", content: "draft\n", mode: "create" });
+          case 2:
+            return call(
+              "apply_patch",
+              "*** Begin Patch\n*** Update File: draft.md\n*** Move to: final.md\n@@\n-draft\n+final\n*** Delete File: absent.md\n*** End Patch",
+            );
+          case 3:
+            return call("write_file", { path: "draft.md", content: "new\n", mode: "create" });
+          case 4:
+            return call("apply_patch", "*** Begin Patch\n*** Delete File: final.md\n*** End Patch");
+          default:
+            return reply(text());
+        }
+      },
+      { emit: (event) => events.push(event) },
+    );
+    const { id } = f.sessionSnapshot;
+    await f.runtime.send(id, user("move a draft"), randomUUID());
+    const completed = await done(f.runtime, id);
+    expect(completed.status).toBe("idle");
+    expect(prompts[1]).toContain("./draft.md");
+    expect(prompts[2]).toContain("./final.md");
+    expect(prompts[2]).not.toContain("./draft.md");
+    expect(prompts[3]).toContain("./draft.md");
+    expect(prompts[4]).not.toContain("./final.md");
+    const live = events.flatMap((e) => (e.type === "stream" && e.chunk?.type === "data-file" ? [e.chunk.data] : []));
+    expect(live).toMatchObject([
+      { workspace_path: "draft.md" },
+      { workspace_path: "final.md" },
+      { workspace_path: "draft.md", deleted: true },
+      { workspace_path: "draft.md" },
+      { workspace_path: "final.md", deleted: true },
+    ]);
+    const fork = f.runtime.get(await f.runtime.forkSession(id, completed.messages.at(-1)!.id));
+    for (const snapshot of [completed, fork]) {
+      expect(snapshot.messages.at(-1)!.parts.filter((p) => p.type === "data-file")).toMatchObject([
+        { data: { workspace_path: "draft.md" } },
+        { data: { workspace_path: "final.md", deleted: true } },
+      ]);
+    }
   });
 
   it("executes model-visible read, CAS overwrite, and patch tools through the Seatbelt file worker", async () => {

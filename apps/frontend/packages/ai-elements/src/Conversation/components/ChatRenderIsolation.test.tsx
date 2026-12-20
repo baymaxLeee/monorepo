@@ -7,11 +7,11 @@ import type { ChatUIMessage } from "../lib/chat-message";
 import { ChatCitedResponse } from "./ChatCitedResponse";
 import { ChatMessageView, createStableMessageViewProjection, type ChatMessageViewProps } from "./ChatMessageView";
 
-const renders = vi.hoisted(() => ({ fileTag: vi.fn(), sources: vi.fn(), toolPart: vi.fn() }));
+const renders = vi.hoisted(() => ({ fileLink: vi.fn(), sources: vi.fn(), toolPart: vi.fn() }));
 
 vi.mock("../../FileTag", () => ({
-  FileTag: ({ title }: { title?: string }) => {
-    renders.fileTag(title);
+  FileLink: ({ title }: { title?: string }) => {
+    renders.fileLink(title);
     return <span>{title}</span>;
   },
 }));
@@ -99,7 +99,7 @@ test("text deltas do not update file consumers in completed Markdown blocks", as
     />,
   );
   await screen.findByText("报告");
-  renders.fileTag.mockClear();
+  renders.fileLink.mockClear();
 
   for (let index = 0; index < 5; index++) {
     view.rerender(
@@ -113,7 +113,7 @@ test("text deltas do not update file consumers in completed Markdown blocks", as
     );
   }
 
-  expect(renders.fileTag).not.toHaveBeenCalled();
+  expect(renders.fileLink).not.toHaveBeenCalled();
 });
 
 test("text deltas through the production message part keep Markdown file consumers stable", async () => {
@@ -132,7 +132,7 @@ test("text deltas through the production message part keep Markdown file consume
     />,
   );
   await screen.findByText("报告");
-  renders.fileTag.mockClear();
+  renders.fileLink.mockClear();
 
   for (let index = 0; index < 5; index++) {
     view.rerender(
@@ -145,7 +145,7 @@ test("text deltas through the production message part keep Markdown file consume
     );
   }
 
-  expect(renders.fileTag).not.toHaveBeenCalled();
+  expect(renders.fileLink).not.toHaveBeenCalled();
 });
 
 test("the stable projection reuses equivalent files but invalidates added and changed sources", () => {

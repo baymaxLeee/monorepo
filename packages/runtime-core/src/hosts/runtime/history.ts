@@ -8,9 +8,11 @@ import type {
   ImportedToolPart,
   UserPart,
 } from "../../protocol/session-events/index.js";
+import { conversation, openingDelivery } from "../../protocol/session-projection/selectors.js";
 import type { CallRow, SessionView } from "../../protocol/session-projection/tables.js";
 import { reconcileDataParts } from "./data-parts.js";
 import {
+  deliveredPublications,
   toolDataParts,
   bindToolPart,
   hasToolOutput,
@@ -19,9 +21,25 @@ import {
 } from "./tool-presentation.js";
 import { sessionTranscript, visibleDeliveryId } from "./transcript.js";
 
+/** Only consumed child receipts in the selected prefix can require a separate file owner.
+ * An imported prefix already belongs to its current Session. */
+export function delegatedPublicationIds(view: SessionView, through: string) {
+  const turns = new Set<string>();
+  for (const turn of conversation(view)) {
+    if (openingDelivery(view, turn.turnId)?.history?.some((message) => message.id === through)) break;
+    turns.add(turn.turnId);
+    if (turn.turnId === through) break;
+  }
+  const ids = new Set<string>();
+  for (const delivery of Object.values(view.deliveries)) {
+    if (delivery.turnId && turns.has(delivery.turnId))
+      for (const file of deliveredPublications(delivery)) ids.add(file.id);
+  }
+  return [...ids];
+}
+
 interface ForkOptions {
   through: string;
-  localWorkspaceRoot?: string;
   attachmentRef(file: Pick<ImportedFilePart, "ref" | "url">): string | undefined;
   publication?: PublicationBinding;
 }
@@ -112,10 +130,11 @@ export function importedSessionHistory(view: SessionView, sourceId: string, opti
     } else {
       const parts = entry.parts.flatMap((part): ImportedPart[] => {
         if (part.type === "call") return part.call.status === "settled" ? [importCall(part.call, options)] : [];
+        if (part.type === "publication") return options ? [part.file] : [];
         if (part.type === "supplement")
           return [steering(visibleDeliveryId(part.delivery), part.delivery.parts ?? [], options)];
         if (part.type === "step-start") return [part];
-        if (part.type === "result") return options ? toolDataParts(part.call, options.localWorkspaceRoot) : [];
+        if (part.type === "result") return options ? toolDataParts(part.call) : [];
         const { kind, value } = part.row;
         if (kind === "text" && typeof value === "string") return [{ type: "text", text: value }];
         if (
@@ -138,8 +157,8 @@ export function importedSessionHistory(view: SessionView, sourceId: string, opti
         }
         return [];
       });
-      const bound = reconcileDataParts(parts).map((part) =>
-        "data" in part ? persistentPart(part, options?.publication) : part,
+      const bound = reconcileDataParts(
+        parts.map((part) => ("data" in part ? persistentPart(part, options?.publication) : part)),
       );
       if (append(entry.turnId, "assistant", bound)) return history;
     }

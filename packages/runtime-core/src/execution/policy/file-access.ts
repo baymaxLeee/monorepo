@@ -1,4 +1,4 @@
-import { isAbsolute, relative, resolve } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 
 import { parseApplyPatch } from "../../tools/files/patch/parser.js";
 import type { ProcessIdentity } from "../../unified-exec/process-manager.js";
@@ -39,12 +39,7 @@ export function pathContains(parent: string, child: string): boolean {
   const root = resolve(parent);
   const target = resolve(child);
   const candidate = relative(root, target);
-  return (
-    candidate === "" ||
-    (candidate !== ".." &&
-      !candidate.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) &&
-      !isAbsolute(candidate))
-  );
+  return candidate === "" || (candidate !== ".." && !candidate.startsWith(`..${sep}`) && !isAbsolute(candidate));
 }
 
 export type FileAccessDecision = "allowed" | "missing" | "denied";

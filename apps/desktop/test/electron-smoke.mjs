@@ -12,6 +12,9 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { app, BrowserWindow, dialog, shell } from "electron";
 
+// Keep Electron in pre-ready startup until main has registered the real app:// scheme.
+const mainLoaded = Promise.withResolvers();
+
 async function run() {
   app.setActivationPolicy("prohibited");
   app.on("browser-window-created", (_event, window) => {
@@ -285,7 +288,9 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
   };
   shell.openExternal = approveLogin;
   const require = createRequire(import.meta.url);
+  assert.equal(app.isReady(), false);
   require(resolve(import.meta.dirname, "../dist/main.cjs"));
+  mainLoaded.resolve();
   try {
     assert.equal(app.getName(), "Comer");
     assert.match(process.execPath, /\/Comer\.app\/Contents\/MacOS\/Comer$/);
@@ -392,6 +397,20 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
       `desktop.writeFile(${JSON.stringify(sessionSnapshot.id)}, "demo.js", "user edit", ${JSON.stringify(file.hash)})`,
     );
     assert.equal(await readFile(join(workspace, "demo.js"), "utf8"), "user edit");
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64",
+    );
+    await mkdir(join(workspace, "reports", "shots"), { recursive: true });
+    await writeFile(join(workspace, "reports", "shots", "check.png"), png);
+    const evidence = await execute(`(async () => {
+      const file = await desktop.readFile(${JSON.stringify(sessionSnapshot.id)}, "reports/shots/check.png");
+      const response = await fetch(file.previewUrl, { credentials: "omit", referrerPolicy: "no-referrer" });
+      const blob = await response.blob();
+      const bitmap = await createImageBitmap(blob);
+      return [response.status, blob.type, blob.size, bitmap.width, bitmap.height];
+    })()`);
+    assert.deepEqual(evidence, [200, "image/png", png.length, 1, 1]);
     await assert.rejects(
       execute(
         `desktop.writeFile(${JSON.stringify(sessionSnapshot.id)}, "demo.js", "stale", ${JSON.stringify(file.hash)})`,
@@ -634,3 +653,4 @@ void run().catch((error) => {
   process.stderr.write(String(error.stack ?? error));
   app.exit(1);
 });
+await mainLoaded.promise;

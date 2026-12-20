@@ -19,6 +19,7 @@ const element = z.object({
 type Element = z.infer<typeof element>;
 type Field = keyof Element;
 const fields = ["box", "styles", "text", "visible", "enabled"] as const;
+export const READ_BATCH_SIZE = 20;
 
 function command(selector: string, field: Field) {
   // Batch takes argv. The caller supplies only one positional argument, never
@@ -77,14 +78,13 @@ export async function inspect(ctx: BrowserToolContext, selectors: string[], requ
 export const readElements = {
   name: "read_elements",
   core: true,
-  description:
-    "Measure up to 20 unique elements in one read. Returns one entry per selector, null if absent or ambiguous.",
+  description: `Measure up to ${READ_BATCH_SIZE} unique elements in one read. Returns one entry per selector, null if absent or ambiguous.`,
   effect: "read" as const,
   inputSchema: {
     type: "object",
     additionalProperties: false,
     properties: {
-      selectors: { type: "array", items: { type: "string", minLength: 1 }, minItems: 1, maxItems: 20 },
+      selectors: { type: "array", items: { type: "string", minLength: 1 }, minItems: 1, maxItems: READ_BATCH_SIZE },
       fields: {
         type: "array",
         items: { type: "string", enum: [...fields] },

@@ -1,7 +1,7 @@
 import { FileIcon, Spinner, Tooltip, TooltipContent, TooltipTrigger } from "@repo/design-system";
 import { cn } from "@repo/shared";
 import { AlertCircle, RotateCcw, X } from "lucide-react";
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { type ReactElement, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 
 export type FileTagStatus = "ready" | "uploading" | "failed";
 
@@ -14,6 +14,44 @@ function middleEllipsis(value: string, maxLength = 48) {
   return `${value.slice(0, head)}…${tail ? value.slice(0, value.length - extension.length).slice(-tail) : ""}${extension}`;
 }
 
+function FileTooltip({ trigger, hint }: { trigger: ReactElement; hint?: string }) {
+  if (!hint) return trigger;
+  return (
+    <Tooltip>
+      <TooltipTrigger render={trigger} />
+      <TooltipContent
+        className="w-max overflow-auto whitespace-normal [overflow-wrap:anywhere]"
+        style={{
+          animation: "none",
+          maxWidth: "min(20rem, var(--available-width))",
+          maxHeight: "min(10rem, var(--available-height))",
+        }}
+      >
+        {hint}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+export function FileLink({ title, displayPath, onOpen }: { title: string; displayPath: string; onOpen?: () => void }) {
+  if (!onOpen) return <span title={displayPath}>{title}</span>;
+  return (
+    <FileTooltip
+      hint={displayPath !== title ? displayPath : undefined}
+      trigger={
+        <button
+          type="button"
+          aria-label={`打开文件 ${title}`}
+          onClick={onOpen}
+          className="inline cursor-pointer rounded-sm text-left font-medium text-link underline-offset-2 [overflow-wrap:anywhere] hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          {title}
+        </button>
+      }
+    />
+  );
+}
+
 export function FileTag({
   filename,
   thumbnailUrl,
@@ -24,7 +62,6 @@ export function FileTag({
   onRetry,
   status = "ready",
   error,
-  variant = "chip",
   className,
 }: {
   filename: string;
@@ -36,14 +73,12 @@ export function FileTag({
   onRetry?: () => void;
   status?: FileTagStatus;
   error?: string;
-  variant?: "chip" | "inline";
   className?: string;
 }) {
   const label = title || filename;
   const displayLabel = middleEllipsis(label);
-  const chip = variant === "chip";
   const [failedThumbnail, setFailedThumbnail] = useState<string>();
-  const extensionAt = chip && label === filename ? displayLabel.lastIndexOf(".") : -1;
+  const extensionAt = label === filename ? displayLabel.lastIndexOf(".") : -1;
   const stem = extensionAt > 0 ? displayLabel.slice(0, extensionAt) : displayLabel;
   const labelRef = useRef<HTMLSpanElement>(null);
   const [clipped, setClipped] = useState(false);
@@ -75,20 +110,10 @@ export function FileTag({
           onError={() => setFailedThumbnail(thumbnailUrl)}
         />
       ) : (
-        <FileIcon
-          filename={filename}
-          className={cn("shrink-0", chip ? "size-3.5 text-muted-foreground" : "size-[1em] text-link")}
-        />
+        <FileIcon filename={filename} className="size-3.5 shrink-0 text-muted-foreground" />
       )}
-      <span className={cn("min-w-0", chip && "inline-flex")}>
-        <span
-          ref={labelRef}
-          className={cn(
-            "block min-w-0 truncate",
-            !chip && "-mb-0.5 pb-0.5 decoration-1 underline-offset-2 [text-underline-position:under]",
-            !chip && onOpen && "group-hover/file-tag:underline group-focus-visible/file-tag:underline",
-          )}
-        >
+      <span className="inline-flex min-w-0">
+        <span ref={labelRef} className="block min-w-0 truncate">
           {stem}
         </span>
         {extensionAt > 0 && (
@@ -99,14 +124,12 @@ export function FileTag({
   );
   const triggerClassName = cn(
     "inline-flex min-w-0 max-w-full items-center outline-none",
-    chip
-      ? "group/file-tag min-h-5 gap-1 rounded-full px-1 align-middle font-normal leading-5 text-foreground"
-      : "group/file-tag gap-1 rounded-sm align-middle font-medium leading-[inherit] text-link",
+    "min-h-5 gap-1 rounded-full px-1 align-middle font-normal leading-5 text-foreground pointer-coarse:min-h-11",
     onOpen ? "cursor-pointer focus-visible:ring-2 focus-visible:ring-ring/50" : "cursor-default",
-    chip && onOpen && "h-full",
+    onOpen && "h-full",
     className,
   );
-  const chipStyle = chip ? { fontSize: "var(--text-xs)" } : undefined;
+  const chipStyle = { fontSize: "var(--text-xs)" };
   const trigger = onOpen ? (
     <button
       type="button"
@@ -126,29 +149,12 @@ export function FileTag({
     <span
       className={cn(
         "inline-flex min-w-0 max-w-full items-center gap-0.5 align-middle",
-        chip &&
-          "h-6 max-w-[min(100%,12rem)] translate-y-[calc((1ex_-_1cap)/2)] rounded-full border border-border bg-background pointer-coarse:h-11",
-        chip && onOpen && "transition-colors hover:bg-accent",
+        "h-6 max-w-[min(100%,12rem)] translate-y-[calc((1ex_-_1cap)/2)] rounded-full border border-border bg-background pointer-coarse:h-11",
+        onOpen && "transition-colors hover:bg-accent",
         status === "failed" && "border-destructive/50",
       )}
     >
-      {onOpen && hint ? (
-        <Tooltip>
-          <TooltipTrigger render={trigger} />
-          <TooltipContent
-            className="w-max overflow-auto whitespace-normal [overflow-wrap:anywhere]"
-            style={{
-              animation: "none",
-              maxWidth: "min(20rem, var(--available-width))",
-              maxHeight: "min(10rem, var(--available-height))",
-            }}
-          >
-            {hint}
-          </TooltipContent>
-        </Tooltip>
-      ) : (
-        trigger
-      )}
+      <FileTooltip trigger={trigger} hint={onOpen ? hint : undefined} />
       {onRetry ? (
         <button
           type="button"
