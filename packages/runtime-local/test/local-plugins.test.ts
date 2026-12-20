@@ -26,7 +26,7 @@ it("registers browser tools and the inspection skill offline, without reading us
       extensions: [browser.mount(sandbox), desktop.mount({ start, publishScreenshot: vi.fn() })],
     });
     try {
-      expect(set.manifests).toHaveLength(88);
+      expect(set.manifests).toHaveLength(89);
       const program = set.manifests.find((tool) => tool.name === "browser__code_mode");
       expect(program?.policy).toMatchObject({ effect: "unknown", pluginApprovalKey: { session: false } });
       expect(program?.exposure).toBe("direct");
@@ -37,7 +37,13 @@ it("registers browser tools and the inspection skill offline, without reading us
       expect(mac.filter((t) => t.name !== "desktop__status").every((t) => t.policy.effect === "unknown")).toBe(true);
       expect(set.instructions?.join(" ")).toContain("desktop__launch");
       expect(set.manifests.map((t) => t.name)).toEqual(
-        expect.arrayContaining(["browser__open", "browser__click", "browser__snapshot", "browser__screenshot"]),
+        expect.arrayContaining([
+          "browser__open",
+          "browser__open_isolated",
+          "browser__click",
+          "browser__snapshot",
+          "browser__screenshot",
+        ]),
       );
       expect(set.instructions?.join(" ")).toContain("browser__open");
       const skill = await set.skills[0]?.loadBody?.();

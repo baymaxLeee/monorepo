@@ -50,7 +50,11 @@ function imagePath(path: string, src: string) {
       segments.push(segment);
     }
   }
-  return { path: segments.join("/"), insideDirectory };
+  const relative =
+    insideDirectory && /\.(?:png|jpe?g|webp|gif)$/iu.test(target)
+      ? segments.slice(directoryDepth).join("/")
+      : undefined;
+  return { path: segments.join("/"), relative };
 }
 
 function imageData(blob: Blob) {
@@ -63,21 +67,21 @@ function imageData(blob: Blob) {
   });
 }
 
-function createImageLoader<T>(
+function createImageLoader(
   documentPath: string,
-  resolve: (path: string, insideDirectory: boolean) => T | undefined,
-  read: (resource: T) => Promise<Blob>,
+  report: ReportImages | undefined,
+  read: (path: string, source: ReportImage | string) => Promise<Blob>,
 ): ReportImageLoader {
   const cache = new Map<string, Promise<string>>();
   return async (src) => {
     if (/^data:image\/(?:png|jpeg|webp|gif);base64,[a-z\d+/]+=*$/iu.test(src)) return src;
     const target = imagePath(documentPath, src);
-    if (!target) return "";
-    const resource = resolve(target.path, target.insideDirectory);
-    if (resource === undefined) return "";
+    if (!target || report?.blockedPaths?.includes(target.path)) return "";
+    const source = report?.images.find((item) => item.workspace_path === target.path) ?? target.relative;
+    if (!source) return "";
     let image = cache.get(target.path);
     if (!image) {
-      image = read(resource)
+      image = read(target.path, source)
         .then(imageData)
         .catch(() => "");
       cache.set(target.path, image);
@@ -86,8 +90,14 @@ function createImageLoader<T>(
   };
 }
 
-export function reportImageLoader(report: ReportImages, read: (file: ReportImage) => Promise<Blob>) {
-  return createImageLoader(report.path, (path) => report.images.find((image) => image.workspace_path === path), read);
+export function reportImageLoader(
+  report: ReportImages,
+  readPublished: (file: ReportImage) => Promise<Blob>,
+  readRelative: (relative: string) => Promise<Blob>,
+) {
+  return createImageLoader(report.path, report, (_, source) =>
+    typeof source === "string" ? readRelative(source) : readPublished(source),
+  );
 }
 
 export function workspaceReportImageLoader(
@@ -95,15 +105,7 @@ export function workspaceReportImageLoader(
   report: ReportImages | undefined,
   read: (path: string) => Promise<Blob>,
 ) {
-  return createImageLoader(
-    documentPath,
-    (path, insideDirectory) => {
-      if (report?.blockedPaths?.includes(path)) return;
-      const published = report?.images.some((image) => image.workspace_path === path);
-      return published || (insideDirectory && /\.(?:png|jpe?g|webp|gif)$/iu.test(path)) ? path : undefined;
-    },
-    read,
-  );
+  return createImageLoader(documentPath, report, (path) => read(path));
 }
 
 // A detached document has no browsing context. Only the static, isolated preview

@@ -82,7 +82,7 @@ export class CloudKernelHost implements SessionRuntimeHost {
       {
         extensions: [
           browser.mount({
-            start: (signal) => sandbox.startBrowser(signal),
+            start: (signal, options) => sandbox.startBrowser(signal, options),
             publishScreenshot: (capture, signal) => sandbox.publishScreenshot(capture, signal),
             uploadFiles: (files, signal) => sandbox.browserUploads(files, signal),
           }),
@@ -279,7 +279,7 @@ export class CloudKernelHost implements SessionRuntimeHost {
   async [Symbol.asyncDispose](): Promise<void> {
     if (this.#disposed) return;
     this.#disposed = true;
-    // Extension processes belong to the guest. Close them before finalizing the workspace lease.
+    // Release extension handles before the workspace lease. Only a clean browser disconnect can be retained.
     const failures: unknown[] = [];
     for (const resource of [this.#catalog, this.#sandbox]) {
       try {

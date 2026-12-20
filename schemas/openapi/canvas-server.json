@@ -8012,6 +8012,15 @@
               "format": "uuid",
               "type": "string"
             }
+          },
+          {
+            "description": "Authorize a raster image under this report's directory. Requires the report revision_id.",
+            "in": "query",
+            "name": "relative_image",
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
           }
         ],
         "responses": {

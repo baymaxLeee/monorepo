@@ -87,7 +87,7 @@ flowchart TB
 - 宿主按最近使用顺序返回[仍可访问且实际路径未变的项目](../../packages/runtime-local/src/workspace-grants.ts)。项目失效不删除或改绑历史会话，列表和详情仍可读取。创建会话时连接核验目录与授权，worker 在取得模型配置后再次确认目录。目录失效或改指其他位置时拒绝创建，提示重新选择项目。
 - [RuntimeHost](../../packages/runtime-local/src/host-runtime.ts)按[允许的操作](../../packages/runtime-local/src/auth.ts)选择平台路径与请求头。IAM 登录凭据只留在可信宿主。分区 worker 通过受限 IPC 请求配置、采样或工具操作，不获得通用网络代理。刷新凭据不进入命令环境、preload、renderer 或 journal。
 - 模型配置来自 AI Gateway 的公开能力。worker 冻结去密绑定并发布设置，系统指令由[共享内核](agent-runtime.md#contextinstructions-与-compaction)生成一次。[本地恢复](../../packages/runtime-local/src/runtime/recovery-snapshot.ts)的上下文来源摘要覆盖模型绑定和插件，完整指令另行校验。旧摘要不匹配的待恢复 Turn 拒绝继续执行，历史记录保留。发送前核算最终请求 UTF-8 字节数，平台独立校验。每条流将请求 ID 绑定到 worker 实例和取消信号，按消费速度读取。取消、替换、失败和正常终态都释放 reader、定时器和映射，迟到结果不能投递到新实例。详见[模型传输设计](sandbox-execution-modes.md#本地推理与-provider-凭据)。
-- [浏览器扩展](agent-plugins.md#随包扩展与浏览器)在首次获准操作时启动控制进程。用户可授权连接本人 Chrome，或使用临时窗口。等待人工登录时保留本轮连接。结束时断开本人 Chrome，或关闭临时窗口并清理临时配置。网络搜索与[媒体任务](durable-execution.md)由 Tools 执行。本机持有 Call、工作区发布和取消权。
+- [浏览器扩展](agent-plugins.md#随包扩展与浏览器)在首次获准操作时启动控制进程。默认连接本人授权的 Chrome 并复用匹配标签。用户明确要求隔离或没有可用调试端点时使用临时窗口。等待人工登录时保留本轮连接。结束时断开本人 Chrome，或关闭临时窗口并清理临时配置。网络搜索与[媒体任务](durable-execution.md)由 Tools 执行。本机持有 Call、工作区发布和取消权。
 - [桌面扩展](agent-plugins.md#随包桌面扩展)只供本地会话使用。它按需启动原生控制进程，操作用户已有的 Mac 应用。缺少权限时，[分区](../../packages/runtime-local/src/partition-registry.ts)仅通知有权订阅这次执行的连接。提示不写入会话历史，重连不补发。[桌面主进程](../../apps/desktop/electron/main.ts)在用户确认后才打开固定的系统设置页面。独立 CLI 保留文字指引。系统权限由 macOS 管理，见[本机授权与使用](../../apps/cli/README.md#操作本机-mac)。
 
 ## 持久化基线

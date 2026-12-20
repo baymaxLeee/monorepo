@@ -11,8 +11,7 @@ export function openedTarget(messages: UIMessage[], target: URL) {
     .filter(isToolUIPart)
     .some(
       (part) =>
-        getToolName(part) === prefix + "open" &&
-        field(part.input, "isolated") === true &&
+        getToolName(part) === prefix + "open_isolated" &&
         field(part.input, "url") === target.href &&
         part.state === "output-available" &&
         field(part.output, "status") === "completed",
@@ -22,8 +21,8 @@ export function openedTarget(messages: UIMessage[], target: URL) {
 export function decision(name: string, input: unknown, target: URL, site: boolean, opened: boolean) {
   if (!name.startsWith(prefix) || field(input, "path") !== undefined) return "deny";
   const action = name.slice(prefix.length);
-  if (action === "open") {
-    if (opened || field(input, "url") !== target.href || field(input, "isolated") !== true) return "deny";
+  if (action === "open_isolated") {
+    if (opened || field(input, "url") !== target.href) return "deny";
     return site ? "ask" : "allow";
   }
   if (!opened) return "deny";

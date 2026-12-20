@@ -848,6 +848,11 @@ export type AuthorizeConversationFileDeliveryParams = {
    */
   max_dim?: number;
   revision_id?: string;
+  /**
+   * Authorize a raster image under this report's directory. Requires the report revision_id.
+   * @minLength 1
+   */
+  relative_image?: string;
 };
 
 export type ForkConversationBody = {

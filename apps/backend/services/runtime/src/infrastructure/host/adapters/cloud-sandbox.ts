@@ -219,6 +219,9 @@ export class RunSandbox implements Experimental_SandboxSession {
     "A run-scoped Linux sandbox rooted at the session's stable /workspace tree. Business files are restored at their authoritative paths and automatically persisted before teardown; /workspace/sources contains read-only external attachments.";
 
   private readonly lease: SandboxLease;
+  // The kernel revokes command handles before it disposes extensions. Keep
+  // the browser control stream until extension EOF or sandbox cancellation.
+  private readonly browserControls = new ProcessManager();
   private refreshing?: Promise<Array<{ path: string; document_id?: string; file_id?: string }>>;
   private readonly sources = new Map<
     string,
@@ -248,7 +251,13 @@ export class RunSandbox implements Experimental_SandboxSession {
       restore: (id, boundScope) => this.hydrate(id, boundScope, true),
       persist: (id, boundScope) =>
         persistCloudWorkspace({ ...this.context, workspaceGeneration: boundScope.workspace_generation }, id, this.deps),
-      stopProcesses: () => this.helperProcesses.closeAll(),
+      stopProcesses: () => {
+        try {
+          this.helperProcesses.closeAll();
+        } finally {
+          this.browserControls.closeAll();
+        }
+      },
       owner: ownerSignal,
     });
   }
@@ -949,27 +958,32 @@ rm -- ${shellQuote(absolute)}`,
     );
   }
 
-  async startBrowser(signal: AbortSignal) {
+  async startBrowser(signal: AbortSignal, { isolated = false } = {}) {
     await this.ensure(signal);
+    const sessionBrowser = !isolated && !this.scope.environment;
     // This command has no shell and no model-controlled argv, environment or permission override.
     const process = await this.spawnHelper(
       { command: "/opt/sandbox/browser", stdin: true },
       {
-        type: "managed",
-        fileSystem: {
-          type: "restricted",
-          entries: [
-            { path: "/", access: "read" },
-            { path: "/workspace/.home", access: "deny" },
-          ],
+        sessionBrowser,
+        profile: {
+          type: "managed",
+          fileSystem: {
+            type: "restricted",
+            entries: [
+              { path: "/", access: "read" },
+              { path: "/workspace/.home", access: "deny" },
+            ],
+          },
+          network: { type: "public" },
         },
-        network: { type: "public" },
       },
     );
     if (!("stdin" in process)) throw new Error("Missing browser input stream");
     await process.stderr.cancel();
     return {
       ...process,
+      sessionBrowser,
       kill: async () => {
         await process.kill();
       },
@@ -978,16 +992,19 @@ rm -- ${shellQuote(absolute)}`,
 
   private async spawnHelper(
     options: SpawnOptions,
-    browserProfile?: PermissionProfile,
+    browser?: { sessionBrowser: boolean; profile: PermissionProfile },
   ): Promise<Experimental_SandboxProcess | WritableProcess> {
     const session = await this.ensure(options.abortSignal);
-    const identity = this.helperProcesses.reserve();
+    const processes = browser?.sessionBrowser ? this.browserControls : this.helperProcesses;
+    const command = browser ? [options.command] : undefined;
+    if (browser?.sessionBrowser) command?.push("--session");
+    const identity = processes.reserve();
     const controller = new AbortController();
-    this.helperProcesses.markRunning(identity, { terminate: () => controller.abort(new Error("process closed")) });
+    processes.markRunning(identity, { terminate: () => controller.abort(new Error("process closed")) });
     const attempt: SandboxAttempt = {
       attempt: 1,
       environmentId: "cloud",
-      permissionProfile: browserProfile ?? this.helperPermissionProfile,
+      permissionProfile: browser?.profile ?? this.helperPermissionProfile,
       process: identity,
       abortSignal: controller.signal,
     };
@@ -1001,19 +1018,20 @@ rm -- ${shellQuote(absolute)}`,
       process = await client.start(
         session.id,
         {
-          ...wrapLinuxCommand(attempt, "command", options, browserProfile ? [options.command] : undefined),
+          ...wrapLinuxCommand(attempt, "command", options, command),
           tty: false,
           binary_io: true,
           pipe_stdin: options.stdin === true,
           yield_time_ms: 0,
-          timeout_ms: browserProfile ? 1_800_000 : 120_000,
+          // A suspended browser outlives the first command. The guest enforces each control lease's deadline.
+          ...(browser?.sessionBrowser ? {} : { timeout_ms: browser ? 1_800_000 : 120_000 }),
           scope: this.scope,
           request_id: randomBytes(16).toString("hex"),
         },
         signal,
       );
     } catch (error) {
-      if (this.helperProcesses.contains(identity)) this.helperProcesses.close(identity);
+      if (processes.contains(identity)) processes.close(identity);
       throw error;
     }
     const processId = process.session_id;
@@ -1103,11 +1121,11 @@ rm -- ${shellQuote(absolute)}`,
         if (stderrOpen) stderrController.error(error);
         rejectWait(error);
       } finally {
-        if (this.helperProcesses.contains(identity)) {
+        if (processes.contains(identity)) {
           try {
-            this.helperProcesses.markExited(identity);
+            processes.markExited(identity);
           } finally {
-            this.helperProcesses.close(identity);
+            processes.close(identity);
           }
         }
       }

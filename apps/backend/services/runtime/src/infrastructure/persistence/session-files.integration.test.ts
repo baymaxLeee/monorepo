@@ -22,6 +22,7 @@ import {
 import {
   getSessionFile,
   getSessionFileForPreview,
+  getReportImageForPreview,
   listPublishedChildFiles,
   forkSessionFileRows,
   saveSessionFile,
@@ -130,6 +131,69 @@ test("session file save CAS, idempotency, no-op, and Claim switch", postgres, as
     });
     return { sessionId, fileId, now, assetId, revisionId };
   }
+
+  await t.test(
+    "report previews resolve only live raster siblings of the exact session and report revision",
+    async () => {
+      const owner = await seed();
+      const other = await seed();
+      const db = getDb();
+      const path = "assets/01-走查.png";
+      const report = "/workspace/work/report/验收.md";
+      await db
+        .update(sessionFiles)
+        .set({ workspacePath: report, mediaType: "text/plain; charset=utf-8" })
+        .where(eq(sessionFiles.id, owner.fileId));
+      const read = (relative: string) =>
+        getReportImageForPreview(owner.sessionId, owner.fileId, owner.revisionId, relative);
+      const imageId = id();
+      const [source] = await db.select().from(sessionFiles).where(eq(sessionFiles.id, owner.fileId));
+      assert.ok(source);
+      const image = {
+        ...source,
+        id: imageId,
+        assetId: randomUUID(),
+        revisionId: randomUUID(),
+        filename: "01-走查.png",
+        mediaType: "image/png",
+        workspacePath: "/workspace/work/report/" + path,
+        idempotencyKey: id(),
+      };
+      await db.insert(sessionFiles).values({ ...image, sessionId: other.sessionId });
+      await assert.rejects(read(path), NotFoundError);
+      await db.update(sessionFiles).set({ sessionId: owner.sessionId }).where(eq(sessionFiles.id, imageId));
+      assert.equal((await read(path)).id, imageId);
+      await assert.rejects(
+        getReportImageForPreview(other.sessionId, owner.fileId, owner.revisionId, path),
+        NotFoundError,
+      );
+      await assert.rejects(getReportImageForPreview(owner.sessionId, owner.fileId, randomUUID(), path), ConflictError);
+      await db
+        .update(sessionFiles)
+        .set({ workspacePath: "/workspace/work/report/.private/hidden.png" })
+        .where(eq(sessionFiles.id, imageId));
+      for (const invalid of [
+        "../outside.png",
+        "/absolute.png",
+        ".private/hidden.png",
+        "assets//a.png",
+        "a.svg",
+        "https://example.com/a.png",
+      ]) {
+        await assert.rejects(read(invalid), NotFoundError);
+      }
+      await db
+        .update(sessionFiles)
+        .set({ workspacePath: image.workspacePath, mediaType: "text/html" })
+        .where(eq(sessionFiles.id, imageId));
+      await assert.rejects(read(path), NotFoundError);
+      await db
+        .update(sessionFiles)
+        .set({ mediaType: "image/png", workspaceState: "deleted" })
+        .where(eq(sessionFiles.id, imageId));
+      await assert.rejects(read(path), NotFoundError);
+    },
+  );
 
   await t.test("success switches content once and response-loss retry returns the original result", async () => {
     const seeded = await seed();

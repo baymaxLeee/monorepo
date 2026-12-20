@@ -177,7 +177,7 @@ export interface ContentEdit {
 export interface SessionStore {
   journal: {
     createSession(input: CreateRuntimeSessionInput, parent?: { sessionId: string; taskId: string }): Promise<void>;
-    appendSettings(sessionId: string, patch: Partial<RuntimeSessionSettings>): Promise<boolean>;
+    appendSettings(sessionId: string, patch: Partial<RuntimeSessionSettings>): Promise<{ wake: boolean } | null>;
     load(sessionId: string, beforePosition?: number): Promise<{ view: SessionView }>;
   };
   runtimeSession(sessionId: string): StoredRuntimeSession;
@@ -199,6 +199,12 @@ export interface SessionStore {
 export interface SessionFiles {
   getSessionAttachment(sessionId: string, fileId: string): Promise<SessionFile>;
   getSessionFileForPreview(sessionId: string, fileId: string): Promise<SessionFile>;
+  getReportImageForPreview(
+    sessionId: string,
+    reportId: string,
+    revisionId: string,
+    relative: string,
+  ): Promise<SessionFile>;
   saveContent(
     sessionId: string,
     fileId: string,
@@ -391,19 +397,20 @@ export function createSessions(store: SessionStore, files: SessionFiles) {
       reasoningEffort: ReasoningEffort;
       authorizationMode: AuthorizationMode;
     }>,
-  ): Promise<Session> {
-    if (!(await journal.appendSettings(sessionId, patch))) throw new NotFoundError("session not found");
-    return toSession(await getSessionRecord(sessionId));
+  ) {
+    const result = await journal.appendSettings(sessionId, patch);
+    if (!result) throw new NotFoundError("session not found");
+    return { session: toSession(await getSessionRecord(sessionId)), wake: result.wake };
   }
 
-  function updateSessionModel(
+  async function updateSessionModel(
     sessionId: string,
     input: { providerId: string; model: string; reasoningEffort: ReasoningEffort },
   ): Promise<Session> {
-    return updateSessionSettings(sessionId, input);
+    return (await updateSessionSettings(sessionId, input)).session;
   }
 
-  function updateSessionAuthorizationMode(sessionId: string, authorizationMode: AuthorizationMode): Promise<Session> {
+  function updateSessionAuthorizationMode(sessionId: string, authorizationMode: AuthorizationMode) {
     return updateSessionSettings(sessionId, { authorizationMode });
   }
 
@@ -468,7 +475,20 @@ export function createSessions(store: SessionStore, files: SessionFiles) {
     return files.saveContent(sessionId, fileId, input, bytes, contentSha256);
   }
 
-  async function authorizeFileDelivery(sessionId: string, fileId: string, expectedRevision?: string, maxDim?: number) {
+  async function authorizeFileDelivery(
+    sessionId: string,
+    fileId: string,
+    {
+      revision_id: expectedRevision,
+      max_dim: maxDim,
+      relative_image: relativeImage,
+    }: { revision_id?: string; max_dim?: number; relative_image?: string } = {},
+  ) {
+    if (relativeImage !== undefined) {
+      if (!expectedRevision) throw new RequestError("report revision is required");
+      const image = await files.getReportImageForPreview(sessionId, fileId, expectedRevision, relativeImage);
+      return files.mintDelivery(image.asset_id, image.revision_id, maxDim);
+    }
     const file = await getSessionFileForPreview(sessionId, fileId);
     if (expectedRevision !== undefined && expectedRevision !== file.revision_id) {
       throw new ConflictError("session file changed while loading", "file_content_conflict");

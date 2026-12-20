@@ -275,7 +275,7 @@ Provider 提供的来源由 `sendSources: true` 进入原生 parts；原生 cita
 
 - [正文解析](../../apps/frontend/packages/ai-elements/src/Conversation/lib/markdown-file-references.ts)对形如 `report.md:12:3` 的 Markdown 目标先转义数字位置中的冒号，避免清洗器将文件名当成协议。Streamdown 清洗后、URL 规范化前保留路径。Markdown 路径链接和图片语法变成无网络请求的候选节点，图片使用替代文字。文字链接沿用整个 Markdown 节点的位置。原生引用落在链接内部时仍显示在链接旁边。行内代码只按完整字面值匹配。代码块、公式、原始 HTML 属性、外部链接的标签和未写完的链接不形成文件操作。流恰好停在标签末尾时，标签里的反引号也不单独触发文件操作。外部 URL 继续通过 harden，受阻目标只保留可读文字。
 - [文件匹配](../../apps/frontend/packages/ai-elements/src/Conversation/lib/message-files.ts)只查当前 assistant 消息。链接目标按 URL 解码一次，依据宿主传入的工作目录匹配相对路径和绝对路径。先匹配完整工作区路径，未命中时才去掉 `:行号` 或 `:行号:列号`。只写文件名时必须唯一。显式路径不按末段猜测，歧义、越界或非法路径不触发文件操作。Desktop 的 shell 文件可能没有发布记录，此时只接受明确的 `./` 路径或工作区内绝对链接，仍由宿主受限 helper 授权读取。
-- [报告图片](../../apps/frontend/packages/ai-elements/src/Conversation/lib/report-images.ts)由用户打开文件时按需读取。云端使用本条消息内路径唯一的已发布图片。Desktop 还能从已授权的工作区读取报告目录内的相对图片。正文链接本身不授予文件权限。见[文件预览](editable-conversation-files.md)。
+- [报告图片](../../apps/frontend/packages/ai-elements/src/Conversation/lib/report-images.ts)由用户打开文件时按需读取。两端优先使用本条消息内路径唯一的已发布图片，也支持同一会话报告目录内的相对配图。云端由 Runtime 校验报告版本和图片归属，Desktop 通过已授权的工作区读取。正文链接本身不授予文件权限。见[文件预览](editable-conversation-files.md)。
 - [消息视图](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatMessageView.tsx)在两端用相同的文字链接保留每个正文引用。运行和等待期间只显示正文引用。最后一条回复收到完成、失败或取消标记，且消息流和宿主执行均已结束后，最终正文没有引用的文件在总结开头按发布顺序各显示一次。只在进度中出现的文件也遵循这一规则。没有最终文字时，链接本身形成交付内容。文件 part 不占独立虚拟行。未挂载的文本也用相同的 Markdown 块与语法树规则计算。文件先到或后到、断线重连、终止与重新打开均按当前消息计算。图片按原始 part 位置进入 ImagePreview，视频、音频、文档和代码进入对应宿主的 ArtifactPanel。
 
 ### 9.2 文件发布与访问

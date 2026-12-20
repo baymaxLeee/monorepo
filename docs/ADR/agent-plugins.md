@@ -48,7 +48,7 @@ Admin 发布的系统工具范围如下。
 
 ## 随包扩展与浏览器
 
-[浏览器包](../../packages/browser/src/extension.ts)沿用[上游扩展目录](../../packages/browser/NOTICE)的组织方式。单步操作的参数与描述以同版本的 `@agent-browser/sandbox` 目录为基础。[工具注册](../../packages/browser/src/lib/catalog.ts)首轮只展示 `browser__open`、`browser__code_mode`、`browser__snapshot`、`browser__read`、`browser__screenshot` 和 `browser__close`。另外 37 个单步工具通过 `tool_search` 发现。浏览器提示词、工具策略、截图和页面内容边界只在扩展内定义。
+[浏览器包](../../packages/browser/src/extension.ts)沿用[上游扩展目录](../../packages/browser/NOTICE)的组织方式。单步操作的参数与描述以同版本的 `@agent-browser/sandbox` 目录为基础。[工具注册](../../packages/browser/src/lib/catalog.ts)首轮只展示 `browser__open`、`browser__code_mode`、`browser__snapshot`、`browser__read`、`browser__screenshot` 和 `browser__close`。另外 38 个单步工具通过 `tool_search` 发现。浏览器提示词、工具策略、截图和页面内容边界只在扩展内定义。
 
 程序内直接展示已许可的常用操作、定位、批量读取、控件状态和条件等待的签名。其余可用方法通过 `await tools.search({query})` 查询。空查询返回全部补充方法。查询仅在程序白名单内匹配名称和描述，返回方法名、描述和签名，不访问页面、不计入页面操作，也不会授予新能力。已知方法可直接调用。外层 `tool_search` 发现的单步工具不会自动获得程序内权限。
 
@@ -84,20 +84,25 @@ flowchart LR
     HostFiles -->|发布成功| Evidence[文件引用]
     Evidence -->|data-file| Reply[本轮回复]
     Reply -->|已发布图片| Report[报告预览]
-    HostFiles -->|Desktop 授权读取报告目录内的相对图片| Report
+    HostFiles -->|Desktop 校验工作区授权| Report
+    HostFiles -->|云端校验报告版本和相对配图归属| Report
     Browser -->|请求视觉复核| Review[按模型能力投影图片]
     Program -->|当前步骤和等待原因| Progress[临时工具进度]
     Browser --> Local[本机 supervisor]
     Local -->|本人 Chrome 允许连接| Tabs[严格绑定本次任务标签]
     Tabs -->|同一连接报告新页与来源 ID| Browser
     Local -->|无端点或明确要求隔离| Private[临时 Chrome]
-    Browser --> Cloud[云端沙箱与 Chromium]
+    Browser --> Cloud[云端沙箱]
+    Cloud -->|根会话默认| Live[沙箱持有的 Chromium]
+    Cloud -->|明确隔离或子任务| Ephemeral[临时 Chromium]
+    Live -->|正常断开后暂停| Parked[断开出口并收回控制权]
+    Parked -->|同一沙箱与根会话的新一轮获准连接| Live
     Policy -->|仅本地会话| Desktop[桌面扩展]
     Desktop -->|单步操作或同一窗口连续点按| Mac[本机 macOS 应用]
     Desktop -->|连续点按进度| Progress
 ```
 
-[云端装配](../../apps/backend/services/runtime/src/bootstrap/turn-host.ts)和[本机装配](../../packages/runtime-local/src/runtime/local-plugins.ts)在冻结前追加同一个发布版本。工具名为 `browser__<操作>`。普通对话、搜索工具和读取 Skill 均无需启动浏览器。首次授权操作通过 [官方客户端](../../packages/browser/src/lib/browser.ts)启动固定版本的 `agent-browser mcp` 前台进程。该内部通信由扩展管理，插件清单不接受 stdio 地址。镜像与应用构建时准备可执行文件，启动时核对版本。升级时同步更新工作区目录、锁文件和[沙箱镜像](../../apps/backend/services/runtime/sandbox-assets/runtime/Dockerfile)。
+[云端装配](../../apps/backend/services/runtime/src/bootstrap/turn-host.ts)和[本机装配](../../packages/runtime-local/src/runtime/local-plugins.ts)在冻结前追加同一个发布版本。工具名为 `browser__<操作>`。普通对话、搜索工具和读取 Skill 均无需启动浏览器。首次授权操作通过[官方客户端](../../packages/browser/src/lib/browser.ts)启动或连接固定版本的 `agent-browser mcp` 前台进程。该内部通信由扩展管理，插件清单不接受 stdio 地址。镜像与应用构建时准备可执行文件，启动时核对版本。升级时同步更新工作区目录、锁文件和[沙箱镜像](../../apps/backend/services/runtime/sandbox-assets/runtime/Dockerfile)。
 
 启动参数、会话、浏览器配置、输出目录和关闭范围归宿主。只允许显式打开无凭据的 HTTP(S) 网址。导航、点击、脚本和上传使用共享的外部副作用审批。读取页面、等待和截图需要先打开目标。上传限制在当前工作区。浏览器反馈保留 CLI 的内容边界，页面文本作为不可信输入。[截图工具](../../packages/browser/src/tools/screenshot.ts)按新增文件审批。扩展校验 PNG、JPEG 或 WebP，单张上限 4 MiB。宿主按调用身份在工作区的 `screenshots/` 下独占新建文件，云端目录为 `/workspace/work/screenshots/`。发布成功才返回 `files[]`，模型获得工作区路径，客户端从 [持久文件引用](chat-ui-protocol.md)打开图片。浏览器关闭后文件保留。失败和取消不得产生虚假交付。视觉复核时 `review: true` 由扩展消费，使用 SDK 原生图片文件部分传递像素，保留页面内容边界，禁止把图片编码、临时路径或签名地址写入文本。[模型投影](../../packages/runtime-core/src/harness/messages.ts)对纯文本模型明确提示图片已省略，像素相关项标为未验证。截图可能进入会话和模型输入，避免敏感内容。按指定视图取证，不查找或复制临时文件。见[本机浏览器集成测试](../../packages/runtime-local/test/browser.test.ts)。
 
@@ -107,11 +112,11 @@ flowchart LR
 
 程序独占本次浏览器队列，按[扩展声明](../../packages/browser/src/extension.ts)中的操作清单逐步校验参数并调用同一浏览器。禁止通过程序启动浏览器、执行页面脚本、上传、截图或访问其他插件。程序返回内容使用新生成的页面内容边界。操作失败或取消后停止后续步骤，已完成的操作保留。程序报错时只描述可信的进度和纠正方法，避免把页面提供的错误原文当成系统指令。中断后先核对页面状态，避免重复提交。参见[取消和失败测试](../../packages/browser/src/extension.test.ts)和[实际浏览器测试](../../packages/runtime-local/test/browser.test.ts)。
 
-每次执行尝试独占一个控制进程，等待输入时保留。显式关闭、结束、取消或更换尝试时释放进程和工作区。临时浏览器随之销毁。连接个人 Chrome 时仅断开连接，保留标签和页面上已发生的操作。Cookie 和存储由 Chrome 按站点管理，宿主不导出、复制或回放登录凭据。
+每次执行尝试独占一条控制连接，等待输入时保留。结束时释放连接，销毁临时浏览器。连接个人 Chrome 时保留标签和页面上已发生的操作。Cookie 和存储由 Chrome 按站点管理，宿主不导出、复制或回放登录凭据。
 
 [本机宿主](../../packages/runtime-local/src/runtime/browser.ts)在获准启动时[从系统监听信息定位 Chrome](../../packages/runtime-local/src/runtime/chrome.ts)。macOS 可能限制其他应用读取 Chrome 资料目录。宿主只查询当前用户在本机回环地址监听的标准安装版 Google Chrome，核实进程路径并排除无头、独立资料目录和命令行调试实例。只有唯一候选时才向 `/devtools/browser` 发起[由 Chrome 确认的连接](https://developer.chrome.com/docs/devtools/agents/use-cases/auto-connect)。不读取浏览器资料文件，不探测常用端口。授权覆盖浏览器实例，权限较大，仅用于可信任务。宿主在自己的临时目录持有 Darwin 独占锁，同一个用户的 Chrome 同时只允许一个任务控制。
 
-首次打开指定 `isolated: true` 时直接使用临时窗口。未发现候选时也使用临时窗口。多个候选、进程查询失败或已有任务占用时报告失败。查询失败不会缓存为连接，后续明确请求的隔离测试仍可启动。Chrome 拒绝授权后立即释放控制进程和锁，同一轮不再发起连接。调试端点、配置和启动参数由宿主持有。
+普通 `browser__open` 默认复用个人 Chrome，登录排障和走查沿用这个默认值。只有用户明确要求无痕、隔离或未登录测试时，才通过 `tool_search` 查找并使用 [`browser__open_isolated`](../../packages/browser/src/tools/open_isolated.ts)。两个入口共用导航参数和审批策略。切换前先关闭当前连接。未发现个人 Chrome 调试端点时使用临时窗口。多个候选、进程查询失败或已有任务占用时报告失败。查询失败不会缓存为连接，后续明确请求的隔离测试仍可启动。Chrome 拒绝授权后立即释放控制进程和锁，同一轮不再发起连接。调试端点、配置和启动参数由宿主持有。
 
 [标签选择](../../packages/browser/src/lib/tabs.ts)在扩展内完成。先列出页面，再在当前连接启用[严格的标签绑定](https://agent-browser.dev/cdp-mode#tab-pinning)，避免初次绑定额外创建空白页。`open` 和带网址的 `read` 按完整网址匹配，包括查询和片段。同址多页时优先选择任务已认领的候选，仍有多页时只接受唯一活动页，否则停止并要求选定标签。命中时按目标 ID 切换，核实网址后直接读取现场。未命中时先新建空白页，再在新页导航一次。`tab_new` 总是新建。标签列表和切换限本次已认领的页。只有扩展显式新建的页允许关闭，用户原有和网页打开的标签都保留。目标丢失时停止当前操作。个人 Chrome 禁用页面脚本、诊断日志和隐式新建标签参数。
 
@@ -124,6 +129,8 @@ flowchart LR
 已知操作会延迟开页时，在同一浏览器程序中先记下标签 ID，操作后用 `tools.wait_for_new_tab({previous, timeoutMs})` 等待唯一新页，超时停止，禁止重放操作。个人 Chrome 按明确等待时间延长来源匹配窗口。临时浏览器沿用控制器原生的开页行为。程序返回 `openedTabs` 记录新发现的页面，已知最终选择时附 `activeTabId`。见[标签隔离测试](../../packages/browser/src/lib/tabs.test.ts)和[真实 Chrome 回归测试](../../packages/runtime-local/test/chrome.test.ts)。
 
 本机对打开和切换的目标标签设置 `tab keep live`，让窗口最小化后动画帧仍可推进。页面会报告可见和聚焦，后台渲染会消耗额外资源。[云端](../../apps/backend/services/runtime/src/infrastructure/host/adapters/cloud-sandbox.ts)使用沙箱内无头 Chromium，网络受[出口策略](../微服务/sandbox.md)约束。云端不连接个人 Chrome。内网访问和人工登录取决于实际执行环境。
+
+云端根会话默认沿用同一沙箱内的浏览器。正常结束时[沙箱监督器](../../apps/backend/services/runtime/sandbox-assets/runtime/runner.py)暂停浏览器并关闭出口连接。下一轮获准后重新连接，首次打开完整网址时优先选择匹配页面，保留登录和未提交的修改。显式关闭、连接取消、控制权过期或沙箱回收会销毁对应的浏览器。子任务和明确要求隔离的操作始终使用临时浏览器。浏览器资料不写入工作区和文件快照。
 
 ## 随包桌面扩展
 

@@ -34,6 +34,7 @@ import toolGetValue from "./tools/get_value.js";
 import toolHover from "./tools/hover.js";
 import toolNetworkRequests from "./tools/network_requests.js";
 import toolOpen from "./tools/open.js";
+import toolOpenIsolated from "./tools/open_isolated.js";
 import toolPress from "./tools/press.js";
 import toolRead from "./tools/read.js";
 import toolReload from "./tools/reload.js";
@@ -61,7 +62,7 @@ export const browserExtension = {
   namespace: "browser",
   displayName: "Browser",
   description: "Operate authorized browser tabs, inspect web applications and capture screenshots.",
-  version: "2.0.0+cli." + AGENT_BROWSER_SANDBOX_VERSION,
+  version: "3.0.0+cli." + AGENT_BROWSER_SANDBOX_VERSION,
   instructions,
   skills: [
     {
@@ -148,6 +149,7 @@ export const browserExtension = {
     toolHover,
     toolNetworkRequests,
     toolOpen,
+    toolOpenIsolated,
     toolPress,
     toolRead,
     toolReload,

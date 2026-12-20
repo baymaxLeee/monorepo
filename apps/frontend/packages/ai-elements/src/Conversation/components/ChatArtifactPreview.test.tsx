@@ -137,9 +137,49 @@ it("checks each relative image reference before reusing its cached bytes", async
   expect(read).toHaveBeenCalledExactlyOnceWith("/project/reports/shots/panel.png");
 });
 
+it("renders renamed cloud report images by relative path while keeping unpublished paths contained", async () => {
+  const published = vi.fn(image);
+  const sibling = vi.fn(image);
+  const path = "/workspace/work/report/验收.md";
+  const load = reportImageLoader(
+    {
+      path,
+      images: [{ ...capture, workspace_path: "/workspace/work/screenshots/view.png" }],
+      blockedPaths: ["/workspace/work/report/assets/old.png"],
+    },
+    published,
+    sibling,
+  );
+  render(
+    <ChatArtifactPreview
+      title="验收"
+      filename="验收.md"
+      content="![Evidence](assets/01-%E8%B5%B0%E6%9F%A5.png)"
+      imageLoader={load}
+    />,
+  );
+  await waitFor(() => expect(screen.getByAltText("Evidence").getAttribute("src")).toBe("data:image/png;base64,cG5n"));
+  expect(await load("./assets/01-走查.png")).toBe("data:image/png;base64,cG5n");
+  for (const src of [
+    "assets/old.png",
+    "../secrets.png",
+    "x/../../other.png",
+    ".hidden/image.png",
+    "/workspace/work/report/private.png",
+    "https://example.org/image.png",
+    "assets/x.svg",
+  ]) {
+    expect(await load(src)).toBe("");
+  }
+  expect(sibling).toHaveBeenCalledExactlyOnceWith("assets/01-走查.png");
+  expect(published).not.toHaveBeenCalled();
+  expect(await load("../screenshots/view.png")).toBe("data:image/png;base64,cG5n");
+  expect(published).toHaveBeenCalledTimes(1);
+});
+
 it("resolves a relative Markdown image in the editor without replacing the source path", async () => {
   const read = vi.fn(image);
-  const load = reportImageLoader({ path: "reports/review.md", images: [capture] }, read);
+  const load = reportImageLoader({ path: "reports/review.md", images: [capture] }, read, vi.fn());
   render(
     <ChatArtifactPreview
       title="Review"
@@ -152,10 +192,31 @@ it("resolves a relative Markdown image in the editor without replacing the sourc
   expect(read).toHaveBeenCalledExactlyOnceWith(capture);
 });
 
-it("embeds only published raster images in a static HTML preview, without exposing a capability", async () => {
+it("renders cloud HTML report images without requiring a published image in the message", async () => {
   const read = vi.fn(image);
+  const load = reportImageLoader({ path: "review.html", images: [] }, vi.fn(), read);
+  render(
+    <ChatArtifactPreview
+      title="HTML report"
+      filename="review.html"
+      mimeType="text/html"
+      imageLoader={load}
+      content={'<img src="assets/01.png"><img src="./assets/01.png"><img src="../other.png">'}
+    />,
+  );
+  const frame = await screen.findByTitle("HTML report");
+  const doc = frame.getAttribute("srcdoc")!;
+  expect(doc.match(/data:image\/png;base64,cG5n/gu)).toHaveLength(2);
+  expect(doc).not.toContain("other.png");
+  expect(frame.getAttribute("sandbox")).toBe("");
+  expect(read).toHaveBeenCalledExactlyOnceWith("assets/01.png");
+});
+
+it("omits denied images from a static HTML preview without exposing a capability", async () => {
+  const read = vi.fn(image);
+  const relative = vi.fn().mockRejectedValue(new Error("denied"));
   const file = { ...capture, workspace_path: "/workspace/work/screenshots/view.png" };
-  const load = reportImageLoader({ path: "/workspace/work/report.html", images: [file] }, read);
+  const load = reportImageLoader({ path: "/workspace/work/report.html", images: [file] }, read, relative);
   render(
     <ChatArtifactPreview
       title="Evidence"
@@ -172,12 +233,14 @@ it("embeds only published raster images in a static HTML preview, without exposi
   expect(doc.match(/data:image\/png;base64,cG5n/gu)).toHaveLength(2);
   expect(doc).toContain("default-src 'none'");
   expect(doc).not.toMatch(/secret.png|srcset|<base/u);
+  expect(relative).toHaveBeenCalledExactlyOnceWith("secret.png");
   expect(read).toHaveBeenCalledExactlyOnceWith(file);
 });
 
-it("does not read paths outside the reply or fall back to remote and local resources on error", async () => {
+it("rejects unsafe paths and never retries a denied publication as a relative image", async () => {
   const read = vi.fn().mockRejectedValue(new Error("expired"));
-  const load = reportImageLoader({ path: "report.md", images: [capture] }, read);
+  const relative = vi.fn(image);
+  const load = reportImageLoader({ path: "report.md", images: [capture] }, read, relative);
   for (const path of [
     "../screenshots/view.png",
     "/screenshots/view.png",
@@ -186,10 +249,11 @@ it("does not read paths outside the reply or fall back to remote and local resou
     "file:///private",
     "https://example.test/view.png",
     "screenshots/view.png#foo",
-    "other/view.png",
+    "../other/view.png",
   ])
     expect(await load(path)).toBe("");
   expect(read).not.toHaveBeenCalled();
   expect(await load("screenshots/view.png")).toBe("");
   expect(read).toHaveBeenCalledExactlyOnceWith(capture);
+  expect(relative).not.toHaveBeenCalled();
 });

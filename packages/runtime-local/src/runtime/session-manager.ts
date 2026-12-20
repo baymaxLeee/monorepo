@@ -615,11 +615,12 @@ export class LocalSessionManager {
     if (this.admissions.has(id) && this.journal.draft(id)) throw new Error("正在提交首条消息");
     const current = this.journal.settings(id);
     if (current.authorizationMode === authorizationMode) return;
-    const revision = this.journal.appendSettings(id, current.revision, { ...current, authorizationMode });
-    const updated = { ...sessionSnapshot, authorizationMode };
-    Object.assign(sessionSnapshot, updated);
+    const { revision, wake } = this.journal.appendSettings(id, current.revision, { ...current, authorizationMode });
+    if (wake) Object.assign(sessionSnapshot, this.store.snapshot(id));
+    else sessionSnapshot.authorizationMode = authorizationMode;
     this.publishSession(sessionSnapshot);
     this.segments.publishSettings(id, { ...current, authorizationMode, revision });
+    if (wake) await this.wakeSession(id);
   }
   async setModelBinding(id: string, providerId: string, reasoningEffort: ReasoningEffort) {
     const sessionSnapshot = this.get(id);
@@ -637,7 +638,7 @@ export class LocalSessionManager {
     };
     const draft = this.journal.draft(id);
     if (draft && this.admissions.has(id)) throw new Error("正在提交首条消息");
-    const revision = this.journal.appendSettings(id, current.revision, settings);
+    const { revision } = this.journal.appendSettings(id, current.revision, settings);
     if (draft) draft.modelConfig = config;
     this.save(updated);
     Object.assign(sessionSnapshot, updated);

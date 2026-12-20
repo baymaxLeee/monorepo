@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import {
   prepareJournalCommit,
+  SessionCommands,
   SessionRecovery,
   type RecoveryClaim,
   SessionProjectionContext,
@@ -363,19 +364,24 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
     expectedRevision: number,
     settings: RuntimeSessionSettings,
     at = new Date().toISOString(),
-  ): number {
+  ) {
     const draft = this.deferred.get(sessionId);
     if (draft) {
       draft.input = { ...draft.input, settings };
-      return 1;
+      return { revision: 1, wake: false };
     }
+    let withdrawal;
+    const revision = expectedRevision + 1;
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      const current = this.db.prepare("SELECT current_settings_revision FROM sessions WHERE id=?").get(sessionId);
-      if (!current) throw new Error(`Runtime Session ${sessionId} does not exist`);
-      if (Number(current.current_settings_revision) !== expectedRevision)
+      const current = this.settings(sessionId);
+      if (current.revision !== expectedRevision)
         throw new Error(`Runtime settings revision conflict: expected ${expectedRevision}`);
-      const revision = expectedRevision + 1;
+      if (current.authorizationMode !== settings.authorizationMode) {
+        const { view } = this.loadProjection(sessionId);
+        const commit = SessionCommands.authorizationChange(view, settings.authorizationMode, at);
+        if (commit) withdrawal = this.appendLine(sessionId, view.position, commit);
+      }
       this.db
         .prepare(`INSERT INTO session_settings
           (session_id,revision,provider_id,model,reasoning_effort,authorization_mode,created_at) VALUES(?,?,?,?,?,?,?)`)
@@ -392,11 +398,15 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
         .prepare("UPDATE sessions SET current_settings_revision=?,updated_at=? WHERE id=?")
         .run(revision, at, sessionId);
       this.db.exec("COMMIT");
-      return revision;
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
     }
+    if (withdrawal?.type === "committed") {
+      withdrawal.publish();
+      this.committed.dispatchEvent(new Event(sessionId));
+    }
+    return { revision, wake: withdrawal?.type === "committed" };
   }
 
   async load(sessionId: string, beforePosition?: number): Promise<RuntimeSessionRead<SessionView>> {

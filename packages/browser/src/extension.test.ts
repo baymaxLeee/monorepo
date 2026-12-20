@@ -179,24 +179,27 @@ test("offers one program for page interactions and keeps individual actions disc
   const f = await fixture();
   const files = readdirSync(new URL("./tools", import.meta.url)).map((file) => file.replace(/\.ts$/u, ""));
   assert.deepEqual(Object.keys(f.tools).sort(), files.sort());
-  assert.equal(files.length, 43);
+  assert.equal(files.length, 44);
   assert.deepEqual(
     files.filter((name) => !f.tools[name]!.deferred),
     ["close", "code_mode", "open", "read", "screenshot", "snapshot"],
   );
   for (const name of files) {
     if (name === "code_mode") continue;
-    const source = catalog.tools.find((t) => t.name === "agent_browser_" + name);
+    const source = catalog.tools.find((t) => t.name === "agent_browser_" + (name === "open_isolated" ? "open" : name));
     assert.ok(source);
     const tool = f.tools[name]!;
     if (name === "screenshot") {
       assert.match(tool.description, /workspace_path/u);
       assert.doesNotMatch(tool.description, /saved path/u);
-    } else assert.equal(tool.description, source.description);
+    } else if (name === "open_isolated") assert.match(tool.description, /explicitly/u);
+    else if (name === "open") assert.match(tool.description, /personal Chrome/u);
+    else assert.equal(tool.description, source.description);
     const schema = tool.inputSchema;
     for (const hidden of [
       "session",
       "allowedDomains",
+      "isolated",
       "extraArgs",
       "path",
       "screenshotDir",
@@ -371,7 +374,7 @@ test("a failed host lookup does not poison an explicitly isolated open in the sa
   try {
     await assert.rejects(f.call("open", target), lookup);
     assert.equal(f.starts(), 0);
-    const opened = await f.call("open", { ...target, isolated: true });
+    const opened = await f.call("open_isolated", target);
     assert.deepEqual(opened, { title: "Example", _boundary: boundary, browserContext: "temporary" });
     assert.equal(f.starts(), 1);
   } finally {
@@ -401,7 +404,10 @@ test("a denied Chrome connection is released without exposing the endpoint, prom
 test("only a request for isolation can opt out of the host browser and no attachment option reaches the CLI", async () => {
   const f = await fixture(undefined, true, "ws://127.0.0.1:1234/devtools/browser/private");
   try {
-    const result = await f.call("open", { ...target, isolated: true, cdpEndpoint: "invalid", pinTab: true });
+    await assert.rejects(f.call("open", { ...target, isolated: true }), /unsupported/iu);
+    await assert.rejects(f.call("open_isolated", { ...target, cdpEndpoint: "invalid", pinTab: true }), /unsupported/iu);
+    assert.equal(f.starts(), 0);
+    const result = await f.call("open_isolated", target);
     assert.deepEqual(f.calls[0]?.arguments, { ...target, session: "browser" });
     assert.deepEqual(result, { title: "Example", _boundary: boundary, browserContext: "temporary" });
   } finally {
@@ -416,7 +422,12 @@ test("model input cannot replace launch policy, an upload source or another sess
     for (const url of ["file:///etc/hosts", "javascript:alert(1)", "https://user:pass@example.com/"])
       await assert.rejects(f.call("open", { url }), /HTTP/u);
     assert.equal(f.starts(), 0);
-    await f.call("open", { ...target, session: "user", extraArgs: ["--help"], relaunch: true, unknown: true });
+    await assert.rejects(
+      f.call("open", { ...target, session: "user", extraArgs: ["--help"], relaunch: true, unknown: true }),
+      /unsupported/iu,
+    );
+    assert.equal(f.starts(), 0);
+    await f.call("open", target);
     await assert.rejects(f.call("upload", { files: ["bad"] }), /unavailable/u);
     await f.call("close", { all: true });
     await assert.rejects(f.call("snapshot"), /open/u);
@@ -500,7 +511,7 @@ test("inspection inventories all refs including duplicate names across read batc
 test("native confirmations match the observed message before dispatch and never expose prompt defaults", async () => {
   const f = await fixture();
   try {
-    await f.call("open", { ...target, isolated: true });
+    await f.call("open_isolated", target);
     const current = await f.call("code_mode", { js: "return await tools.dialog_status()" });
     assert.doesNotMatch(JSON.stringify(current), /private/u);
     await assert.rejects(

@@ -8,7 +8,7 @@ import {
 import { z } from "zod";
 
 import { screenshotImage, type ScreenshotPublication } from "./screenshot.js";
-import { AmbiguousTabsError, SharedTabs, webPage } from "./tabs.js";
+import { AmbiguousTabsError, openSessionPage, SharedTabs, webPage } from "./tabs.js";
 
 export interface BrowserTabEvents {
   opened(opener: string, target: string): void;
@@ -19,6 +19,8 @@ export interface BrowserTabEvents {
 export interface BrowserProcess extends AgentBrowserMcpProcess {
   /** Supplied only by a host already configured to attach to this browser. */
   readonly cdpEndpoint?: string;
+  /** Closing the control stream releases this turn's lease on the sandbox-owned browser. */
+  readonly sessionBrowser?: boolean;
   observeTabs?(listener: BrowserTabEvents): void;
   kill(): Promise<void>;
 }
@@ -40,7 +42,12 @@ export interface BrowserToolContext {
   ready?(): void;
   selectedTabId?(): string | undefined;
   waitForTab?(deadline: number, signal: AbortSignal): Promise<void> | undefined;
-  call(tool: string, args: Record<string, unknown>, signal: AbortSignal): Promise<Record<string, unknown>>;
+  call(
+    tool: string,
+    args: Record<string, unknown>,
+    signal: AbortSignal,
+    isolated?: boolean,
+  ): Promise<Record<string, unknown>>;
   waiting?(reason: "missing" | "disabled" | "moving" | "covered" | "change"): void;
 }
 
@@ -61,6 +68,7 @@ export class BrowserSession {
   private stopping?: Promise<void>;
   private pending = Promise.resolve();
   private opened = false;
+  private isolated = false;
   private stopped = false;
 
   constructor(
@@ -78,7 +86,7 @@ export class BrowserSession {
         abortSignal,
         selectedTabId: this.tabs ? () => this.tabs?.selectedTabId : undefined,
         waitForTab: (deadline, signal) => this.tabs?.waitForTab(deadline, signal),
-        call: (tool, args, signal) => this.call(tool, args, signal),
+        call: (tool, args, signal, isolated) => this.call(tool, args, signal, isolated),
       });
     });
     this.pending = result.then(
@@ -95,6 +103,7 @@ export class BrowserSession {
 
   private async start(signal: AbortSignal, isolated: boolean) {
     const process = await this.sandbox.start(signal, { isolated });
+    this.isolated = isolated;
     this.process = process;
     const abort = () => {
       void this.stop().catch(() => {});
@@ -119,7 +128,7 @@ export class BrowserSession {
     }
   }
 
-  private async call(tool: string, { isolated, ...args }: Record<string, unknown>, signal: AbortSignal) {
+  private async call(tool: string, args: Record<string, unknown>, signal: AbortSignal, isolated = false) {
     signal.throwIfAborted();
     const opening =
       tool === "agent_browser_open" ||
@@ -135,9 +144,10 @@ export class BrowserSession {
         throw new Error("Expected workspace files");
       args.files = await this.sandbox.uploadFiles(args.files, signal);
     }
-    if (isolated && this.tabs) throw new Error("Close the current browser session before opening an isolated browser.");
+    if (isolated && this.client && !this.isolated)
+      throw new Error("Close the current browser session before opening an isolated browser.");
     // Calls are serialized by run(). Only cache a successful startup.
-    const client = (this.client ??= await this.start(signal, isolated === true));
+    const client = (this.client ??= await this.start(signal, isolated));
     const invoke = async (name: string, input: Record<string, unknown>): Promise<Record<string, unknown>> => {
       const result = await client
         .callTool(name, { ...input, session: SESSION }, { signal, timeout: DEADLINE_MS })
@@ -172,7 +182,15 @@ export class BrowserSession {
     };
     let value: Record<string, unknown>;
     try {
-      value = this.tabs ? await this.tabs.route(invoke, tool, args, opening, signal) : await invoke(tool, args);
+      if (this.tabs) value = await this.tabs.route(invoke, tool, args, opening, signal);
+      else if (
+        this.process?.sessionBrowser &&
+        !this.opened &&
+        typeof args.url === "string" &&
+        tool !== "agent_browser_tab_new"
+      )
+        value = await openSessionPage(invoke, tool, args, args.url);
+      else value = await invoke(tool, args);
     } catch (error) {
       // A rejected initial connection must release its lease immediately. The
       // next model step must not be able to trigger another permission prompt.
@@ -191,8 +209,10 @@ export class BrowserSession {
       // The guest fences updates to existing files while the browser is running.
       // Release the foreground server too, even if this turn continues.
       this.opened = false;
+      // Explicit close destroys the sandbox browser as well. EOF alone would park it.
+      if (this.process?.sessionBrowser) await this.process.kill();
       await client.close().catch(() => undefined);
-      await this.process?.kill();
+      if (!this.process?.sessionBrowser) await this.process?.kill();
       this.client = undefined;
       this.process = undefined;
       this.tabs = undefined;
@@ -206,7 +226,7 @@ export class BrowserSession {
     const client = this.client;
     try {
       if (client && !this.stopping) {
-        if (this.opened)
+        if (this.opened && !this.process?.sessionBrowser)
           await client.callTool("agent_browser_close", { session: SESSION }, { timeout: 5000 }).catch(() => undefined);
         await client.close().catch(() => undefined);
       }

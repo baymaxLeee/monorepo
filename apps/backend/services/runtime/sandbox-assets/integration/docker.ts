@@ -5,6 +5,7 @@ import { setTimeout } from "node:timers/promises";
 
 import { serve } from "@hono/node-server";
 import { PluginManager, withExtensions } from "@repo/runtime-core";
+import { TurnServices } from "@repo/runtime-core/testing";
 
 import { RuntimeSandboxClient, type SandboxProcess, type SandboxScope } from "#runtime/transport";
 
@@ -531,8 +532,8 @@ test("deployed egress modes apply to environment HTTP clients and always protect
 });
 
 test(
-  "browser extension opens, observes and captures inside the isolated Docker guest",
-  { timeout: 90000 },
+  "browser extension preserves the owner page across turns and isolates private browsing inside the Docker guest",
+  { timeout: 120000 },
   async () => {
     const engine = new Engine(config);
     const server = serve({ fetch: createApp(config, engine).fetch, port: 0 });
@@ -548,113 +549,158 @@ test(
         internalToken: config.runtimeToken,
       }),
     );
-    const scope = { session_id: randomUUID(), run_id: randomUUID(), attempt_epoch: "1", workspace_generation: "1" };
+    let scope = { session_id: randomUUID(), run_id: randomUUID(), attempt_epoch: "1", workspace_generation: "1" };
     const unexpected = (): never => {
       throw new Error("Unexpected existing file operation");
     };
-    const lifetime = new AbortController();
     const captures: Buffer[] = [];
-    const run = new RunSandbox(
-      { sessionId: scope.session_id, runId: scope.run_id, attemptEpoch: "1" },
-      {
-        sandbox: () => client,
-        files: async () => [],
-        childFiles: async () => [],
-        asset: () => ({
-          content: unexpected,
-          appendRevision: unexpected,
-          prepareClaim: unexpected,
-          activateClaim: unexpected,
-          async upload({ filename, mediaType, body }) {
-            const bytes = Buffer.from(await new Response(body).arrayBuffer());
-            captures.push(bytes);
+    const openTurn = async (scope: SandboxScope) => {
+      const lifetime = new AbortController();
+      const services = new TurnServices();
+      const run = new RunSandbox(
+        { sessionId: scope.session_id, runId: scope.run_id, attemptEpoch: scope.attempt_epoch },
+        {
+          sandbox: () => client,
+          files: async () => [],
+          childFiles: async () => [],
+          asset: () => ({
+            content: unexpected,
+            appendRevision: unexpected,
+            prepareClaim: unexpected,
+            activateClaim: unexpected,
+            async upload({ filename, mediaType, body }) {
+              const bytes = Buffer.from(await new Response(body).arrayBuffer());
+              captures.push(bytes);
+              return {
+                assetId: randomUUID(),
+                revisionId: randomUUID(),
+                filename,
+                mediaType,
+                sizeBytes: bytes.length,
+                sha256: createHash("sha256").update(bytes).digest("hex"),
+              };
+            },
+          }),
+          checkout: async () => [],
+          recordCheckout: unexpected,
+          publish: async (input) => {
+            assert.equal(input.publication?.artifactIndex, 0);
+            assert.equal(input.publication?.callId, input.workspaceEffect?.callId);
+            assert.equal(input.mediaType, "image/png");
+            const now = new Date().toISOString();
             return {
-              assetId: randomUUID(),
-              revisionId: randomUUID(),
-              filename,
-              mediaType,
-              sizeBytes: bytes.length,
-              sha256: createHash("sha256").update(bytes).digest("hex"),
+              id: randomUUID().replaceAll("-", ""),
+              session_id: scope.session_id,
+              filename: input.filename,
+              workspace_path: input.workspacePath,
+              workspace_state: "live",
+              path_generation: 1,
+              title: input.filename,
+              mime_type: input.mediaType,
+              size: input.sizeBytes,
+              asset_id: input.assetId,
+              revision_id: input.revisionId,
+              sha256: input.sha256,
+              editable: false,
+              edit_max_bytes: 2097152,
+              etag: '"11111111111111111111111111111111"',
+              last_writer: { type: "agent", id: scope.run_id },
+              created_at: now,
+              updated_at: now,
             };
           },
-        }),
-        checkout: async () => [],
-        recordCheckout: unexpected,
-        publish: async (input) => {
-          assert.equal(input.publication?.artifactIndex, 0);
-          assert.equal(input.publication?.callId, input.workspaceEffect?.callId);
-          assert.equal(input.mediaType, "image/png");
-          const now = new Date().toISOString();
-          return {
-            id: randomUUID().replaceAll("-", ""),
-            session_id: scope.session_id,
-            filename: input.filename,
-            workspace_path: input.workspacePath,
-            workspace_state: "live",
-            path_generation: 1,
-            title: input.filename,
-            mime_type: input.mediaType,
-            size: input.sizeBytes,
-            asset_id: input.assetId,
-            revision_id: input.revisionId,
-            sha256: input.sha256,
-            editable: false,
-            edit_max_bytes: 2097152,
-            etag: '"11111111111111111111111111111111"',
-            last_writer: { type: "agent", id: scope.run_id },
-            created_at: now,
-            updated_at: now,
-          };
+          update: unexpected,
+          delete: unexpected,
+          execution: {
+            restoring: async () => scope,
+            active: async () => {},
+            finalizing: async () => "detached",
+            releasing: async () => {},
+            released: async () => {},
+            finalizationFailed: async () => {},
+          },
+        } satisfies SandboxDependencies,
+        lifetime.signal,
+        undefined,
+        services.processes,
+      );
+      const snapshot = withExtensions(
+        {
+          schemaVersion: 1,
+          snapshotId: "test",
+          snapshotDigest: "sha256:" + "a".repeat(64),
+          plugins: [],
+          connectionGrants: [],
         },
-        update: unexpected,
-        delete: unexpected,
-        execution: {
-          restoring: async () => scope,
-          active: async () => {},
-          finalizing: async () => "detached",
-          releasing: async () => {},
-          released: async () => {},
-          finalizationFailed: async () => {},
-        },
-      } satisfies SandboxDependencies,
-      lifetime.signal,
-    );
-    const snapshot = withExtensions(
-      {
-        schemaVersion: 1,
-        snapshotId: "test",
-        snapshotDigest: "sha256:" + "a".repeat(64),
-        plugins: [],
-        connectionGrants: [],
-      },
-      [browser],
-    );
-    const pluginSet = await new PluginManager().load(snapshot, {
-      signal: lifetime.signal,
-      extensions: [
-        browser.mount({
-          start: (signal) => run.startBrowser(signal),
-          uploadFiles: (files, signal) => run.browserUploads(files, signal),
-          publishScreenshot: (input, signal) => run.publishScreenshot(input, signal),
-        }),
-      ],
-    });
-    const call = async (name: string, input: Record<string, unknown> = {}) => {
-      const tool = pluginSet.manifests.find((item) => item.name === "browser__" + name)?.tool;
-      assert.ok(tool?.execute);
-      const result = (await tool.execute(input as never, {
-        toolCallId: randomUUID(),
-        abortSignal: lifetime.signal,
-        messages: [],
-        context: undefined,
-      })) as { status: string; data: Record<string, unknown> };
-      assert.equal(result.status, "completed", JSON.stringify(result).slice(0, 500));
-      return result.data;
+        [browser],
+      );
+      const pluginSet = await new PluginManager().load(snapshot, {
+        signal: lifetime.signal,
+        extensions: [
+          browser.mount({
+            start: (signal, options) => run.startBrowser(signal, options),
+            uploadFiles: (files, signal) => run.browserUploads(files, signal),
+            publishScreenshot: (input, signal) => run.publishScreenshot(input, signal),
+          }),
+        ],
+      });
+      const call = async (name: string, input: Record<string, unknown> = {}) => {
+        const tool = pluginSet.manifests.find((item) => item.name === "browser__" + name)?.tool;
+        assert.ok(tool?.execute);
+        const result = (await tool.execute(input as never, {
+          toolCallId: randomUUID(),
+          abortSignal: lifetime.signal,
+          messages: [],
+          context: undefined,
+        })) as { status: string; data: Record<string, unknown> };
+        assert.equal(result.status, "completed", JSON.stringify(result).slice(0, 500));
+        return result.data;
+      };
+      return { run, call, pluginSet, lifetime, services };
     };
+    let turn = await openTurn(scope);
     try {
-      assert.equal(run.attached, false);
+      const url = "https://example.com/";
+      assert.equal(turn.run.attached, false);
+      await turn.call("open", { url });
+      const { id } = await turn.run.ensure();
+      const probe =
+        'document.cookie.includes("fixture=yes") && sessionStorage.fixture === "login" && window.draft === "unsaved"';
+      await turn.call("eval", {
+        script:
+          'document.cookie="fixture=yes; SameSite=Strict"; sessionStorage.fixture="login"; window.draft="unsaved"',
+      });
+      assert.equal((await turn.call("eval", { script: probe })).result, true);
+      const next = async (generation: string) => {
+        await turn.services.close();
+        await turn.pluginSet.dispose();
+        await turn.run.dispose();
+        await client.terminateAllProcesses(id, scope);
+        const snapshot = await client.snapshot(id, scope);
+        assert.deepEqual(snapshot.files, []);
+        await client.retain(id, scope);
+        scope = { ...scope, run_id: randomUUID(), workspace_generation: generation };
+        turn = await openTurn(scope);
+        assert.equal((await turn.run.ensure()).id, id);
+      };
+      await next("2");
+      await turn.call("open", { url, observe: true });
+      assert.equal((await turn.call("eval", { script: probe })).result, true);
+      await next("3");
+      await turn.call("open_isolated", { url });
+      assert.equal(
+        (
+          await turn.call("eval", {
+            script: '!document.cookie.includes("fixture=yes") && !sessionStorage.fixture && !window.draft',
+          })
+        ).result,
+        true,
+      );
+      await next("4");
+      const { run, call, lifetime } = turn;
       await run.writeTextFile({ path: "fixture.txt", content: "upload fixture" });
-      await call("open", { url: "https://example.com/" });
+      await call("open", { url });
+      assert.equal((await call("eval", { script: probe })).result, true);
       assert.match(String((await call("get_title")).title), /Example Domain/i);
       assert.match(String((await call("snapshot")).snapshot), /Learn more/i);
       const shot = await call("screenshot");
@@ -669,8 +715,8 @@ test(
       await call("eval", { script: "document.body.innerHTML = '<input type=\"file\">'" });
       await assert.rejects(run.browserUploads(["/workspace/.home/private"], lifetime.signal), /workspace file/u);
       await call("upload", { selector: "input", files: ["fixture.txt"] });
-      const uploaded = await call("eval", { script: 'document.querySelector("input").files[0].name' });
-      assert.equal(uploaded.result, "fixture.txt");
+      const uploaded = await call("eval", { script: 'document.querySelector("input").files[0].text()' });
+      assert.equal(uploaded.result, "upload fixture");
       await call("eval", {
         script: `(() => {
           const button = document.body.appendChild(document.createElement("button"));
@@ -714,10 +760,11 @@ test(
       await assert.rejects(pending, /abort|cancel/iu);
     } finally {
       try {
-        await pluginSet.dispose();
+        await turn.services.close();
+        await turn.pluginSet.dispose();
       } finally {
         try {
-          await run.dispose();
+          await turn.run.dispose();
           await client.destroy(scope);
         } finally {
           server.close();

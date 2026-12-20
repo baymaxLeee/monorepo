@@ -65,18 +65,13 @@ export interface CatalogToolOptions {
 
 /** A browser tool for one agent-browser MCP tool, with its schema and description from the catalog. */
 export function catalogTool(name: string, options: CatalogToolOptions = {}) {
-  const tool = TOOLS.get(name);
+  const isolated = name === "open_isolated";
+  const tool = TOOLS.get(isolated ? "open" : name);
   if (tool === undefined) {
     throw new Error(`agent-browser ${AGENT_BROWSER_SANDBOX_VERSION} has no MCP tool named ${PREFIX}${name}.`);
   }
   const hidden = new Set([...APP_OWNED_ARGUMENTS, ...(options.hiddenArguments ?? [])]);
   const properties = { ...tool.inputSchema.properties };
-  if (name === "open") {
-    properties.isolated = {
-      type: "boolean",
-      description: "Start a clean browser for requested isolated or signed-out tests. Does not isolate server data.",
-    };
-  }
   if (name === "set_viewport") {
     properties.width = properties.height = { type: "integer", minimum: 1 };
   }
@@ -96,6 +91,9 @@ export function catalogTool(name: string, options: CatalogToolOptions = {}) {
     const args = Object.fromEntries(
       Object.entries(input).filter(([key]) => !hidden.has(key) && Object.hasOwn(properties, key)),
     );
+    // Never launch a browser after silently discarding a requested constraint.
+    if (tool.name === "agent_browser_open" && Object.keys(args).length !== Object.keys(input).length)
+      throw new Error("Unsupported browser open arguments. Use only the tool's declared navigation options.");
     if (condition) {
       // MCP timeoutMs kills the CLI subprocess but leaves its daemon waiting.
       // Only waitTimeoutMs reaches the browser's actual condition check.
@@ -111,15 +109,16 @@ export function catalogTool(name: string, options: CatalogToolOptions = {}) {
       }
     }
     if (interactions.has(name)) return interact(name, args, input.timeoutMs, ctx);
+    const call = () => ctx.call(tool.name, args, ctx.abortSignal, isolated);
     let data;
     try {
-      data = await ctx.call(tool.name, args, ctx.abortSignal);
+      data = await call();
     } catch (error) {
       if (!options.retryOnCdpError || !(error instanceof Error) || !error.message.includes("CDP error")) {
         throw error;
       }
       await delay(500, undefined, { signal: ctx.abortSignal });
-      data = await ctx.call(tool.name, args, ctx.abortSignal);
+      data = await call();
     }
     return name === "snapshot" ? snapshotResult(data) : data;
   };

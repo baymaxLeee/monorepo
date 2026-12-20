@@ -2,6 +2,7 @@ import {
   prepareJournalCommit,
   emptySessionView,
   replaySessionCommits,
+  SessionCommands,
   SessionProjectionContext,
   isRuntimePersistenceJsonColumn,
   projectSessionCommit,
@@ -282,7 +283,7 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
   async appendSettings(sessionId: string, patch: Partial<RuntimeSessionSettings>) {
     return this.transact(async (sql) => {
       const session = await lockSessionSettings(sql, sessionId);
-      if (!session) return false;
+      if (!session) return null;
       const current = session.settings;
       const settings = {
         providerId: patch.providerId ?? current.providerId,
@@ -296,7 +297,7 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
         settings.reasoningEffort === (current.reasoningEffort ?? "medium") &&
         settings.authorizationMode === current.authorizationMode
       )
-        return true;
+        return { wake: false };
 
       await sql`SELECT turn_id FROM session_turn_leases WHERE session_id=${sessionId} FOR UPDATE`;
       const [owner] = await sql<{ turn_id: string; attempt_epoch: string }[]>`
@@ -322,6 +323,22 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
         SET current_settings_revision = ${revision}, updated_at = ${at}
         WHERE id = ${sessionId}
       `;
+      let wake = false;
+      if (
+        current.authorizationMode !== settings.authorizationMode &&
+        (owner ||
+          (await sql`SELECT 1 FROM session_turns WHERE session_id = ${sessionId} AND status = 'running' LIMIT 1`)
+            .length)
+      ) {
+        // Keep the projection private until the settings and withdrawal commit together.
+        const journal = new PostgresRuntimeSessionJournal(sql);
+        const { view } = await journal.load(sessionId);
+        const commit = SessionCommands.authorizationChange(view, settings.authorizationMode, at);
+        if (commit) {
+          await journal.append(sessionId, view.position, commit);
+          wake = true;
+        }
+      }
       if (owner) {
         const notification = serializeModelRunSettings({
           sessionId,
@@ -333,7 +350,7 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
         });
         await sql`SELECT pg_notify(${MODEL_RUN_SETTINGS_CHANNEL}, ${notification})`;
       }
-      return true;
+      return { wake };
     });
   }
 

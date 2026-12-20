@@ -280,7 +280,7 @@ it.runIf(process.platform === "darwin" && existsSync(chrome))(
       await expect(first.call("tab_switch", { tab: initial.find((t) => t.url === other)!.id })).rejects.toThrow();
       await expect(first.call("tab_close")).rejects.toThrow();
       await expect(first.call("eval", { js: "1" })).rejects.toThrow(/personal Chrome/u);
-      await expect(first.call("open", { url, isolated: true })).rejects.toThrow(/Close/u);
+      await expect(first.call("open_isolated", { url })).rejects.toThrow(/Close/u);
       await first.call("code_mode", { js: 'await tools.fill({selector:"input", text:"unsaved"})' });
       await first.call("close");
       await first.resources.disposeAsync();
@@ -375,7 +375,7 @@ it.runIf(process.platform === "darwin" && existsSync(chrome))(
       const temporary = attempt();
       try {
         options.findChrome.mockClear();
-        const isolated = await temporary.call("open", { url: other, isolated: true, observe: true });
+        const isolated = await temporary.call("open_isolated", { url: other, observe: true });
         expect(isolated).toMatchObject({ observation: { snapshot: { tree: expect.stringContaining("Guest") } } });
         await temporary.call("open", { url });
         expect(

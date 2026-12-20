@@ -1,19 +1,20 @@
 import type { UIMessage } from "ai";
 import { expect, it } from "vitest";
 
-import { collectEvidence, decision } from "../examples/i18n/inspection.ts";
+import { collectEvidence, decision, openedTarget } from "../examples/i18n/inspection.ts";
 
 const target = new URL("https://qa.example.test/login");
 const browser = "browser__";
 
 it("limits browser approvals to the selected page and requests review for site interactions", () => {
-  const tab = { url: target.href, isolated: true };
-  expect(decision(browser + "open", { url: target.href }, target, false, false)).toBe("deny");
-  expect(decision(browser + "open", { ...tab, isolated: false }, target, true, false)).toBe("deny");
-  expect(decision(browser + "open", tab, target, true, false)).toBe("ask");
-  expect(decision(browser + "open", tab, target, false, false)).toBe("allow");
-  expect(decision(browser + "open", tab, target, false, true)).toBe("deny");
-  expect(decision(browser + "open", { ...tab, url: target.href + "/extra" }, target, true, false)).toBe("deny");
+  const tab = { url: target.href };
+  const open = browser + "open_isolated";
+  expect(decision(browser + "open", tab, target, false, false)).toBe("deny");
+  expect(decision(browser + "open", tab, target, true, false)).toBe("deny");
+  expect(decision(open, tab, target, true, false)).toBe("ask");
+  expect(decision(open, tab, target, false, false)).toBe("allow");
+  expect(decision(open, tab, target, false, true)).toBe("deny");
+  expect(decision(open, { url: target.href + "/extra" }, target, true, false)).toBe("deny");
   expect(decision(browser + "tab_new", { url: target.href }, target, false, false)).toBe("deny");
   expect(decision(browser + "click", {}, target, false, false)).toBe("deny");
   expect(decision(browser + "click", {}, target, true, true)).toBe("ask");
@@ -26,6 +27,33 @@ it("limits browser approvals to the selected page and requests review for site i
   expect(decision(browser + "eval", {}, target, false, true)).toBe("deny");
   expect(decision(browser + "screenshot", { path: "file.png" }, target, false, true)).toBe("deny");
   expect(decision("bash", {}, target, false, true)).toBe("deny");
+});
+
+it("only unlocks inspection after the isolated target opened successfully", () => {
+  const opened = (name: string, url = target.href, status = "completed") =>
+    openedTarget(
+      [
+        {
+          id: "turn",
+          role: "assistant",
+          parts: [
+            {
+              type: "dynamic-tool",
+              toolName: browser + name,
+              toolCallId: "open",
+              input: { url },
+              state: "output-available",
+              output: { status },
+            },
+          ],
+        },
+      ],
+      target,
+    );
+  expect(opened("open")).toBe(false);
+  expect(opened("open_isolated", target.href + "/extra")).toBe(false);
+  expect(opened("open_isolated", target.href, "failed")).toBe(false);
+  expect(opened("open_isolated")).toBe(true);
 });
 
 function message(status: string): UIMessage {

@@ -90,7 +90,7 @@ async function inspect(url: URL) {
   const task = external
     ? "检查登录页，停在登录前。用一次只读 browser__eval 核对 html.lang、方向和各控件文字是否放得下。不要读取输入值、URL 或资源地址。若有敏感数据，停止截图。"
     : "打开用户设置，在面板里用语言下拉框切换到 English。切换后立即核对语言标记、设置面板文案和按钮尺寸。不要保存、读取源码或运行页面脚本。";
-  const text = `在 ${url.href} 做国际化巡检。首次调用 browser__open 时必须设置 isolated: true，使用临时窗口。${external ? "用界面切换到 English。" : ""}${task} 只在英文生效后截一张整屏图，调用 browser__screenshot 时设置 review: true 看图复核。只报告有证据的漏翻和翻译引起的布局问题。图片不可见时说明缺失的验证。没有就说明检查范围和未发现问题。跳过通用无障碍、页面结构和设计建议。`;
+  const text = `在 ${url.href} 做国际化巡检。必须使用隔离的临时窗口，先用 tool_search 找到 browser__open_isolated，再用它打开指定网址。${external ? "用界面切换到 English。" : ""}${task} 只在英文生效后截一张整屏图，调用 browser__screenshot 时设置 review: true 看图复核。只报告有证据的漏翻和翻译引起的布局问题。图片不可见时说明缺失的验证。没有就说明检查范围和未发现问题。跳过通用无障碍、页面结构和设计建议。`;
   await connection.call("send", { id, messageId: randomUUID(), parts: [{ type: "text", text }] });
   for (;;) {
     await delay(250, undefined, { signal });
@@ -154,7 +154,7 @@ async function inspect(url: URL) {
       !images.length ||
       images.some((path) => !report.includes("](" + path + ")") && !report.includes("](./" + path + ")")) ||
       !succeeded("screenshot") ||
-      !succeeded("open") ||
+      !succeeded("open_isolated") ||
       !succeeded("click") ||
       !succeeded(external ? "eval" : "select") ||
       (!external && !calls.some((call) => call.steps.length > 1))

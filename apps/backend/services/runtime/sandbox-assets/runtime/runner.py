@@ -54,6 +54,24 @@ class ScmpArgCmp(ctypes.Structure):
 
 
 BROWSER_COMMAND = ["/opt/sandbox/browser"]
+SESSION_BROWSER_COMMAND = [*BROWSER_COMMAND, "--session"]
+BROWSER_UID = 1001
+
+
+def signal_session_browser(sig):
+    # Only PID 1 of this guest may signal the dedicated identity. Chromium
+    # and its daemon create their own sessions and escape the initial group.
+    if os.getpid() != 1 or sys.platform != "linux":
+        raise RuntimeError("session browser requires the guest supervisor")
+    subprocess.run(
+        [sys.executable, "-I", "-c", "import os,sys; os.kill(-1,int(sys.argv[1]))", str(int(sig))],
+        user=BROWSER_UID,
+        group=BROWSER_UID,
+        extra_groups=[],
+        env={"PATH": "/usr/bin:/bin"},
+        timeout=2,
+        check=True,
+    )
 
 
 def command_seccomp_rules(mode):
@@ -235,6 +253,7 @@ class CommandEgressBroker:
         self.violation = None
         self.lock = threading.Lock()
         self.connections = set()
+        self.paused = False
         owner = self
 
         class Handler(socketserver.BaseRequestHandler):
@@ -289,6 +308,8 @@ class CommandEgressBroker:
 
     def registered_handle(self, connection):
         with self.lock:
+            if self.paused:
+                return
             self.connections.add(connection)
         try:
             self.handle(connection)
@@ -360,14 +381,22 @@ class CommandEgressBroker:
             with suppress(OSError):
                 connection.sendall(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
 
-    def close(self):
+    def pause(self):
         with self.lock:
+            self.paused = True
             connections = list(self.connections)
         for connection in connections:
             with suppress(OSError):
                 connection.shutdown(socket.SHUT_RDWR)
             with suppress(OSError):
                 connection.close()
+
+    def resume(self):
+        with self.lock:
+            self.paused = False
+
+    def close(self):
+        self.pause()
         self.server.shutdown()
         self.server.server_close()
         self.thread.join(timeout=2)
@@ -457,7 +486,7 @@ def bwrap_argv(request, root, uid, gid, pids, targets, lifetime):
     sandbox = request["sandbox"]
     profile = sandbox["launch"]
     guest = [sys.executable, "-I", str(pathlib.Path(__file__).resolve()), "guest", str(pids)]
-    browser = argv == BROWSER_COMMAND
+    browser = argv in (BROWSER_COMMAND, SESSION_BROWSER_COMMAND)
     if browser and (
         profile["type"] != "linux-seccomp"
         or not profile.get("network")
@@ -617,7 +646,12 @@ class Process:
         self.stdin_lock = threading.Lock()
         self.writes = {}
         # One inline PNG (4 MiB) expands in JSON. Page its bytes through the normal bounded control replies.
-        self.browser = request.get("command") == BROWSER_COMMAND and self.request["binary_io"]
+        self.session_browser = request["command"] == SESSION_BROWSER_COMMAND
+        self.parked = False
+        self.browser_deadline = None
+        self.browser = (self.session_browser or request["command"] == BROWSER_COMMAND) and self.request["binary_io"]
+        if self.session_browser:
+            uid = gid = BROWSER_UID
         self.stdout = Output(6 * 1024 * 1024 if self.browser else output_limit)
         self.stderr = Output(output_limit)
         self.termination = None
@@ -701,9 +735,8 @@ class Process:
                 self.egress_broker.close()
             self.finish_start_error("sandbox-unavailable", str(error))
             return
-        # Enter bubblewrap as the workspace owner so its user namespace maps
-        # outer UID 1000 to inner UID 1000. Starting bwrap as root would leave
-        # the workspace owner unmapped and make the authorized bind read-only.
+        # Map the guest identity into bubblewrap. Session Chromium has its
+        # own UID and only reads the workspace. Writers run as its owner.
         if os.getuid() == 0:
             options.update(user=uid, group=gid, extra_groups=[])
         if request.get("tty"):
@@ -754,6 +787,46 @@ class Process:
         timeout = min(max_timeout, requested_timeout) / 1000 if requested_timeout is not None else None
         self.waiter = threading.Thread(target=self.wait, args=(timeout,), daemon=True)
         self.waiter.start()
+
+    def limit_browser_lease(self, expires_at):
+        def revoke():
+            with self.condition:
+                if self.browser_deadline is timer and not self.parked and self.termination is None:
+                    self.kill()
+
+        with self.condition:
+            if self.termination is not None:
+                return
+            if self.browser_deadline:
+                self.browser_deadline.cancel()
+            timer = self.browser_deadline = threading.Timer(expires_at / 1000 - time.time(), revoke)
+            self.browser_deadline.daemon = True
+            self.browser_deadline.start()
+
+    def reconnect(self, request):
+        # Scope binding already drained every previous request and cleared the
+        # old handle table. Never reuse a control handle, cursor or stdin key.
+        with self.condition:
+            if not self.parked or self.scope == request["scope"] or self.termination is not None:
+                raise ValueError("session browser is unavailable")
+            if self.request["sandbox"]["launch"] != request["sandbox"]["launch"] or any(
+                request.get(key) != value for key, value in self.request.items() if key != "sandbox"
+            ):
+                raise ValueError("session browser launch changed")
+            self.scope = request["scope"]
+            self.request["sandbox"] = request["sandbox"]
+            self.id = uuid.uuid4().hex
+            for output in (self.stdout, self.stderr):
+                output.data.clear()
+                output.base = 0
+            self.writes.clear()
+            self.egress_broker.resume()
+            try:
+                signal_session_browser(signal.SIGCONT)
+            except BaseException:
+                self.kill()
+                raise
+            self.parked = False
 
     def finish_start_error(self, kind, message):
         try:
@@ -876,6 +949,8 @@ class Process:
             self.egress_broker.close()
         with self.condition:
             self.termination = termination
+            if self.browser_deadline:
+                self.browser_deadline.cancel()
             self.condition.notify_all()
 
     def review_connection(self, connection, environment_id, host, port, protocol):
@@ -945,6 +1020,7 @@ class Process:
             self.condition.wait_for(
                 lambda: (
                     self.termination is not None
+                    or self.parked
                     or (self.browser and self.stdout.base + len(self.stdout.data) > request.get("stdout_offset", 0))
                     or (self.network_review["id"] if self.network_review and self.network_answer is None else None)
                     != observed
@@ -970,6 +1046,8 @@ class Process:
                 "stderr_truncated": err_truncated,
                 "truncated": out_truncated or err_truncated,
             }
+            if self.parked and drained:
+                result["termination"] = {"type": "exit", "exit_code": 0}
             if self.network_review and self.network_answer is None and self.termination is None:
                 result["network_review"] = self.network_review.copy()
             if self.retained_output_path is not None and self.retention_error is None:
@@ -997,11 +1075,24 @@ class Process:
                 if not complete:
                     raise ValueError("previous stdin write failed; input may have been partially delivered")
                 return
-            if self.termination is not None:
+            if self.termination is not None or self.parked:
                 raise ValueError("process already exited")
             # Mark before writing: an ambiguous/partial write must never be replayed.
             self.writes[key] = (identity, False)
-            if eof:
+            if eof and self.session_browser:
+                # A clean EOF ends the control lease. Cancellation kills the
+                # process instead and cannot promote a partial command.
+                with self.condition:
+                    try:
+                        signal_session_browser(signal.SIGSTOP)
+                        self.egress_broker.pause()
+                    except BaseException:
+                        self.kill()
+                        raise
+                    self.parked = True
+                    self.browser_deadline.cancel()
+                    self.condition.notify_all()
+            elif eof:
                 self.process.stdin.close()
             elif chars == "\x03":
                 os.killpg(self.process.pid, signal.SIGINT)
@@ -1047,6 +1138,7 @@ class Runtime:
         self.uid, self.gid = uid, gid
         self.output_limit, self.max_timeout, self.max_processes = output_limit, max_timeout, max_processes
         self.processes, self.requests = OrderedDict(), {}
+        self.session_browser = None
         self.launcher = None
         self.lock = threading.Lock()
         self.closed = False
@@ -1111,7 +1203,11 @@ class Runtime:
                 if self.closed or self.owner_detached:
                     raise ValueError("workspace generation was already finalized")
                 self.scope_expires_at = expires_at
+                if self.session_browser and self.session_browser.scope == scope and not self.session_browser.parked:
+                    self.session_browser.limit_browser_lease(expires_at)
                 return {"bound": True}
+            if self.scope and scope["session_id"] != self.scope["session_id"]:
+                raise ValueError("workspace belongs to another session")
             if generation <= current_generation:
                 raise ValueError("sandbox scope is superseded by a newer workspace generation")
             if self.scope is not None and (not self.closed or not self.retained):
@@ -1203,7 +1299,7 @@ class Runtime:
                     member.closed = True
                 else:
                     self.owner_detached = True
-                processes = [p for p in self.processes.values() if p.scope == scope]
+                processes = [p for p in self.processes.values() if p.scope == scope and not p.parked]
             for process in processes:
                 process.kill()
             for process in processes:
@@ -1235,7 +1331,7 @@ class Runtime:
             with self.lock:
                 if self.file_reads:
                     raise ValueError("workspace read in progress")
-            self.close(reject_workspace_edit=True)
+            self.close(snapshot=True)
             return {"files": workspace_files(self.root)}
         if op == "begin_file_read":
             with self.lock:
@@ -1315,19 +1411,38 @@ class Runtime:
                     # The launcher lives through every poll of this scope's commands.
                     if self.launcher is None:
                         self.launcher = ThreadPoolExecutor(max_workers=1, thread_name_prefix="command-launcher")
-                    process = self.launcher.submit(
-                        Process,
-                        request,
-                        self.root,
-                        self.output_root,
-                        self.uid,
-                        self.gid,
-                        self.output_limit,
-                        self.max_timeout,
-                        self.expire,
-                        self.pids,
-                        self.targets,
-                    ).result()
+                    session_browser = request["command"] == SESSION_BROWSER_COMMAND
+                    if session_browser and (
+                        "environment" in scope
+                        or not request.get("binary_io")
+                        or not request.get("pipe_stdin")
+                        or request.get("tty")
+                        or request.get("retain_output")
+                        or request["sandbox"].get("review_network")
+                        or (request["sandbox"]["launch"].get("network") or {}).get("type") != "public"
+                    ):
+                        raise ValueError("invalid session browser launch")
+                    if session_browser and self.session_browser and self.session_browser.termination is None:
+                        process = self.session_browser
+                        process.reconnect(request)
+                    else:
+                        process = self.launcher.submit(
+                            Process,
+                            request,
+                            self.root,
+                            self.output_root,
+                            self.uid,
+                            self.gid,
+                            self.output_limit,
+                            self.max_timeout,
+                            self.expire,
+                            self.pids,
+                            self.targets,
+                        ).result()
+                        if session_browser:
+                            self.session_browser = process
+                    if session_browser:
+                        process.limit_browser_lease(self.scope_expires_at)
                     self.processes[process.id] = process
                     self.requests[key] = process.id
         else:
@@ -1345,14 +1460,23 @@ class Runtime:
                 raise ValueError("unsupported operation")
         return process.snapshot(request)
 
-    def close(self, *, reject_workspace_edit=False):
+    def close(self, *, snapshot=False):
         with self.lock:
-            if reject_workspace_edit and self.workspace_edit is not None:
+            if snapshot and self.workspace_edit is not None:
                 raise ValueError("workspace edit in progress")
             self.closed = True
             self.retained = False
-            processes = list(self.processes.values())
-            launcher, self.launcher = self.launcher, None
+            processes = set(self.processes.values())
+            browser = self.session_browser
+            launcher = None
+            if snapshot and browser and browser.parked and browser.termination is None:
+                # Keep the launcher thread that owns bubblewrap's parent-death signal.
+                processes.discard(browser)
+            else:
+                if browser:
+                    processes.add(browser)
+                self.session_browser = None
+                launcher, self.launcher = self.launcher, None
         for process in processes:
             process.kill()
         for process in processes:
@@ -1363,6 +1487,8 @@ class Runtime:
     def expire(self):
         with self.lock:
             self.closed = True
+            if self.session_browser:
+                self.session_browser.kill()
         if os.getpid() == 1 and sys.platform == "linux":
             # Signal every guest-owned process in this PID namespace, including
             # setsid/double-fork descendants. The root supervisor retains bounded

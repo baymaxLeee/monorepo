@@ -230,7 +230,7 @@ Electron 仍是现有 Platform 的宿主。Web 与 Electron 共享云端 Chat �
 - [Electron](../../apps/desktop/electron/main.ts) 只承载窗口、原生确认、预览、登录和窄桥接。[CLI](../../apps/cli/src/main.ts) 独立启动。两者经[同一客户端](../../packages/runtime-local/src/client.ts)调用本机服务。云端附件走 Conversation/Storage。本地附件由运行时核验普通文件、目录归属和大小，在项目内使用相对引用，外部文件复制到本机会话私有目录。
 - [本地 App Server](local-app-server.md) 以实际运行目录为发现和互斥边界，身份分区内只允许一个 worker 打开 SQLite、恢复会话并持有工具进程。工作目录与应用安装路径不决定分区。
 - 本地和云端共享 Session journal 语义。本地每个分区只有一个 `local.sqlite`，同一事务创建 Session、设置和本机项目元数据。
-- 两端共用[浏览器扩展](agent-plugins.md#随包扩展与浏览器)。本机 worker 用原生 supervisor 运行每次尝试独立的控制进程。经用户授权可在本人 Chrome 中操作已登录的页面，账号和页面状态随 Chrome 保留。隔离测试使用临时窗口。云端始终在执行沙箱内使用独立的临时浏览器资料和受控出口。
+- 两端共用[浏览器扩展](agent-plugins.md#随包扩展与浏览器)。本机 worker 每次尝试独立运行控制进程，默认复用本人已授权的 Chrome 和匹配的标签。云端根会话在同一沙箱存活期间保留浏览器和页面，跨轮释放控制权并断开出口连接。明确要求隔离的测试和云端子任务使用临时浏览器。浏览器资料不进入工作区快照。
 - [桌面扩展](agent-plugins.md#随包桌面扩展)只在本机执行。它操作用户当前的 Mac，应用可能访问项目目录之外的内容。除权限状态外，工具均走外部副作用授权。文件工具的目录授权不能替代 macOS 系统许可。真实窗口、剪贴板和已执行动作在取消后仍然保留。云端沙箱不装配桌面工具。
 - 原生目录授权由 main 显示确认；账户/租户/工作区和 origin 分区保存 journal，切换身份时断开该端的旧连接。本地 journal 不写入云端会话或 Storage。显式使用的媒体参考字节按[文件边界](files-and-assets.md)单独授权。Bridge 传递 `authorizationMode`。Desktop journal 持久化 FrozenExecutionPlan、Attempt action digest 与 permission binding，启动时按 `LocalJournal` 的 schema 版本校验数据库。旧库需显式重建。
 - macOS host 继续用现有强制隔离约束 managed Bash 和文件 helper，目录身份在每次调用前复核。ToolCall authority 或 Turn-scoped permission grant 只能扩大明确批准的能力，并保留其他文件与网络限制；Bash 采用 OnRequest：模型为单次启动传入 `sandbox_permissions: require_escalated` 和可选 `justification`，已有 Interaction 或 reviewer 审批同一份冻结的命令与 native authority。native supervisor 的后代识别、父进程死亡清理与目标 OS 验证要求不变。
@@ -558,7 +558,7 @@ Cloud 的工作区、沙箱终态与产物发布记录由 Runtime 持久化，De
 | 验收场景 | 应观察到的结果 |
 | --- | --- |
 | 核心模型与重连/续接 | Thread、Turn、Item、工作区和实例身份独立；连接重建不重复创建 Turn 或重放副作用 |
-| 活动会话切换授权模式 | 默认值立即持久化；活动 Turn 在下一 model step 原子捕获新 mode，已冻结或正在执行的 tool call 不改变 authority |
+| 活动会话切换授权模式 | 持久化新模式时一并[撤回失效的待执行审批](tool-execution-and-interactions.md#call-与冻结计划)。下一次模型采样捕获新模式，已签发的调用不得扩大权限，正在执行的调用保持原权限 |
 | 本地创建、编辑、预览文件 | 原目录字节改变；无 Storage 上传及云端实例创建 |
 | 本地模型调用与会话恢复 | Agent 循环和历史只由本地拥有；平台不创建云端会话，不保存输入/输出正文，桌面与工具均拿不到 provider secret |
 | 推理越权、任意 URL/模型、参数或额度绕过 | 服务端拒绝；不发起越权上游调用、不执行 tool call；取消与未知结果可收口、对账，无透明重放 |

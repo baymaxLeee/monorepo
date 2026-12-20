@@ -34,7 +34,11 @@ Call
 
 Call 固定 `callId`、owner、tool 名称、canonical input/digest、catalog revision 和 execution owner。输入或工具改变必须产生新 Call。
 
-运行中的设置变更在下一次模型采样生效。新 Call 按签发它的 ModelRun 的设置规划。已进入审批的 Call 在恢复时重新核对当前执行权限。只切换模型、provider 或推理强度，同一份批准仍然有效。改变执行权限后，旧批准不能启动工具。Cloud 与 Desktop 使用共享 Runtime 的同一个选择规则。
+运行中的设置变更在下一次模型采样生效。新 Call 按签发它的 ModelRun 的设置规划。只切换模型、provider 或推理强度时，已有审批仍然有效。已答复的审批在恢复时重新核对当前执行权限，旧批准不能启动权限已变的工具。
+
+切换授权模式时，[本地日志](../../packages/runtime-local/src/runtime/journal.ts)和[云端日志](../../apps/backend/services/runtime/src/infrastructure/persistence/session-journal.ts)在写入设置的同一事务中提交[共享内核的撤回决定](../../packages/runtime-core/src/harness/hitl/approvals.ts)。只有尚未答复、冻结模式已失效的执行审批变为 `withdrawn`，对应 Call 以 `rejected` 结束并向模型返回 `execution-denied`。不代填用户答复，不创建 Attempt 或 Effect。仍需执行时，模型按当前权限发起新 Call。问答、运行中网络审批和已启动的执行保持原状。
+
+提交后，附着的执行者通过日志继续，已挂起的 Turn 通过原恢复入口重新认领。若旧 ModelRun 在切换后才发出审批，[等待前检查](../../packages/runtime-core/src/execution/session/turn-step.ts)按同一规则撤回。迟到的按钮响应按过期处理。验证见[本地会话测试](../../packages/runtime-local/test/runtime.test.ts)与[云端并发恢复测试](../../apps/backend/services/runtime/src/infrastructure/persistence/session-journal.integration.test.ts)。
 
 [命令策略](sandbox-execution-modes.md#execpolicy-取代命令正则)拒绝 `never` 下的显式提权时，原 Call 直接以 `call.settled` 结算，向模型返回 `execution-denied`。不创建审批、Attempt 或 Effect，也不启动进程。[执行契约版本](../../packages/runtime-core/src/execution/contract.ts)参与策略摘要，旧版本的冻结批准不能在新策略下启动命令。
 

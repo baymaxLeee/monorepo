@@ -23,6 +23,7 @@ import { z } from "zod";
 
 import type { LocalEvent, LocalContextUsage } from "../contracts/bridge.generated";
 import { LocalBrowserSandbox } from "../src/runtime/browser";
+import * as localChrome from "../src/runtime/chrome";
 import { type ModelCallInput, platformModelCall } from "../src/runtime/local-model";
 import { defaultLocalPlugins } from "../src/runtime/local-plugins";
 import { LocalSessionManager, type LocalSessionOptions } from "../src/runtime/session-manager";
@@ -2295,6 +2296,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       if (!address || typeof address === "string") throw new Error("No fixture server");
       const headed = vi.spyOn(LocalBrowserSandbox.prototype, "headed", "get").mockReturnValue(false);
       onTestFinished(() => headed.mockRestore());
+      const lookup = vi.spyOn(localChrome, "findUserChrome").mockResolvedValue(undefined);
+      onTestFinished(() => lookup.mockRestore());
       const events: LocalEvent[] = [];
       let parentStep = 0,
         childStep = 0;
@@ -2314,7 +2317,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
           if (delegated && !child && step === 2) return call("wait_agent", { timeout_ms: 30000 });
           switch (step) {
             case 1:
-              return call("browser__open", { url: "http://127.0.0.1:" + address.port + "/", isolated: true });
+              return call("browser__open", { url: "http://127.0.0.1:" + address.port + "/" });
             case 2:
               return call("browser__screenshot", { review: true });
             case 3: {
@@ -2510,6 +2513,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const turnId = waiting.turnId;
     const persisted = waiting.messages.at(-1);
     if (!turnId || persisted?.role !== "assistant") throw new Error("missing pending interaction turn");
+    await f.runtime.setAuthorizationMode(f.sessionSnapshot.id, "full-access");
+    expect(f.runtime.get(f.sessionSnapshot.id).status).toBe("waiting");
     await submitClientOutput(f.runtime, f.sessionSnapshot.id, "ask-framework", {
       answers: { framework: { answers: ["React"] } },
     });
@@ -3171,6 +3176,116 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(await readFile(join(sessionSnapshot.workspace, "marker.txt"), "utf8")).toBe("x");
   });
 
+  it.runIf(existsSync("/Applications/Google Chrome.app"))(
+    "withdraws pending browser approvals on full access and only opens a freshly issued call",
+    async () => {
+      let loads = 0;
+      const site = http.createServer((req, res) => {
+        if (req.url === "/") loads++;
+        res.end("ready");
+      });
+      await new Promise<void>((resolve) => {
+        site.listen(0, "127.0.0.1", resolve);
+      });
+      onTestFinished(() => {
+        site.close();
+      });
+      const address = site.address();
+      if (!address || typeof address === "string") throw new Error("No fixture server");
+      const headed = vi.spyOn(LocalBrowserSandbox.prototype, "headed", "get").mockReturnValue(false);
+      onTestFinished(() => headed.mockRestore());
+      const lookup = vi.spyOn(localChrome, "findUserChrome").mockResolvedValue(undefined);
+      onTestFinished(() => lookup.mockRestore());
+      const open = {
+        type: "tool-call" as const,
+        toolName: "browser__open",
+        input: JSON.stringify({ url: "http://127.0.0.1:" + address.port + "/" }),
+      };
+      const chunks: UIMessageChunk[] = [];
+      const call = vi
+        .fn<LocalSessionOptions["call"]>()
+        .mockImplementationOnce(async () =>
+          reply([
+            { ...open, toolCallId: "original" },
+            {
+              type: "tool-call",
+              toolName: "browser__code_mode",
+              toolCallId: "peer",
+              input: JSON.stringify({ js: "await tools.snapshot({})" }),
+            },
+          ]),
+        )
+        .mockImplementationOnce(async () => reply([{ ...open, toolCallId: "fresh" }]))
+        .mockImplementation(async () => reply(text()));
+      const {
+        runtime,
+        sessionSnapshot: { id },
+      } = await fixture(call, {
+        emit(event) {
+          if (event.type === "stream" && event.chunk) chunks.push(event.chunk);
+        },
+      });
+      await runtime.send(id, user("inspect this page"), randomUUID());
+      await expect.poll(() => runtime.get(id).interactionBindings.filter((b) => b.status === "open")).toHaveLength(2);
+      const turnId = runtime.get(id).turnId;
+      expect(loads).toBe(0);
+      await runtime.setAuthorizationMode(id, "full-access");
+      await expect.poll(() => runtime.get(id).status, { timeout: 8000 }).toBe("idle");
+      const { view } = await runtime.journal.load(id);
+      expect(runtime.get(id).turnId).toBe(turnId);
+      expect(Object.values(view.interactions).map((i) => i.outcome)).toEqual(["withdrawn", "withdrawn"]);
+      expect(Object.values(view.attempts).map((a) => a.callId)).toEqual(["fresh"]);
+      expect(Object.values(view.effects).map((e) => e.callId)).toEqual(["fresh"]);
+      expect(view.calls.fresh?.outcome).toBe("completed");
+      expect(loads).toBe(1);
+      expect(call).toHaveBeenCalledTimes(3);
+      expect(JSON.stringify(call.mock.calls[1]![0].options.prompt)).toContain("execution policy changed");
+      expect(chunks.filter((c) => c.type === "tool-approval-response")).toHaveLength(0);
+      expect(
+        chunks.filter(
+          (c) => c.type === "data-interaction-binding" && (c.data as { status: string }).status === "settled",
+        ),
+      ).toHaveLength(2);
+      const stream = new ReadableStream<UIMessageChunk>({
+        start(controller) {
+          for (const chunk of chunks) controller.enqueue(chunk);
+          controller.close();
+        },
+      });
+      let visible: UIMessage | undefined;
+      for await (const message of readUIMessageStream({ stream, terminateOnError: true })) visible = message;
+      for (const message of [visible, runtime.get(id).messages.at(-1)]) {
+        expect(message?.parts.filter(isToolUIPart).map((part) => [part.toolCallId, part.state])).toEqual([
+          ["original", "output-error"],
+          ["peer", "output-error"],
+          ["fresh", "output-available"],
+        ]);
+      }
+    },
+  );
+
+  it("does not park on an approval issued by a model step that predates a mode change", async () => {
+    const sampled = gate(),
+      release = gate();
+    const reviewed = reviewedBashCall();
+    const {
+      runtime,
+      sessionSnapshot: { id },
+    } = await fixture(async (...args) => {
+      sampled.resolve();
+      await release.promise;
+      return reviewed(...args);
+    });
+    await runtime.send(id, user("clean up"), randomUUID());
+    await sampled.promise;
+    await runtime.setAuthorizationMode(id, "full-access");
+    release.resolve();
+    await expect.poll(() => runtime.get(id).status).toBe("idle");
+    const { view } = await runtime.journal.load(id);
+    expect(view.calls.reviewed?.outcome).toBe("rejected");
+    expect(Object.values(view.effects)).toHaveLength(0);
+  });
+
   it.each([
     { restart: false, changePolicy: false },
     { restart: true, changePolicy: false },
@@ -3186,7 +3301,6 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       const waiting = await done(f.runtime, id);
       expect(waiting.status).toBe("waiting");
       const approvalId = pendingApproval(waiting);
-      if (changePolicy) await f.runtime.setAuthorizationMode(id, "full-access");
       await f.runtime.setModelBinding(id, "provider-2", "high");
       const config = f.options.config;
       let runtime = f.runtime;
@@ -3213,7 +3327,12 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
         }),
       ).rejects.toThrow("is no longer open at subject revision");
       expect(runtime.get(id).status).toBe("waiting");
-      await submitApproval(runtime, id, true);
+      if (changePolicy) {
+        await runtime.setAuthorizationMode(id, "full-access");
+        await expect(submitApproval(runtime, id, true, binding)).rejects.toThrow(
+          "is no longer open at subject revision",
+        );
+      } else await submitApproval(runtime, id, true);
       const completed = await done(runtime, id);
       expect(completed.error).toBeNull();
       expect(completed.status).toBe("idle");
@@ -3257,8 +3376,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       const reviewed = view.calls.reviewed;
       const attempts = Object.values(view.attempts).filter((attempt) => attempt.callId === "reviewed");
       const effects = Object.values(view.effects).filter((effect) => effect.callId === "reviewed");
-      expect(view.interactions[approvalId]?.outcome).toBe("accepted");
-      expect(await submitApproval(runtime, id, true)).toBeNull();
+      expect(view.interactions[approvalId]?.outcome).toBe(changePolicy ? "withdrawn" : "accepted");
+      if (!changePolicy) expect(await submitApproval(runtime, id, true)).toBeNull();
       const marker = join(f.sessionSnapshot.workspace, "marker.txt");
       if (changePolicy) {
         expect(reviewed).toMatchObject({

@@ -1,5 +1,6 @@
 import type { SessionProgramStep } from "../../harness/agent-loop.js";
 import { GenerationTask } from "../../harness/generation.js";
+import { withdrawStaleApprovals } from "../../harness/hitl/approvals.js";
 import { HostTransitions } from "../../harness/session-machine/host-transitions.js";
 import type { RuntimeTurnAttemptOwnership } from "../../hosts/fenced/storage.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
@@ -25,6 +26,8 @@ export class TurnStep {
     switch (action.type) {
       case "wait-interaction":
       case "wait-tasks": {
+        if (action.type === "wait-interaction" && (await this.withdrawLateApprovals(scope, action)))
+          return { type: "recheck", action };
         if (this.host.workspaceAttached || action.type === "wait-tasks") {
           await this.waitWithAttachedEnvironment(scope);
           return { type: "recheck", action };
@@ -80,6 +83,30 @@ export class TurnStep {
         return { type: result.type === "replayed" ? "recheck" : "progressed", action };
       }
     }
+  }
+
+  // A step can still be sampling or finishing peer tools when the mode changes.
+  // In that order the settings transaction could not yet see these approvals.
+  private async withdrawLateApprovals(
+    { view, currentSettingsRevision }: SessionProgramScope,
+    action: Extract<SessionAction, { type: "wait-interaction" }>,
+  ) {
+    const plan = action.interactionIds
+      .map((id) => view.interactions[id]?.approvalPlan)
+      .find(
+        (plan) => plan?.modelRunId && view.modelRuns[plan.modelRunId]?.settingsRevision !== currentSettingsRevision,
+      );
+    if (!plan) return false;
+    const { authorizationMode } = await this.host.bindExecution(action.turnId, view, plan.callId);
+    const change = withdrawStaleApprovals(view, authorizationMode);
+    if (!change) return false;
+    const commitId = `late-approval:${view.position}`;
+    await this.session
+      .forTurnAttempt(action.turnId, this.owner.attemptEpoch)
+      .transition({ at: new Date().toISOString(), commitId }, (current) =>
+        current.position === view.position ? change : { replayOf: commitId },
+      );
+    return true;
   }
 
   private async waitWithAttachedEnvironment(scope: SessionProgramScope): Promise<void> {

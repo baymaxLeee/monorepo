@@ -13,6 +13,7 @@ import {
 } from "@repo/runtime-core";
 import {
   RUNTIME_SESSION_COMMIT_RESCAN_MS,
+  HostTransitions,
   admitAndReceive,
   cancelTurn,
   toRuntimeSessionCommit,
@@ -26,6 +27,7 @@ import { runs as runsService } from "../../bootstrap/runs.js";
 import { sessions as sessionsService } from "../../bootstrap/sessions.js";
 import { createTurnHost } from "../../bootstrap/turn-host.js";
 import { RuntimeSandboxAdapter } from "../clients/sandbox.js";
+import { CLOUD_EXECUTION_ENVIRONMENT } from "../host/adapters/cloud-tools.js";
 import { cancelRun, registerRunController, releaseRun } from "../host/runs/lease.js";
 import { sandboxExecutionLifecycle, reconcileSandboxExecutions } from "../host/runs/sandbox-executions.js";
 import { coordinateCloudWorkspaceUserEdit } from "../host/workspace/cloud-workspace-edit.js";
@@ -184,14 +186,14 @@ test("PostgreSQL Session journal commits once and projects the same Session fact
     await journal.append(sessionId, 3, modelSettled);
     assert.equal((await journal.load(sessionId)).view.contentParts.answer?.value, "OK");
 
-    assert.equal(
+    assert.deepEqual(
       await journal.appendSettings(sessionId, {
         providerId: "provider",
         model: "model-2",
         reasoningEffort: "high",
         authorizationMode: "risk-based-approval",
       }),
-      true,
+      { wake: false },
     );
 
     const ownedSessionId = `session-${randomUUID()}`;
@@ -421,6 +423,78 @@ function submission(session: Awaited<ReturnType<typeof getSessionRecord>>) {
     },
   } as const satisfies Parameters<typeof claimSessionTurn>[0];
 }
+
+test("a mode change withdraws a parked approval and admits one recovery", { skip: !enabled }, async () => {
+  const sessionId = randomUUID();
+  const journal = new PostgresRuntimeSessionJournal();
+  await journal.createSession({
+    sessionId,
+    settings: { providerId: "provider", model: "model", authorizationMode: "ask-for-approval" },
+  });
+  try {
+    const claim = await claimSessionTurn(submission(await getSessionRecord(sessionId)));
+    assert.ok("token" in claim);
+    const { token } = claim;
+    const turnId = token.runId;
+    const session = new StoredRuntimeSession(sessionId, journal);
+    const epoch = Number(token.attemptEpoch);
+    const execution = new HostTransitions(
+      session.forTurnAttempt(turnId, epoch),
+      turnId,
+      epoch,
+      "catalog",
+      "policy",
+      ":workspace",
+      "1",
+      "ask-for-approval",
+      CLOUD_EXECUTION_ENVIRONMENT,
+    );
+    await execution.beginModelRun({ modelId: "model", stepNumber: 0, settingsRevision: 1 });
+    const call = { callId: "open", name: "browser__open", input: { url: "https://example.test/" }, ordinal: 0 };
+    await execution.recordModelRun({
+      stepNumber: 0,
+      outcome: "completed",
+      finishReason: "tool-calls",
+      parts: [{ type: "call", call }],
+    });
+    await execution.planCallExecution({
+      action: call.input,
+      authority: {},
+      effectClass: "write",
+      callId: call.callId,
+      operationId: call.callId,
+      policy: "policy",
+      decision: {
+        type: "approval",
+        interactionId: "approval",
+        subjectRevision: 1,
+        request: { kind: "approval", prompt: "Open?" },
+      },
+    });
+    const { position } = await session.load();
+    const boundary = await initialBoundary(sessionId, turnId, position, token.attemptEpoch);
+    await parkTurnAttempt(token, boundary);
+    await releaseRunLease(token);
+    assert.equal((await claimCloudTurnRecovery(turnId))?.state, "stable");
+    const results = await Promise.all([
+      updateSessionAuthorizationMode(sessionId, "full-access"),
+      updateSessionAuthorizationMode(sessionId, "full-access"),
+    ]);
+    const { view } = await session.load();
+    assert.equal(view.interactions.approval?.outcome, "withdrawn");
+    assert.equal(view.calls.open?.outcome, "rejected");
+    assert.deepEqual(Object.keys(view.attempts), []);
+    assert.deepEqual(Object.keys(view.effects), []);
+    assert.equal(view.position, position + 1);
+    assert.deepEqual(results.map((result) => result.wake).sort(), [false, true]);
+    assert.ok((await listPendingSessions()).some(({ id }) => id === sessionId));
+    const recovered = await claimCloudTurnRecovery(turnId);
+    assert.equal(recovered?.state, "claimed");
+    assert.equal(await claimCloudTurnRecovery(turnId), null);
+  } finally {
+    await getSql()`DELETE FROM sessions WHERE id = ${sessionId}`;
+  }
+});
 
 test(
   "a history edit addresses the displayed user Delivery, regeneration addresses its assistant Turn",

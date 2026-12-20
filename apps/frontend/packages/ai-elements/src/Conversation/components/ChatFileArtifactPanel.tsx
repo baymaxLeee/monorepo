@@ -2,7 +2,7 @@ import { createStorageDownloadUrl, downloadAssetUrl } from "@repo/api";
 import { useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
 
-import { fetchCachedDocumentSource } from "../hooks/useDocumentSource";
+import { fetchAuthorizedBlob, fetchCachedDocumentSource } from "../hooks/useDocumentSource";
 import { useConversationProduct } from "../lib/product";
 import { reportImageLoader } from "../lib/report-images";
 import { useChatStore } from "../store/useChatStore";
@@ -19,14 +19,22 @@ export function ChatFileArtifactPanel({ onClose }: { onClose?: () => void }) {
     })),
   );
   const { open, conversationId, fileId, token, report } = artifactPreview;
-  const imageLoader = useMemo(() => {
-    if (!report || !conversationId) return;
-    return reportImageLoader(report, (image) =>
-      fetchCachedDocumentSource(conversationId, image.file_id, { kind: "file", version: image.etag }, host),
-    );
-  }, [conversationId, host, report]);
   const editor = useConversationFileEditor(conversationId, fileId, open, token);
   const file = editor.file?.id === fileId ? editor.file : null;
+  const imageLoader = useMemo(() => {
+    if (!conversationId || !file || (!report && !/\.(?:md|markdown|html?)$/iu.test(file.filename))) return;
+    return reportImageLoader(
+      report ?? { path: file.filename, images: [] },
+      (image) => fetchCachedDocumentSource(conversationId, image.file_id, { kind: "file", version: image.etag }, host),
+      (relative) =>
+        api
+          .authorizeConversationFileDelivery(conversationId, file.id, {
+            revision_id: file.revision_id,
+            relative_image: relative,
+          })
+          .then(fetchAuthorizedBlob),
+    );
+  }, [api, conversationId, file, host, report]);
   return (
     <FileArtifactPanel
       file={

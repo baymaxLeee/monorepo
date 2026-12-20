@@ -4,6 +4,7 @@ import base64
 import os
 import pathlib
 import shutil
+import signal
 import socket
 import tempfile
 import threading
@@ -337,6 +338,90 @@ class RuntimeTests(unittest.TestCase):
             launch()
         request["command"] = ["/bin/bash", "-c", "/opt/sandbox/browser"]
         self.assertIn("proxy", launch())
+
+    def test_session_browser_is_frozen_and_rekeyed_only_on_clean_owner_release(self):
+        self.enterContext(
+            mock.patch.dict(
+                os.environ,
+                SANDBOX_EGRESS_GATEWAY="unix:///missing/proxy.sock",
+                SANDBOX_EGRESS_AUTH_SECRET="test-sandbox-egress-auth-secret-0001",
+            )
+        )
+        # Echo bytes in place of Chromium. Exercise the real process table, pipes and broker.
+        self.enterContext(mock.patch("runner.bwrap_argv", return_value=["/bin/cat"]))
+        freeze = self.enterContext(mock.patch("runner.signal_session_browser"))
+        launch = {
+            "type": "linux-seccomp",
+            "file_system": {"root": "read", "entries": []},
+            "network": {"type": "public", "environment_id": "cloud"},
+        }
+        start = {
+            "op": "start",
+            "request_id": "browser",
+            "command": ["/opt/sandbox/browser", "--session"],
+            "binary_io": True,
+            "pipe_stdin": True,
+            "sandbox": {**self.sandbox, "launch": launch},
+        }
+        first = self.request(start)["session_id"]
+        process = self.runtime.processes[first]
+        deadline = process.browser_deadline
+        self.assertEqual(self.request(start)["session_id"], first)
+        with self.assertRaisesRegex(ValueError, "unavailable"):
+            self.request({**start, "request_id": "overlap"})
+        write = {
+            "op": "write",
+            "session_id": first,
+            "request_id": "input",
+            "yield_time_ms": 1000,
+            "stdin_base64": base64.b64encode(b"old").decode(),
+        }
+        self.assertEqual(self.request(write)["stdout"], write["stdin_base64"])
+        release = {"op": "write", "session_id": first, "request_id": "release", "close_stdin": True}
+        for _ in range(2):
+            self.assertEqual(self.request(release)["termination"], {"type": "exit", "exit_code": 0})
+        freeze.assert_called_once_with(signal.SIGSTOP)
+        with self.assertRaisesRegex(ValueError, "exited"):
+            self.request({**write, "request_id": "late"})
+        self.assertTrue(process.egress_broker.paused)
+        with socket.create_connection(process.egress_broker.server.server_address, timeout=1) as connection:
+            self.assertEqual(connection.recv(1), b"")
+        self.request({"op": "terminate_all_processes"})
+        self.request({"op": "snapshot"})
+        self.request({"op": "retain_scope"})
+        new = {**self.scope, "workspace_generation": "2", "run_id": "second"}
+        bind = {"op": "bind_scope", "expires_at": int(time.time() * 1000) + 60_000}
+        with self.assertRaisesRegex(ValueError, "another session"):
+            self.request({**bind, "scope": {**new, "session_id": "other"}})
+        self.request({**bind, "scope": new})
+        member = {**new, "session_id": "child", "environment": new}
+        self.request({**bind, "scope": member})
+        with self.assertRaisesRegex(ValueError, "invalid session browser launch"):
+            self.request({**start, "scope": member})
+        with self.assertRaisesRegex(ValueError, "launch changed"):
+            self.request({**start, "env": {"EXTRA": "unsafe"}})
+        self.assertTrue(process.egress_broker.paused)
+        resumed = self.request(start)
+        second = resumed["session_id"]
+        self.assertNotEqual(first, second)
+        self.assertIs(process, self.runtime.processes[second])
+        self.assertEqual(resumed["stdout_offset"], 0)
+        freeze.assert_called_with(signal.SIGCONT)
+        self.assertFalse(process.egress_broker.paused)
+        deadline.function()
+        renewed = process.browser_deadline
+        self.request({**bind, "scope": new, "expires_at": bind["expires_at"] + 1000})
+        renewed.function()
+        with self.assertRaisesRegex(ValueError, "superseded"):
+            self.request({**write, "scope": self.scope})
+        with self.assertRaisesRegex(ValueError, "unknown process"):
+            self.request(write)
+        payload = base64.b64encode(b"new").decode()
+        self.assertEqual(self.request({**write, "session_id": second, "stdin_base64": payload})["stdout"], payload)
+        process.browser_deadline.function()
+        process.waiter.join(timeout=3)
+        self.assertIsNotNone(process.termination)
+        self.assertFalse(process.parked)
 
     def test_binary_pages_return_contiguous_output_and_report_actual_loss(self):
         output = Output(7)

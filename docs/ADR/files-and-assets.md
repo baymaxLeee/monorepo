@@ -56,7 +56,7 @@ active strong/snapshot Claim，或仍有效的 upload lease；仅知道 Asset/Re
 
 Agent 用 Bash 在稳定路径操作文件，通过 `upload_artifacts({ paths })` 按路径批量交付。宿主解析身份与版本，保留既有文件的并发校验。云端收尾自动持久化草稿，下一轮按原路径恢复。外部原件保留在只读 `sources/`。大文本的可选预览不阻断原件发布下载。执行资源与网络边界见 [Sandbox](../微服务/sandbox.md)。
 
-Agent 在 Sandbox 中完成普通文件，按需批量发布。根会话预览子任务文件时，Runtime 校验唯一的任务归属链和匹配当前文件、路径、Asset、revision 的发布记录，按该版本只读签发。编辑和模型输入仍需本会话的文件归属。HTML 内容与脚本归产物本身；预览宿主不按页数裁剪或改写模型文档。预览按需读取存储的 HTML，以签名资源 URL 为相对路径基准，在允许脚本执行的隔离 iframe 中呈现。[预览行为测试](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatDocumentArtifactPanel.test.tsx)
+Agent 在 Sandbox 中完成普通文件，按需批量发布。根会话预览子任务文件时，Runtime 校验唯一的任务归属链和匹配当前文件、路径、Asset、revision 的发布记录，按该版本只读签发。编辑和模型输入仍需本会话的文件归属。普通 HTML 预览按需读取原文件，以签名资源 URL 为相对路径基准，在允许脚本执行的隔离 iframe 中呈现。解析[报告配图](editable-conversation-files.md)时，宿主独立取得图片读取权，仅向禁止脚本和外部请求的静态预览副本嵌入图片数据。两种预览都不改写原文件。见[文档预览测试](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatDocumentArtifactPanel.test.tsx)和[报告预览测试](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatArtifactPreview.test.tsx)。
 
 HTML 的浏览器依赖由产物作者负责交付。Bash 中安装包或访问 CDN 成功不代表预览浏览器能够访问；保存单个 HTML 也不会发布工作目录里的相邻文件。除平台明确提供的 runtime 外，优先将固定版本依赖打包并把必要 JS/CSS/资源内联到 HTML，同时处理传递 import、CSS url()、字体、worker 与 WASM；无法自包含的外部依赖须明确保留其联网要求。可选字体/样式提供本地退化，不臆造平台 runtime 地址。宿主不自动改写 HTML、代理任意 CDN 或放宽 iframe 隔离。此交付边界参考 OpenAI 的[嵌入式 UI 打包方式](https://developers.openai.com/plugins/build/chatgpt-ui#bundle-for-the-iframe)；执行环境联网权限与浏览器资源可达性是两个独立条件。
 

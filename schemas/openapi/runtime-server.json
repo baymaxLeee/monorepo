@@ -941,6 +941,15 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "relative_image",
+            "in": "query",
+            "description": "Authorize a raster image under this report's directory. Requires the report revision_id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "responses": {

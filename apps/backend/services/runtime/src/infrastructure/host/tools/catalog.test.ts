@@ -249,7 +249,7 @@ void test("cloud mounts the same bundled browser tools and reads the inspection 
     assert.equal(program?.policy.effect, "unknown");
     assert.equal(program?.policy.pluginApprovalKey?.session, false);
     assert.equal(program?.policy.callableByCodeMode, undefined);
-    assert.equal(tools.filter((tool) => tool.exposure === "deferred").length, 37);
+    assert.equal(tools.filter((tool) => tool.exposure === "deferred").length, 38);
     assert.equal(tools.find((tool) => tool.name === "browser__open")?.policy.effect, "unknown");
     const result = await catalog.tools.load_skill.execute?.({ name: "browser@builtin:i18n-inspect" }, {
       toolCallId: "skill",

@@ -37,6 +37,38 @@ async function observe(call: Call, result: Data) {
 }
 
 export class AmbiguousTabsError extends Error {}
+function matchingTab(candidates: Tab[]) {
+  const active = candidates.filter((tab) => tab.active);
+  if (candidates.length > 1 && active.length !== 1)
+    throw new AmbiguousTabsError("Multiple Chrome tabs match this URL. Select the intended tab before opening it.");
+  return active[0] ?? candidates[0];
+}
+
+async function switchTo(call: Call, tab: Tab) {
+  const result = await call("agent_browser_tab_switch", { tab: tab.targetId });
+  if (result.targetId !== tab.targetId || result.url !== tab.url)
+    throw new Error("The selected tab changed. Check the requested page before reopening it.");
+  return result;
+}
+
+/** Reattach without navigating away from a live page or overwriting another turn's draft. */
+export async function openSessionPage(call: Call, tool: string, args: Data, url: string) {
+  const list = await call("agent_browser_tab_list", {});
+  const pages = listSchema.parse(list.tabs).filter((tab) => tab.type === "page");
+  const href = new URL(url).href;
+  const match = matchingTab(pages.filter((tab) => tab.url === href));
+  if (!match) {
+    if (pages.some((tab) => tab.active && webPage(tab.url))) await call("agent_browser_tab_new", {});
+    return call(tool, args);
+  }
+  let result = await switchTo(call, match);
+  if (tool === "agent_browser_read") {
+    const { url: _, ...options } = args;
+    result = await call(tool, options);
+  } else if (args.observe === true) result = await observe(call, result);
+  return { ...result, reusedTab: true };
+}
+
 const multipleTabs = "Multiple tabs opened. Inspect tools.tab_list() before switching.";
 
 /** The controller sees the browser inventory. Only claimed pages may enter a tool result. */
@@ -142,9 +174,7 @@ export class SharedTabs implements BrowserTabEvents {
 
   private async select(call: Call, tab: Tab) {
     this.selected = undefined;
-    const result = await call("agent_browser_tab_switch", { tab: tab.targetId });
-    if (result.targetId !== tab.targetId || result.url !== tab.url)
-      throw new Error("The selected tab changed. Check the requested page before reopening it.");
+    const result = await switchTo(call, tab);
     this.claimed.set(tab.targetId, tab.tabId);
     this.selected = tab.targetId;
     return result;
@@ -157,12 +187,13 @@ export class SharedTabs implements BrowserTabEvents {
     const matches = tool === "agent_browser_tab_new" ? [] : tabs.filter((tab) => tab.url === url);
     const owned = matches.filter((tab) => this.claimed.has(tab.targetId));
     const candidates = owned.length ? owned : matches;
-    const active = candidates.filter((tab) => tab.active);
-    if (candidates.length > 1 && active.length !== 1) {
+    let match: Tab | undefined;
+    try {
+      match = matchingTab(candidates);
+    } catch (error) {
       this.selected = undefined;
-      throw new AmbiguousTabsError("Multiple Chrome tabs match this URL. Select the intended tab before opening it.");
+      throw error;
     }
-    const match = active[0] ?? candidates[0];
     let result: Data;
     if (match) {
       result = await this.select(call, match);

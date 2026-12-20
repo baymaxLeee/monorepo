@@ -345,6 +345,44 @@ export function getSessionFileForPreview(sessionId: string, fileId: string) {
   );
 }
 
+// Resolve a report's relative image against its live workspace directory.
+// A published child file grants access to that file alone, never its siblings.
+export async function getReportImageForPreview(
+  sessionId: string,
+  reportId: string,
+  revisionId: string,
+  relative: string,
+) {
+  const report = await getSessionFile(sessionId, reportId);
+  if (report.revision_id !== revisionId)
+    throw new ConflictError("session file changed while loading", "file_content_conflict");
+  const path = report.workspace_path;
+  const target = path.slice(0, path.lastIndexOf("/") + 1) + relative;
+  if (
+    report.workspace_state !== "live" ||
+    !path.startsWith("/workspace/work/") ||
+    !/\.(?:md|markdown|html?)$/iu.test(path) ||
+    !/\.(?:png|jpe?g|webp|gif)$/iu.test(relative) ||
+    relative.split("/").some((part) => !part || part.startsWith(".")) ||
+    /[?#:]/u.test(relative) ||
+    !isValidWorkspacePath(target)
+  )
+    throw new NotFoundError("report image not found");
+  const [image] = await getDb()
+    .select()
+    .from(sessionFiles)
+    .where(
+      and(
+        eq(sessionFiles.sessionId, sessionId),
+        eq(sessionFiles.workspacePath, target),
+        eq(sessionFiles.workspaceState, "live"),
+      ),
+    );
+  if (!image || !/^image\/(?:png|jpeg|webp|gif)$/iu.test(image.mediaType))
+    throw new NotFoundError("report image not found");
+  return toSessionFile(image);
+}
+
 // Only already-published, current revisions can back a new root workspace file.
 export async function listPublishedChildFiles(sessionId: string) {
   const rows = await getDb()

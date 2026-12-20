@@ -389,6 +389,12 @@ const openapi = {
           fileIdPathParam,
           { name: "max_dim", in: "query", schema: { type: "integer", minimum: 1, maximum: 4096 } },
           { name: "revision_id", in: "query", required: false, schema: { type: "string", format: "uuid" } },
+          {
+            name: "relative_image",
+            in: "query",
+            description: "Authorize a raster image under this report's directory. Requires the report revision_id.",
+            schema: { type: "string", minLength: 1 },
+          },
         ],
         responses: {
           "200": jsonResponse("authorized Storage capability", ref("StorageDelivery")),

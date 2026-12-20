@@ -31,6 +31,12 @@ function cacheKey(conversationId: string, documentId: string, version: string, m
   return `${docPrefix(conversationId, documentId)}${variant}:${version}`;
 }
 
+export async function fetchAuthorizedBlob(capability: { url: string }) {
+  const response = await fetch(capability.url, { credentials: "omit", referrerPolicy: "no-referrer" });
+  if (!response.ok) throw new Error(`document download failed: ${response.status}`);
+  return response.blob();
+}
+
 export function fetchCachedDocumentSource(
   conversationId: string,
   documentId: string,
@@ -59,11 +65,7 @@ export function fetchCachedDocumentSource(
       ? host.api.authorizeConversationFileDelivery(conversationId, documentId, maxDim ? { max_dim: maxDim } : undefined)
       : authorizeDocumentDelivery(documentId)
   )
-    .then(async (capability) => {
-      const response = await fetch(capability.url, { credentials: "omit", referrerPolicy: "no-referrer" });
-      if (!response.ok) throw new Error(`document download failed: ${response.status}`);
-      return response.blob();
-    })
+    .then(fetchAuthorizedBlob)
     .catch((error) => {
       sourceCache.delete(key);
       throw error;

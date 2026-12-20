@@ -159,9 +159,19 @@ export function createSessionsRoutes(dependencies: {
 
   sessionsRoutes.patch(
     "/:sessionId/authorization-mode",
-    defineHandler({ param: sessionParamSchema, json: updateAuthorizationModeSchema })(async (c, { param, json }) =>
-      c.json(await updateSessionAuthorizationMode(param.sessionId, json.authorization_mode)),
-    ),
+    defineHandler({ param: sessionParamSchema, json: updateAuthorizationModeSchema })(async (c, { param, json }) => {
+      const { session, wake } = await updateSessionAuthorizationMode(param.sessionId, json.authorization_mode);
+      if (wake)
+        await dependencies.runs
+          .wakeCloudSession(param.sessionId, dependencies.turnHost)
+          .catch((err) =>
+            dependencies.turnHost.logger.error(
+              { err, sessionId: param.sessionId },
+              "Session wake after settings change failed",
+            ),
+          );
+      return c.json(session);
+    }),
   );
 
   sessionsRoutes.get(
@@ -236,12 +246,13 @@ export function createSessionsRoutes(dependencies: {
   const deliveryQuery = z.object({
     max_dim: z.coerce.number().int().min(1).max(4096).optional(),
     revision_id: z.string().optional(),
+    relative_image: z.string().min(1).optional(),
   });
 
   sessionsRoutes.post(
     "/:sessionId/files/:fileId/delivery",
     defineHandler({ param: fileParamSchema, query: deliveryQuery })(async (c, { param, query }) =>
-      c.json(await authorizeFileDelivery(param.sessionId, param.fileId, query.revision_id, query.max_dim)),
+      c.json(await authorizeFileDelivery(param.sessionId, param.fileId, query)),
     ),
   );
 
