@@ -235,11 +235,9 @@ func (service *Service) AuthorizeSession(ctx context.Context, scope AuthContext,
 	}
 	var memories []UserMemory
 	if start {
-		if repo, ok := service.repository.(MemoryRepository); ok {
-			memories, err = repo.ListActiveMemories(ctx, scope)
-			if err != nil {
-				return sessionhost.Binding{}, nil, err
-			}
+		memories, err = service.ListActiveMemories(ctx, scope)
+		if err != nil {
+			return sessionhost.Binding{}, nil, err
 		}
 	}
 	return product.binding(), memories, nil
@@ -364,14 +362,26 @@ func isoMilliseconds(value time.Time) string {
 // ResolveStepProvider renews the selected model for an authenticated Runtime caller.
 // The Chat-owned mapping supplies the product scope, including on another replica.
 func (service *Service) ResolveStepProvider(ctx context.Context, sessionID, providerID string) (RuntimeProviderCapability, error) {
-	if service.capabilities == nil {
-		return RuntimeProviderCapability{}, errors.New("step provider resolver unavailable")
-	}
-	scope, err := service.repository.StepProviderOwner(ctx, sessionID)
+	scope, err := service.renewSessionOwner(ctx, sessionID)
 	if err != nil {
 		return RuntimeProviderCapability{}, err
 	}
 	return service.capabilities.ResolveProvider(ctx, scope, &providerID)
+}
+
+func (service *Service) renewSessionOwner(ctx context.Context, sessionID string) (AuthContext, error) {
+	if service.capabilities == nil {
+		return AuthContext{}, errors.New("session capability resolver unavailable")
+	}
+	scope, err := service.repository.StepProviderOwner(ctx, sessionID)
+	if err != nil {
+		return AuthContext{}, err
+	}
+	scope.WorkspaceRole, err = service.capabilities.ResolveWorkspaceRole(ctx, scope)
+	if err != nil {
+		return AuthContext{}, err
+	}
+	return scope, nil
 }
 
 // ResolveTurnCapabilities renews all secret-bearing authority from the
@@ -381,12 +391,20 @@ func (service *Service) ResolveTurnCapabilities(
 	sessionID string,
 	providerID string,
 ) (TurnCapabilities, error) {
-	if service.capabilities == nil {
-		return TurnCapabilities{}, errors.New("turn capability resolver unavailable")
-	}
-	scope, err := service.repository.StepProviderOwner(ctx, sessionID)
+	scope, err := service.renewSessionOwner(ctx, sessionID)
 	if err != nil {
 		return TurnCapabilities{}, err
 	}
-	return service.capabilities.ResolveTurn(ctx, scope, &providerID, nil)
+	memories, err := service.ListActiveMemories(ctx, scope)
+	if err != nil {
+		return TurnCapabilities{}, err
+	}
+	capabilities, err := service.capabilities.ResolveTurn(ctx, scope, &providerID, nil)
+	if err != nil {
+		return TurnCapabilities{}, err
+	}
+	if memories != nil {
+		capabilities.Memories = memories
+	}
+	return capabilities, nil
 }

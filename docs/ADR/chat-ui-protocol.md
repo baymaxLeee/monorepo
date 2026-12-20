@@ -312,7 +312,7 @@ Provider 提供的来源由 `sendSources: true` 进入原生 parts；原生 cita
 
 Runtime 不保存 active run 的累计原生 SSE。`GET /conversations/{id}/stream` 在进程内 active hub 中原子取得 materialized UIMessage chunk projection 并登记 subscriber，返回从 `start` 开始的完整 replay，再转发同一 Run 的 live tail；`DefaultChatTransport` 使用默认 replay reset 语义。网络失败先保留内存中的部分消息，恢复 replay 到达后以同 message id 重建。hub 缺失且 Turn 正在执行或取消 时返回 `204 active-detached`，客户端只周期重试轻量 GET `/stream`；`204 idle` 才触发一次 从 PostgreSQL 回读已提交的 Session 投影。精确重复 POST 已无可订阅的执行时返回 `409 run_settled` 并读取 journal；正在执行但无本地 hub 时返回 `409 active_run_detached` 并转入同一 GET resume。显式重试先确认服务端 revision 未前进且无活动 run，只有确认未被 claim 的请求才重新 POST，并复用原始请求内容、目标、revision 和 request_id。revision 已前进时只恢复/同步。停止接口未确认终态时保留“停止未确认”及重试动作。
 
-历史加载并通过 schema 验证后，由一个 `useChat` 订阅者仅在权威 detail 指出活动 run 时发起 SDK resume；空闲会话不建立连接。补充输入被接纳时，若本页已无活动订阅，按[活动流恢复](chat-stream-resumption.md)重新订阅。active-detached 期间不轮询完整 conversation/journal，只重试 GET `/stream`，直到重新附着 live hub 或收到 idle；显式“恢复与同步”在 transport 无状态 header 的兼容外壳下仅保留一次权威 history fallback，不形成周期 replay 路径。
+历史加载并通过 schema 验证后，由一个 `useChat` 订阅者仅在权威 detail 指出活动 run 时发起 SDK resume；空闲会话不建立连接。补充输入被接纳、活动轮次切换授权模式成功或交互响应已过期时，若本页已无活动订阅，按[活动流恢复](chat-stream-resumption.md)重新订阅。active-detached 期间不轮询完整 conversation/journal，只重试 GET `/stream`，直到重新附着 live hub 或收到 idle；显式“恢复与同步”在 transport 无状态 header 的兼容外壳下仅保留一次权威 history fallback，不形成周期 replay 路径。
 
 页面卸载仅终止当前 HTTP subscriber；生产者由服务端 Runtime consumer 持续消费，确保断开时仍能完成持久化。补读只恢复已提交语义，不宣称恢复丢失的进程栈；Runtime 只从 durable Turn/Step/Call/Interaction facts 恢复。进程丢失后的 run 必须由服务端权威状态解释为可见的终态/故障，而不是永久 streaming。
 

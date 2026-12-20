@@ -28,9 +28,12 @@ spec:
           imagePullPolicy: IfNotPresent
           ports:
             - { name: http, containerPort: 8002 }
+            - { name: rpc, containerPort: 9002 }
           envFrom:
             - configMapRef: { name: iam-config }
           env:
+            - name: INTERNAL_SERVICE_TOKENS
+              valueFrom: { secretKeyRef: { name: iam-secrets, key: INTERNAL_SERVICE_TOKENS } }
             - name: POSTGRES_HOST
               valueFrom: { secretKeyRef: { name: iam-secrets, key: POSTGRES_HOST } }
             - name: POSTGRES_USER

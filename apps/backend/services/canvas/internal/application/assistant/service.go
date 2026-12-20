@@ -171,10 +171,16 @@ func (s Service) Authorize(ctx context.Context, id string, scope sessionhost.Aut
 	if internal {
 		scope.TenantID = b.TenantID
 		scope.WorkspaceID = b.WorkspaceID
-		ctx = requestcontext.WithMetadata(ctx, requestcontext.Metadata{TenantID: b.TenantID, WorkspaceID: b.WorkspaceID, UserID: scope.UserID, Service: "canvas", Action: "RenewAssistant", IdentityType: "service"})
 	}
 	if scope.UserID == "" || scope.TenantID != b.TenantID || scope.WorkspaceID != b.WorkspaceID {
 		return scope, result, ErrMissing
+	}
+	if internal {
+		scope.WorkspaceRole, err = s.Capabilities.ResolveWorkspaceRole(ctx, scope)
+		if err != nil {
+			return scope, result, err
+		}
+		ctx = requestcontext.WithMetadata(ctx, requestcontext.Metadata{TenantID: b.TenantID, WorkspaceID: b.WorkspaceID, UserID: scope.UserID, WorkspaceRole: scope.WorkspaceRole, Service: "canvas", Action: "RenewAssistant", IdentityType: "service"})
 	}
 	access := projectaccess.AccessRead
 	if write {

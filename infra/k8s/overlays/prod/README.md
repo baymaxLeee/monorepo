@@ -30,7 +30,8 @@ Production deployment of the full backend stack. **Do not** `kubectl apply -k` t
      --from-literal=POSTGRES_HOST=<pg-host> \
      --from-literal=POSTGRES_USER=<svc-user> \
      --from-literal=POSTGRES_PASSWORD=<from-1Password> \
-     --from-literal=ACCESS_TOKEN_SECRET=<256-bit-random>
+     --from-literal=ACCESS_TOKEN_SECRET=<256-bit-random> \
+     --from-literal=INTERNAL_SERVICE_TOKENS="{\"chat\":\"$CHAT_TOKEN\",\"canvas\":\"$CANVAS_TOKEN\"}"
    kubectl -n monorepo-prod create secret generic canvas-secrets \
      --from-literal=POSTGRES_HOST=<pg-host> \
      --from-literal=POSTGRES_USER=canvas \
@@ -61,6 +62,7 @@ Production deployment of the full backend stack. **Do not** `kubectl apply -k` t
    |---|---|
    | `gateway-secrets` | Stable `ACCESS_TOKEN_SECRET` and `INTERNAL_API_TOKEN=$GATEWAY_TOKEN` for AI Gateway and Tools |
    | `ai-gateway-secrets` | `INTERNAL_SERVICE_TOKENS={"admin":"$ADMIN_TOKEN","canvas":"$CANVAS_TOKEN","chat":"$CHAT_TOKEN","gateway":"$GATEWAY_TOKEN","knowledge":"$KNOWLEDGE_TOKEN","tools":"$TOOLS_TOKEN"}` plus stable `AI_GATEWAY_SECRET_KEY` |
+   | `iam-secrets` | `INTERNAL_SERVICE_TOKENS={"canvas":"$CANVAS_TOKEN","chat":"$CHAT_TOKEN"}` |
    | `admin-secrets` | `INTERNAL_API_TOKEN=$ADMIN_TOKEN`; `INTERNAL_SERVICE_TOKENS={"canvas":"$CANVAS_TOKEN","chat":"$CHAT_TOKEN"}` |
    | `canvas-secrets` | `INTERNAL_API_TOKEN=$CANVAS_TOKEN`; `INTERNAL_SERVICE_TOKENS={"runtime":"$RUNTIME_TOKEN"}` |
    | `chat-secrets` | `INTERNAL_API_TOKEN=$CHAT_TOKEN`, `INTERNAL_SERVICE_TOKENS={"runtime":"$RUNTIME_TOKEN"}` |

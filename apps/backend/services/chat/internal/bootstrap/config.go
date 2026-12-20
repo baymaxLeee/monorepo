@@ -17,6 +17,7 @@ type Config struct {
 	Port                          int
 	DatabaseURL                   string
 	RuntimeURL                    string
+	IAMRPCTarget                  string
 	AdminRPCTarget                string
 	AIGatewayRPCTarget            string
 	RuntimeCallerToken            string
@@ -36,6 +37,7 @@ func LoadConfig() (Config, error) {
 		PostgresPassword      string        `env:"POSTGRES_PASSWORD" envDefault:"chat"`
 		PostgresDatabase      string        `env:"POSTGRES_DATABASE" envDefault:"chat"`
 		RuntimeURL            string        `env:"RUNTIME_SERVICE_URL" envDefault:"http://localhost:8015"`
+		IAMRPCTarget          string        `env:"IAM_RPC_TARGET" envDefault:"localhost:9002"`
 		AdminRPCTarget        string        `env:"ADMIN_RPC_TARGET" envDefault:"localhost:9001"`
 		AIGatewayRPCTarget    string        `env:"AI_GATEWAY_RPC_TARGET" envDefault:"localhost:9017"`
 		InternalServiceTokens string        `env:"INTERNAL_SERVICE_TOKENS" envDefault:"{\"runtime\":\"dev-runtime-internal-token\"}"`
@@ -52,6 +54,9 @@ func LoadConfig() (Config, error) {
 			return Config{}, fmt.Errorf("deployed environment requires an explicit strong INTERNAL_API_TOKEN")
 		}
 	}
+	if environment != "development" && (strings.TrimSpace(raw.IAMRPCTarget) == "" || strings.HasPrefix(raw.IAMRPCTarget, "localhost:")) {
+		return Config{}, fmt.Errorf("IAM_RPC_TARGET must be configured outside development")
+	}
 	var callers map[string]string
 	if err := json.Unmarshal([]byte(raw.InternalServiceTokens), &callers); err != nil || len(callers) != 1 || callers["runtime"] == "" || (environment != "development" && (len(callers["runtime"]) < 32 || strings.HasPrefix(callers["runtime"], "dev-"))) {
 		return Config{}, fmt.Errorf("INTERNAL_SERVICE_TOKENS must configure the Runtime caller")
@@ -62,7 +67,7 @@ func LoadConfig() (Config, error) {
 		DatabaseURL: fmt.Sprintf("postgres://%s:%s@%s:%d/%s",
 			url.QueryEscape(raw.PostgresUser), url.QueryEscape(raw.PostgresPassword), raw.PostgresHost,
 			raw.PostgresPort, url.PathEscape(raw.PostgresDatabase)),
-		RuntimeURL: raw.RuntimeURL, AdminRPCTarget: raw.AdminRPCTarget, AIGatewayRPCTarget: raw.AIGatewayRPCTarget,
+		RuntimeURL: raw.RuntimeURL, IAMRPCTarget: raw.IAMRPCTarget, AdminRPCTarget: raw.AdminRPCTarget, AIGatewayRPCTarget: raw.AIGatewayRPCTarget,
 		RuntimeCallerToken: callers["runtime"], InternalAPIToken: raw.InternalAPIToken, ShutdownTimeout: raw.ShutdownTimeout,
 	}, nil
 }

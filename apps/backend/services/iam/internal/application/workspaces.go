@@ -20,6 +20,24 @@ func NewWorkspaceService(store WorkspaceStore, cfg WorkspaceConfig, security Sec
 	return &WorkspaceService{store: store, cfg: cfg, security: security}
 }
 
+// ResolveWorkspaceRole checks the current membership of a product-owned session actor.
+func (s *WorkspaceService) ResolveWorkspaceRole(ctx context.Context, tenantID, workspaceID, userID string) (string, error) {
+	if tenantID == "" || workspaceID == "" || userID == "" {
+		return "", ErrStoreNotActiveMember
+	}
+	member, err := s.store.ActiveMembership(ctx, userID, workspaceID)
+	if errors.Is(err, ErrStoreNotFound) {
+		return "", ErrStoreNotActiveMember
+	}
+	if err != nil {
+		return "", err
+	}
+	if member.TenantID != tenantID || member.WorkspaceID != workspaceID || member.Status != "active" || !domain.ValidMemberRole(member.Role) {
+		return "", ErrStoreNotActiveMember
+	}
+	return member.Role, nil
+}
+
 // ListPublic returns the applyable workspace list as {id,name} only — no member
 // counts, owners, or slugs leak to anonymous callers.
 func (s *WorkspaceService) ListPublic(ctx context.Context) ([]contracts.WorkspaceSummary, error) {

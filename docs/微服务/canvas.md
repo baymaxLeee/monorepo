@@ -40,6 +40,8 @@ Studio 通过 `/api/canvas-server` 访问助手。打开时 `GET /projects/{proj
 
 `/conversations/{id}` 及其子资源每次重新查找有效项目和画布并校验权限。协作者共用历史、模型和审批档位。打开助手读取 Runtime 消息和未解决的交互，活动 Turn 可通过 [SSE 续流](../ADR/chat-stream-resumption.md)。已空闲的页面没有跨设备新消息通知。画布或项目软删除后拒绝访问，画布物理删除时级联移除绑定。此流程不清除 Runtime journal。
 
+[助手续签](../../apps/backend/services/canvas/internal/application/assistant/service.go)用原协作者和画布归属向 IAM 核验工作区角色，再用该角色检查项目权限并解析插件。[权限测试](../../apps/backend/services/canvas/internal/application/assistant/service_test.go)覆盖协作者降权和成员失效。
+
 ## Agent MCP surface
 
 Canvas server 在 `/mcp` 挂载官方 Go MCP SDK 的 Streamable HTTP handler。每次请求只信任 Runtime

@@ -8,5 +8,6 @@ data:
   POSTGRES_PORT: "5432"
   POSTGRES_DATABASE: "chat"
   RUNTIME_SERVICE_URL: "http://runtime:8015"
+  IAM_RPC_TARGET: "iam:9002"
   ADMIN_RPC_TARGET: "admin:9001"
   AI_GATEWAY_RPC_TARGET: "ai-gateway:9017"

@@ -12,6 +12,7 @@ import (
 
 	"github.com/example/monorepo/iam/internal/api/http/middleware"
 	"github.com/example/monorepo/iam/internal/api/http/router"
+	"github.com/example/monorepo/iam/internal/api/rpc"
 	"github.com/example/monorepo/iam/internal/application"
 	"github.com/example/monorepo/iam/internal/bootstrap/config"
 	"github.com/example/monorepo/iam/internal/infrastructure/persistence/repositories"
@@ -93,5 +94,5 @@ func RunServer(ctx context.Context) error {
 		IsNotFound: func(err error) bool { return errors.Is(err, repositories.ErrNotFound) },
 	})
 	server := &http.Server{Addr: ":" + cfg.Port, Handler: handler, ReadHeaderTimeout: 5 * time.Second}
-	return (lifecycle.Host{HTTP: server, ShutdownTimeout: 5 * time.Second}).Run(ctx)
+	return (lifecycle.Host{HTTP: server, RPC: rpc.NewServer(cfg.InternalServiceTokens, workspace), RPCAddr: ":" + cfg.RPCPort, ShutdownTimeout: 5 * time.Second}).Run(ctx)
 }

@@ -210,6 +210,8 @@ services:
     environment:
       <<: *iam-database-env
       PORT: "8002"
+      RPC_PORT: "9002"
+      INTERNAL_SERVICE_TOKENS: '{"canvas":"${CANVAS_INTERNAL_API_TOKEN:?CANVAS_INTERNAL_API_TOKEN is required}","chat":"${CHAT_INTERNAL_API_TOKEN:?CHAT_INTERNAL_API_TOKEN is required}"}'
       ACCESS_TOKEN_SECRET: ${ACCESS_TOKEN_SECRET:?ACCESS_TOKEN_SECRET is required}
       ACCESS_TOKEN_TTL: "5m"
       REFRESH_TOKEN_TTL: "720h"
@@ -390,6 +392,7 @@ services:
       OTEL_SERVICE_NAME: canvas
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+      IAM_RPC_TARGET: iam:9002
       ADMIN_RPC_TARGET: admin:9001
       AI_GATEWAY_RPC_TARGET: ai-gateway:9017
       STORAGE_RPC_TARGET: storage:9013
@@ -421,6 +424,7 @@ services:
       OTEL_SERVICE_NAME: canvas-worker
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+      IAM_RPC_TARGET: iam:9002
       ADMIN_RPC_TARGET: admin:9001
       AI_GATEWAY_RPC_TARGET: ai-gateway:9017
       STORAGE_RPC_TARGET: storage:9013
@@ -457,6 +461,7 @@ services:
       POSTGRES_PASSWORD: ${CHAT_POSTGRES_PASSWORD:?CHAT_POSTGRES_PASSWORD is required}
       POSTGRES_DATABASE: chat
       RUNTIME_SERVICE_URL: http://runtime:8015
+      IAM_RPC_TARGET: iam:9002
       ADMIN_RPC_TARGET: admin:9001
       AI_GATEWAY_RPC_TARGET: ai-gateway:9017
       INTERNAL_API_TOKEN: ${CHAT_INTERNAL_API_TOKEN:?CHAT_INTERNAL_API_TOKEN is required}

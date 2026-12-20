@@ -104,7 +104,7 @@ root 与 child 在 spawn 时继承有效 authorization policy、sandbox profile 
 
 执行审批独立于 Bash 或其他工具卡。根会话唯一的递归 child observer 持续读取 source journal/UIMessage stream，并把主、子 Agent 的 open execution Interaction 汇集到 composer 编辑区上方。存在审批时替换 todos，全部结算后恢复原计划；工具卡只展示等待/完成状态，不重复提供审批表单。`ask_user` 仍只属于 root Session 的语义问答，不进入执行审批队列。
 
-审批卡展示发起 Agent、请求原因、操作内容、可选规则与准确授权范围。所有提交复用现有 `InteractionResponse`，以 `{sourceSessionId, interactionId, subjectRevision}` 定位。Cloud 与 Desktop 共用一张卡，每次呈现一个请求。新到请求进入等待队列。当前项成功提交或由其他客户端结算后，接续最近到达且仍待批的请求。提交失败保留当前项供重试，刷新依据持久投影恢复。订阅生命周期不依赖虚拟列表中的子卡片。
+审批卡展示发起 Agent、请求原因、操作内容、可选规则与准确授权范围。所有提交复用现有 `InteractionResponse`，以 `{sourceSessionId, interactionId, subjectRevision}` 定位。Cloud 与 Desktop 共用一张卡，每次呈现一个请求。新到请求进入等待队列。当前项成功提交或由其他客户端结算后，接续最近到达且仍待批的请求。提交失败保留当前项供重试。已过期的响应只能移除对应绑定，云端页面按[活动流恢复](chat-stream-resumption.md)同步最新状态。订阅生命周期不依赖虚拟列表中的子卡片。
 
 只有用户明确选择 `approve-execpolicy-amendment` 才产生共享命令规则。有服务端提案时，默认按钮只批准当前 Call。用户从下拉菜单预览完整 argv 前缀后，可选择“允许类似命令”，供当前及后续创建的同一会话树成员使用。Bash 的 `prefix_rule` 是建议，Runtime 核验其能允许全部已解析命令、不含动态展开且不与现有显式策略冲突后采用；没有有效建议时，根据 prompt/allow 裁决选择当前命令的完整 argv，冻结为 `proposedExecPolicyAmendment`。显式 prompt/deny 规则不会被自动提案绕过。响应只能批准该服务端提案，不能提交更宽的前缀。后续 Call 仍经过 exec policy、mandatory deny、当前执行环境和冻结计划校验；所有命令片段匹配规则时才可按前缀授权执行；存在强制读拒绝时，前缀授权完整保留原权限，只有经本次审查的显式升级才可扩大写范围。规则生效前已经打开的审批继续按原 interaction ID 等待用户决定。
 

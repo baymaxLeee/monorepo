@@ -10,3 +10,6 @@ spec:
     - name: http
       port: 8002
       targetPort: http
+    - name: rpc
+      port: 9002
+      targetPort: rpc

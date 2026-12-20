@@ -25,6 +25,7 @@ services:
     root: apps/backend/services/iam
     runtime: go
     port: 8002
+    rpcPort: 9002
     publicRoutes:
       - /api/iam-server/*
     bindings: {}
@@ -68,6 +69,7 @@ services:
     publicRoutes:
       - /api/chat-server/*
     bindings:
+      iam: [rpc]
       admin: [rpc]
       runtime: [http]
       ai-gateway: [rpc]
@@ -148,6 +150,7 @@ services:
     publicRoutes:
       - /api/canvas-server/*
     bindings:
+      iam: [rpc]
       runtime: [http]
       admin: [rpc]
       storage: [rpc]

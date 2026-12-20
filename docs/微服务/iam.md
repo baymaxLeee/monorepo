@@ -8,6 +8,8 @@ refresh token、会话与用户偏好；Gateway 负责公共请求验证，业�
 切换也由 IAM 提供。完整路由以
 [router](../../apps/backend/services/iam/internal/api/http/router/router.go) 为准。
 
+[成员查询 RPC](../../apps/backend/services/iam/internal/api/rpc/server.go)只允许 Chat 和 Canvas 在[会话续签](../ADR/identity-and-configuration.md#身份边界)时查询当前工作区角色。部署时先为 IAM 注入两个产品的调用凭据并启用内部 RPC 端口，再更新产品服务的 `IAM_RPC_TARGET`。登录和种子初始化不参与续签。
+
 [应用端口](../../apps/backend/services/iam/internal/application/store.go)按认证、角色、工作区和初始化拆分。
 各用例只接收自己需要的事务能力，业务写入与对应的审计写入共享事务。HTTP 层解析请求元数据。
 

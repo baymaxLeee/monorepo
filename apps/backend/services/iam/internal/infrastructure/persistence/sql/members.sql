@@ -23,6 +23,7 @@ WHERE m.user_id=$1 ORDER BY m.created_at;
 -- name: ActiveMembership :one
 SELECT w.tenant_id,m.workspace_id,w.name AS workspace_name,m.role,m.status
 FROM workspace_members m JOIN workspaces w ON w.id=m.workspace_id
+JOIN users u ON u.id=m.user_id AND u.disabled_at IS NULL
 WHERE m.user_id=$1 AND m.workspace_id=$2 AND m.status='active';
 
 -- name: ListWorkspaceMembers :many

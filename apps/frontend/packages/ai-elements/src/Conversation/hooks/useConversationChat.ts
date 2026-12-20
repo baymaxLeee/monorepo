@@ -300,6 +300,12 @@ export function useConversationChat(id: string) {
               setHistoryReady(true);
               setActiveRunId(next.active_run_id);
               setDetail(chatDetail(next));
+              // A replacement can finish before the parked stream's final read.
+              // Its terminal message supersedes the old approval card.
+              if (!next.active_run_id && finishReason === "tool-calls" && messages.at(-1)?.id === message.id) {
+                chat.messages = messages;
+                return;
+              }
               // Successful streams already own the rendered messages. Refresh
               // admission/binding state without replaying their durable history.
               if (next.active_run_id && next.active_run_id !== finished.at(-1)?.id) {
@@ -331,14 +337,26 @@ export function useConversationChat(id: string) {
 
   const bindings = detail?.id === id ? detail.bindings : undefined;
 
+  // The SDK stays ready until the resume GET returns. A settings change and
+  // a late approval response can both arrive during that same request.
+  const resumingChatRef = useRef<Chat<ChatUIMessage> | null>(null);
   const resumeIfIdle = useCallback(async () => {
-    if (connectedChatRef.current !== chat || stoppingChatRef.current === chat || isRunning(chat.status)) return;
+    if (
+      connectedChatRef.current !== chat ||
+      stoppingChatRef.current === chat ||
+      resumingChatRef.current === chat ||
+      isRunning(chat.status)
+    )
+      return;
+    resumingChatRef.current = chat;
     try {
       setStreamProbe(null);
       probeDelayRef.current = 2000;
       await chat.resumeStream();
     } catch (error) {
       if (connectedChatRef.current === chat) setIssue({ kind: "connection", message: getErrorMessage(error) });
+    } finally {
+      if (resumingChatRef.current === chat) resumingChatRef.current = null;
     }
   }, [chat]);
 
@@ -355,14 +373,23 @@ export function useConversationChat(id: string) {
               },
         );
       try {
-        const response = await api.respondToConversationInteraction(id, command.interactionId, {
-          source_session_id: command.sourceSessionId,
-          subject_revision: command.subjectRevision,
-          idempotency_key: command.idempotencyKey,
-          value: command.value,
-        });
+        const response = await api.respondToConversationInteraction(
+          id,
+          command.interactionId,
+          {
+            source_session_id: command.sourceSessionId,
+            subject_revision: command.subjectRevision,
+            idempotency_key: command.idempotencyKey,
+            value: command.value,
+          },
+          { skipErrorNotify: true },
+        );
         if (connectedChatRef.current !== chat) return false;
         retireBinding();
+        if (response.outcome === "stale") {
+          void resumeIfIdle();
+          return false;
+        }
         if (response.outcome !== "applied" && response.outcome !== "refused") {
           setIssue({ kind: "history", message: `Runtime 未接受响应（${response.outcome}），请重新同步。` });
           return false;
@@ -371,7 +398,11 @@ export function useConversationChat(id: string) {
         return true;
       } catch (error) {
         if (connectedChatRef.current === chat) {
-          if (error instanceof Error && "code" in error && error.code === "interaction_response_stale") retireBinding();
+          if (error instanceof Error && "code" in error && error.code === "interaction_response_stale") {
+            retireBinding();
+            void resumeIfIdle();
+            return false;
+          }
           setIssue({ kind: "connection", message: getErrorMessage(error) });
         }
         return false;

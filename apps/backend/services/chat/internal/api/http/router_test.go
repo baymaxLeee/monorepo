@@ -141,6 +141,10 @@ func (stub *runtimeStub) Do(_ context.Context, request sessionhost.RuntimeReques
 
 type capabilityResolverStub struct{}
 
+func (capabilityResolverStub) ResolveWorkspaceRole(context.Context, application.AuthContext) (string, error) {
+	return "member", nil
+}
+
 func (capabilityResolverStub) ResolveTurn(context.Context, application.AuthContext, *string, []application.ConversationPluginSelection) (application.TurnCapabilities, error) {
 	return application.TurnCapabilities{}, nil
 }
@@ -706,5 +710,55 @@ func TestReadConversationHistoryPage(t *testing.T) {
 	handler.ServeHTTP(invalid, scopedRequest(http.MethodGet, "/conversations?cursor=broken", nil))
 	if invalid.Code != http.StatusBadRequest {
 		t.Fatalf("invalid list cursor status %d", invalid.Code)
+	}
+}
+
+type recoveryResolver struct {
+	capabilityResolverStub
+	role  string
+	calls int
+}
+
+func (r *recoveryResolver) ResolveWorkspaceRole(_ context.Context, scope application.AuthContext) (string, error) {
+	if scope != (application.AuthContext{UserID: "user", TenantID: "tenant", WorkspaceID: "workspace"}) {
+		return "", errors.New("wrong session owner")
+	}
+	if r.role == "" {
+		return "", &sessionhost.Error{Status: 403, Code: "capability_forbidden"}
+	}
+	return r.role, nil
+}
+
+func (r *recoveryResolver) ResolveTurn(_ context.Context, scope application.AuthContext, _ *string, _ []application.ConversationPluginSelection) (application.TurnCapabilities, error) {
+	r.calls++
+	if scope.WorkspaceRole == "" || scope.WorkspaceRole != r.role {
+		return application.TurnCapabilities{}, errors.New("workspace role is required")
+	}
+	return application.TurnCapabilities{Memories: []application.UserMemory{}}, nil
+}
+
+func TestParkedTurnRenewsOwnerRoleAndContext(t *testing.T) {
+	repo := repositoryStub{conversation: application.Conversation{RuntimeSessionID: "session", UserID: "user", TenantID: "tenant", WorkspaceID: "workspace"}, memories: []application.UserMemory{{ID: "memory"}}}
+	resolver := &recoveryResolver{}
+	host := sessionhost.Host{Capabilities: resolver}
+	handler := New(application.NewService(repo, host, resolver), host, "runtime-test")
+	for _, role := range []string{"workspace_admin", "member", ""} {
+		resolver.role = role
+		req := httptest.NewRequest(http.MethodPost, "/internal/sessions/session/capabilities", strings.NewReader(`{"provider_id":"provider"}`))
+		req.Header.Set("X-Caller-Service", "runtime")
+		req.Header.Set("X-Internal-Token", "runtime-test")
+		req.Header.Set("X-Auth-Workspace-Role", "workspace_admin")
+		out := httptest.NewRecorder()
+		handler.ServeHTTP(out, req)
+		if role == "" {
+			if out.Code != 403 || resolver.calls != 2 {
+				t.Fatalf("revoked membership: status=%d resolutions=%d", out.Code, resolver.calls)
+			}
+			continue
+		}
+		var result application.TurnCapabilities
+		if out.Code != 200 || json.Unmarshal(out.Body.Bytes(), &result) != nil || !reflect.DeepEqual(result.Memories, repo.memories) {
+			t.Fatalf("role %q: %d %s", role, out.Code, out.Body)
+		}
 	}
 }

@@ -61,6 +61,7 @@ type RoleTx interface {
 }
 
 type WorkspaceStore interface {
+	ActiveMembership(context.Context, string, string) (MembershipRow, error)
 	AuditWriter
 	WithinWorkspace(context.Context, func(WorkspaceTx) error) error
 	ListWorkspaces(context.Context) ([]Workspace, error)

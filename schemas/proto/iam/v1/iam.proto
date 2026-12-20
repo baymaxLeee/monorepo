@@ -1,0 +1,20 @@
+syntax = "proto3";
+
+package iam.v1;
+
+import "common/v1/context.proto";
+
+option go_package = "github.com/example/monorepo/inner-api-go/gen/iam/v1;iamv1";
+
+service MembershipService {
+  // Revalidate the product-owned actor before renewing a session capability.
+  rpc ResolveWorkspaceRole(ResolveWorkspaceRoleRequest) returns (ResolveWorkspaceRoleResponse);
+}
+
+message ResolveWorkspaceRoleRequest {
+  common.v1.ActorContext actor = 1;
+}
+
+message ResolveWorkspaceRoleResponse {
+  string workspace_role = 1;
+}

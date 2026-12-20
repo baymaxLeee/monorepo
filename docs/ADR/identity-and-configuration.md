@@ -37,6 +37,8 @@ Runtime 只校验 workload caller、Session/Turn 关联及 capability 的 audien
 attempt binding；它的 API、数据库、恢复 envelope 和 plugin context 不接收或持久化产品身份，也不承担
 上层租户隔离。Chat 到 Runtime 的 HTTP adapter 不转发任何 `X-Auth-*`。
 
+云端会话在缺少用户请求的情况下续签时，[Chat](../../apps/backend/services/chat/internal/application/service.go) 从个人会话映射取得所有者，[Canvas](../../apps/backend/services/canvas/internal/application/assistant/service.go) 从画布绑定和原轮次的协作者取得身份。两个产品通过 [IAM 成员接口](../../schemas/proto/iam/v1/iam.proto) 核验用户在该租户、工作区的当前角色，再执行资源授权和能力解析。IAM 拒绝禁用账号、非活跃成员及作用域不符的请求。核验失败时停止续签，角色不写入恢复快照。[调用方和作用域测试](../../apps/backend/services/iam/internal/api/rpc/server_test.go)覆盖服务身份与成员身份两层校验。
+
 ## Provider、Quota 与 Skill
 
 Provider 凭据在 AI Gateway 加密保存；公开形态脱敏，内部调用经 workload caller

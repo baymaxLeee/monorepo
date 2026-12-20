@@ -27,6 +27,7 @@ func TestLoadSeedDoesNotRequireServerSecrets(t *testing.T) {
 func TestLoadServerDoesNotRequireBootstrapSecrets(t *testing.T) {
 	setDeployedDatabase(t)
 	t.Setenv("ACCESS_TOKEN_SECRET", strings.Repeat("a", 32))
+	t.Setenv("INTERNAL_SERVICE_TOKENS", `{"chat":"test-chat-credential-0123456789012345","canvas":"test-canvas-credential-01234567890123"}`)
 	t.Setenv("SUPER_ADMIN_ACCOUNT", "")
 	t.Setenv("SUPER_ADMIN_EMAIL", "")
 	t.Setenv("SUPER_ADMIN_PASSWORD", "")
@@ -55,5 +56,16 @@ func TestLoadServerRequiresAccessTokenSecretOutsideDevelopment(t *testing.T) {
 	_, err := LoadServer()
 	if err == nil || !strings.Contains(err.Error(), "ACCESS_TOKEN_SECRET") {
 		t.Fatalf("LoadServer() error = %v, want missing access token secret", err)
+	}
+}
+
+func TestServerRequiresBothProductCredentials(t *testing.T) {
+	setDeployedDatabase(t)
+	t.Setenv("ACCESS_TOKEN_SECRET", strings.Repeat("a", 32))
+	for _, tokens := range []string{`{}`, `{"chat":"missing-canvas"}`, `{"chat":"dev-chat-internal-token","canvas":"dev-canvas-internal-token"}`, `{"chat":"test-chat-credential-0123456789012345","canvas":"test-chat-credential-0123456789012345"}`} {
+		t.Setenv("INTERNAL_SERVICE_TOKENS", tokens)
+		if _, err := LoadServer(); err == nil || !strings.Contains(err.Error(), "INTERNAL_SERVICE_TOKENS") {
+			t.Fatalf("invalid caller tokens: %v", err)
+		}
 	}
 }

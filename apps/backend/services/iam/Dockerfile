@@ -15,5 +15,5 @@ RUN --mount=type=cache,id=go-mod-v2,target=/go/pkg/mod \
 FROM gcr.io/distroless/static-debian12
 COPY --from=builder /out/server /server
 COPY --from=builder /out/seed /seed
-EXPOSE 8002
+EXPOSE 8002 9002
 ENTRYPOINT ["/server"]

@@ -14,10 +14,12 @@ import (
 	adminv1 "github.com/example/monorepo/inner-api-go/gen/admin/v1"
 	aigatewayv1 "github.com/example/monorepo/inner-api-go/gen/ai_gateway/v1"
 	commonv1 "github.com/example/monorepo/inner-api-go/gen/common/v1"
+	iamv1 "github.com/example/monorepo/inner-api-go/gen/iam/v1"
 	innerruntime "github.com/example/monorepo/inner-api-go/runtime"
 )
 
 type CapabilityResolver struct {
+	membership                     iamv1.MembershipServiceClient
 	product                        string
 	providers                      aigatewayv1.CapabilityServiceClient
 	settings                       adminv1.ConfigurationServiceClient
@@ -73,12 +75,24 @@ type workspacePluginConfigurationCache struct {
 	sequence uint64
 }
 
-func NewCapabilityResolver(product string, adminConnection, aiGatewayConnection grpc.ClientConnInterface) *CapabilityResolver {
+func NewCapabilityResolver(product string, adminConnection, aiGatewayConnection, iamConnection grpc.ClientConnInterface) *CapabilityResolver {
 	return &CapabilityResolver{product: product,
-		providers: aigatewayv1.NewCapabilityServiceClient(aiGatewayConnection),
-		settings:  adminv1.NewConfigurationServiceClient(adminConnection),
-		plugins:   adminv1.NewAgentPluginServiceClient(adminConnection),
+		membership: iamv1.NewMembershipServiceClient(iamConnection),
+		providers:  aigatewayv1.NewCapabilityServiceClient(aiGatewayConnection),
+		settings:   adminv1.NewConfigurationServiceClient(adminConnection),
+		plugins:    adminv1.NewAgentPluginServiceClient(adminConnection),
 	}
+}
+
+func (resolver *CapabilityResolver) ResolveWorkspaceRole(ctx context.Context, scope AuthContext) (string, error) {
+	result, err := resolver.membership.ResolveWorkspaceRole(ctx, &iamv1.ResolveWorkspaceRoleRequest{Actor: actor(scope)})
+	if err != nil {
+		return "", capabilityRPCError("resolve workspace role", err)
+	}
+	if result.GetWorkspaceRole() == "" {
+		return "", errors.New("IAM returned an empty workspace role")
+	}
+	return result.GetWorkspaceRole(), nil
 }
 
 func (resolver *CapabilityResolver) ResolveTurn(
@@ -124,7 +138,7 @@ func (resolver *CapabilityResolver) ResolveProvider(
 	}
 	response, err := resolver.providers.IssueProviderCapability(ctx, request)
 	if err != nil {
-		return RuntimeProviderCapability{}, adminRPCError("resolve Runtime provider", err)
+		return RuntimeProviderCapability{}, capabilityRPCError("resolve Runtime provider", err)
 	}
 	provider := response.GetProvider()
 	if provider == nil {
@@ -144,13 +158,13 @@ func (resolver *CapabilityResolver) ResolveProvider(
 func (resolver *CapabilityResolver) resolveSkills(ctx context.Context, scope AuthContext) ([]map[string]any, error) {
 	listed, err := resolver.settings.ListSkills(ctx, &adminv1.ListSkillsRequest{Actor: actor(scope)})
 	if err != nil {
-		return nil, adminRPCError("list Runtime skills", err)
+		return nil, capabilityRPCError("list Runtime skills", err)
 	}
 	result := make([]map[string]any, 0, len(listed.GetSkills()))
 	for _, summary := range listed.GetSkills() {
 		response, err := resolver.settings.GetSkill(ctx, &adminv1.GetSkillRequest{Actor: actor(scope), SkillId: summary.GetId()})
 		if err != nil {
-			return nil, adminRPCError("resolve Runtime skill", err)
+			return nil, capabilityRPCError("resolve Runtime skill", err)
 		}
 		skill := response.GetSkill()
 		if skill == nil {
@@ -162,7 +176,7 @@ func (resolver *CapabilityResolver) resolveSkills(ctx context.Context, scope Aut
 				Actor: actor(scope), SkillId: skill.GetId(), Path: path,
 			})
 			if err != nil {
-				return nil, adminRPCError("resolve Runtime skill file", err)
+				return nil, capabilityRPCError("resolve Runtime skill file", err)
 			}
 			file := fileResponse.GetFile()
 			if file == nil {
@@ -271,13 +285,13 @@ func (resolver *CapabilityResolver) resolveConfiguredPlugins(
 		response, resolveErr := resolver.resolvePluginsAtRevision(ctx, scope, selections, configuration.workspaceRevision, configuration.catalogGeneration)
 		if status.Code(resolveErr) != codes.Aborted {
 			if resolveErr != nil {
-				return nil, adminRPCError("resolve Runtime plugins", resolveErr)
+				return nil, capabilityRPCError("resolve Runtime plugins", resolveErr)
 			}
 			return projectPluginSnapshot(response, scope, configuration)
 		}
 		if attempt == 1 {
 			resolver.invalidatePluginConfiguration(scope, configuration)
-			return nil, adminRPCError("resolve Runtime plugins", resolveErr)
+			return nil, capabilityRPCError("resolve Runtime plugins", resolveErr)
 		}
 		configuration, err = resolver.loadPluginConfiguration(ctx, scope, true)
 		if err != nil {
@@ -420,7 +434,7 @@ func (resolver *CapabilityResolver) fetchPluginConfiguration(
 ) {
 	response, err := resolver.plugins.GetAgentPluginRuntimeConfiguration(ctx, &adminv1.GetAgentPluginRuntimeConfigurationRequest{Actor: actor(scope)})
 	if err != nil {
-		err = adminRPCError("load workspace plugin configuration", err)
+		err = capabilityRPCError("load workspace plugin configuration", err)
 	} else if response.GetWorkspaceRevision() < 1 || response.GetCatalogGeneration() < 1 {
 		err = errors.New("admin returned invalid workspace plugin configuration generations")
 	} else {
@@ -506,7 +520,7 @@ func (resolver *CapabilityResolver) evictPluginConfigurationLocked(cache *worksp
 	}
 }
 
-func adminRPCError(operation string, err error) error {
+func capabilityRPCError(operation string, err error) error {
 	if innerruntime.IsWorkloadIdentityError(err) {
 		return &Error{
 			Status:  502,

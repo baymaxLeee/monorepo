@@ -26,6 +26,8 @@ Chat 和 Canvas 在 SSE 正常结束后读取一次会话详情，通过 schema 
 
 断线后若已无活动执行，且详情通过版本、订阅和消息校验，最后一条失败消息与断线前的 assistant 消息 ID 一致并带有 `metadata.notice`，页面恢复已提交消息并按级别展示原因。无法确认该轮提示时保留流式内容，提示用户重新同步。
 
+[切换授权模式](../../apps/frontend/packages/ai-elements/src/Conversation/pages/chat/Chat.tsx)成功后，仍有活动 Turn 且无流订阅的页面通过 GET 恢复。迟到的审批若返回 `interaction_response_stale` 或 `stale`，页面只移除对应绑定并同步，不重发审批或提示连接中断。[会话控制器](../../apps/frontend/packages/ai-elements/src/Conversation/hooks/useConversationChat.ts)让两种操作共用正在建立的订阅。原等待流关闭时，如果同一 Turn 已结束，页面采用已提交的终态消息，避免留下失效的审批卡。[回归测试](../../apps/frontend/packages/ai-elements/src/Conversation/hooks/useConversationChat.test.tsx)覆盖这两种时序。
+
 精确重复 POST 按[准入结果](../../apps/backend/services/runtime/src/infrastructure/persistence/physical.ts)处理。已有执行仍可订阅且本进程有 hub 时接入同一 Run。可订阅但本进程无 hub 时返回 `409 active_run_detached` 和 run headers，客户端转入 GET 探测。已接受的请求没有可订阅执行时返回 `409 run_settled`，客户端读取 journal。
 
 ## 生命周期与故障语义

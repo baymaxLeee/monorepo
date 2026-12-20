@@ -43,7 +43,7 @@ func TestAdminRPCErrorExposesDependencyFailuresWithoutLeakingGRPCDetails(t *test
 	}
 	for _, test := range tests {
 		var applicationError *Error
-		err := adminRPCError("resolve provider", status.Error(test.code, "sensitive upstream detail"))
+		err := capabilityRPCError("resolve provider", status.Error(test.code, "sensitive upstream detail"))
 		if !errors.As(err, &applicationError) {
 			t.Fatalf("%s returned %T, want application error", test.code, err)
 		}
@@ -67,7 +67,7 @@ func TestAdminRPCErrorMapsOnlyWorkloadIdentityFailuresToBadGateway(t *testing.T)
 		}
 
 		var applicationError *Error
-		err := adminRPCError("resolve provider", dependencyError)
+		err := capabilityRPCError("resolve provider", dependencyError)
 		if !errors.As(err, &applicationError) {
 			t.Fatalf("%s returned %T, want application error", code, err)
 		}

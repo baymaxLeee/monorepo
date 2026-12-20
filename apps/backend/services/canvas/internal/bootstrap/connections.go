@@ -10,10 +10,10 @@ import (
 	innerruntime "github.com/example/monorepo/inner-api-go/runtime"
 )
 
-type connections struct{ admin, gateway, storage *grpc.ClientConn }
+type connections struct{ admin, gateway, storage, iam *grpc.ClientConn }
 
 func (c *connections) Close() error {
-	return errors.Join(c.storage.Close(), c.gateway.Close(), c.admin.Close())
+	return errors.Join(c.iam.Close(), c.storage.Close(), c.gateway.Close(), c.admin.Close())
 }
 
 func connectRPC(ctx context.Context, cfg Config) (_ *connections, err error) {
@@ -39,5 +39,10 @@ func connectRPC(ctx context.Context, cfg Config) (_ *connections, err error) {
 	if err != nil {
 		return nil, err
 	}
-	return &connections{adminConnection, gateway, storage}, nil
+	iam, err := innerruntime.DialContext(ctx, cfg.IAMRPCTarget, innerruntime.ClientOptions{Caller: "canvas", Token: cfg.InternalAPIToken, DefaultTimeout: 15 * time.Second})
+	if err != nil {
+		_ = storage.Close()
+		return nil, err
+	}
+	return &connections{admin: adminConnection, gateway: gateway, storage: storage, iam: iam}, nil
 }

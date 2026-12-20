@@ -25,6 +25,8 @@ Turn capability，并透明转发响应流和取消信号。proxy adapter 不向
 有需要时，Chat 从已鉴权的 scope 单独设置 `X-Authenticated-User-ID`。客户端请求头只透传 `Content-Type`、`traceparent` 与 `tracestate`，并始终覆盖调用方传入的
 `X-Caller-Service`、`X-Internal-Token`，避免浏览器输入伪造 workload identity。
 
+[会话续签](../../apps/backend/services/chat/internal/application/service.go)根据就绪会话的映射向 IAM 查询当前成员角色。恢复 Turn 时，与首次提交一样读取该作用域的活跃记忆，供 Runtime 校验恢复摘要。[路由测试](../../apps/backend/services/chat/internal/api/http/router_test.go)覆盖角色变更、成员失效和记忆恢复。
+
 ## 数据与 API
 
 Chat 升级至 `v1.0.0.2` 时移除旧画布主会话标记及相关索引和约束。`v1.0.0.1` 的 UP 和 DOWN 都保留供历史审计与重放。历史画布记录留在原库，只有 `plugin_bindings_source = none` 的个人会话允许查询、修改、分叉、执行与续签。画布从空会话开始，独立绑定见 [Canvas](canvas.md)。

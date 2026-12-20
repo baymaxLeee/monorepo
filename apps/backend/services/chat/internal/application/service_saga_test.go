@@ -103,6 +103,10 @@ func (stub sagaCapabilityResolver) ResolveProvider(
 	return provider, nil
 }
 
+func (sagaCapabilityResolver) ResolveWorkspaceRole(context.Context, AuthContext) (string, error) {
+	panic("unexpected role resolution")
+}
+
 func (sagaCapabilityResolver) ResolveTurn(context.Context, AuthContext, *string, []ConversationPluginSelection) (TurnCapabilities, error) {
 	panic("unexpected Turn capability resolution")
 }

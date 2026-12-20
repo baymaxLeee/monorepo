@@ -50,6 +50,24 @@ func TestPostgresRotationAndMembership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Run("session renewal requires an enabled account in the original workspace", func(t *testing.T) {
+		roles := application.NewWorkspaceService(store, application.WorkspaceConfig{}, securityadapter.Service{})
+		if role, err := roles.ResolveWorkspaceRole(ctx, tenant.ID, space.ID, owner.ID); err != nil || role != "workspace_admin" {
+			t.Fatalf("owner role = %q, %v", role, err)
+		}
+		if _, err := roles.ResolveWorkspaceRole(ctx, application.NewID(), space.ID, owner.ID); !errors.Is(err, application.ErrStoreNotActiveMember) {
+			t.Fatalf("wrong tenant: %v", err)
+		}
+		disabled := owner
+		disabled.ID, disabled.Account, disabled.Email, disabled.EmailNormalized = application.NewID(), application.NewID(), application.NewID(), application.NewID()
+		disabled.DisabledAt = &now
+		if err := store.CreateUserWithMembership(ctx, disabled, "hash", space.ID, space.ID, "member", "active"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := roles.ResolveWorkspaceRole(ctx, tenant.ID, space.ID, disabled.ID); !errors.Is(err, application.ErrStoreNotActiveMember) {
+			t.Fatalf("disabled account: %v", err)
+		}
+	})
 	if err := store.SetMemberRole(ctx, space.ID, owner.ID, "member"); !errors.Is(err, ErrInvariant) {
 		t.Fatalf("owner demotion: %v", err)
 	}

@@ -9,6 +9,7 @@ metadata:
   name: iam-config
 data:
   PORT: "8002"
+  RPC_PORT: "9002"
   ENVIRONMENT: "development"
   POSTGRES_PORT: "5432"
   IAM_POSTGRES_DATABASE: "iam"

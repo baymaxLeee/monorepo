@@ -53,9 +53,14 @@ func Run(ctx context.Context) error {
 		return err
 	}
 	defer aiGatewayConnection.Close()
+	iamConnection, err := innerruntime.DialContext(ctx, config.IAMRPCTarget, innerruntime.ClientOptions{Caller: "chat", Token: config.InternalAPIToken, DefaultTimeout: 30 * time.Second})
+	if err != nil {
+		return err
+	}
+	defer iamConnection.Close()
 	host := sessionhost.Host{
 		Runtime:      sessionhost.NewClient("chat", config.RuntimeURL, config.InternalAPIToken),
-		Capabilities: sessionhost.NewCapabilityResolver("chat", adminConnection, aiGatewayConnection),
+		Capabilities: sessionhost.NewCapabilityResolver("chat", adminConnection, aiGatewayConnection, iamConnection),
 	}
 	service := application.NewService(repository, host, host.Capabilities)
 	defer service.Close()

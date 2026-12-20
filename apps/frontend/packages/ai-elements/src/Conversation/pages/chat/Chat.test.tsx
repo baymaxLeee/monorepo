@@ -506,12 +506,17 @@ test.each([
     if (call === "ask") fireEvent.click(screen.getByRole("radio", { name: /云端/ }));
     fireEvent.click(screen.getByRole("button", { name: button }));
     await waitFor(() =>
-      expect(state.respond).toHaveBeenCalledWith("conversation", "interaction", {
-        source_session_id: "session",
-        subject_revision: 2,
-        idempotency_key: "response-key",
-        value,
-      }),
+      expect(state.respond).toHaveBeenCalledWith(
+        "conversation",
+        "interaction",
+        {
+          source_session_id: "session",
+          subject_revision: 2,
+          idempotency_key: "response-key",
+          value,
+        },
+        { skipErrorNotify: true },
+      ),
     );
     expect(state.resumeStream).toHaveBeenCalledOnce();
     expect(screen.queryByRole("button", { name: button })).toBeNull();
@@ -892,5 +897,16 @@ test("sends one conversation settings request per change while streaming", async
     authorization_mode: "risk-based-approval",
   });
   expect(state.updateModel).toHaveBeenCalledTimes(2);
+  expect(state.sendMessage).not.toHaveBeenCalled();
+});
+
+test.each(["ready", "streaming"] as const)("changing approval mode rejoins only a parked turn (%s)", async (status) => {
+  state.status = status;
+  state.updatePolicy.mockResolvedValue(undefined);
+  await mount();
+  fireEvent.click(screen.getByText("选择授权"));
+  await waitFor(() => expect(state.updatePolicy).toHaveBeenCalledOnce());
+  expect(state.resumeStream).toHaveBeenCalledTimes(status === "ready" ? 1 : 0);
+  expect(state.respond).not.toHaveBeenCalled();
   expect(state.sendMessage).not.toHaveBeenCalled();
 });

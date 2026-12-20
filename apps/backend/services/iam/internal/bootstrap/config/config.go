@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -29,6 +30,8 @@ func (c DatabaseConfig) IsProduction() bool  { return c.Environment == EnvProduc
 func (c DatabaseConfig) IsDevelopment() bool { return c.Environment == EnvDevelopment }
 
 type ServerConfig struct {
+	RPCPort               string
+	InternalServiceTokens map[string]string
 	DatabaseConfig
 	Port                  string
 	AccessTokenSecret     string
@@ -60,6 +63,8 @@ func LoadServer() (ServerConfig, error) {
 		return ServerConfig{}, err
 	}
 	raw, err := envconfig.ParseAs[struct {
+		RPCPort               string        `env:"RPC_PORT" envDefault:"9002"`
+		InternalServiceTokens string        `env:"INTERNAL_SERVICE_TOKENS" envDefault:"{\"chat\":\"dev-chat-internal-token\",\"canvas\":\"dev-canvas-internal-token\"}"`
 		Port                  string        `env:"PORT" envDefault:"8002"`
 		AccessTokenSecret     string        `env:"ACCESS_TOKEN_SECRET" envDefault:"dev-only-change-me"`
 		AccessTokenTTL        time.Duration `env:"ACCESS_TOKEN_TTL" envDefault:"5m"`
@@ -73,12 +78,23 @@ func LoadServer() (ServerConfig, error) {
 	if err != nil {
 		return ServerConfig{}, fmt.Errorf("parse server environment: %w", err)
 	}
-	cfg := ServerConfig{DatabaseConfig: database, Port: raw.Port, AccessTokenSecret: raw.AccessTokenSecret,
+	cfg := ServerConfig{DatabaseConfig: database, RPCPort: raw.RPCPort, Port: raw.Port, AccessTokenSecret: raw.AccessTokenSecret,
 		AccessTokenTTL: raw.AccessTokenTTL, RefreshTokenTTL: raw.RefreshTokenTTL,
 		RefreshCookieName: raw.RefreshCookieName, RefreshCookieSecure: raw.RefreshCookieSecure,
 		RefreshCookieSameSite: raw.RefreshCookieSameSite, RefreshCookieDomain: raw.RefreshCookieDomain,
 		GuestWorkspaceID: raw.GuestWorkspaceID}
 	var missing []string
+	tokens := map[string]string{}
+	if err := json.Unmarshal([]byte(raw.InternalServiceTokens), &tokens); err != nil || len(tokens) != 2 || tokens["chat"] == "" || tokens["canvas"] == "" || tokens["chat"] == tokens["canvas"] {
+		return ServerConfig{}, fmt.Errorf("INTERNAL_SERVICE_TOKENS must define distinct chat and canvas credentials")
+	}
+	for _, token := range tokens {
+		if !cfg.IsDevelopment() && (len(token) < 32 || strings.HasPrefix(token, "dev-")) {
+			missing = append(missing, "INTERNAL_SERVICE_TOKENS")
+			break
+		}
+	}
+	cfg.InternalServiceTokens = tokens
 	if cfg.AccessTokenTTL <= 0 || cfg.RefreshTokenTTL <= 0 {
 		return ServerConfig{}, fmt.Errorf("token TTLs must be positive")
 	}

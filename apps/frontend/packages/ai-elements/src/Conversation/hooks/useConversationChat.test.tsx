@@ -1089,12 +1089,17 @@ test("a live approval hydrates its binding and submits without reconnecting the 
   const binding = controller.bindingsFor("assistant", "bash")[0]!;
   mocks.respond.mockResolvedValueOnce({ outcome: "applied" });
   await act(() => controller.submit(binding, { optionId: "accept" }));
-  expect(mocks.respond).toHaveBeenCalledWith("one", "network", {
-    source_session_id: "8f3dd6be-99dd-4f34-b3e7-0f3ddb7ee299",
-    subject_revision: 1,
-    idempotency_key: "respond",
-    value: { optionId: "accept" },
-  });
+  expect(mocks.respond).toHaveBeenCalledWith(
+    "one",
+    "network",
+    {
+      source_session_id: "8f3dd6be-99dd-4f34-b3e7-0f3ddb7ee299",
+      subject_revision: 1,
+      idempotency_key: "respond",
+      value: { optionId: "accept" },
+    },
+    { skipErrorNotify: true },
+  );
   expect(mocks.reconnect).not.toHaveBeenCalled();
   await act(async () => {
     mocks.controller!.close();
@@ -1221,13 +1226,19 @@ test.each(["stale", "conflict", "refused"] as const)(
     const controller = view.result.current.interactionController;
     const binding = controller.bindingsFor("assistant", "tool")[0]!;
     await act(() => controller.submit(binding, { optionId: binding.approvalOptions!.declineOptionId }));
-    expect(mocks.respond).toHaveBeenCalledWith("one", "permission", {
-      source_session_id: "session",
-      subject_revision: 3,
-      idempotency_key: "respond",
-      value: { optionId: "no" },
-    });
-    expect(mocks.reconnect).toHaveBeenCalledTimes(outcome === "refused" ? 1 : 0);
+    expect(mocks.respond).toHaveBeenCalledWith(
+      "one",
+      "permission",
+      {
+        source_session_id: "session",
+        subject_revision: 3,
+        idempotency_key: "respond",
+        value: { optionId: "no" },
+      },
+      { skipErrorNotify: true },
+    );
+    expect(view.result.current.issue).toBeNull();
+    expect(mocks.reconnect).toHaveBeenCalledTimes(1);
     expect(await controller.submit(binding, { optionId: "no" })).toBe(false);
   },
 );
@@ -1587,4 +1598,89 @@ test("a missing product fails before any session request", () => {
   mocks.fetch.mockClear();
   expect(() => renderHook(() => useConversationChat("one"))).toThrow("Missing conversation product provider");
   expect(mocks.fetch).not.toHaveBeenCalled();
+});
+
+test("a late approval shares the mode switch resume and idle restores the settled journal", async () => {
+  mocks.fetch.mockResolvedValueOnce({
+    id: "one",
+    revision: 3,
+    active_run_id: "turn",
+    messages: [],
+    interaction_bindings: [
+      {
+        source_session_id: "session",
+        assistant_message_id: "turn",
+        tool_call_id: "open",
+        interaction_id: "approval",
+        subject_revision: 1,
+        idempotency_key: "reply",
+        status: "open",
+        request: { kind: "approval", prompt: "Open?" },
+      },
+    ],
+  });
+  const view = await mount();
+  const controller = view.result.current.interactionController;
+  const approval = controller.bindingsFor("turn", "open")[0]!;
+  const resume = Promise.withResolvers<void>();
+  mocks.reconnect.mockImplementation(async () => {
+    await resume.promise;
+    await mocks.transportFetch!("/stream", { method: "GET" });
+    return null;
+  });
+  mocks.respond.mockRejectedValueOnce(Object.assign(new Error("stale"), { code: "interaction_response_stale" }));
+  mocks.auth.mockResolvedValueOnce(new Response(null, { status: 204, headers: { "x-agent-run-state": "idle" } }));
+  mocks.fetch.mockResolvedValueOnce({
+    id: "one",
+    revision: 5,
+    active_run_id: null,
+    interaction_bindings: [],
+    messages: [{ id: "turn", role: "assistant", content: { parts: [{ type: "text", text: "continued" }] } }],
+  });
+  await act(async () => {
+    void view.result.current.resumeIfIdle();
+    expect(await controller.submit(approval, { optionId: "yes" })).toBe(false);
+  });
+  expect(controller.canSubmit(approval)).toBe(false);
+  expect(view.result.current.issue).toBeNull();
+  expect(mocks.reconnect).toHaveBeenCalledOnce();
+  await act(async () => {
+    resume.resolve();
+  });
+  await waitFor(() => expect(view.result.current.activeRunId).toBeNull());
+  expect(view.result.current.chat.messages.at(-1)?.parts).toEqual([{ type: "text", text: "continued" }]);
+  expect(mocks.respond).toHaveBeenCalledOnce();
+  expect(mocks.send).not.toHaveBeenCalled();
+});
+
+test("a replacement that finishes before the waiting stream closes replaces the obsolete tool card", async () => {
+  const view = await mount();
+  const chat = view.result.current.chat;
+  let sent!: Promise<void>;
+  await act(async () => {
+    sent = chat.sendMessage({ text: "open" });
+  });
+  await chunk({ type: "start", messageId: "turn" });
+  await chunk({ type: "tool-input-available", toolCallId: "call", toolName: "browser__open", input: {} });
+  await chunk({ type: "tool-approval-request", toolCallId: "call", approvalId: "approval" });
+  await chunk({
+    type: "finish",
+    finishReason: "tool-calls",
+    messageMetadata: { runId: "turn", providerId: "provider", model: "model", status: "streaming", historyRevision: 3 },
+  });
+  mocks.fetch.mockResolvedValueOnce({
+    id: "one",
+    revision: 5,
+    active_run_id: null,
+    interaction_bindings: [],
+    messages: [
+      { id: "turn", role: "assistant", status: "ok", content: { parts: [{ type: "text", text: "continued" }] } },
+    ],
+  });
+  await act(async () => {
+    mocks.controller!.close();
+    await sent;
+  });
+  expect(chat.messages.at(-1)?.parts).toEqual([{ type: "text", text: "continued" }]);
+  expect(mocks.reconnect).not.toHaveBeenCalled();
 });

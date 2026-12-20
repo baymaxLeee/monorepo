@@ -13,7 +13,7 @@ import (
 )
 
 type titleRepositoryStub struct {
-	application.Repository
+	repositoryStub
 	conversation application.Conversation
 	activity     []time.Time
 }

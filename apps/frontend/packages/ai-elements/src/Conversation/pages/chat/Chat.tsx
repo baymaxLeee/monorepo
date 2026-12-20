@@ -164,8 +164,9 @@ export function ChatSession({
   const updateAuthorizationMode = useCallback(
     async (authorizationMode: AuthorizationMode) => {
       await api.updateConversationAuthorizationMode(id, { authorization_mode: authorizationMode });
+      if (activeRunId) void resumeIfIdle();
     },
-    [id],
+    [api, id, activeRunId, resumeIfIdle],
   );
   useEffect(() => {
     if (

@@ -60,6 +60,7 @@ type TurnCapabilities struct {
 }
 
 type TurnCapabilityResolver interface {
+	ResolveWorkspaceRole(context.Context, AuthContext) (string, error)
 	ResolveTurn(context.Context, AuthContext, *string, []ConversationPluginSelection) (TurnCapabilities, error)
 	ResolveProvider(context.Context, AuthContext, *string) (RuntimeProviderCapability, error)
 	ResolvePlugins(context.Context, AuthContext, []ConversationPluginSelection) (map[string]any, error)
