@@ -15,8 +15,9 @@ export function createWorkflowManifest({
     name,
     tool({
       description: [
-        "Run one async JavaScript body. Use for two or more independent reads, filtering, or a predictable sequence of authorized actions. Call a single tool directly.",
-        "Use await tools.<exact_name>(input) with full catalog names, including namespace__action. Use tools[name] for names containing hyphens. You may combine active sources. Find available tools and signatures with await search({query, limit?}) and read .results. Each call returns its data directly.",
+        "Run an async JavaScript body for two or more independent reads, filtering, or a predictable sequence of authorized actions. Prefer a direct call for one step.",
+        "Use await tools.<exact_name>(input) or await tools[name](input) with full names including namespace__action. Each call returns its data directly.",
+        "Inside a program, (await tools.tool_search({query})).tools lists only callable methods with name and signature in description. Use top-level tool_search for direct calls.",
         "Await every tool call. Use Promise.all only for independent reads. Each action follows its normal authorization. Stop for ambiguity or unexpected state. Check completed actions before retrying.",
         "QuickJS supports ECMAScript and JSON. URL, fetch, process, require, filesystem, eval and dynamic Function are not available. Return compact JSON.",
       ].join(" "),

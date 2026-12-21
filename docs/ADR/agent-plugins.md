@@ -85,8 +85,10 @@
 ```mermaid
 flowchart TD
   A[构建目标与宿主授权] --> B[选择一次并冻结本轮候选包]
-  B --> C[load_plugin 显示候选包简介]
-  C --> D[成功回执提供说明、工具名和技能索引]
+  B --> C[系统指令列出获准插件的 ID 和加载方式]
+  C --> D[load_plugin 成功回执提供说明、工具名和技能索引]
+  C --> K[显式选择技能时所属包已激活]
+  K --> G
   D --> E[load_skill 加载选定指南]
   E --> F[read_skill_file 读取该指南的参考文件]
   D --> G[tool_search 发现具体工具或命令]
@@ -95,7 +97,9 @@ flowchart TD
   I --> J[执行尝试结束后逆序释放句柄]
 ```
 
-[PluginManager](../../packages/agent-product/src/plugin-manager.ts)为每次执行尝试建立一个作用域。初始只展示插件 ID 和简介，显式选取的技能可直接激活所属包。用户任务需要多个包时，模型可依次调用 `load_plugin`。选择自结果提交后生效，不会扩大同一步其他调用的权限。加载插件不会读取指南正文到模型上下文，也不会启动程序。工作区技能与已选包共用 `load_skill`。宿主在第一次模型请求前核对所有声明和端口绑定，缺少必需的适配器或工具重名时拒绝继续。
+[PluginManager](../../packages/agent-product/src/plugin-manager.ts)为每次执行尝试建立一个作用域。[插件发现](../../packages/runtime-core/src/tools/discovery/load-plugin.ts)从同一份授权目录生成 `load_plugin` 和系统指令中的 `<available_plugins>`。模型首次选择工具前就能看到每个插件的准确调用方式。插件简介只放在工具声明里，避免把外部描述当作系统指令。显式选择技能时，系统指令标明所属包在本轮开始时已激活，省略该包的加载示例。没有候选包时省略整个段落和加载工具。见[云端目录测试](../../apps/backend/services/runtime/src/infrastructure/host/tools/catalog.test.ts)和[本机请求测试](../../apps/cli/test/clients.test.ts)。
+
+任务匹配未激活的插件时，模型先按准确 ID 调用 `load_plugin`，等成功回执提交后再按需读取技能或搜索工具。同一步其他调用的权限不变。`tool_search` 只检索当前可见的延迟工具，空结果不能证明缺少插件。搜索工具说明也提示先激活匹配的插件，避免反复更换关键词。加载插件不会读取指南正文到模型上下文，也不会启动程序。工作区技能与已选包共用 `load_skill`。宿主在第一次模型请求前核对所有声明和端口绑定，缺少必需的适配器或工具重名时拒绝继续。
 
 浏览器和桌面插件在激活时提供授权边界、通用安全规则、常用入口和完整工具名目录。具体操作说明随工具声明按需提供，例如浏览器的标签页切换、截图发布和桌面的窗口定位、失效引用处理。按完整工具名搜索只加载该工具。见[浏览器指引](../../packages/agent-plugins/plugins/browser/instructions.ts)和[桌面指引](../../packages/agent-plugins/plugins/desktop/instructions.ts)。
 
@@ -105,7 +109,10 @@ flowchart TD
 
 [内核](../../packages/runtime-core/src/tools/workflow/manifest.ts)提供 Code Mode，默认入口为 `workflow({js})`。[产品目录](../../packages/agent-product/src/catalog.ts)显式挂载[前台工作流工具](../../packages/agent-product/src/tools/workflow.ts)，模型可以在当前轮次直接收到结果。调度与恢复点清理通过签发时的工具策略识别程序，不依赖入口名称。在 `load_plugin` 成功后，程序可以组合本轮已激活的多个插件与默认网页工具。例如 `workflow({js:"return await tools.browser__snapshot()"})`。激活只改变可用目录，入口的参数声明保持稳定。
 
-[工具目录](../../packages/runtime-core/src/tools/discovery/tool-search.ts)同时支持模型的 `tool_search` 和程序内的 `await search({query, limit})`。两者分别按调用方的可见范围筛选，按完整名称精确查询，按 `browser__` 等前缀限定来源。搜索不授予执行权。程序可直接调用已知的完整名称，并发只用于相互独立的读取。
+[工具目录](../../packages/runtime-core/src/tools/discovery/tool-search.ts)按调用方筛选后再排序和截取结果。两处都用 `tool_search`，返回 `tools` 数组，每项含 `name` 和 `description`。带命名空间的完整名称只精确匹配，当前范围找不到就返回空列表。按 `browser__` 等前缀或关键词可查询多项。
+
+- 顶层 `tool_search` 检索供模型直接调用的延迟工具。结果提交后，下一步才加载相应声明。
+- 程序内 `await tools.tool_search({query, limit})` 只查当前程序可调用的方法，`limit` 可省略。说明中含调用签名。查询不产生子调用，也不改变模型下一步的工具列表。已知完整名称可直接调用，并发只用于独立读取。见[搜索与签发测试](../../packages/runtime-core/src/tools/workflow/manifest.test.ts)。
 
 [随包扩展](../../packages/agent-plugins/src/extension.ts)每项工具只声明一次。默认供模型单步使用，`codeMode: "shared"` 允许在程序中复用，`codeMode: "only"` 只供程序使用。程序复用同一份输入定义、执行函数和权限，不能直接调用产物工具、私有数据工具或任意命令。每个子调用都在原模型请求签发的目录内单独核验和审批，拒绝或结果不明时停止。
 
@@ -113,7 +120,7 @@ flowchart TD
 
 [浏览器扩展](../../packages/agent-plugins/plugins/browser/index.ts)的单步操作参数与描述以同版本的 `@agent-browser/sandbox` 目录为基础。选择 `browser@builtin` 后，43 个[浏览器工具](../../packages/agent-plugins/plugins/browser/lib/catalog.ts)通过 `tool_search` 按需发现。浏览器提示词、工具策略、截图和页面内容边界只在扩展内定义。
 
-[浏览器操作](../../packages/agent-plugins/plugins/browser/lib/action.ts)共用一套执行适配。单步工具随 `tool_search` 展开完整说明。程序按需从 `(await search({query:"browser__locate"})).results` 读取方法名、说明和签名。查询不访问页面。
+[浏览器操作](../../packages/agent-plugins/plugins/browser/lib/action.ts)共用一套执行适配。走查页面时先用顶层 `tool_search({"query":"browser__open"})` 发现入口，直接打开页面并确认能访问目标，再组合连续操作。程序可用 `(await tools.tool_search({query:"browser__locate"})).tools` 查询定位方法。打开页面、发布截图和固定等待都只能单步调用。误用时程序停止，说明调用方式和已完成的动作，模型先核对页面再继续。见[程序测试](../../packages/agent-plugins/plugins/browser/test/program.test.ts)。
 
 [交互等待](../../packages/agent-plugins/plugins/browser/lib/interaction.ts)由单步工具和程序共用。点击、双击、悬停、拖动、输入、选择和勾选先查目标，拒绝多义选择器。等控件可见、可用，可编辑字段还要解除只读。勾选和取消勾选允许操作隐藏的复选框。悬停、拖动和双击比对连续的边界框。单击由原生工具在发出输入前检查位置和遮挡。只有固定版本明确返回尚未投递的遮挡或禁用错误才会继续等。投递不明、观察失败或取消都停止，禁止重发。`tools.browser__locate` 按已知角色和完整名称定位唯一控件，可限定容器。如果紧接的操作在投递前发现引用失效，可在同一网址、同一范围内重新定位一次。匹配不唯一、网址改变、已尝试投递或只提供裸引用时停止。
 
@@ -125,7 +132,7 @@ flowchart TD
 
 [批量读取](../../packages/agent-plugins/plugins/browser/lib/reads.ts)在一个浏览器请求里按序执行固定只读命令。模型只能指定选择器和要读取的字段。批量核对表单用 `value` 读取当前输入值，`checked` 读取勾选状态。逐条核对位置和结构，仅返回选定字段，缺失或多义目标对应 `null`。不开放原始批命令。程序内的读取结果统一沿用程序返回的内容边界。区域快照可指定 `selector`。同一范围先取 `full: true` 再取 `delta: true`，[结果](../../packages/agent-plugins/plugins/browser/lib/snapshot.ts)区分全量、差异和无变化。只有完整视图提供全量引用。差异的 `snapshot` 只含新行，删除位置和数量见 `treeChange`。基线变化时按浏览器返回的全量结果重建。
 
-`browser__open` 和 `browser__open_isolated` 默认返回页面观察，模型从 `observation.snapshot` 取得控件和引用。[模型输出](../../packages/agent-plugins/plugins/browser/lib/catalog.ts)保留不可信内容边界。仅需导航时可传 `observe: false`。场景示例随 Skill 加载，打开页面不会注入示例或报告规范。见[页面边界测试](../../packages/agent-plugins/plugins/browser/test/extension.test.ts)。
+`browser__open` 和 `browser__open_isolated` 默认返回页面观察，模型从 `observation.snapshot` 取得控件和引用。[模型输出](../../packages/agent-plugins/plugins/browser/lib/catalog.ts)保留不可信内容边界。仅需导航时可传 `observe: false`。[扩展](../../packages/agent-plugins/plugins/browser/lib/browser.ts)按实际连接和窗口状态返回 `browserContext`。个人 Chrome 为 `chrome`，可见的临时窗口为 `temporary`，无头浏览器为 `headless`。见[页面边界测试](../../packages/agent-plugins/plugins/browser/test/extension.test.ts)。
 
 模型根据本轮授权和初始观察生成程序，循环内逐个查找唯一匹配，按现场变化分支并验证最终结果。`tools.browser__locate` 只接受确切的角色和名称字符串。标签随状态变化时，在程序内筛选 `inspect_view` 返回的控件。直接向定位参数传正则会在点击前失败。
 
@@ -167,7 +174,7 @@ flowchart LR
     Catalog --> Program[通用 Code Mode]
     Program -->|逐项请求已获准的工具| Policy
     Desktop -->|子调用结果| Program
-    Browser -->|不可信页面观察| Model
+    Browser -->|窗口类型与不可信页面观察| Model
     Browser -->|页面语言、控件和布局样式| Program
     Program -->|本次程序的结果| Model
     Browser -->|截图原始字节| HostFiles[宿主工作区]
@@ -219,7 +226,7 @@ flowchart LR
 
 已知操作会延迟开页时，在同一浏览器程序中先记下标签 ID，操作后用 `tools.browser__wait_for_new_tab({previous, timeoutMs})` 等待唯一新页，超时停止，禁止重放操作。个人 Chrome 按明确等待时间延长来源匹配窗口。临时浏览器沿用控制器原生的开页行为。需要将新标签信息交给模型时，程序显式返回本次观察到的标签。见[标签隔离测试](../../packages/agent-plugins/plugins/browser/lib/tabs.test.ts)和[真实 Chrome 回归测试](../../packages/runtime-local/test/chrome.test.ts)。
 
-本机对打开和切换的目标标签设置 `tab keep live`，让窗口最小化后动画帧仍可推进。页面会报告可见和聚焦，后台渲染会消耗额外资源。[云端](../../apps/backend/services/runtime/src/infrastructure/host/adapters/cloud-sandbox.ts)使用沙箱内无头 Chromium，网络受[出口策略](../微服务/sandbox.md)约束。云端不连接个人 Chrome。内网访问和人工登录取决于实际执行环境。
+本机对打开和切换的目标标签设置 `tab keep live`，让窗口最小化后动画帧仍可推进。页面会报告可见和聚焦，后台渲染会消耗额外资源。[云端](../../apps/backend/services/runtime/src/infrastructure/host/adapters/cloud-sandbox.ts)使用沙箱内无头 Chromium，网络受[出口策略](../微服务/sandbox.md)约束。云端不连接个人 Chrome。[插件指令](../../packages/agent-plugins/plugins/browser/instructions.ts)要求复用已有登录态。遇到登录阻塞时，仅在可见窗口用 `ask_user` 等待用户手动登录，再核验访问状态。无头窗口下应停止受阻路径，说明原因并建议改用已登录的本机 Chrome。模型不得索取或代填凭据。
 
 临时浏览器和云端会话浏览器都按完整网址复用已打开的页面，打开其他网址时保留原有网页。带网址的 `read` 沿用同一选择规则。显式刷新用 `tools.browser__reload()`。临时浏览器的标签只在连接存续期间保留。云端根会话默认沿用同一沙箱内的浏览器。正常结束时[沙箱监督器](../../apps/backend/services/runtime/sandbox-assets/runtime/runner.py)暂停浏览器并关闭出口连接。下一轮获准后重新连接，仍按完整网址复用标签，保留登录和未提交的修改。显式关闭、连接取消、控制权过期或沙箱回收会销毁对应的浏览器。子任务和明确要求隔离的操作始终使用临时浏览器。浏览器资料不写入工作区和文件快照。
 

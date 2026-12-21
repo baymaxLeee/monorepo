@@ -205,7 +205,7 @@ export class BrowserSession {
       signal.throwIfAborted();
       throw error;
     }
-    if (!this.tabs && this.sandbox.headed && opening) value.browserContext = "temporary";
+    if (!this.tabs && opening) value.browserContext = this.sandbox.headed ? "temporary" : "headless";
     if (opening) this.opened = true;
     // Chrome suspends animation frames in minimized windows. The CLI waits for
     // two such frames before clicking. Keep the selected tab live without raising it.

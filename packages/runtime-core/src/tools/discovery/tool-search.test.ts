@@ -32,6 +32,9 @@ test("an exact qualified name loads only that tool, while keywords still discove
     return result.tools.map((entry) => entry.name);
   };
   for (const name of names) assert.deepEqual(await find(` ${name} `), [name]);
+  assert.deepEqual(await find("editor__inspect_view"), []);
+  assert.deepEqual(await find("mcp__files__inspect_view"), []);
+  assert.deepEqual(await find("mcp__files__"), ["mcp__files__open"]);
   assert.deepEqual((await find("open")).sort(), names);
   assert.deepEqual(await find("editor open recent"), ["editor__open_recent"]);
   assert.deepEqual((await find("editor open")).sort(), ["editor__open", "editor__open_recent"]);
@@ -39,7 +42,7 @@ test("an exact qualified name loads only that tool, while keywords still discove
   // An unmatched term should not turn a broad query into a false negative.
   assert.ok((await find("open spreadsheet")).includes("editor__open"));
   assert.match(String(search.description), /editor, mcp__files/u);
-  assert.doesNotMatch(String(search.description), /editor__open/u);
+  assert.doesNotMatch(String(search.description), /editor__open|load_plugin/u);
 });
 
 test("only a committed discovery exposes a deferred schema in a fresh ModelRun", async () => {

@@ -10,17 +10,23 @@ import { parseJsonObject } from "#shared/json.js";
 import type { ProgramCursor } from "../../hosts/fenced/storage.js";
 import { isToolOutcome } from "../core/outcome.js";
 import type { AgentToolManifest } from "../core/types.js";
-import { toolDirectory } from "../discovery/tool-search.js";
+import { createToolSearch, isDeferred } from "../discovery/tool-search.js";
 import { programInput } from "./manifest.js";
 
 class ProgramError extends Error {}
 
-const prelude = [
-  'const tools = new Proxy(Object.freeze({}), { get: (_target, name) => typeof name !== "string" || name === "then" || name === "toJSON" ? undefined : (input) => __bridge.call(name, input === undefined ? {} : input) });',
-  "const search = (input) => __bridge.search(input);",
-].join(" ");
+const prelude = `const tools = new Proxy(Object.freeze({}), {
+  get(_, name) {
+    if (typeof name !== "string" || name === "then" || name === "toJSON") return;
+    if (name === "tool_search") return input => __bridge.search(input);
+    return (input = {}) => __bridge.call(name, input);
+  }
+});`;
 
-const searchInput = z.strictObject({ query: z.string(), limit: z.number().int().min(1).max(50).default(10) });
+const searchInput = z.strictObject({
+  query: z.string().trim().min(1),
+  limit: z.number().int().min(1).max(50).optional(),
+});
 
 export function programEntry(manifest: AgentToolManifest) {
   return (
@@ -63,7 +69,10 @@ export async function runProgramStep(
   const { js } = programInput.parse(value);
   const available = manifests.filter(programEntry);
   const byName = new Map(available.map((m) => [m.name, m]));
-  const search = toolDirectory(available);
+  const search = createToolSearch(available, async (m, description) => {
+    const method = /^[A-Za-z_$][\w$]*$/.test(m.name) ? "tools." + m.name : "tools[" + JSON.stringify(m.name) + "]";
+    return method + "(" + JSON.stringify(await asSchema(m.tool!.inputSchema).jsonSchema) + ")\n" + description;
+  });
   const first = children.findLastIndex((c) => !!c.program?.cursorDigest);
   if (children.length || cursor) {
     if (
@@ -107,19 +116,7 @@ export async function runProgramStep(
       __bridge: {
         async search(input: unknown) {
           const { query, limit } = searchInput.parse(input);
-          const matched = await search(query, available.length);
-          const results = await Promise.all(
-            matched.slice(0, limit).map(async (m) => ({
-              tool: m.name,
-              description: m.tool!.description,
-              signature:
-                (/^[A-Za-z_$][\w$]*$/.test(m.name) ? "tools." + m.name : "tools[" + JSON.stringify(m.name) + "]") +
-                "(" +
-                JSON.stringify(await asSchema(m.tool!.inputSchema).jsonSchema) +
-                ")",
-            })),
-          );
-          return { results, remaining: matched.length - results.length, searched: available.length };
+          return search(query, limit);
         },
         async call(name: unknown, input: unknown) {
           const context = getHostFunctionContext();
@@ -139,8 +136,17 @@ export async function runProgramStep(
     outcome.interruptions.map(async ({ id, payload }, index) => {
       const { name, input: raw } = payload as { name: string; input: unknown };
       const manifest = byName.get(name);
-      if (!manifest) throw new ProgramError("Unavailable tool. Use search({query}) to find the exact name.");
-      const invalid = new ProgramError("Invalid input for " + name + ". Use search({query}) to check its signature.");
+      if (!manifest) {
+        const direct = manifests.find(
+          (m) => m.name === name && m.availability === "available" && isDeferred(m.exposure),
+        );
+        if (direct)
+          throw new ProgramError(direct.name + " is only available directly. Use tool_search outside this program.");
+        throw new ProgramError("Unavailable tool. Use await tools.tool_search({query}) to find a callable name.");
+      }
+      const invalid = new ProgramError(
+        "Invalid input for " + name + ". Check its signature with await tools.tool_search({query}).",
+      );
       let input;
       try {
         input = parseJsonObject(raw);
@@ -182,7 +188,7 @@ export function programFailure(error: unknown, steps: readonly string[]) {
     guidance[code] ??
     (error instanceof ProgramError
       ? error.message
-      : "Program failed. Check the available methods with search({query}) and use ordinary string operations or regular expressions for local parsing.");
+      : "Program failed. Check available methods with await tools.tool_search({query}) and use ordinary string operations or regular expressions for local parsing.");
   return {
     code,
     source: "workflow",

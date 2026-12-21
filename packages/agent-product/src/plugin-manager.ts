@@ -68,7 +68,9 @@ export class PluginManager {
       manifests: initial.manifests,
       skills: initial.skills,
       project,
-      instructions: explicit?.instructions ? [explicit.instructions] : [],
+      instructions: [discovery.instructions(explicit?.inventory.id), explicit?.instructions].filter(
+        (text): text is string => !!text,
+      ),
       selectedSkill,
       async dispose() {
         lifetime.abort();

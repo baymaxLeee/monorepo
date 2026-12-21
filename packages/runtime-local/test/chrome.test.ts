@@ -284,6 +284,7 @@ it.runIf(process.platform === "darwin" && existsSync(chrome))(
       const initial = await pages();
       const opened = await first.call("open", { url, observe: true });
       expect(opened).toMatchObject({
+        browserContext: "chrome",
         targetId: target.id,
         observation: { snapshot: { tree: expect.stringContaining("original") } },
       });

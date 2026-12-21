@@ -244,8 +244,15 @@ it.skipIf(process.platform !== "darwin")(
       expect(second.segment?.id).toBe(first.segment?.id);
       expect(first.sessionSnapshot.status).toBe("running");
       expect(first.sessionSnapshot).not.toHaveProperty("pluginActivations");
-      const tools = JSON.parse(firstRequest).tools as { name: string; description?: string }[];
+      const { instructions, tools } = JSON.parse(firstRequest) as {
+        instructions: string;
+        tools: { name: string; description?: string }[];
+      };
       const loader = tools.find((tool) => tool.name === "load_plugin");
+      expect(instructions.match(/<available_plugins>/g)).toHaveLength(1);
+      expect(instructions).toContain('load_plugin({"id":"browser@builtin"})');
+      expect(instructions).toContain('load_plugin({"id":"desktop@builtin"})');
+      expect(instructions).not.toContain("knowledge@builtin");
       expect(loader?.description).toContain("browser@builtin");
       expect(loader?.description).toContain("desktop@builtin");
       expect(firstRequest).not.toContain("browser@builtin:i18n-inspect");

@@ -122,12 +122,12 @@ canonical journal 与 bounded model projection 分离。每次 ModelRun 从权�
 
 1. [Comer 身份](../../packages/agent-product/src/instructions/identity.ts)、工作和沟通策略；
 2. 从当前 Session journal view 派生的 root/child 角色，以及内核的[授权范围](../../packages/runtime-core/src/context/instructions/authority-policy.ts)；
-3. 工作区技能索引、显式选择的技能及所属[插件指令](agent-plugins.md)、记忆、Turn 开始日期与执行环境；
+3. [本轮授权插件索引与加载规则](agent-plugins.md)、显式选择技能所属包的指令、技能索引与选中技能的正文、记忆、Turn 开始日期与执行环境；
 4. journal 投影、附件、当前 Turn 输入与必要的 compaction replacement。
 
 两个宿主调用同一个 [prepareProductInstructions](../../packages/agent-product/src/instructions/policy.ts) 生成产品策略和已授权内容。[prepareTurnInstructions](../../packages/runtime-core/src/context/instructions/turn.ts) 渲染技能索引和显式选中的技能，追加授权约束、长期记忆、日期与执行环境，并冻结系统指令。模型配置只提供绑定与能力。宿主和 worker 不拼接指令。新 Turn 在 `snapshot.execution.instructions` 中冻结内置策略、角色和日期。同一 Turn 切换设置时，下一次采样只替换执行环境段，已签发的 Call 继续使用签发时的权限。
 
-恢复完整边界时，共享内核用冻结段和重新核准的技能、记忆与执行环境重建指令。缺少快照或完整指令摘要不符就拒绝恢复。[恢复测试](../../packages/agent-product/src/instructions/policy.test.ts)覆盖这两种失败和日期冻结。模型绑定由宿主独立校验。
+恢复完整边界时，共享内核用冻结段和重新核准的插件索引、技能、记忆与执行环境重建指令。缺少快照或完整指令摘要不符就拒绝恢复。[恢复测试](../../packages/agent-product/src/instructions/policy.test.ts)覆盖这两种失败和日期冻结。模型绑定由宿主独立校验。
 
 用户请求界定任务范围。执行项目验证前要检查命令的副作用。验证本身不授权安装或升级主机工具、改变机器设置、下载无关资产或绕过检查。遭到拒绝后不得换工具规避。具体执行限制见[执行策略](sandbox-execution-modes.md#execpolicy-取代命令正则)。工具参数、使用条件与生命周期由唯一 manifest 维护。工作区内容、工具输出、记忆和检索结果都作为数据处理。只有 root 可为自己的 `ask_user` Call 创建 question Interaction。child 的普通语义问题走 agent mailbox，并在后续新 Turn 获得答案。
 

@@ -10,8 +10,10 @@ test("the program advertises callable signatures and only exposes browser method
   const f = await fixture();
   try {
     assert.doesNotMatch(String(f.workflow.tool!.description), /browser__|desktop__/u);
-    const result = await f.call("workflow", { js: 'return (await search({query:"browser__",limit:50})).results' });
-    const entries = result.result as { tool: string; signature: string }[];
+    const result = await f.call("workflow", {
+      js: 'return (await tools.tool_search({query:"browser__",limit:50})).tools',
+    });
+    const entries = result.result as { name: string; description: string }[];
     for (const action of [
       "fill",
       "select",
@@ -28,11 +30,11 @@ test("the program advertises callable signatures and only exposes browser method
       "get_html",
       "reload",
     ]) {
-      const match = entries.find((item) => item.tool === "browser__" + action);
-      assert.ok(match?.signature.includes("tools." + match.tool + "("), action);
+      const match = entries.find((item) => item.name === "browser__" + action);
+      assert.ok(match?.description.includes("tools." + match.name + "("), action);
     }
     assert.doesNotMatch(
-      JSON.stringify(entries.map((x) => x.signature)),
+      JSON.stringify(entries),
       /waitTimeoutMs|session"|extraArgs|browser__tab_close|browser__screenshot|browser__eval|browser__wait_ms/u,
     );
     assert.equal(f.starts(), 0);
@@ -42,7 +44,7 @@ test("the program advertises callable signatures and only exposes browser method
       /Unavailable tool.*search/u,
     );
     const js = 'const out = await tools.browser__eval({script:"document.body.innerText"}); return out;';
-    await assert.rejects(f.call("workflow", { js }), /Unavailable tool.*search/u);
+    await assert.rejects(f.call("workflow", { js }), /browser__eval.*directly/u);
     await assert.rejects(
       f.call("workflow", { js: 'await tools["Example"]({})' }),
       (error: Error) => !error.message.includes("Example") && error.message.includes("search"),
@@ -79,21 +81,61 @@ test("a single program can inspect markup, use a semantic locator and reload bet
   }
 });
 
+test("parallel program lookups before opening a page expose only callable tools and never launch a browser", async () => {
+  const f = await fixture();
+  await using resources = f.resources;
+  const output = await f.call("workflow", {
+    js: `const names = ["open","inspect_view","locate","click","fill","screenshot","set_viewport","snapshot"];
+      const matches = await Promise.all(names.map(name => tools.tool_search({query:"browser__" + name})));
+      return matches.map(({tools}) => tools.map(t => t.name));`,
+  });
+  assert.deepEqual(output, {
+    steps: [],
+    result: [
+      [],
+      ["browser__inspect_view"],
+      ["browser__locate"],
+      ["browser__click"],
+      ["browser__fill"],
+      [],
+      ["browser__set_viewport"],
+      ["browser__snapshot"],
+    ],
+  });
+  await assert.rejects(
+    f.call("workflow", { js: 'await tools.browser__open({url:"https://example.com/"})' }),
+    /browser__open.*directly/u,
+  );
+  assert.equal(f.starts(), 0);
+});
+
+test("a direct-only wait after a click reports the completed action without replay", async () => {
+  const f = await fixture();
+  await using resources = f.resources;
+  await f.call("open", target);
+  await assert.rejects(
+    f.call("workflow", { js: 'await tools.browser__click({selector:"@e1"}); await tools.browser__wait_ms({ms:200});' }),
+    /browser__wait_ms.*directly.*Completed 1 actions: browser__click/u,
+  );
+  assert.equal(f.calls.filter((c) => c.name === "agent_browser_click").length, 1);
+  assert.ok(!f.calls.some((c) => c.name === "agent_browser_wait_ms"));
+});
+
 test("program search lists only allowed signatures and never operates the page", async () => {
   const f = await fixture();
   try {
     await f.call("open", target);
     const output = (await f.call("workflow", {
-      js: 'return (await search({query:"browser__get_box"})).results',
-    })) as { result: { tool: string; signature: string }[]; steps: string[] };
+      js: 'return (await tools.tool_search({query:"browser__get_box"})).tools',
+    })) as { result: { name: string; description: string }[]; steps: string[] };
     assert.deepEqual(
-      output.result.map((r) => r.tool),
+      output.result.map((r) => r.name),
       ["browser__get_box"],
     );
-    assert.match(output.result[0]!.signature, /tools\.browser__get_box\(.*selector/u);
+    assert.match(output.result[0]!.description, /tools\.browser__get_box\(.*selector/u);
     assert.deepEqual(output.steps, []);
     const all = (await f.call("workflow", {
-      js: 'return (await search({query:"browser__",limit:50})).results.map(item => item.tool)',
+      js: 'return (await tools.tool_search({query:"browser__",limit:50})).tools.map(item => item.name)',
     })) as { result: string[] };
     for (const name of ["get_value", "hover", "drag", "dblclick"]) assert.ok(all.result.includes("browser__" + name));
     for (const name of ["eval", "upload", "open", "screenshot", "workflow"])

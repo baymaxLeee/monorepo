@@ -1,6 +1,8 @@
 import { tool } from "ai";
 import { z } from "zod";
 
+import { INSTRUCTION_SECTION_TAGS } from "../../context/instructions/section-tags.js";
+import { escapeXmlText, xmlSection } from "../../context/instructions/xml.js";
 import { callTurn } from "../../protocol/session-projection/selectors.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
 import { defineAgentTool } from "../core/manifest.js";
@@ -22,7 +24,7 @@ const activation = z.object({ id: z.string().min(1), digest: z.string().min(1) }
 export function createPluginDiscovery(plugins: readonly PluginListing[], signal: AbortSignal) {
   const entries = new Map(plugins.map((item) => [item.id, item]));
   if (entries.size !== plugins.length) throw new Error("Duplicate plugin listing");
-  const index = plugins.map(({ id, description }) => id + " — " + description);
+  const index = plugins.map(({ id, description }) => id + " — " + description.replace(/\s+/gu, " "));
   const manifest = defineAgentTool(
     "load_plugin",
     tool({
@@ -57,6 +59,20 @@ export function createPluginDiscovery(plugins: readonly PluginListing[], signal:
   );
   return {
     manifests: entries.size ? [manifest] : [],
+    instructions(activeAtStart?: string) {
+      if (!entries.size) return null;
+      const lines = [
+        "Check the plugin descriptions in load_plugin even when the user does not name a plugin.",
+        "When a plugin directly supports the request, activate it first unless already active this turn. Wait for its result before trying shell commands or web requests for the same task.",
+        "Follow its guidance, load relevant skills with load_skill and find individual tools by exact name with tool_search.",
+        "Search cannot find tools from inactive plugins. Check this list before reporting a missing capability.",
+      ];
+      for (const id of entries.keys()) {
+        const action = id === activeAtStart ? id + " (active at turn start)" : `load_plugin(${JSON.stringify({ id })})`;
+        lines.push("- " + escapeXmlText(action));
+      }
+      return xmlSection(INSTRUCTION_SECTION_TAGS.availablePlugins, lines.join("\n"));
+    },
     /** A later activation cannot enlarge an earlier Call's issuing catalog. */
     selected(view: SessionView, before: number) {
       const turnId = view.selection === undefined ? view.session.latestTurnId : view.selection?.turnId;

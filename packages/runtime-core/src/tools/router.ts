@@ -4,7 +4,7 @@ import type { ToolSet } from "ai";
 import type { SessionView } from "../protocol/session-projection/tables.js";
 import { manifestsToTools } from "./core/manifest.js";
 import type { AgentToolManifest, ToolExposure } from "./core/types.js";
-import { createToolSearchManifest } from "./discovery/tool-search.js";
+import { createToolSearchManifest, isDeferred } from "./discovery/tool-search.js";
 import { createInteractionToolManifests } from "./interaction/ask-user.js";
 
 /** Pure derivation from committed history at the current sampling boundary. */
@@ -20,10 +20,9 @@ export interface ToolRoutingOptions {
 }
 
 const DIRECT_EXPOSURES = new Set<ToolExposure>(["direct", "direct-model-only"]);
-const DEFERRED_EXPOSURES = new Set<ToolExposure>(["deferred", "deferred-model-only"]);
 
 function exposeDefinition(manifest: AgentToolManifest): AgentToolManifest {
-  if (!manifest.tool || !DEFERRED_EXPOSURES.has(manifest.exposure)) return manifest;
+  if (!manifest.tool || !isDeferred(manifest.exposure)) return manifest;
   return {
     ...manifest,
     tool: { ...manifest.tool, deferLoading: true },
@@ -31,7 +30,7 @@ function exposeDefinition(manifest: AgentToolManifest): AgentToolManifest {
 }
 
 function directCaller(exposure: ToolExposure): boolean {
-  return DIRECT_EXPOSURES.has(exposure) || DEFERRED_EXPOSURES.has(exposure);
+  return DIRECT_EXPOSURES.has(exposure) || isDeferred(exposure);
 }
 
 /** Mutable registration phase. Finalization consumes a snapshot so hosts cannot
@@ -72,8 +71,7 @@ export class AgentToolRouter {
     this.contextHints = options.contextHints;
     this.catalogAt = options.catalogAt;
     const available = input.filter((manifest) => manifest.tool && manifest.availability === "available");
-    const searchable = available.filter((manifest) => DEFERRED_EXPOSURES.has(manifest.exposure));
-    this.manifests = [...available, createToolSearchManifest(searchable)].map(exposeDefinition);
+    this.manifests = [...available, createToolSearchManifest(available)].map(exposeDefinition);
     this.tools = manifestsToTools(this.manifests);
     this.activeTools = this.manifests.filter(({ exposure }) => directCaller(exposure)).map(({ name }) => name);
     this.toolOrder = this.activeTools;

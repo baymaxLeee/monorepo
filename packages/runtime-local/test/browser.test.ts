@@ -220,6 +220,7 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
     try {
       await writeFile(join(workspace, "fixture.txt"), "fixture");
       expect(await call("open", { url })).toMatchObject({
+        browserContext: "headless",
         observation: { snapshot: { tree: expect.stringContaining("Open"), refs: expect.any(Object) } },
       });
       await call("click", { selector: "button" });
@@ -419,7 +420,9 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
         abortSignal: lifetime.signal,
       });
       const skill = (result as { data: { instructions: string } }).data.instructions;
-      const js = /```js\n([\s\S]*?)\n```/u.exec(skill)?.[1];
+      const js = [...skill.matchAll(/```js\n([\s\S]*?)\n```/gu)].find(([, body]) =>
+        body?.includes("tools.browser__locate("),
+      )?.[1];
       expect(js).toBeTruthy();
       const switched = await call("workflow", { js }, (message) => {
         if (message === "等待内容更新") language.resolve();

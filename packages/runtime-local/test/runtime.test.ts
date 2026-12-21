@@ -1399,7 +1399,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
             type: "tool-call",
             toolCallId: "lookup",
             toolName: "workflow",
-            input: JSON.stringify({ js: 'return (await search({query:"browser__inspect_view"})).results' }),
+            input: JSON.stringify({ js: 'return (await tools.tool_search({query:"browser__inspect_view"})).tools' }),
           },
         ]);
       return reply(text());

@@ -157,6 +157,13 @@ for (const timing of ["while sampling", "after parking"] as const) {
       );
       assert.equal(samples.length, 4);
       assert.equal(renewals, timing === "after parking" ? 1 : 0);
+      const listings = samples.map((sample) => {
+        const { instructions } = JSON.parse(sample) as { instructions: string };
+        return instructions.match(/<available_plugins>.*?<\/available_plugins>/gs);
+      });
+      assert.equal(listings[0]?.length, 1);
+      assert.ok(listings[0]?.[0]?.includes('load_plugin({"id":"browser@builtin"})'));
+      for (const listing of listings.slice(1)) assert.deepEqual(listing, listings[0]);
       assert.match(samples[0]!, /ask-for-approval/);
       assert.match(samples[3]!, /full-access/);
       assert.match(samples[3]!, /The execution policy changed before approval/);

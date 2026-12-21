@@ -107,6 +107,15 @@ export async function assertBrowserContract(snapshot: ResolvedTurnPluginSnapshot
     const before = await catalog.project(view, 1);
     assert.ok(!before.manifests.some((m) => m.name.startsWith("browser__")));
     const active = await catalog.project(view, 2);
+    const search = (projection: typeof before, query: string) =>
+      projection.tools.tool_search!.execute!({ query } as never, {
+        toolCallId: "search",
+        messages: [],
+        context: undefined,
+      });
+    assert.deepEqual(await search(before, "browser__open"), { tools: [] });
+    assert.partialDeepStrictEqual(await search(active, "browser__open"), { tools: [{ name: "browser__open" }] });
+    assert.deepEqual(await search(active, "browser__inspect_view"), { tools: [] });
     const tools = active.manifests.filter((m) => m.policy.pluginId === id && m.exposure !== "code-mode-only");
     assert.equal(tools.length, 43);
     assert.deepEqual(

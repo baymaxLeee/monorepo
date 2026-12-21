@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { asSchema } from "@ai-sdk/provider-utils";
 import { createPluginSnapshot, type ResolvedPluginSet, type ResolvedTurnPluginSnapshot } from "@repo/agent-plugins";
+import { prepareProductInstructions } from "@repo/agent-product";
 import { browser } from "@repo/agent-product/cloud";
 import { pluginReceipt } from "@repo/agent-product/testing";
 import type { AgentToolPort } from "@repo/runtime-core";
@@ -81,7 +82,7 @@ void test("tool catalog exposes durable delegation and the shared sandbox workfl
     const bound = resolved.tools.workflow!;
     assert.equal(typeof bound.description, "string");
     if (typeof bound.description !== "string") throw new Error("workflow must have a static description");
-    assert.match(bound.description, /search\(\{query/);
+    assert.match(bound.description, /await tools\.tool_search\(\{query/);
   } finally {
     await resolved.dispose();
   }
@@ -148,6 +149,10 @@ void test("cloud product skills load on demand and resume from the same package 
   try {
     assert.equal(resumed.activatedSkill?.name, name);
     assert.match(resumed.activatedSkill!.body, /mcp__knowledge__knowledge_search/);
+    const listing = resumed.extensionInstructions?.[0] ?? "";
+    assert.match(listing, /knowledge@builtin \(active at turn start\)/);
+    assert.ok(listing.includes('load_plugin({"id":"browser@builtin"})'));
+    assert.ok(!listing.includes('load_plugin({"id":"knowledge@builtin"})'));
   } finally {
     await resumed.dispose();
   }
@@ -189,7 +194,19 @@ void test("cloud mounts the same bundled browser tools and reads the inspection 
     createPluginSnapshot([browser]),
   );
   try {
-    assert.deepEqual(catalog.extensionInstructions, []);
+    const { text, snapshot } = prepareProductInstructions(
+      { ...catalog, memory: null, view: { deliveries: {} } },
+      "2026-12-21T00:00:00Z",
+    );
+    const listing = text.match(/<available_plugins>(.*?)<\/available_plugins>/s)?.[1] ?? "";
+    assert.ok(listing.includes('load_plugin({"id":"browser@builtin"})'));
+    const loader = catalog.tools.load_plugin?.description;
+    assert.ok(typeof loader === "string" && loader.includes(browser.manifest.description));
+    assert.match(listing, /load_plugin.*tool_search/s);
+    assert.doesNotMatch(text, /desktop@builtin|knowledge@builtin|browser__|i18n-inspect/);
+    assert.doesNotMatch(JSON.stringify(snapshot), /browser@builtin/);
+    assert.match(String(catalog.tools.tool_search?.description), /load_plugin/);
+    assert.doesNotMatch(String(catalog.tools.tool_search?.description), /try different keywords/i);
     assert.ok(!catalog.tools.browser__open);
     const view = await pluginReceipt(catalog.tools.load_plugin!, "browser@builtin");
     const opened = catalog.catalogAt!(view, view.position);

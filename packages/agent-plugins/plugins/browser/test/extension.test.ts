@@ -58,6 +58,19 @@ test("exposes individual actions and points to the shared program runner", async
   assert.equal(f.releases(), 1);
 });
 
+test("opening a headless browser reports the lack of a visible sign-in window with the initial observation", async () => {
+  for (const name of ["open", "open_isolated"]) {
+    const f = await fixture();
+    await using resources = f.resources;
+    const receipt = await f.call(name, { url: target.url + "settings" });
+    const output = f.tools[name]!.toModelOutput(receipt);
+    assert.partialDeepStrictEqual(receipt, { browserContext: "headless" });
+    assert.match(JSON.stringify(output), /headless/u);
+    assert.match(JSON.stringify(output), /Settings/u);
+    assert.equal(f.calls.length, 1);
+  }
+});
+
 test("a headed sandbox keeps the page rendering when minimized without exposing tab policy", async () => {
   const f = await fixture(undefined, true);
   try {
