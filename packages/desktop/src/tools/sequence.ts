@@ -40,7 +40,7 @@ export default {
   effect: "unknown" as const,
   approval: "once" as const,
   description:
-    "Press known, uniquely named buttons in order in one Mac window. Returns its final accessibility tree. Verify the live window after failure before continuing.",
+    "Press buttons in one stable window using app, windowId and exact observed button names in order. Rechecks each target and returns the final tree. On failure verify the live window and continue only with unfinished steps.",
   inputSchema: z.toJSONSchema(input, { target: "draft-7", io: "input" }) as JSONSchema7,
   async execute(
     value: Record<string, unknown>,

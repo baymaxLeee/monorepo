@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 import { executeTool, isExecutableTool, type ToolResultOutput } from "@ai-sdk/provider-utils";
 import type { ModelMessage, Tool, ToolExecutionOptions, ToolSet, UIMessageChunk } from "ai";
 
@@ -9,8 +11,9 @@ import type { SessionProgramScope } from "../execution/session/turn-step-types.j
 import type { HostTransitions } from "../harness/session-machine/host-transitions.js";
 import { callModelRun } from "../protocol/session-projection/selectors.js";
 import type { ModelCatalog } from "./core/loadout.js";
+import { toolMetadataForInput, toolPolicyFromMetadata } from "./core/manifest.js";
 import { isToolOutcome, outcomeFromEmission, toolRunning } from "./core/outcome.js";
-import type { AgentToolManifest, RuntimeToolContext, RuntimeToolExecutionOptions } from "./core/types.js";
+import type { AgentToolPolicy, RuntimeToolContext, RuntimeToolExecutionOptions } from "./core/types.js";
 import type { OperationRegistry } from "./executed-tool-calls.js";
 import type { ToolRuntime, ExecutionHost } from "./orchestrator.js";
 import type { ToolInvocation } from "./runtimes/invocation.js";
@@ -28,8 +31,8 @@ export interface ToolRegistryHostInput {
   }): ToolExecutionOptions<RuntimeToolContext>;
 }
 
-function effectClass(manifest: AgentToolManifest): "read" | "write" | "destructive" | "unknown" {
-  switch (manifest.policy.effect) {
+function effectClass(policy: AgentToolPolicy): "read" | "write" | "destructive" | "unknown" {
+  switch (policy.effect) {
     case "none":
     case "read":
       return "read";
@@ -78,13 +81,23 @@ export class ToolRegistryHost implements ExecutionHost {
     if (!definition.execute && call.executionOwner !== "client" && call.capability.name !== "request_permissions") {
       throw new Error(`Runtime Call ${callId} targets non-executable tool ${call.capability.name}`);
     }
+    const policy = manifest.policy.codeModeCaller
+      ? toolPolicyFromMetadata(toolMetadataForInput(issued.tools[manifest.name], call.input))
+      : manifest.policy;
+    if (
+      !policy ||
+      (manifest.policy.codeModeCaller && !isDeepStrictEqual(policy, toolPolicyFromMetadata(call.capability.metadata)))
+    )
+      throw new Error("The program is outside its approved scope");
     const messages = await this.input.messages(scope, issuer, issued.tools);
-    const journalNative = manifest.policy.source === "builtin" && manifest.policy.capability === "delegation";
+    const journalNative = policy.source === "builtin" && policy.capability === "delegation";
     const execute = async (
       value: unknown,
       signal?: AbortSignal,
       permit?: Parameters<NonNullable<ToolRuntime["invoke"]>>[1],
     ) => {
+      if (manifest.policy.codeModeCaller && !isDeepStrictEqual(value, call.input))
+        throw new Error("Program input changed");
       if (!isExecutableTool(definition)) throw new Error("Client Call requires an Interaction result");
       const reportProgress = (progress: unknown) => {
         if (signal?.aborted || scope.signal?.aborted) return;
@@ -97,7 +110,7 @@ export class ToolRegistryHost implements ExecutionHost {
       };
       const options: RuntimeToolExecutionOptions<RuntimeToolContext> = {
         ...this.input.executionOptions({ callId, messages: [...messages], signal }),
-        ...((manifest.policy.source === "mcp" || manifest.policy.source === "extension") && { reportProgress }),
+        ...((policy.source === "mcp" || policy.source === "extension") && { reportProgress }),
         ...(permit && { executionPermit: permit, toolInvocation: this.input.invocation }),
       };
       let terminal: unknown;
@@ -139,7 +152,7 @@ export class ToolRegistryHost implements ExecutionHost {
       toolName: call.capability.name,
       policyRevision: execution.policyRevision,
       authorizationMode: execution.authorizationMode,
-      effectClass: effectClass(manifest),
+      effectClass: effectClass(policy),
       invokeJournal: journalNative ? execute : undefined,
       invoke: journalNative
         ? undefined

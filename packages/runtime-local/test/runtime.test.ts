@@ -1393,7 +1393,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
             input: JSON.stringify({ name: "browser@builtin:i18n-inspect" }),
           },
         ]);
-      if (requests.length === 3) return pluginRequest("browser@builtin", "browser__code_mode");
+      if (requests.length === 3) return pluginRequest("browser@builtin", "code_mode");
       return reply(text());
     });
     await f.runtime.send(f.sessionSnapshot.id, user("inspect the page"), randomUUID());
@@ -1404,10 +1404,14 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(JSON.stringify(requests[0]!.options.prompt)).not.toContain("browser__");
     expect(JSON.stringify(requests[1]!.options.prompt)).toContain("browser@builtin:i18n-inspect");
     expect(tools[1]).toContain("load_skill");
-    expect(tools[2]).not.toContain("browser__code_mode");
+    expect(tools[2]).toContain("code_mode");
+    expect(JSON.stringify(requests[2]!.options.tools)).not.toContain("tools.inspect_view(input?");
     expect(JSON.stringify(requests[2]!.options.prompt)).toContain("loaded_skill");
-    expect(requests[3]!.options.tools?.find((t) => t.name === "browser__code_mode")).toMatchObject({
-      description: expect.stringMatching(/tools\.inspect_view\(input\?: .*waitForLang/u),
+    expect(JSON.stringify(requests[3]!.options.prompt)).not.toContain("tools.inspect_view(input?");
+    expect(requests[3]!.options.tools?.find((t) => t.name === "code_mode")).toMatchObject({
+      inputSchema: {
+        properties: { js: { description: expect.stringMatching(/tools\.inspect_view\(input\?: .*waitForLang/u) } },
+      },
     });
     expect(tools[3]).not.toContain("browser__click");
     expect(tools[3]).not.toContain("desktop__snapshot");
@@ -1446,7 +1450,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
   );
 
   it.each([
-    { name: "browser__code_mode", input: { js: 'await tools.click({selector:"@e1"})' } },
+    { name: "code_mode", input: { plugin: "desktop@builtin", js: "return await tools.status()" } },
+    { name: "code_mode", input: { plugin: "browser@builtin", js: 'await tools.click({selector:"@e1"})' } },
     { name: "browser__open", input: { url: "https://example.test/" } },
     { name: "browser__open_isolated", input: { url: "https://example.test/" } },
     { name: "desktop__sequence", input: { app: "Calculator", windowId: "10", buttons: ["7", "×", "6", "="] } },
@@ -1457,7 +1462,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const requests: ModelCallInput[] = [];
     const f = await fixture(async (request) => {
       requests.push(request);
-      const plugin = name.split("__")[0] + "@builtin";
+      const plugin = input.plugin ?? name.split("__")[0] + "@builtin";
       if (requests.length === 1) return pluginRequest(plugin);
       if (requests.length === 2) return pluginRequest(plugin, name);
       return reply(
@@ -1478,7 +1483,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const pending = await done(f.runtime, id);
     expect(pending.status).toBe("waiting");
     expect(pendingApproval(pending)).toBeTruthy();
-    if (name === "browser__code_mode" || name === "desktop__sequence") {
+    if (name === "code_mode" || name === "desktop__sequence") {
       const binding = interactionFor(pending, (item) => item.status === "open");
       expect(binding.approvalOptions?.sessionOptionId).toBeUndefined();
     }
@@ -2297,6 +2302,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       let parentStep = 0,
         childStep = 0;
       let path = "";
+      let programVerified = false;
       let reviewed = false;
       let finalContext = "";
       const f = await fixture(
@@ -2315,18 +2321,36 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
             if (step === 2) return pluginRequest("browser@builtin", "browser__open");
             if (step === 3) return pluginRequest("browser@builtin", "browser__screenshot");
           }
-          switch (delegated && !child ? step : step - 3) {
+          switch (delegated && !child ? step + 1 : step - 3) {
             case 1:
               return call("browser__open", { url: "http://127.0.0.1:" + address.port + "/" });
             case 2:
+              // The activated plugin is sufficient. Discovering signatures is optional.
+              return call("code_mode", {
+                plugin: "browser@builtin",
+                js: 'return (await tools.get_text({selector:"h1"})).text',
+              });
+            case 3:
+              programVerified = request.options.prompt.some(
+                (message) =>
+                  message.role === "tool" &&
+                  message.content.some(
+                    (part) =>
+                      part.type === "tool-result" &&
+                      part.toolName === "code_mode" &&
+                      JSON.stringify(part.output).includes("AGENT_BROWSER_PAGE_CONTENT") &&
+                      JSON.stringify(part.output).includes("get_text") &&
+                      JSON.stringify(part.output).includes("Evidence"),
+                  ),
+              );
               return call("browser__screenshot", { review: true });
-            case 3: {
+            case 4: {
               if (!delegated || child) reviewed = prompt.includes("iVBOR");
               if (child) return reply(text());
               path = prompt.match(/screenshots\/screenshot-[a-f0-9-]+\.png/u)?.[0] ?? "";
               return call("write_file", { path: "report.md", content: "![View](" + path + ")", mode: "create" });
             }
-            case 4:
+            case 5:
               return call("write_file", {
                 path: "report.html",
                 content: '<img alt="View" src="' + path + '">',
@@ -2349,7 +2373,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       if (delegated) await f.runtime.setAuthorizationMode(id, "full-access");
       await f.runtime.send(id, user("inspect the local fixture"), randomUUID());
       let completed = await done(f.runtime, id);
-      for (let i = 0; i < 4 && completed.status === "waiting"; i++) {
+      for (let i = 0; i < 5 && completed.status === "waiting"; i++) {
         await submitApproval(
           f.runtime,
           id,
@@ -2363,6 +2387,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       }
       expect(completed.status, JSON.stringify(completed.interactionBindings).slice(0, 1000)).toBe("idle");
       const parts = completed.messages.at(-1)!.parts;
+      expect(programVerified).toBe(true);
       expect(reviewed).toBe(true);
       expect(path, JSON.stringify(parts).slice(0, 1600)).toMatch(/^screenshots\//u);
       const live = events.flatMap((event) =>
@@ -3207,15 +3232,15 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
         .fn<LocalSessionOptions["call"]>()
         .mockImplementationOnce(async () => pluginRequest("browser@builtin"))
         .mockImplementationOnce(async () => pluginRequest("browser@builtin", "browser__open"))
-        .mockImplementationOnce(async () => pluginRequest("browser@builtin", "browser__code_mode"))
+        .mockImplementationOnce(async () => pluginRequest("browser@builtin", "code_mode"))
         .mockImplementationOnce(async () =>
           reply([
             { ...open, toolCallId: "original" },
             {
               type: "tool-call",
-              toolName: "browser__code_mode",
+              toolName: "code_mode",
               toolCallId: "peer",
-              input: JSON.stringify({ js: "await tools.snapshot({})" }),
+              input: JSON.stringify({ plugin: "browser@builtin", js: "await tools.snapshot({})" }),
             },
           ]),
         )
@@ -3241,13 +3266,13 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       expect(Object.values(view.attempts).map((a) => a.callId)).toEqual([
         "activate-browser@builtin",
         "find-browser__open",
-        "find-browser__code_mode",
+        "find-code_mode",
         "fresh",
       ]);
       expect(Object.values(view.effects).map((e) => e.callId)).toEqual([
         "activate-browser@builtin",
         "find-browser__open",
-        "find-browser__code_mode",
+        "find-code_mode",
         "fresh",
       ]);
       expect(view.calls.fresh?.outcome).toBe("completed");
@@ -3272,7 +3297,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
         expect(message?.parts.filter(isToolUIPart).map((part) => [part.toolCallId, part.state])).toEqual([
           ["activate-browser@builtin", "output-available"],
           ["find-browser__open", "output-available"],
-          ["find-browser__code_mode", "output-available"],
+          ["find-code_mode", "output-available"],
           ["original", "output-error"],
           ["peer", "output-error"],
           ["fresh", "output-available"],
@@ -3427,7 +3452,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const load = vi.fn(async (snapshot: ResolvedTurnPluginSnapshot) => ({
       snapshotId: snapshot.snapshotId,
       snapshotDigest: snapshot.snapshotDigest,
-      project: () => ({ key: "[]", manifests: [], skills: [] }),
+      programs: [],
+      project: () => ({ key: "[]", programs: [], manifests: [], skills: [] }),
       packages: [],
       skills: [],
       manifests: [],

@@ -16,7 +16,7 @@ Inspect the requested UI as a user for missing translations and layout defects c
 - For native dialogs in a temporary browser, check tools.dialog_status() before any other page action. Only for a matching confirm with verified message, target and authority use tools.respond_dialog({message:expectedMessage,accept:false}) to cancel or accept:true for the authorized outcome. Never echo unknown text into acceptance. Verify the effect. Use visible buttons for HTML dialogs. Leave personal Chrome native dialogs to the user.
 
 ## Program the whole path
-- Group checks by locale. Use one browser__code_mode call per predictable path through the next decision or required capture. For a panel hidden at first, click the opener, inspect fresh elements, guard the match, select the requested option and verify the new view in that first program. Use the conditional example from open. Keep both observations in js. Return early for ambiguity, unexpected state or missing authority.
+- Group checks by locale. Use one code_mode call with plugin "browser@builtin" per predictable path through the next decision or required capture. For a panel hidden at first, click the opener, inspect fresh elements, guard the match, select the requested option and verify the new view in that first program. Use the conditional example from open. Keep both observations in js. Return early for ambiguity, unexpected state or missing authority.
 - For a known sequence of menus or radio buttons, substitute exact observed names and reacquire each target after the previous click.
 ```js
 const click = async (role,name) => tools.click(await tools.locate({role,name}));

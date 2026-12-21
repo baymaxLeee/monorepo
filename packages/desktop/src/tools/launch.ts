@@ -6,7 +6,7 @@ import { application, desktopTool } from "../lib/tool.js";
 /** Lets the agent launch an application on the desktop, attaching to an already running instance. */
 export default desktopTool("launch", {
   description:
-    "Open an installed application on the user’s Mac by name or bundle identifier. It may come to the foreground.",
+    "Open an installed Mac app by name or bundle identifier. It may come to the foreground. Use the returned window.id as windowId and window.app_name as app.",
   inputSchema: z.object({
     app: application.describe(
       "Installed Mac application name or bundle identifier, such as Calculator or com.apple.TextEdit.",

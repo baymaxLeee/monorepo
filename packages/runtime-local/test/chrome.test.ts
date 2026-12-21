@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { browserCalls } from "@repo/agent-product/testing";
 import { browserExtension } from "@repo/browser";
 import { expect, it, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
@@ -228,17 +229,7 @@ it.runIf(process.platform === "darwin" && existsSync(chrome))(
     function attempt() {
       const resources = new AsyncDisposableStack();
       const lifetime = new AbortController();
-      const session = browserExtension.activate(new LocalBrowserSandbox(options), resources, lifetime.signal);
-      return {
-        resources,
-        lifetime,
-        async call(name: string, input: Record<string, unknown> = {}) {
-          const tool = browserExtension.tools.find((tool) => tool.name === name)!;
-          return tool.execute(input, session, lifetime.signal, { toolCallId: "test-call" }) as Promise<
-            Record<string, unknown>
-          >;
-        },
-      };
+      return { resources, lifetime, ...browserCalls(new LocalBrowserSandbox(options), resources, lifetime.signal) };
     }
     const first = attempt();
     const next = attempt();

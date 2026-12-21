@@ -9,12 +9,14 @@ import {
   type AgentToolManifest,
   type RuntimeToolExecutionOptions,
   type ToolEffect,
+  type CodeModeScope,
 } from "@repo/runtime-core";
 import { dynamicTool, tool as sdkTool, type ToolSet } from "ai";
 import { z } from "zod";
 
 import { freezeDeclaration } from "./immutable.js";
 import { compilePackage, type BundledPlugin, type PluginPackage } from "./package.js";
+import { compileProgram, type ProgramContribution } from "./program.js";
 import type { AgentPluginManifest, PluginActivation } from "./types.js";
 
 const publishedFiles = publishedWorkspaceFileSchema.strict().array().min(1);
@@ -45,7 +47,11 @@ export interface MountedExtension {
   readonly inventory: PluginPackage;
   loadBody(name: string): string | undefined;
   loadFile(name: string, path: string): string | undefined;
-  bind(resources: AsyncDisposableStack, signal: AbortSignal, activation?: PluginActivation): AgentToolManifest[];
+  bind(
+    resources: AsyncDisposableStack,
+    signal: AbortSignal,
+    activation?: PluginActivation,
+  ): { manifests: AgentToolManifest[]; program?: CodeModeScope };
 }
 
 /** A trusted host resolves a fixed binary and owns isolation. No shell, cwd or environment is accepted from the model. */
@@ -117,6 +123,7 @@ export function definePlugin<Port = void, Context = void>(
       readonly args: readonly string[];
     }[];
     instructions?: string;
+    program?: ProgramContribution<Context>;
     tools: readonly ExtensionTool<Context>[];
   },
 ) {
@@ -143,6 +150,7 @@ export function definePlugin<Port = void, Context = void>(
     ...tool,
     inputSchema: freezeDeclaration(structuredClone(tool.inputSchema)),
   }));
+  const program = adapter?.program && compileProgram(adapter.program, tools);
   const commands = clis.flatMap((cli) => (cli.tool ? [cli.tool.name] : []));
   if (!tools.length && (stdioServers.length || (!inventory.skills.length && !clis.length && !httpServers.length)))
     throw new Error("Missing plugin contributions");
@@ -171,8 +179,25 @@ export function definePlugin<Port = void, Context = void>(
     mcpServers: Object.freeze(httpServers),
   } as const;
   // Recovery pins the whole package, whereas approvals bind only executable capabilities.
-  const executionDigest = canonicalDigest({ id, version, clis, mcpServers, httpServers, servers, tools: declarations });
-  const digest = "sha256:" + canonicalDigest({ release, executionDigest, instructions, skills: inventory.skills });
+  const executionDigest = canonicalDigest({
+    id,
+    version,
+    clis,
+    mcpServers,
+    httpServers,
+    servers,
+    tools: declarations,
+    ...(program && { program: program.declaration }),
+  });
+  const digest =
+    "sha256:" +
+    canonicalDigest({
+      release,
+      executionDigest,
+      instructions,
+      skills: inventory.skills,
+      ...(program && { guide: program.guide }),
+    });
   const manifest: AgentPluginManifest = freezeDeclaration({ ...release, digest });
   return {
     manifest,
@@ -197,14 +222,14 @@ export function definePlugin<Port = void, Context = void>(
         loadFile,
         bind(resources, signal, activation = { pluginId: id }) {
           const cliTools = commandTools(namespace, inventory, executionDigest, activation, bound, signal);
-          if (!activate) return cliTools;
+          if (!activate) return { manifests: cliTools };
           let runtime: { value: Context } | undefined;
           function context() {
             signal.throwIfAborted();
             runtime ??= { value: activate!(provide?.() as Port, resources, signal) };
             return runtime.value;
           }
-          return [
+          const manifests = [
             ...cliTools,
             ...tools.map((tool) => {
               const name = namespace + "__" + tool.name;
@@ -261,6 +286,10 @@ export function definePlugin<Port = void, Context = void>(
               );
             }),
           ];
+          return {
+            manifests,
+            program: program?.bind({ context, manifests, namespace }, signal, activation, executionDigest),
+          };
         },
       };
     },

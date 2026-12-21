@@ -5,6 +5,7 @@ import type {
   SkillListing,
   SessionView,
   AgentToolManifest,
+  CodeModeScope,
   AgentToolPlanning,
   AgentToolPolicy,
 } from "@repo/runtime-core";
@@ -46,7 +47,7 @@ export interface McpToolContribution {
   /** Immutable schema reviewed when the plugin release was published. */
   inputSchema: JSONSchema7;
   outputSchema?: JSONSchema7;
-  policy: Omit<AgentToolPolicy, "source" | "pluginId" | "pluginApprovalKey" | "codeModeCaller">;
+  policy: Omit<AgentToolPolicy, "source" | "pluginId" | "pluginApprovalKey" | "codeModeCaller" | "codeModeScopes">;
   planning: AgentToolPlanning;
 }
 
@@ -141,7 +142,11 @@ export interface LoadedPluginContribution {
 }
 
 export interface ResolvedPluginSet {
-  project(view: SessionView, before: number): { key: string; manifests: AgentToolManifest[]; skills: SkillListing[] };
+  programs: CodeModeScope[];
+  project(
+    view: SessionView,
+    before: number,
+  ): { key: string; programs: CodeModeScope[]; manifests: AgentToolManifest[]; skills: SkillListing[] };
   instructions?: readonly string[];
   snapshotId: string;
   snapshotDigest: string;

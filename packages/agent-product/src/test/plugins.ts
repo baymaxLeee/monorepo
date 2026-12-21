@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 
 import type { AgentPluginContext, ResolvedTurnPluginSnapshot } from "@repo/agent-plugins";
-import { type AgentToolManifest, buildAgentToolRouter, emptySessionView, toolOutcomeData } from "@repo/runtime-core";
+import type { BrowserSandbox } from "@repo/browser";
+import {
+  createCodeModeManifest,
+  type AgentToolManifest,
+  buildAgentToolRouter,
+  emptySessionView,
+  toolOutcomeData,
+} from "@repo/runtime-core";
 import { ModelCatalog } from "@repo/runtime-core/testing";
 
 import { PluginManager } from "../plugin-manager.js";
@@ -38,7 +45,7 @@ export async function loadTestPlugins(snapshot: ResolvedTurnPluginSnapshot, cont
       calls,
     } as unknown as typeof view;
     const active = set.project(issued, position);
-    return { ...set, ...active, instructions, issued };
+    return { ...set, ...active, codeMode: createCodeModeManifest([], active.programs), instructions, issued };
   } catch (error) {
     await set.dispose();
     throw error;
@@ -69,6 +76,11 @@ export async function assertBrowserContract(snapshot: ResolvedTurnPluginSnapshot
       ["load_plugin"],
     );
     const issued = await pluginReceipt(set.manifests[0]!.tool!, id);
+    const receipt = toolOutcomeData(issued.calls[id]!.output);
+    assert.ok(receipt && typeof receipt === "object" && "instructions" in receipt && "tools" in receipt);
+    assert.equal(typeof receipt.instructions, "string");
+    assert.match(String(receipt.instructions), /untrusted/i);
+    assert.doesNotMatch(String(receipt.instructions), /wait_for_new_tab|inspect_view|review:true|chrome:\/\/inspect/);
     const view = {
       ...issued,
       turns: {
@@ -103,15 +115,25 @@ export async function assertBrowserContract(snapshot: ResolvedTurnPluginSnapshot
     assert.ok(!before.manifests.some((m) => m.name.startsWith("browser__")));
     const active = await catalog.project(view, 2);
     const tools = active.manifests.filter((m) => m.policy.pluginId === id);
-    assert.equal(tools.length, 44);
+    assert.equal(tools.length, 43);
+    assert.deepEqual(
+      receipt.tools,
+      tools.map((m) => m.name),
+    );
     assert.ok(tools.every((m) => m.exposure === "deferred" && m.policy.pluginApprovalKey?.digest));
-    assert.equal(tools.find((m) => m.name === "browser__code_mode")?.policy.pluginApprovalKey?.session, false);
+    assert.deepEqual(set.project(view, 1).programs, []);
+    assert.deepEqual(
+      set.project(view, 2).programs.map((p) => p.pluginId),
+      [id],
+    );
     assert.ok(active.tools.load_skill);
     assert.ok(!active.activeTools.some((name) => name.startsWith("browser__")));
+    const opened = await catalog.project(view);
     assert.deepEqual(
-      (await catalog.project(view)).activeTools.filter((name) => name.startsWith("browser__")),
+      opened.activeTools.filter((name) => name.startsWith("browser__")),
       ["browser__open"],
     );
+    assert.match(String(opened.tools.browser__open?.description), /chrome:\/\/inspect/);
     assert.deepEqual(
       set.project(view, 3).skills.map((s) => s.name),
       ["browser@builtin:i18n-inspect"],
@@ -119,4 +141,32 @@ export async function assertBrowserContract(snapshot: ResolvedTurnPluginSnapshot
   } finally {
     await set.dispose();
   }
+}
+
+/** Exercise the product binding with a real or instrumented browser port. */
+export function browserCalls(sandbox: BrowserSandbox, resources: AsyncDisposableStack, signal: AbortSignal) {
+  const { manifests, program } = browser.mount(() => sandbox).bind(resources, signal);
+  assert.ok(program);
+  const { pluginId } = program;
+  const codeMode = createCodeModeManifest([], [program]);
+  async function call(name: string, args: Record<string, unknown> = {}, reportProgress?: (value: unknown) => void) {
+    const tool = name === "code_mode" ? codeMode.tool : manifests.find((m) => m.name === "browser__" + name)?.tool;
+    assert.ok(tool?.execute);
+    const input = name === "code_mode" ? { plugin: pluginId, ...args } : args;
+    const options = {
+      toolCallId: "fixture-call",
+      messages: [],
+      context: undefined,
+      abortSignal: signal,
+      reportProgress,
+    };
+    const output = (await tool.execute(input as never, options)) as {
+      status: string;
+      data: Record<string, unknown>;
+      error?: { message: string };
+    };
+    if (output.status !== "completed") throw new Error(output.error?.message ?? "Call failed");
+    return output.data;
+  }
+  return { call, codeMode };
 }

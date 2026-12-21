@@ -88,7 +88,13 @@ export class AgentToolRouter {
       .filter((manifest) => manifest.tool && manifest.availability === "available")
       .map((manifest) => ({ ...manifest, exposure: exposureForMode(manifest, mode) }));
     const searchable = available.filter((manifest) => DEFERRED_EXPOSURES.has(manifest.exposure));
-    const withSearch = [...available, createToolSearchManifest(searchable)];
+    const withSearch = [
+      ...available,
+      createToolSearchManifest(
+        searchable,
+        available.filter((m) => m.discoveredInputSchema),
+      ),
+    ];
     this.manifests = withSearch.map(exposeDefinition);
     this.tools = manifestsToTools(this.manifests);
     this.activeTools = this.manifests.filter(({ exposure }) => directCaller(exposure)).map(({ name }) => name);

@@ -1737,15 +1737,9 @@ importers:
       '@agent-browser/sandbox':
         specifier: 'catalog:'
         version: 0.45.1
-      '@ai-sdk/code-mode':
-        specifier: 'catalog:'
-        version: 2.0.4(ai@7.1.4(zod@4.6.5))(typescript@7.0.2)
       '@ai-sdk/provider':
         specifier: 'catalog:'
         version: 4.0.40
-      ai:
-        specifier: ^7.1.4
-        version: 7.1.4(zod@4.6.5)
       zod:
         specifier: ^4.6.5
         version: 4.6.5

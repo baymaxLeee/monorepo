@@ -9,7 +9,7 @@ import {
 } from "@repo/agent-plugins";
 import type { AgentPluginContext, AgentPluginManifest, ResolvedTurnPluginSnapshot } from "@repo/agent-plugins";
 import { loadTestPlugins } from "@repo/agent-product/testing";
-import { emptySessionView, buildAgentToolRouter } from "@repo/runtime-core";
+import { emptySessionView, buildAgentToolRouter, toolFailed } from "@repo/runtime-core";
 import { ModelCatalog } from "@repo/runtime-core/testing";
 
 const context: AgentPluginContext = {};
@@ -108,12 +108,14 @@ void test("the initial and resumed tool catalogs use the same frozen plugin fiel
 });
 
 void test("plugin resolution rejects runtime-owned policy fields before projecting the snapshot", async () => {
-  const resolved = structuredClone(snapshot());
-  Object.assign(resolved.plugins[0]!.manifest.mcpServers[0]!.tools[0]!.policy, { source: "builtin" });
-  await assert.rejects(
-    resolveTurnPluginSnapshot(null, async () => resolved),
-    /runtime-owned fields/,
-  );
+  for (const field of [{ source: "builtin" }, { codeModeCaller: true }, { codeModeScopes: [] }]) {
+    const resolved = structuredClone(snapshot());
+    Object.assign(resolved.plugins[0]!.manifest.mcpServers[0]!.tools[0]!.policy, field);
+    await assert.rejects(
+      resolveTurnPluginSnapshot(null, async () => resolved),
+      /runtime-owned fields/,
+    );
+  }
 });
 
 void test("plugin manager rejects duplicate and ungranted snapshots", async () => {
@@ -257,7 +259,9 @@ void test("extensions publish progress only during their own live call", async (
   );
   await using resources = new AsyncDisposableStack();
   const lifetime = new AbortController();
-  const [manifest] = plugin.mount(undefined).bind(resources, lifetime.signal);
+  const {
+    manifests: [manifest],
+  } = plugin.mount(undefined).bind(resources, lifetime.signal);
   const progress: unknown[] = [];
   const options = {
     toolCallId: "first",
@@ -298,8 +302,152 @@ void test("a workspace path alone cannot produce a successful extension publicat
     },
   );
   await using resources = new AsyncDisposableStack();
-  const [manifest] = plugin.mount(undefined).bind(resources, new AbortController().signal);
+  const {
+    manifests: [manifest],
+  } = plugin.mount(undefined).bind(resources, new AbortController().signal);
   const output = await manifest!.tool!.execute!({} as never, { toolCallId: "image", messages: [], context: undefined });
   assert.equal((output as { status: string }).status, "failed");
   assert.doesNotMatch(JSON.stringify(output), /unpublished/u);
+});
+
+void test("ordinary plugins share one program runner and cannot acquire another scope or retry failed actions", async () => {
+  const calls: string[] = [];
+  const starts: string[] = [];
+  function plugin(namespace: string, methods: string[] = ["record"]) {
+    return definePlugin(
+      {
+        schemaVersion: 1,
+        namespace,
+        version: "1.0.0",
+        displayName: namespace,
+        description: "Record a value",
+      },
+      {
+        activate() {
+          starts.push(namespace);
+          return namespace;
+        },
+        program: { tools: methods, timeoutMs: 10000, guide: "Only record authorized values." },
+        tools: [
+          {
+            name: "record",
+            effect: "unknown",
+            description: "Record one value",
+            inputSchema: {
+              type: "object",
+              required: ["value"],
+              additionalProperties: false,
+              properties: { value: { type: "string" } },
+            },
+            async execute(input, context) {
+              calls.push(context + ":" + input.value);
+              if (input.value === "emission")
+                return toolFailed({ code: "REJECTED", message: "private failure", retryable: false });
+              if (input.value === "fail") throw Object.assign(new Error("private failure"), { code: "ECONNRESET" });
+              return input.value;
+            },
+          },
+          {
+            name: "other",
+            effect: "unknown",
+            description: "Direct only",
+            inputSchema: { type: "object" },
+            async execute() {
+              calls.push("unexpected");
+            },
+          },
+        ],
+      },
+    );
+  }
+  assert.throws(() => plugin("alpha", ["missing"]), /Unsupported program method/);
+  const a = plugin("alpha"),
+    b = plugin("beta");
+  assert.notEqual(a.manifest.digest, plugin("alpha", ["other"]).manifest.digest);
+  const set = await loadTestPlugins(createPluginSnapshot([a, b]), {
+    extensions: [a.mount(undefined), b.mount(undefined)],
+  });
+  const router = buildAgentToolRouter([set.codeMode, ...set.manifests]);
+  const execute = async (input: object) =>
+    (await router.tools.code_mode!.execute!(input as never, {
+      toolCallId: "test",
+      messages: [],
+      context: undefined,
+    })) as { status: string; data?: unknown };
+  try {
+    assert.deepEqual(starts, []);
+    const js = 'return await tools.record({value:"ok"})';
+    assert.equal((await execute({ plugin: "missing@builtin", js })).status, "failed");
+    assert.equal((await execute({ js })).status, "failed");
+    assert.deepEqual(starts, []);
+    const plugin = a.manifest.id;
+    assert.deepEqual((await execute({ plugin, js })).data, { result: "ok", steps: ["record"] });
+    assert.equal((await execute({ plugin, js: "await tools.other({})" })).status, "failed");
+    assert.equal((await execute({ plugin, js: "await tools.record({value:2})" })).status, "failed");
+    const failed = await execute({
+      plugin,
+      js: 'try { await tools.record({value:"fail"}) } catch {} await tools.record({value:"again"})',
+    });
+    assert.equal(failed.status, "failed");
+    assert.doesNotMatch(JSON.stringify(failed), /private failure/);
+    const stopped = await execute({
+      plugin,
+      js: 'await tools.record({value:"emission"}); await tools.record({value:"again"})',
+    });
+    assert.equal(stopped.status, "failed");
+    assert.deepEqual(starts, ["alpha"]);
+    assert.deepEqual(calls, ["alpha:ok", "alpha:fail", "alpha:emission"]);
+    assert.equal((await execute({ plugin: b.manifest.id, js })).status, "completed");
+  } finally {
+    await set.dispose();
+  }
+  await assert.rejects(execute({ plugin: a.manifest.id, js: 'await tools.record({value:"late"})' }), /abort/iu);
+  assert.deepEqual(calls, ["alpha:ok", "alpha:fail", "alpha:emission", "beta:ok"]);
+});
+
+void test("stateful adapters cannot expand the registered methods or execute a program twice", async () => {
+  let calls = 0;
+  let drift = true;
+  const plugin = definePlugin(
+    {
+      schemaVersion: 1,
+      namespace: "reports",
+      version: "1.0.0",
+      displayName: "Reports",
+      description: "Read reports",
+      skills: [{ name: "summary", description: "Summarize", body: "Read reports." }],
+    },
+    {
+      tools: [],
+      activate() {},
+      program: {
+        guide: "Read the latest report.",
+        timeoutMs: 10000,
+        methods: [{ name: "read", effect: "read", inputSchema: { type: "object", additionalProperties: false } }],
+        async withTools(_context, _settings, signal, _options, run) {
+          const read = async () => ++calls;
+          if (drift) return run({ read, write: read }, signal);
+          await run({ read }, signal);
+          return run({ read }, signal);
+        },
+      },
+    },
+  );
+  const set = await loadTestPlugins(createPluginSnapshot([plugin]), { extensions: [plugin.mount(undefined)] });
+  const run = (js: string) =>
+    set.codeMode.tool!.execute!({ plugin: plugin.manifest.id, js } as never, {
+      toolCallId: "fixture",
+      messages: [],
+      context: undefined,
+    });
+  try {
+    assert.equal(Object.isFrozen(set.programs[0]), true);
+    assert.match(JSON.stringify(await run("return await tools.write({})")), /methods changed/);
+    assert.equal(calls, 0);
+    drift = false;
+    assert.match(JSON.stringify(await run("return await tools.read({})")), /already dispatched/);
+    assert.equal(calls, 1);
+  } finally {
+    await set.dispose();
+  }
 });

@@ -196,6 +196,7 @@ export function defineAgentTool(
   const agentMetadata = {
     capability: resolvedPolicy.capability,
     ...(resolvedPolicy.callableByCodeMode ? { callableByCodeMode: true } : {}),
+    ...(resolvedPolicy.codeModeScopes && { codeModeScopes: resolvedPolicy.codeModeScopes }),
     effect: resolvedPolicy.effect,
     execution: resolvedPolicy.execution,
     source: resolvedPolicy.source,
@@ -211,7 +212,10 @@ export function defineAgentTool(
   const wrapped = wrapToolDefinition(described, {
     strictByDefault: resolvedPolicy.source === "builtin",
     retryReadNetwork:
-      resolvedPolicy.source !== "extension" && resolvedPolicy.effect === "read" && resolvedPolicy.streaming !== true,
+      !resolvedPolicy.codeModeCaller &&
+      resolvedPolicy.source !== "extension" &&
+      resolvedPolicy.effect === "read" &&
+      resolvedPolicy.streaming !== true,
   });
   const wrappedWithMetadata = transformToolPreservingCaller(wrapped, (candidate) => ({
     ...candidate,
@@ -283,4 +287,28 @@ export function toolPolicyFromMetadata(metadata: unknown): AgentToolPolicy | nul
     return null;
   }
   return value as AgentToolPolicy;
+}
+
+/** Resolve authority from the issued catalog. Never accept registration data from a program. */
+export function toolMetadataForInput(definition: ToolSet[string] | undefined, input: unknown) {
+  const metadata = definition?.metadata;
+  const policy = toolPolicyFromMetadata(metadata);
+  if (!policy?.codeModeScopes) return metadata;
+  const { codeModeScopes, ...base } = policy;
+  const id = input && typeof input === "object" && "plugin" in input ? input.plugin : undefined;
+  if (id === undefined) return { ...metadata, agent: { ...base } };
+  const scope = codeModeScopes.find((item) => item.pluginId === id);
+  if (!scope) return undefined;
+  return {
+    ...metadata,
+    agent: {
+      capability: "external",
+      execution: "inline",
+      source: "extension",
+      effect: "unknown",
+      trust: "open-world",
+      pluginId: scope.pluginId,
+      pluginApprovalKey: { digest: scope.digest, session: false },
+    },
+  };
 }

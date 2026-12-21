@@ -42,6 +42,7 @@ export interface AgentToolPolicy {
   capability: ToolCapability;
   callableByCodeMode?: boolean;
   codeModeCaller?: boolean;
+  codeModeScopes?: { pluginId: string; digest: string }[];
   effect: ToolEffect;
   trust: ToolTrust;
   execution: ToolExecution;
@@ -67,6 +68,8 @@ export interface AgentToolManifest {
   exposure: ToolExposure;
   /** Limit deferred tool discovery to the active Turn instead of the full conversation. */
   discoveryScope?: "turn";
+  /** A direct tool can expand its argument guide after an exact tool_search hit. */
+  discoveredInputSchema?: ToolSet[string]["inputSchema"];
   policy: AgentToolPolicy;
   planning: AgentToolPlanning;
   availability: ToolAvailability;

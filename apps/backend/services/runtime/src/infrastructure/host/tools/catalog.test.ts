@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { asSchema } from "@ai-sdk/provider-utils";
 import { createPluginSnapshot, type ResolvedPluginSet, type ResolvedTurnPluginSnapshot } from "@repo/agent-plugins";
 import { browser } from "@repo/agent-product";
 import { pluginReceipt } from "@repo/agent-product/testing";
@@ -31,7 +32,8 @@ function pluginSet(overrides: Partial<ResolvedPluginSet> = {}): ResolvedPluginSe
   return {
     snapshotId: snapshot.snapshotId,
     snapshotDigest: snapshot.snapshotDigest,
-    project: () => ({ key: "[]", manifests: [], skills: [] }),
+    programs: [],
+    project: () => ({ key: "[]", programs: [], manifests: [], skills: [] }),
     manifests: [],
     packages: [],
     skills: [],
@@ -199,15 +201,21 @@ void test("cloud mounts the same bundled browser tools and reads the inspection 
       false,
     );
     const tools = opened.manifests.filter((tool) => tool.policy.pluginId === "browser@builtin");
-    assert.equal(tools.length, 44);
+    assert.equal(tools.length, 43);
     assert.ok(tools.every((tool) => tool.exposure === "deferred"));
     const screenshot = tools.find((tool) => tool.name === "browser__screenshot");
     assert.equal(screenshot?.policy.uiKind, "artifact");
     assert.equal(screenshot?.policy.effect, "add");
-    const program = tools.find((tool) => tool.name === "browser__code_mode");
-    assert.match(String(opened.tools.browser__code_mode?.description), /tools\.inspect_view\(input\?: .*waitForLang/u);
-    assert.equal(program?.policy.effect, "unknown");
-    assert.equal(program?.policy.pluginApprovalKey?.session, false);
+    const program = opened.manifests.find((tool) => tool.name === "code_mode");
+    assert.deepEqual(
+      program?.policy.codeModeScopes?.map((scope) => scope.pluginId),
+      ["browser@builtin"],
+    );
+    assert.ok(program?.discoveredInputSchema);
+    const schema = await asSchema(program.discoveredInputSchema).jsonSchema;
+    const js = schema.properties?.js;
+    assert.ok(js && typeof js === "object" && js.description);
+    assert.match(js.description, /tools\.inspect_view\(input\?: .*waitForLang/u);
     assert.equal(program?.policy.callableByCodeMode, undefined);
     assert.equal(tools.find((tool) => tool.name === "browser__open")?.policy.effect, "unknown");
     const result = await opened.tools.load_skill.execute?.({ name: "browser@builtin:i18n-inspect" }, {
@@ -215,7 +223,7 @@ void test("cloud mounts the same bundled browser tools and reads the inspection 
       messages: [],
     } as never);
     assert.match(JSON.stringify(result), /browser__snapshot/);
-    assert.match(JSON.stringify(result), /browser__code_mode/);
+    assert.match(JSON.stringify(result), /code_mode/);
   } finally {
     await catalog.dispose();
   }

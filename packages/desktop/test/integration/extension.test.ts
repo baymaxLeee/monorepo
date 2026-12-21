@@ -13,6 +13,17 @@ test("ships all desktop tools", () => {
   assert.deepEqual(Object.keys(tools).sort(), files.sort());
 });
 
+test("activation keeps consent rules and leaves operation details on the requested tool", () => {
+  const { instructions, tools } = desktopExtension;
+  assert.match(instructions, /desktop__status/);
+  assert.match(instructions, /clipboard.*screenshot.*request/i);
+  assert.doesNotMatch(instructions, /window\.app_name|identity_unproven|workspace_path|STALE_REF/);
+  const descriptions = new Map(tools.map(({ name, description }) => [name, description]));
+  assert.match(descriptions.get("launch")!, /window\.app_name/);
+  assert.match(descriptions.get("snapshot")!, /identity_unproven/);
+  assert.match(descriptions.get("screenshot")!, /STALE_REF.*workspace_path/);
+});
+
 test("invalid calls and native-only options are rejected before starting the desktop", async () => {
   const f = fixture();
   await using resources = f.resources;

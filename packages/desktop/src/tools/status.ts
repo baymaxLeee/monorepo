@@ -6,6 +6,6 @@ import { desktopTool } from "../lib/tool.js";
 /** Lets the agent check the desktop adapter's health, platform, and accessibility state. */
 export default desktopTool("status", {
   description:
-    "Check macOS Accessibility and Screen Recording without reading app content. Only missing Accessibility prompts here. Screen Recording is optional for all actions except screenshot.",
+    "Check permissions without reading app content. If Accessibility is missing, stop and explain how to enable it for Comer or the terminal that started this session. Recheck when the user returns. Screen Recording is only needed for screenshots. Do not request it or pause other work if missing.",
   inputSchema: z.object({}),
 });

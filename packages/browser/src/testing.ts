@@ -7,7 +7,7 @@ import { browserExtension, type BrowserSandbox } from "./index.js";
 const boundary = { nonce: "0123456789abcdef0123456789abcdef", origin: "https://example.com" };
 const target = { url: "https://example.com/" };
 // Drive the official process client. One fixture is one isolated guest.
-export async function fixture(version = AGENT_BROWSER_SANDBOX_VERSION, headed = false, cdpEndpoint?: string) {
+export function browserFixture(version = AGENT_BROWSER_SANDBOX_VERSION, headed = false, cdpEndpoint?: string) {
   const calls: { name: string; arguments: Record<string, unknown> }[] = [];
   const statusTexts: string[] = [];
   const languages: (string | null)[] = [];
@@ -168,25 +168,27 @@ export async function fixture(version = AGENT_BROWSER_SANDBOX_VERSION, headed = 
       releases++;
     },
   };
-  const resources = new AsyncDisposableStack();
-  const session = browserExtension.activate(sandbox, resources, lifetime.signal);
-  const tools = Object.fromEntries(browserExtension.tools.map((tool) => [tool.name, tool]));
-  const call = async (name: string, input: Record<string, unknown> = {}, reportProgress?: (value: unknown) => void) =>
-    tools[name]!.execute(input, session, lifetime.signal, { toolCallId: "fixture-call", reportProgress });
   return {
-    resources,
     sandbox,
     published,
     statusTexts,
     languages,
     snapshots,
     calls,
-    tools,
-    call,
     waiting,
     lifetime,
     starts: () => starts,
     stops: () => stops,
     releases: () => releases,
   };
+}
+
+export async function fixture(...args: Parameters<typeof browserFixture>) {
+  const f = browserFixture(...args);
+  const resources = new AsyncDisposableStack();
+  const session = browserExtension.activate(f.sandbox, resources, f.lifetime.signal);
+  const tools = Object.fromEntries(browserExtension.tools.map((tool) => [tool.name, tool]));
+  const call = async (name: string, input: Record<string, unknown> = {}) =>
+    tools[name]!.execute(input, session, f.lifetime.signal, { toolCallId: "fixture-call" });
+  return { ...f, resources, tools, call };
 }

@@ -130,7 +130,7 @@ async function inspect(url: URL) {
     }
     const { report, images, calls, programCalls, settingsCheckedInOneProgram } = collectEvidence(session.messages);
     for (const call of calls) {
-      if (call.name === "browser__code_mode") console.log(call.name, call.state, call.steps.join(" → "));
+      if (call.browserProgram) console.log(call.name, call.state, call.steps.join(" → "));
     }
     const stats = {
       scenario,

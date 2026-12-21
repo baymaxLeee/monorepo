@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import resources from "@repo/agent-product/resources";
-import { fixture } from "@repo/browser/testing";
+
+import { fixture } from "../test/browser-fixture.js";
 
 const inspection = resources.shared.browser.source.skills!.find((skill) => skill.name === "i18n-inspect")!.body;
 const target = { url: "https://example.com/" };

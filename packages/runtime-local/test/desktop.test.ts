@@ -74,6 +74,12 @@ it.runIf(process.platform === "darwin")(
         screenRecording: expect.any(String),
       });
       expect(status).not.toHaveProperty("state_root");
+      const program = await plugins.codeMode.tool!.execute!(
+        { plugin: "desktop@builtin", js: "return await tools.status()" } as never,
+        { toolCallId: randomUUID(), messages: [], context: undefined, abortSignal: lifetime.signal },
+      );
+      expect(program).toMatchObject({ status: "completed", data: { steps: ["status"], result: status } });
+      expect(JSON.stringify(program)).not.toContain("state_root");
       if (status.accessibility !== "granted") {
         await call("snapshot", { app: "Calculator" }, true);
       }

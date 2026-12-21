@@ -10,7 +10,7 @@ import { z } from "zod";
 import { publishScreenshot } from "./screenshot.js";
 
 export const DESKTOP_VERSION = cli.version;
-const CALL_DEADLINE_MS = 300_000;
+export const CALL_DEADLINE_MS = 300_000;
 
 const permission = z.object({ state: z.enum(["granted", "denied"]) });
 type Permission = "accessibility" | "screenRecording";

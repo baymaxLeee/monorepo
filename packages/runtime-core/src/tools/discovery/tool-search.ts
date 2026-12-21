@@ -10,7 +10,10 @@ function namespaceFor(name: string): string | undefined {
   return separator > 0 ? name.slice(0, separator) : undefined;
 }
 
-export function createToolSearchManifest(deferred: readonly AgentToolManifest[] = []): AgentToolManifest {
+export function createToolSearchManifest(
+  deferred: readonly AgentToolManifest[] = [],
+  expandable: readonly AgentToolManifest[] = [],
+): AgentToolManifest {
   const policy: AgentToolPolicy = {
     capability: "search",
     effect: "none",
@@ -24,7 +27,7 @@ export function createToolSearchManifest(deferred: readonly AgentToolManifest[] 
     // Every hit becomes a declaration on subsequent steps. A qualified lookup
     // already identifies one deferred tool and needs no schema scan.
     const exact = availableTools.get(query.trim());
-    if (exact && namespaceFor(exact.name)) return [exact];
+    if (exact && (namespaceFor(exact.name) || expandable.some((m) => m.name === exact.name))) return [exact];
     index ??= Promise.all(
       deferred.map(async (manifest) => {
         const parts = [
@@ -46,12 +49,14 @@ export function createToolSearchManifest(deferred: readonly AgentToolManifest[] 
   };
   const definition = toolSearch({ maxResults: DEFAULT_TOOL_SEARCH_LIMIT });
   const availableTools = new Map(
-    deferred.map((manifest) => [
+    [...deferred, ...expandable].map((manifest) => [
       manifest.name,
       {
         name: manifest.name,
         description:
-          typeof manifest.tool?.description === "string" ? manifest.tool.description : manifest.planning.summary,
+          !manifest.discoveredInputSchema && typeof manifest.tool?.description === "string"
+            ? manifest.tool.description
+            : manifest.planning.summary,
       },
     ]),
   );

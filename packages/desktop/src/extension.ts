@@ -1,6 +1,6 @@
 // Adapted from Vercel, Inc. under Apache-2.0. See LICENSE and NOTICE.
 import { instructions } from "./instructions.js";
-import { DesktopSession, type DesktopHost, DESKTOP_VERSION } from "./lib/desktop.js";
+import { DesktopSession, type DesktopHost, DESKTOP_VERSION, CALL_DEADLINE_MS } from "./lib/desktop.js";
 import toolCheck from "./tools/check.js";
 import toolClear from "./tools/clear.js";
 import toolClick from "./tools/click.js";
@@ -54,6 +54,12 @@ export const desktopExtension = {
     const session = new DesktopSession(host, signal);
     resources.defer(() => session.dispose());
     return session;
+  },
+  program: {
+    tools: ["status", "snapshot", "find", "get", "is", "sequence"],
+    timeoutMs: CALL_DEADLINE_MS,
+    guide:
+      "Stay in the requested app and window. Use sequence only for known buttons in one stable window. Stop on uncertainty. Return only the requested observations.",
   },
   tools: [
     toolCheck,

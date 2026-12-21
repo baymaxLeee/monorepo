@@ -19,7 +19,12 @@ export function openedTarget(messages: UIMessage[], target: URL) {
 }
 
 export function decision(name: string, input: unknown, target: URL, site: boolean, opened: boolean) {
-  if (!name.startsWith(prefix) || field(input, "path") !== undefined) return "deny";
+  if (field(input, "path") !== undefined) return "deny";
+  if (name === "code_mode") {
+    if (!opened || field(input, "plugin") !== "browser@builtin") return "deny";
+    return site ? "ask" : "allow";
+  }
+  if (!name.startsWith(prefix)) return "deny";
   const action = name.slice(prefix.length);
   if (action === "open_isolated") {
     if (opened || field(input, "url") !== target.href) return "deny";
@@ -27,7 +32,6 @@ export function decision(name: string, input: unknown, target: URL, site: boolea
   }
   if (!opened) return "deny";
   switch (action) {
-    case "code_mode":
     case "close":
     case "snapshot":
     case "screenshot":
@@ -53,11 +57,12 @@ export function collectEvidence(messages: UIMessage[]) {
   const calls = parts.filter(isToolUIPart).map((part) => {
     const name = getToolName(part);
     const status = field(part.output, "status");
+    const browserProgram = name === "code_mode" && field(part.input, "plugin") === "browser@builtin";
     const steps =
-      name === prefix + "code_mode" && part.state === "output-available" && status === "completed"
+      browserProgram && part.state === "output-available" && status === "completed"
         ? programSteps.parse(field(field(part.output, "data"), "steps"))
         : [];
-    return { name, state: part.state, status, steps };
+    return { name, state: part.state, status, steps, browserProgram };
   });
   const images: string[] = [];
   let report = "";
@@ -68,7 +73,7 @@ export function collectEvidence(messages: UIMessage[]) {
     const image = publishedImage.safeParse(part.data);
     if (image.success) images.push(image.data.workspace_path);
   }
-  const programs = calls.filter((call) => call.name === prefix + "code_mode");
+  const programs = calls.filter((call) => call.browserProgram);
   const settingsCheckedInOneProgram = programs.some(({ steps }) => {
     const open = steps.indexOf("click");
     const select = steps.indexOf("select", open + 1);

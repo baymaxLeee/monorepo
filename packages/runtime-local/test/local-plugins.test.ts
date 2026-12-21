@@ -29,10 +29,27 @@ it("registers browser tools and the inspection skill offline, without reading us
     await assertBrowserContract(snapshot, { signal, extensions });
     const set = await loadTestPlugins(snapshot, { signal, extensions });
     try {
-      expect(set.manifests).toHaveLength(91);
-      const program = set.manifests.find((tool) => tool.name === "browser__code_mode");
-      expect(program?.policy).toMatchObject({ effect: "unknown", pluginApprovalKey: { session: false } });
-      expect(program?.exposure).toBe("deferred");
+      expect(set.manifests).toHaveLength(90);
+      expect(set.programs.map((p) => p.pluginId)).toEqual(["browser@builtin", "desktop@builtin"]);
+      expect(set.codeMode.policy.codeModeScopes).toHaveLength(2);
+      const runProgram = async (input: object) =>
+        set.codeMode.tool!.execute!(input as never, { toolCallId: "desktop", context: undefined, messages: [] });
+      const plugin = "desktop@builtin";
+      await expect(runProgram({ plugin, js: 'return "ready"' })).resolves.toMatchObject({
+        status: "completed",
+        data: { result: "ready", steps: [] },
+      });
+      await expect(runProgram({ plugin, js: "return 1", options: { demonstrate: true } })).resolves.toMatchObject({
+        status: "failed",
+      });
+      for (const js of [
+        "await tools.clipboard_get()",
+        "await tools.screenshot()",
+        "await tools.click({})",
+        "await tools.inspect_view()",
+        "await tools.sequence({buttons:[]})",
+      ])
+        await expect(runProgram({ plugin, js })).resolves.toMatchObject({ status: "failed" });
       const mac = set.manifests.filter((tool) => tool.name.startsWith("desktop__"));
       expect(mac).toHaveLength(45);
       expect(mac.find((m) => m.name === "desktop__sequence")?.policy.pluginApprovalKey?.session).toBe(false);
@@ -60,7 +77,7 @@ it("registers browser tools and the inspection skill offline, without reading us
       );
       expect(skill).toContain("ask_user");
       expect(skill).toContain("browser__snapshot");
-      expect(skill).toContain("browser__code_mode");
+      expect(skill).toContain("code_mode");
       expect(start).not.toHaveBeenCalled();
     } finally {
       await set.dispose();

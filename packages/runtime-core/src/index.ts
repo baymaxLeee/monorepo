@@ -1,5 +1,6 @@
 export { createPlanningToolManifests } from "./tools/interaction/plan.js";
-export { createCodeModeManifest } from "./tools/research/code-mode.js";
+export type { CodeModeScope, ProgramMethods } from "./tools/code-mode/program.js";
+export { createCodeModeManifest } from "./tools/code-mode/manifest.js";
 export { createPluginDiscovery, type PluginListing } from "./tools/discovery/load-plugin.js";
 export {
   createSkillCatalog,

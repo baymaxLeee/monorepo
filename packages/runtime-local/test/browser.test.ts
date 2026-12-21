@@ -193,7 +193,11 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
     });
     const progress: unknown[] = [];
     async function call(name: string, input: Record<string, unknown> = {}, onProgress?: (message: string) => void) {
-      const tool = plugins.manifests.find((item) => item.name === "browser__" + name)?.tool;
+      const tool =
+        name === "code_mode"
+          ? plugins.codeMode.tool
+          : plugins.manifests.find((item) => item.name === "browser__" + name)?.tool;
+      if (name === "code_mode") input = { plugin: "browser@builtin", ...input };
       if (!tool?.execute) throw new Error(name);
       const options = {
         reportProgress: (value: unknown) => {

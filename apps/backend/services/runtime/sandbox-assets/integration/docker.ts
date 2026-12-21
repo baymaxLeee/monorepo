@@ -637,7 +637,11 @@ test(
         ],
       });
       const call = async (name: string, input: Record<string, unknown> = {}) => {
-        const tool = pluginSet.manifests.find((item) => item.name === "browser__" + name)?.tool;
+        const tool =
+          name === "code_mode"
+            ? pluginSet.codeMode.tool
+            : pluginSet.manifests.find((item) => item.name === "browser__" + name)?.tool;
+        if (name === "code_mode") input = { plugin: "browser@builtin", ...input };
         assert.ok(tool?.execute);
         const result = (await tool.execute(input as never, {
           toolCallId: randomUUID(),

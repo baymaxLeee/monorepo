@@ -952,33 +952,30 @@ test("native tool title and preliminary output remain visibly in progress", asyn
   expect(screen.getByRole("button", { name: /读取证据\s*已完成/ })).toBeTruthy();
 });
 
-test.each(["browser__code_mode", "desktop__sequence"])(
-  "shows live progress for %s even when collapsed",
-  async (toolName) => {
-    const part: DynamicToolUIPart = {
-      ...running,
-      toolName,
-      toolMetadata: { agent: { source: "extension" } },
-      state: "output-available",
-      preliminary: true,
-      input: { js: "private program" },
-      output: { ok: true, status: "running", progress: { progress: 1, message: "等待控件启用", extra: "private" } },
-    };
-    const view = render(message(part));
-    const header = await screen.findByRole("button", { name: /等待控件启用/ });
-    expect(screen.getByRole("status").textContent).toContain("第 2 步");
-    expect(view.container.textContent).not.toContain("private");
-    fireEvent.click(header);
-    view.rerender(
-      message({ ...part, output: { ok: true, status: "running", progress: { progress: 1, message: "正在点击" } } }),
-    );
-    expect(screen.getByRole("button", { name: /正在点击/ })).toBe(header);
-    expect(header.getAttribute("aria-expanded")).toBe("false");
-    view.rerender(message({ ...part, preliminary: false, output: { ok: true, status: "completed", data: {} } }));
-    expect(screen.getByRole("button", { name: /已完成/ })).toBe(header);
-    expect(screen.queryByText(/正在点击/)).toBeNull();
-  },
-);
+test.each(["code_mode", "desktop__sequence"])("shows live progress for %s even when collapsed", async (toolName) => {
+  const part: DynamicToolUIPart = {
+    ...running,
+    toolName,
+    toolMetadata: { agent: { source: "extension" } },
+    state: "output-available",
+    preliminary: true,
+    input: { js: "private program" },
+    output: { ok: true, status: "running", progress: { progress: 1, message: "等待控件启用", extra: "private" } },
+  };
+  const view = render(message(part));
+  const header = await screen.findByRole("button", { name: /等待控件启用/ });
+  expect(screen.getByRole("status").textContent).toContain("第 2 步");
+  expect(view.container.textContent).not.toContain("private");
+  fireEvent.click(header);
+  view.rerender(
+    message({ ...part, output: { ok: true, status: "running", progress: { progress: 1, message: "正在点击" } } }),
+  );
+  expect(screen.getByRole("button", { name: /正在点击/ })).toBe(header);
+  expect(header.getAttribute("aria-expanded")).toBe("false");
+  view.rerender(message({ ...part, preliminary: false, output: { ok: true, status: "completed", data: {} } }));
+  expect(screen.getByRole("button", { name: /已完成/ })).toBe(header);
+  expect(screen.queryByText(/正在点击/)).toBeNull();
+});
 
 test.each([false, true])(
   "MCP progress replaces only its snapshot and waits for a final output (search=%s)",

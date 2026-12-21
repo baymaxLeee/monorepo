@@ -41,7 +41,7 @@ export function toolResult(output: unknown, renderer: string): ToolResult {
   const completed = field(data, "progress");
   const files = field(data, "files");
   if (
-    (renderer === "browser__code_mode" || renderer === "desktop__sequence") &&
+    (renderer === "code_mode" || renderer === "desktop__sequence") &&
     status === "running" &&
     typeof completed === "number" &&
     Number.isSafeInteger(completed) &&

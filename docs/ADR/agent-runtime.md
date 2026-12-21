@@ -169,7 +169,7 @@ canonical journal 与 bounded model projection 分离。每次 ModelRun 从权�
 
 ## 工具 catalog 与暴露
 
-通用工具的协议、执行规则与回执归内核。内核按获准的[插件简介](../../packages/runtime-core/src/tools/discovery/load-plugin.ts)提供 `load_plugin`，通过[技能读取端口](../../packages/runtime-core/src/tools/discovery/load-skill.ts)提供 `load_skill` 和 `read_skill_file`。独立技能无需插件管理器。产品提供策略与资源索引，具体插件负责内容和操作。[规划](../../packages/runtime-core/src/tools/interaction/plan.ts)与 [Code Mode](../../packages/runtime-core/src/tools/research/code-mode.ts)同样由内核定义。Code Mode 只允许调用显式标记的只读工具，网页批处理示例由[产品层](../../packages/agent-product/src/research/web.ts)提供。
+通用工具的协议、执行规则与回执归内核。内核按获准的[插件简介](../../packages/runtime-core/src/tools/discovery/load-plugin.ts)提供 `load_plugin`，通过[技能读取端口](../../packages/runtime-core/src/tools/discovery/load-skill.ts)提供 `load_skill` 和 `read_skill_file`。独立技能无需插件管理器。产品提供策略与资源索引，具体插件负责内容和操作。[规划](../../packages/runtime-core/src/tools/interaction/plan.ts)与 [Code Mode](../../packages/runtime-core/src/tools/code-mode/manifest.ts)同样由内核定义。Code Mode 默认只允许显式标记的只读工具。指定 `plugin` 时只在[选中的程序作用域](agent-plugins.md#共享-code-mode)内串行执行，整段程序按外部副作用单次授权。网页批处理示例由[产品层](../../packages/agent-product/src/research/web.ts)提供。
 
 [产品目录](../../packages/agent-product/src/catalog.ts)合并默认工具、宿主端口与已选插件贡献。`load_plugin` 的成功回执决定本轮可搜索的工具和可加载的技能。内核按签发位置还原调用当时的目录。暴露策略在声明处指定，内核统一查重、冻结和投影。一个工具只有一份共享 name、schema、description、policy、planning metadata、UI metadata 和 terminal outcome。Cloud/Desktop 分别注入 implementation port，不能复制近似 manifest。
 

@@ -58,7 +58,7 @@ export function preparePlugins(
       names.add(name);
     }
     const inventory = extension?.inventory ?? hostedPackage(plugin);
-    let manifests: ReturnType<MountedExtension["bind"]> | undefined;
+    let opened: ReturnType<MountedExtension["bind"]> | undefined;
     return {
       inventory,
       tools,
@@ -67,15 +67,15 @@ export function preparePlugins(
       skills: extension ? pluginSkills(extension) : [],
       open() {
         signal.throwIfAborted();
-        if (manifests) return manifests;
-        const declarations = extension?.bind(resources, signal, resolved.activation) ?? [];
+        if (opened) return opened;
+        const declarations = extension?.bind(resources, signal, resolved.activation) ?? { manifests: [] };
         for (const server of servers) {
           const contribution = loadMcpServer(server, { signal }, options);
           if (contribution.dispose) resources.defer(contribution.dispose);
-          declarations.push(...contribution.manifests);
+          declarations.manifests.push(...contribution.manifests);
         }
-        manifests = declarations;
-        return manifests;
+        opened = declarations;
+        return opened;
       },
     };
   });

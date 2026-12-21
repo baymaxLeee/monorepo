@@ -41,16 +41,20 @@ export function createProductTools<CONTEXT extends Record<string, unknown> = Rec
 }: ProductToolBindings<CONTEXT>) {
   const webSearchManifest = createWebSearchManifest(webSearch);
   const webFetchManifest = createWebFetchManifest(resources);
-  const manifests = [
+  const common = [
     webSearchManifest,
     webFetchManifest,
-    createCodeModeManifest([CODE_MODE_WEB_BATCH_EXAMPLE]),
     ...createPlanningToolManifests(),
     ...createAgentToolManifests({
       port: delegation,
       ...(contextSchema ? { contextSchema } : {}),
     }),
   ];
+  const assemble = (selection?: Pick<ResolvedPluginSet, "programs">) => [
+    ...common,
+    createCodeModeManifest([CODE_MODE_WEB_BATCH_EXAMPLE], selection?.programs),
+  ];
+  const manifests = assemble(plugins);
   return {
     manifests,
     skills: plugins?.skills ?? [],
@@ -66,7 +70,7 @@ export function createProductTools<CONTEXT extends Record<string, unknown> = Rec
             const selection = project(view, before);
             let router = routers.get(selection.key);
             if (!router) {
-              router = buildAgentToolRouter([...base, ...selection.manifests], { memory });
+              router = buildAgentToolRouter([...assemble(selection), ...host, ...selection.manifests], { memory });
               routers.set(selection.key, router);
             }
             return router;

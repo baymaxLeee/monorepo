@@ -122,6 +122,8 @@ function validateManifest(manifest: AgentPluginManifest, activation: PluginActiv
       }
       const rawPolicy = tool.policy as Record<string, unknown>;
       if (
+        rawPolicy.codeModeScopes !== undefined ||
+        rawPolicy.codeModeCaller !== undefined ||
         rawPolicy.source !== undefined ||
         rawPolicy.pluginId !== undefined ||
         rawPolicy.pluginApprovalKey !== undefined

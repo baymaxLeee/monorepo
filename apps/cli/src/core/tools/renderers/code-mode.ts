@@ -20,7 +20,8 @@ function expandHint(theme: Theme, hidden: number, noun: string): string {
 export const codeModeRenderers: ToolRenderers = {
   renderCall(args, theme, context) {
     const code = str((args as { js?: unknown } | undefined)?.js);
-    const title = theme.fg("toolTitle", theme.bold("code_mode"));
+    const plugin = str((args as { plugin?: unknown } | undefined)?.plugin);
+    const title = theme.fg("toolTitle", theme.bold(plugin ? "code_mode · " + plugin : "code_mode"));
     const component = (context.lastComponent as Container | undefined) ?? new Container();
     component.clear();
     if (code === null) {

@@ -13,9 +13,7 @@
   },
   "dependencies": {
     "@agent-browser/sandbox": "catalog:",
-    "@ai-sdk/code-mode": "catalog:",
     "@ai-sdk/provider": "catalog:",
-    "ai": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {
