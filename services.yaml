@@ -66,6 +66,7 @@ services:
     root: apps/backend/services/chat
     runtime: go
     port: 8009
+    rpcPort: 9009
     publicRoutes:
       - /api/chat-server/*
     bindings:
@@ -84,7 +85,7 @@ services:
     port: 8015
     publicRoutes: []
     bindings:
-      chat: [http]
+      chat: [rpc, http]
       knowledge: [http]
       canvas: [http]
       storage: [rpc, http]

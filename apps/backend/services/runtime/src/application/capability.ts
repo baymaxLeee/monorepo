@@ -1,5 +1,9 @@
 import { z } from "zod";
 
+export const memoryContextSchema = z
+  .object({ personal: z.string().max(65_536).nullable(), topics: z.array(z.string().min(1).max(128)) })
+  .strict()
+  .nullable();
 export const toolGrantSchema = z.string().min(1);
 export type ToolGrant = z.infer<typeof toolGrantSchema>;
 export const providerCapabilitySchema = z

@@ -652,6 +652,38 @@ test("the opening menu example uses new refs at each step in a single program", 
   );
 });
 
+test("a pattern passed to locate stops before dispatch and suggests a guarded local lookup", async () => {
+  const f = await fixture();
+  await using resources = f.resources;
+  await f.call("open", target);
+  const js = 'await tools.click(await tools.locate({role:"button",name:/private-label/}));';
+  await assert.rejects(f.call("code_mode", { js }), (error: Error) => {
+    assert.match(error.message, /tools\.locate.*literal.*inspect_view.*one match/u);
+    assert.doesNotMatch(error.message, /private-label/u);
+    return true;
+  });
+  assert.equal(f.calls.length, 1);
+});
+
+test("a reused menu route stops at a newly ambiguous step without replaying earlier clicks", async () => {
+  const f = await fixture();
+  await using resources = f.resources;
+  const model = f.tools.open!.toModelOutput(await f.call("open", { url: target.url + "settings" }));
+  assert.equal(model.type, "text");
+  const line = model.value.split("\n").find((l) => l.startsWith('{"js":'));
+  assert.ok(line);
+  const reports = { role: "menuitem", name: "Reports" };
+  f.snapshots.push(
+    { kind: "full", revision: 1, tree: "Menu", refs: { e7: { role: "button", name: "Menu" } } },
+    { kind: "full", revision: 2, tree: "Reports", refs: { e8: reports, e9: reports } },
+  );
+  await assert.rejects(f.call("code_mode", JSON.parse(line)), /Completed 2 actions: locate, click.*Multiple elements/u);
+  assert.deepEqual(
+    f.calls.filter((c) => c.name === "agent_browser_click").map((c) => c.arguments.selector),
+    ["@e7"],
+  );
+});
+
 test("the opening example runs through a re-render and waits for the locale before measuring", async () => {
   const f = await fixture();
   await using resources = f.resources;

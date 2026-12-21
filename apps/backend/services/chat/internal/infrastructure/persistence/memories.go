@@ -3,155 +3,69 @@ package persistence
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/example/monorepo/chat/internal/application"
 	"github.com/example/monorepo/chat/internal/infrastructure/persistence/sqlc"
+	"github.com/example/monorepo/inner-api-go/sessionhost"
 	"github.com/jackc/pgx/v5"
 )
 
-func memoryScope(scope application.AuthContext) sqlc.ListActiveMemoriesParams {
-	return sqlc.ListActiveMemoriesParams{
-		TenantID: scope.TenantID, WorkspaceID: scope.WorkspaceID, UserID: scope.UserID,
-	}
-}
-
-func activeMemory(row sqlc.UserMemory) application.UserMemory {
-	return application.UserMemory{
-		ID: row.ID, Category: application.MemoryCategory(row.Category), Content: row.Content, Confidence: row.Confidence,
-	}
-}
-
-func memoryCandidate(row sqlc.UserMemory) application.MemoryCandidate {
-	return application.MemoryCandidate{
-		ID: row.ID, Category: application.MemoryCategory(row.Category), Content: row.Content,
-		Reason: row.Reason, SupersedesID: row.SupersedesID, CreatedAt: row.CreatedAt.Time.UTC().Format(time.RFC3339Nano),
-	}
-}
-
-func (repository *Repository) ListActiveMemories(
-	ctx context.Context,
-	scope application.AuthContext,
-) ([]application.UserMemory, error) {
-	rows, err := repository.queries.ListActiveMemories(ctx, memoryScope(scope))
+func (repository *Repository) RecallMemory(ctx context.Context, s application.AuthContext) (*sessionhost.MemoryContext, error) {
+	rows, err := repository.queries.RecallMemory(ctx, sqlc.RecallMemoryParams{TenantID: s.TenantID, WorkspaceID: s.WorkspaceID, UserID: s.UserID})
 	if err != nil {
 		return nil, err
 	}
-	result := make([]application.UserMemory, len(rows))
-	for index, row := range rows {
-		result[index] = activeMemory(row)
-	}
-	return result, nil
-}
-
-func (repository *Repository) ListMemoryCandidates(
-	ctx context.Context,
-	scope application.AuthContext,
-) ([]application.MemoryCandidate, error) {
-	rows, err := repository.queries.ListPendingMemoryCandidates(ctx, sqlc.ListPendingMemoryCandidatesParams(memoryScope(scope)))
-	if err != nil {
-		return nil, err
-	}
-	result := make([]application.MemoryCandidate, len(rows))
-	for index, row := range rows {
-		result[index] = memoryCandidate(row)
-	}
-	return result, nil
-}
-
-func (repository *Repository) ApproveMemoryCandidate(
-	ctx context.Context,
-	scope application.AuthContext,
-	id string,
-) (*application.UserMemory, error) {
-	tx, err := repository.pool.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	queries := repository.queries.WithTx(tx)
-	owned, err := queries.GetMemoryForUpdate(ctx, sqlc.GetMemoryForUpdateParams{
-		ID: id, TenantID: scope.TenantID, WorkspaceID: scope.WorkspaceID, UserID: scope.UserID,
-	})
-	if errors.Is(err, pgx.ErrNoRows) || owned.Status != "pending" {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	now := timestamp(time.Now())
-	if owned.SupersedesID != nil {
-		if err := queries.SupersedeActiveMemory(ctx, sqlc.SupersedeActiveMemoryParams{
-			UpdatedAt: now, ID: *owned.SupersedesID, TenantID: scope.TenantID,
-			WorkspaceID: scope.WorkspaceID, UserID: scope.UserID,
-		}); err != nil {
-			return nil, err
+	out := &sessionhost.MemoryContext{Topics: []string{}}
+	for _, row := range rows {
+		if row.Slot == "personal" {
+			out.Personal = &row.Personal
+		} else {
+			out.Topics = append(out.Topics, row.Slot)
 		}
 	}
-	row, err := queries.ActivateMemoryCandidate(ctx, sqlc.ActivateMemoryCandidateParams{
-		UpdatedAt: now, ID: id, TenantID: scope.TenantID, WorkspaceID: scope.WorkspaceID, UserID: scope.UserID,
-	})
+	return out, nil
+}
+
+func (repository *Repository) ListMemoryDocuments(ctx context.Context, s application.AuthContext) ([]application.MemoryDocument, error) {
+	rows, err := repository.queries.ListMemoryDocuments(ctx, sqlc.ListMemoryDocumentsParams{TenantID: s.TenantID, WorkspaceID: s.WorkspaceID, UserID: s.UserID})
 	if err != nil {
 		return nil, err
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, err
+	docs := make([]application.MemoryDocument, len(rows))
+	for i, row := range rows {
+		docs[i] = application.MemoryDocument{Slot: row.Slot, Version: row.Version, Content: row.Content}
 	}
-	value := activeMemory(row)
-	return &value, nil
+	return docs, nil
 }
 
-func (repository *Repository) RejectMemoryCandidate(
-	ctx context.Context,
-	scope application.AuthContext,
-	id string,
-) (bool, error) {
-	_, err := repository.queries.RejectMemoryCandidate(ctx, sqlc.RejectMemoryCandidateParams{
-		UpdatedAt: timestamp(time.Now()), ID: id, TenantID: scope.TenantID,
-		WorkspaceID: scope.WorkspaceID, UserID: scope.UserID,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	return err == nil, err
-}
-
-func (repository *Repository) UpdateMemoryCandidate(
-	ctx context.Context,
-	scope application.AuthContext,
-	id string,
-	category *application.MemoryCategory,
-	content *string,
-) (*application.MemoryCandidate, error) {
-	var categoryValue *string
-	if category != nil {
-		value := string(*category)
-		categoryValue = &value
-	}
-	row, err := repository.queries.UpdateMemoryCandidate(ctx, sqlc.UpdateMemoryCandidateParams{
-		UpdatedAt: timestamp(time.Now()), ID: id, TenantID: scope.TenantID,
-		WorkspaceID: scope.WorkspaceID, UserID: scope.UserID, Category: categoryValue, Content: content,
-	})
+func (repository *Repository) ReadMemoryDocument(ctx context.Context, s application.AuthContext, slot string) (*application.MemoryDocument, error) {
+	row, err := repository.queries.ReadMemoryDocument(ctx, sqlc.ReadMemoryDocumentParams{TenantID: s.TenantID, WorkspaceID: s.WorkspaceID, UserID: s.UserID, Slot: slot})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	value := memoryCandidate(row)
-	return &value, nil
+	return &application.MemoryDocument{Slot: slot, Version: row.Version, Content: row.Content}, nil
 }
 
-func (repository *Repository) DeleteMemory(
-	ctx context.Context,
-	scope application.AuthContext,
-	id string,
-) (bool, error) {
-	_, err := repository.queries.DeleteMemory(ctx, sqlc.DeleteMemoryParams{
-		ID: id, TenantID: scope.TenantID, WorkspaceID: scope.WorkspaceID, UserID: scope.UserID,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+func (repository *Repository) WriteMemoryDocument(ctx context.Context, s application.AuthContext, d application.MemoryDocument) (string, error) {
+	var version string
+	var err error
+	if d.Content == "" {
+		version, err = repository.queries.ClearMemoryTopic(ctx, sqlc.ClearMemoryTopicParams{TenantID: s.TenantID, WorkspaceID: s.WorkspaceID, UserID: s.UserID, Slot: d.Slot, ExpectedVersion: d.Version})
+	} else if d.Version == "" {
+		version, err = repository.queries.CreateMemoryDocument(ctx, sqlc.CreateMemoryDocumentParams{TenantID: s.TenantID, WorkspaceID: s.WorkspaceID, UserID: s.UserID, Slot: d.Slot, Content: d.Content})
+	} else {
+		version, err = repository.queries.ReplaceMemoryDocument(ctx, sqlc.ReplaceMemoryDocumentParams{TenantID: s.TenantID, WorkspaceID: s.WorkspaceID, UserID: s.UserID, Slot: d.Slot, ExpectedVersion: d.Version, Content: d.Content})
 	}
-	return err == nil, err
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return version, err
+}
+
+func (repository *Repository) DeleteMemoryDocument(ctx context.Context, s application.AuthContext, version string) (bool, error) {
+	n, err := repository.queries.DeleteMemoryDocument(ctx, sqlc.DeleteMemoryDocumentParams{TenantID: s.TenantID, WorkspaceID: s.WorkspaceID, UserID: s.UserID, ExpectedVersion: version})
+	return n == 1, err
 }

@@ -12,6 +12,7 @@ import (
 )
 
 type Config struct {
+	RPCPort                       int
 	FeedbackURL, FeedbackPassword string
 	Environment                   string
 	Port                          int
@@ -27,6 +28,7 @@ type Config struct {
 
 func LoadConfig() (Config, error) {
 	raw, err := envconfig.ParseAs[struct {
+		RPCPort               int           `env:"RPC_PORT" envDefault:"9009"`
 		FeedbackURL           string        `env:"CLICKHOUSE_HTTP_URL"`
 		FeedbackPassword      string        `env:"CHAT_FEEDBACK_CLICKHOUSE_PASSWORD"`
 		Environment           string        `env:"ENVIRONMENT" envDefault:"development"`
@@ -47,6 +49,9 @@ func LoadConfig() (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("parse environment: %w", err)
 	}
+	if raw.RPCPort < 1 || raw.RPCPort > 65535 || raw.RPCPort == raw.Port {
+		return Config{}, fmt.Errorf("RPC_PORT must be a valid port distinct from PORT")
+	}
 	environment := strings.TrimSpace(raw.Environment)
 	if environment != "development" {
 		value, exists := os.LookupEnv("INTERNAL_API_TOKEN")
@@ -63,7 +68,7 @@ func LoadConfig() (Config, error) {
 	}
 	return Config{
 		FeedbackURL: raw.FeedbackURL, FeedbackPassword: raw.FeedbackPassword,
-		Environment: environment, Port: raw.Port,
+		Environment: environment, Port: raw.Port, RPCPort: raw.RPCPort,
 		DatabaseURL: fmt.Sprintf("postgres://%s:%s@%s:%d/%s",
 			url.QueryEscape(raw.PostgresUser), url.QueryEscape(raw.PostgresPassword), raw.PostgresHost,
 			raw.PostgresPort, url.PathEscape(raw.PostgresDatabase)),

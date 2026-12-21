@@ -51,12 +51,18 @@ type RuntimeProviderCapability struct {
 	ProviderKind       string `json:"providerKind,omitempty"`
 }
 
+// MemoryContext carries the bounded preference document and topic titles only.
+type MemoryContext struct {
+	Personal *string  `json:"personal"`
+	Topics   []string `json:"topics"`
+}
+
 type TurnCapabilities struct {
 	Provider  RuntimeProviderCapability `json:"provider"`
 	ToolGrant string                    `json:"toolGrant"`
 	Plugins   map[string]any            `json:"plugins"`
 	Skills    []map[string]any          `json:"skills"`
-	Memories  []UserMemory              `json:"memories"`
+	Memory    *MemoryContext            `json:"memory"`
 }
 
 type TurnCapabilityResolver interface {
@@ -64,13 +70,6 @@ type TurnCapabilityResolver interface {
 	ResolveTurn(context.Context, AuthContext, *string, []ConversationPluginSelection) (TurnCapabilities, error)
 	ResolveProvider(context.Context, AuthContext, *string) (RuntimeProviderCapability, error)
 	ResolvePlugins(context.Context, AuthContext, []ConversationPluginSelection) (map[string]any, error)
-}
-
-type UserMemory struct {
-	ID         string         `json:"id"`
-	Category   MemoryCategory `json:"category"`
-	Content    string         `json:"content"`
-	Confidence int32          `json:"confidence"`
 }
 
 type Error struct {
@@ -92,5 +91,3 @@ type RuntimeResponseError struct {
 func (err *RuntimeResponseError) Error() string {
 	return fmt.Sprintf("Runtime request failed with status %d", err.Response.StatusCode)
 }
-
-type MemoryCategory string

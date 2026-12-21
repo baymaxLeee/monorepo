@@ -62,6 +62,7 @@ import { LocalJournal } from "./journal";
 import { assertLocalProviderConfig, LocalKernelHost, type LocalPreparedCapabilities } from "./local-kernel-host";
 import type { ModelCall } from "./local-model";
 import { browser, desktop, resolveLocalPlugins } from "./local-plugins";
+import { localMemory } from "./memory";
 import { localRecoverySnapshot } from "./recovery-snapshot";
 import { projectPendingInputs, LocalSessionStore } from "./session-store";
 import { StreamSegmentRegistry, type SegmentHandle } from "./stream-segments";
@@ -249,11 +250,15 @@ export class LocalSessionManager {
     if (settings.model !== config.model) {
       throw new TurnPreparationRejectedError("model settings changed before the Local Turn was admitted");
     }
+    const backend = localMemory(this.journal, sessionSnapshot);
+    const memory = backend?.recall() ?? null;
     return {
       settings,
       config,
       plugins,
+      memory,
       recoverySnapshot: localRecoverySnapshot(operation, {
+        memory,
         provider: config,
         plugins: toPersistedTurnPluginSnapshot(plugins),
       }),
@@ -794,6 +799,7 @@ export class LocalSessionManager {
     operation: "delivery" | "regenerate" = "delivery",
     preparedCapabilities?: LocalPreparedCapabilities,
   ) {
+    const memoryBackend = localMemory(this.journal, sessionSnapshot);
     const owner = { turnId: sessionSnapshot.turnId!, attemptEpoch };
     const runtime = createSessionRuntime({
       session: storedSession,
@@ -810,6 +816,7 @@ export class LocalSessionManager {
       },
       open: ({ signal, initial }) =>
         LocalKernelHost.create({
+          memoryBackend,
           sessionSnapshot,
           latestSettings: () => segment.settings,
           initial,

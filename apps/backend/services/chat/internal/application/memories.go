@@ -2,96 +2,58 @@ package application
 
 import (
 	"context"
+	"strings"
+	"unicode"
 
 	"github.com/example/monorepo/inner-api-go/sessionhost"
 )
 
-type MemoryCategory = sessionhost.MemoryCategory
-
-const (
-	MemoryPreference  MemoryCategory = "preference"
-	MemoryProfile     MemoryCategory = "profile"
-	MemoryProject     MemoryCategory = "project"
-	MemoryInstruction MemoryCategory = "instruction"
-)
-
-type UserMemory = sessionhost.UserMemory
-type MemoryCandidate struct {
-	ID           string         `json:"id"`
-	Category     MemoryCategory `json:"category"`
-	Content      string         `json:"content"`
-	Reason       *string        `json:"reason"`
-	SupersedesID *string        `json:"supersedesId"`
-	CreatedAt    string         `json:"createdAt"`
+// Content is opaque to Chat. The host owns the indexed document format.
+type MemoryDocument struct {
+	Slot    string `json:"slot"`
+	Version string `json:"version"`
+	Content string `json:"content"`
 }
 
 type MemoryRepository interface {
-	ListActiveMemories(context.Context, AuthContext) ([]UserMemory, error)
-	ListMemoryCandidates(context.Context, AuthContext) ([]MemoryCandidate, error)
-	ApproveMemoryCandidate(context.Context, AuthContext, string) (*UserMemory, error)
-	RejectMemoryCandidate(context.Context, AuthContext, string) (bool, error)
-	UpdateMemoryCandidate(context.Context, AuthContext, string, *MemoryCategory, *string) (*MemoryCandidate, error)
-	DeleteMemory(context.Context, AuthContext, string) (bool, error)
+	RecallMemory(context.Context, AuthContext) (*sessionhost.MemoryContext, error)
+	ListMemoryDocuments(context.Context, AuthContext) ([]MemoryDocument, error)
+	ReadMemoryDocument(context.Context, AuthContext, string) (*MemoryDocument, error)
+	WriteMemoryDocument(context.Context, AuthContext, MemoryDocument) (string, error)
+	DeleteMemoryDocument(context.Context, AuthContext, string) (bool, error)
 }
 
-func (service *Service) memoryRepository() (MemoryRepository, error) {
-	repository, ok := service.repository.(MemoryRepository)
-	if !ok {
-		return nil, &Error{Status: 503, Code: "memory_unavailable", Message: "product memory is unavailable"}
+func (service *Service) ListMemoryDocuments(ctx context.Context, scope AuthContext) ([]MemoryDocument, error) {
+	return service.repository.ListMemoryDocuments(ctx, scope)
+}
+
+func (service *Service) DeleteMemoryDocument(ctx context.Context, scope AuthContext, version string) (bool, error) {
+	return service.repository.DeleteMemoryDocument(ctx, scope, version)
+}
+
+func validSlot(slot string) bool {
+	return slot != "" && len(slot) <= 128 && strings.TrimSpace(slot) == slot && strings.IndexFunc(slot, func(r rune) bool { return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' }) < 0
+}
+
+func (service *Service) ReadSessionMemory(ctx context.Context, sessionID, slot string) (*MemoryDocument, error) {
+	if sessionID == "" || !validSlot(slot) {
+		return nil, BadRequest("invalid memory scope")
 	}
-	return repository, nil
-}
-
-func (service *Service) ListActiveMemories(ctx context.Context, scope AuthContext) ([]UserMemory, error) {
-	repository, err := service.memoryRepository()
+	scope, err := service.renewSessionOwner(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
-	return repository.ListActiveMemories(ctx, scope)
+	return service.repository.ReadMemoryDocument(ctx, scope, slot)
 }
 
-func (service *Service) ListMemoryCandidates(ctx context.Context, scope AuthContext) ([]MemoryCandidate, error) {
-	repository, err := service.memoryRepository()
-	if err != nil {
-		return nil, err
+// An empty result means the version changed. The caller must reread before editing.
+func (service *Service) WriteSessionMemory(ctx context.Context, sessionID string, document MemoryDocument) (string, error) {
+	if sessionID == "" || !validSlot(document.Slot) || (document.Content == "" && document.Version == "") || len(document.Content) > 65536 || strings.ContainsRune(document.Content, 0) {
+		return "", BadRequest("invalid memory document")
 	}
-	return repository.ListMemoryCandidates(ctx, scope)
-}
-
-func (service *Service) ApproveMemoryCandidate(ctx context.Context, scope AuthContext, id string) (*UserMemory, error) {
-	repository, err := service.memoryRepository()
+	scope, err := service.renewSessionOwner(ctx, sessionID)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	return repository.ApproveMemoryCandidate(ctx, scope, id)
-}
-
-func (service *Service) RejectMemoryCandidate(ctx context.Context, scope AuthContext, id string) (bool, error) {
-	repository, err := service.memoryRepository()
-	if err != nil {
-		return false, err
-	}
-	return repository.RejectMemoryCandidate(ctx, scope, id)
-}
-
-func (service *Service) UpdateMemoryCandidate(
-	ctx context.Context,
-	scope AuthContext,
-	id string,
-	category *MemoryCategory,
-	content *string,
-) (*MemoryCandidate, error) {
-	repository, err := service.memoryRepository()
-	if err != nil {
-		return nil, err
-	}
-	return repository.UpdateMemoryCandidate(ctx, scope, id, category, content)
-}
-
-func (service *Service) DeleteMemory(ctx context.Context, scope AuthContext, id string) (bool, error) {
-	repository, err := service.memoryRepository()
-	if err != nil {
-		return false, err
-	}
-	return repository.DeleteMemory(ctx, scope, id)
+	return service.repository.WriteMemoryDocument(ctx, scope, document)
 }

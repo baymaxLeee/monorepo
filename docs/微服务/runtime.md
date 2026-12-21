@@ -2,6 +2,8 @@
 
 云端 Runtime 服务持有 Session、消息 journal、沙箱租约和工具结算。Local App Server 独立实例化[相同内核](../ADR/agent-runtime.md)，使用 SQLite 与用户授权目录。见[云端 Session](../ADR/session-runtime.md)。
 
+Chat 个人根会话在受理时接收偏好和主题目录。[Runtime 客户端](../../apps/backend/services/runtime/src/infrastructure/clients/memory.ts)按需通过 `CHAT_RPC_TARGET` 访问 Chat 的 `RPC_PORT`，端口见[服务清单](../../services.yaml)。只有服务端持有调用凭据。正文通过共享内核的[记忆工具](../ADR/long-term-memory.md)进入上下文。
+
 同一 Runtime 镜像提供两个入口。
 
 - `runtime-server`（8015）：Hono、`/v1/sessions`、messages、云端 Turn 的领取、租约、恢复及 UIMessage 流。通过共享内核调用模型和执行工具；

@@ -389,17 +389,6 @@
         ],
         "type": "object"
       },
-      "ApprovedMemory": {
-        "properties": {
-          "memory": {
-            "$ref": "#/components/schemas/UserMemory"
-          }
-        },
-        "required": [
-          "memory"
-        ],
-        "type": "object"
-      },
       "AuthorizationMode": {
         "enum": [
           "ask-for-approval",
@@ -1301,92 +1290,36 @@
         ],
         "type": "object"
       },
-      "MemoryCandidate": {
+      "MemoryDocument": {
         "properties": {
-          "category": {
-            "$ref": "#/components/schemas/MemoryCategory"
-          },
           "content": {
             "type": "string"
           },
-          "createdAt": {
-            "format": "date-time",
+          "slot": {
             "type": "string"
           },
-          "id": {
-            "type": "string"
-          },
-          "reason": {
-            "nullable": true,
-            "type": "string"
-          },
-          "supersedesId": {
-            "nullable": true,
+          "version": {
             "type": "string"
           }
         },
         "required": [
-          "id",
-          "category",
-          "content",
-          "reason",
-          "supersedesId",
-          "createdAt"
+          "slot",
+          "version",
+          "content"
         ],
         "type": "object"
       },
-      "MemoryCandidateList": {
+      "MemoryDocumentList": {
         "properties": {
-          "candidates": {
+          "memories": {
             "items": {
-              "$ref": "#/components/schemas/MemoryCandidate"
+              "$ref": "#/components/schemas/MemoryDocument"
             },
             "type": "array"
           }
         },
         "required": [
-          "candidates"
-        ],
-        "type": "object"
-      },
-      "MemoryCategory": {
-        "enum": [
-          "preference",
-          "profile",
-          "project",
-          "instruction"
-        ],
-        "type": "string"
-      },
-      "MemoryDatum": {
-        "additionalProperties": false,
-        "properties": {
-          "category": {
-            "maxLength": 40,
-            "minLength": 1,
-            "type": "string"
-          },
-          "confidence": {
-            "maximum": 100,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "content": {
-            "maxLength": 2000,
-            "minLength": 1,
-            "type": "string"
-          },
-          "id": {
-            "maxLength": 32,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "category",
-          "content",
-          "confidence"
+          "memories"
         ],
         "type": "object"
       },
@@ -1497,17 +1430,6 @@
           "max"
         ],
         "type": "string"
-      },
-      "RejectedMemory": {
-        "properties": {
-          "rejected": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "rejected"
-        ],
-        "type": "object"
       },
       "RunCancellation": {
         "properties": {
@@ -1691,68 +1613,6 @@
         "required": [
           "provider_id",
           "reasoning_effort"
-        ],
-        "type": "object"
-      },
-      "UpdateMemoryCandidate": {
-        "minProperties": 1,
-        "properties": {
-          "category": {
-            "$ref": "#/components/schemas/MemoryCategory"
-          },
-          "content": {
-            "maxLength": 500,
-            "minLength": 5,
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "UpdatedMemoryCandidate": {
-        "properties": {
-          "candidate": {
-            "$ref": "#/components/schemas/MemoryCandidate"
-          }
-        },
-        "required": [
-          "candidate"
-        ],
-        "type": "object"
-      },
-      "UserMemory": {
-        "properties": {
-          "category": {
-            "$ref": "#/components/schemas/MemoryCategory"
-          },
-          "confidence": {
-            "type": "integer"
-          },
-          "content": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "category",
-          "content",
-          "confidence"
-        ],
-        "type": "object"
-      },
-      "UserMemoryList": {
-        "properties": {
-          "memories": {
-            "items": {
-              "$ref": "#/components/schemas/UserMemory"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "memories"
         ],
         "type": "object"
       }
@@ -3115,136 +2975,28 @@
     },
     "/memories": {
       "get": {
-        "operationId": "listActiveMemories",
+        "operationId": "listMemoryDocuments",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UserMemoryList"
+                  "$ref": "#/components/schemas/MemoryDocumentList"
                 }
               }
             },
-            "description": "list active user memories"
+            "description": "list personal preferences and saved topics"
           }
         }
       }
     },
-    "/memories/candidates": {
-      "get": {
-        "operationId": "listMemoryCandidates",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MemoryCandidateList"
-                }
-              }
-            },
-            "description": "list pending memory candidates"
-          }
-        }
-      }
-    },
-    "/memories/candidates/{id}": {
-      "patch": {
-        "operationId": "updateMemoryCandidate",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateMemoryCandidate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UpdatedMemoryCandidate"
-                }
-              }
-            },
-            "description": "edit a pending memory candidate before approval"
-          }
-        }
-      }
-    },
-    "/memories/candidates/{id}/approve": {
-      "post": {
-        "operationId": "approveMemoryCandidate",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApprovedMemory"
-                }
-              }
-            },
-            "description": "approve a memory candidate into active memory"
-          }
-        }
-      }
-    },
-    "/memories/candidates/{id}/reject": {
-      "post": {
-        "operationId": "rejectMemoryCandidate",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RejectedMemory"
-                }
-              }
-            },
-            "description": "reject a memory candidate"
-          }
-        }
-      }
-    },
-    "/memories/{id}": {
+    "/memories/{version}": {
       "delete": {
-        "operationId": "deleteMemory",
+        "operationId": "deleteMemoryDocument",
         "parameters": [
           {
             "in": "path",
-            "name": "id",
+            "name": "version",
             "required": true,
             "schema": {
               "type": "string"

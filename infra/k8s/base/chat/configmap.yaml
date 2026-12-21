@@ -4,6 +4,7 @@ metadata:
   name: chat-config
 data:
   PORT: "8009"
+  RPC_PORT: "9009"
   ENVIRONMENT: "production"
   POSTGRES_PORT: "5432"
   POSTGRES_DATABASE: "chat"

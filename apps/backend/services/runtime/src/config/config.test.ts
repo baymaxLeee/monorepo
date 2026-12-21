@@ -18,6 +18,7 @@ test("each process parses only its own configuration contract", () => {
     INTERNAL_API_TOKEN: strong("s"),
     INTERNAL_SERVICE_TOKENS: JSON.stringify({ chat: strong("c"), canvas: strong("v") }),
     TOOL_APPROVAL_SECRET: strong("a"),
+    CHAT_RPC_TARGET: "chat:9009",
     WORKFLOW_POSTGRES_WORKER_CONCURRENCY: "not-a-number",
     SANDBOX_BACKEND: "not-a-backend",
   });
@@ -33,6 +34,8 @@ test("each process parses only its own configuration contract", () => {
   });
 
   assert.equal(server.productTokens.chat, strong("c"));
+  assert.equal(server.chatRpcTarget, "chat:9009");
+  assert.equal(parseServerSettings({ ENVIRONMENT: "development" }).chatRpcTarget, "localhost:9009");
   assert.equal(server.knowledgeServiceUrl, "http://localhost:8010");
   assert.equal(server.canvasServiceUrl, "http://localhost:8012");
   assert.equal("internalServiceTokens" in server, false);

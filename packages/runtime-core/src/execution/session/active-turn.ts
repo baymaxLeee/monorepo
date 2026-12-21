@@ -13,6 +13,7 @@ import { runTrackedPolicyReview } from "../../harness/session-machine/context-ex
 import type { RuntimeTurnAttemptOwnership } from "../../hosts/fenced/storage.js";
 import { turnPublications } from "../../hosts/runtime/transcript.js";
 import { SessionUIStream } from "../../hosts/runtime/ui-message-stream.js";
+import { memoryHint } from "../../memory/maintenance.js";
 import { canonicalDigest } from "../../protocol/canonical.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
 import { ModelCatalog } from "../../tools/core/loadout.js";
@@ -241,6 +242,7 @@ export class ActiveTurn implements SessionHostPorts {
     const generation = await this.#boundary(before, view, catalog.digest);
     signal.throwIfAborted();
     return prepareModelCall({
+      memoryHint: catalog.activeTools.includes("save_memory") ? memoryHint(view, this.owner.turnId, before) : undefined,
       publishedFiles: turnPublications(view, this.owner.turnId).map(({ data }) => data),
       sessionId: this.session.sessionId,
       turnId: this.owner.turnId,

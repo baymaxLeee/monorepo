@@ -12,6 +12,7 @@ import (
 	"github.com/joho/godotenv"
 
 	httpapi "github.com/example/monorepo/chat/internal/api/http"
+	rpcapi "github.com/example/monorepo/chat/internal/api/rpc"
 	"github.com/example/monorepo/chat/internal/application"
 	"github.com/example/monorepo/chat/internal/infrastructure/analytics"
 	"github.com/example/monorepo/chat/internal/infrastructure/persistence"
@@ -96,5 +97,5 @@ func Run(ctx context.Context) error {
 		Handler:           httpapi.New(service, host, config.RuntimeCallerToken),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	return (lifecycle.Host{HTTP: server, ShutdownTimeout: config.ShutdownTimeout, Workers: workers}).Run(ctx)
+	return (lifecycle.Host{HTTP: server, RPC: rpcapi.New(service, config.RuntimeCallerToken), RPCAddr: fmt.Sprintf(":%d", config.RPCPort), ShutdownTimeout: config.ShutdownTimeout, Workers: workers}).Run(ctx)
 }

@@ -1,3 +1,4 @@
+import type { MemoryContext } from "../../memory/provider.js";
 import { canonicalDigest } from "../../protocol/canonical.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
 import { renderExecutionEnvironment, type ExecutionEnvironment } from "../environment.js";
@@ -7,7 +8,7 @@ import { renderMemory } from "./context-data.js";
 import { AGENT_IDENTITY } from "./identity.js";
 import { renderMultiAgentRole, resolveAgentInstructionRole } from "./multi-agent.js";
 import { INSTRUCTION_SECTION_TAGS } from "./section-tags.js";
-import type { ActivatedSkillInstruction, MemoryDatum, SkillListing, TurnInstructionSnapshot } from "./types.js";
+import type { ActivatedSkillInstruction, SkillListing, TurnInstructionSnapshot } from "./types.js";
 import { WORK_POLICY } from "./work-policy.js";
 import { escapeXmlText, xmlSection } from "./xml.js";
 
@@ -19,7 +20,7 @@ export interface InstructionRecoveryBoundary {
 interface TurnInstructionInput {
   readonly view: Pick<SessionView, "deliveries">;
   readonly extensionInstructions?: readonly string[];
-  readonly memories: readonly MemoryDatum[];
+  readonly memory: MemoryContext | null;
   readonly skills: readonly SkillListing[];
   readonly activatedSkill?: ActivatedSkillInstruction | null;
   readonly environment: ExecutionEnvironment;
@@ -87,7 +88,7 @@ export function prepareTurnInstructions(
           name: activatedSkill.name,
         })
       : null,
-    renderMemory(input.memories),
+    renderMemory(input.memory),
     snapshot.temporalEnvironment,
   ]
     .filter((section) => section !== null)

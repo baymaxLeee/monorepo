@@ -23,3 +23,18 @@ func TestLoadConfigRequiresStrongWorkloadCredentialOutsideDevelopment(t *testing
 		t.Fatalf("environment = %q", config.Environment)
 	}
 }
+
+func TestMemoryListenerRequiresSeparatePort(t *testing.T) {
+	t.Setenv("ENVIRONMENT", "development")
+	t.Setenv("PORT", "8009")
+	for _, port := range []string{"8009", "0", "65536", "invalid"} {
+		t.Setenv("RPC_PORT", port)
+		if _, err := LoadConfig(); err == nil || !(strings.Contains(err.Error(), "RPC_PORT") || strings.Contains(err.Error(), "RPCPort")) {
+			t.Fatalf("port %s should be rejected, got %v", port, err)
+		}
+	}
+	t.Setenv("RPC_PORT", "9010")
+	if config, err := LoadConfig(); err != nil || config.RPCPort != 9010 {
+		t.Fatalf("valid port: %d %v", config.RPCPort, err)
+	}
+}

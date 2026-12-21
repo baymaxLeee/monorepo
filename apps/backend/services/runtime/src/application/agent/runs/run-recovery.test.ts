@@ -34,7 +34,7 @@ const capabilities: TurnCapabilities = {
   },
   skills: [],
   toolGrant: "test-grant",
-  memories: [],
+  memory: null,
 };
 
 const boundary: TurnRecoveryBoundary = {
@@ -216,7 +216,7 @@ test("provider generation drift fails before SDK re-entry and releases the claim
       },
       skills: [],
       toolGrant: "test-grant",
-      memories: [],
+      memory: null,
     }),
   });
 

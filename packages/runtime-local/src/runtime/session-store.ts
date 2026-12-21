@@ -151,6 +151,10 @@ export class LocalSessionStore {
   constructor(private readonly journal: LocalJournal) {
     this.host = journal.db;
     this.host.exec(`
+      CREATE TABLE IF NOT EXISTS host_memory_documents (
+        workspace TEXT NOT NULL, slot TEXT NOT NULL, version TEXT NOT NULL, content TEXT NOT NULL, updated_at INTEGER NOT NULL,
+        PRIMARY KEY(workspace,slot)
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS host_sessions (
         session_id TEXT PRIMARY KEY, title TEXT NOT NULL, workspace TEXT NOT NULL,
         context_usage_json TEXT CHECK(context_usage_json IS NULL OR json_valid(context_usage_json)),

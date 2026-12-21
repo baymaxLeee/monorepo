@@ -130,37 +130,11 @@ func Project(runtimeDocument []byte) ([]byte, error) {
 
 func addMemorySchemas(schemas map[string]any) {
 	ref := func(name string) map[string]any { return map[string]any{"$ref": "#/components/schemas/" + name} }
-	schemas["MemoryCategory"] = map[string]any{
-		"type": "string", "enum": []any{"preference", "profile", "project", "instruction"},
+	schemas["MemoryDocument"] = map[string]any{
+		"type": "object", "required": []any{"slot", "version", "content"},
+		"properties": map[string]any{"slot": map[string]any{"type": "string"}, "version": map[string]any{"type": "string"}, "content": map[string]any{"type": "string"}},
 	}
-	schemas["UserMemory"] = map[string]any{
-		"type": "object", "required": []any{"id", "category", "content", "confidence"},
-		"properties": map[string]any{
-			"id": map[string]any{"type": "string"}, "category": ref("MemoryCategory"),
-			"content": map[string]any{"type": "string"}, "confidence": map[string]any{"type": "integer"},
-		},
-	}
-	schemas["MemoryCandidate"] = map[string]any{
-		"type": "object", "required": []any{"id", "category", "content", "reason", "supersedesId", "createdAt"},
-		"properties": map[string]any{
-			"id": map[string]any{"type": "string"}, "category": ref("MemoryCategory"),
-			"content": map[string]any{"type": "string"}, "reason": map[string]any{"type": "string", "nullable": true},
-			"supersedesId": map[string]any{"type": "string", "nullable": true},
-			"createdAt":    map[string]any{"type": "string", "format": "date-time"},
-		},
-	}
-	schemas["UserMemoryList"] = objectListSchema("memories", ref("UserMemory"))
-	schemas["MemoryCandidateList"] = objectListSchema("candidates", ref("MemoryCandidate"))
-	schemas["UpdateMemoryCandidate"] = map[string]any{
-		"type": "object", "minProperties": float64(1),
-		"properties": map[string]any{
-			"category": ref("MemoryCategory"),
-			"content":  map[string]any{"type": "string", "minLength": float64(5), "maxLength": float64(500)},
-		},
-	}
-	schemas["UpdatedMemoryCandidate"] = objectPropertySchema("candidate", ref("MemoryCandidate"))
-	schemas["ApprovedMemory"] = objectPropertySchema("memory", ref("UserMemory"))
-	schemas["RejectedMemory"] = objectPropertySchema("rejected", map[string]any{"type": "boolean"})
+	schemas["MemoryDocumentList"] = objectListSchema("memories", ref("MemoryDocument"))
 	schemas["DeletedMemory"] = objectPropertySchema("deleted", map[string]any{"type": "boolean"})
 }
 
@@ -174,31 +148,13 @@ func addMemoryPaths(paths map[string]any) {
 		}}
 	}
 	idParameter := []any{map[string]any{
-		"name": "id", "in": "path", "required": true, "schema": map[string]any{"type": "string"},
+		"name": "version", "in": "path", "required": true, "schema": map[string]any{"type": "string"},
 	}}
 	paths["/memories"] = map[string]any{"get": map[string]any{
-		"operationId": "listActiveMemories", "responses": response("list active user memories", "UserMemoryList"),
+		"operationId": "listMemoryDocuments", "responses": response("list personal preferences and saved topics", "MemoryDocumentList"),
 	}}
-	paths["/memories/candidates"] = map[string]any{"get": map[string]any{
-		"operationId": "listMemoryCandidates", "responses": response("list pending memory candidates", "MemoryCandidateList"),
-	}}
-	paths["/memories/candidates/{id}"] = map[string]any{"patch": map[string]any{
-		"operationId": "updateMemoryCandidate", "parameters": idParameter,
-		"requestBody": map[string]any{"required": true, "content": map[string]any{
-			"application/json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/UpdateMemoryCandidate"}},
-		}},
-		"responses": response("edit a pending memory candidate before approval", "UpdatedMemoryCandidate"),
-	}}
-	paths["/memories/candidates/{id}/approve"] = map[string]any{"post": map[string]any{
-		"operationId": "approveMemoryCandidate", "parameters": idParameter,
-		"responses": response("approve a memory candidate into active memory", "ApprovedMemory"),
-	}}
-	paths["/memories/candidates/{id}/reject"] = map[string]any{"post": map[string]any{
-		"operationId": "rejectMemoryCandidate", "parameters": idParameter,
-		"responses": response("reject a memory candidate", "RejectedMemory"),
-	}}
-	paths["/memories/{id}"] = map[string]any{"delete": map[string]any{
-		"operationId": "deleteMemory", "parameters": idParameter,
+	paths["/memories/{version}"] = map[string]any{"delete": map[string]any{
+		"operationId": "deleteMemoryDocument", "parameters": idParameter,
 		"responses": response("delete a stored memory", "DeletedMemory"),
 	}}
 }

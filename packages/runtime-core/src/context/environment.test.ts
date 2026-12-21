@@ -85,7 +85,7 @@ test("settings changes replace only the execution environment on both hosts", ()
     for (const authorizationMode of ["ask-for-approval", "risk-based-approval"] as const) {
       const managed = { ...host, permissions: { ...host.permissions, authorizationMode } };
       const initial = prepareTurnInstructions(
-        { view: { deliveries: {} }, memories: [], skills: [], environment: managed },
+        { view: { deliveries: {} }, memory: null, skills: [], environment: managed },
         "2026-12-06T12:00:00Z",
       );
       assert.match(initial.text, /on-request.*require_escalated.*justification/u);

@@ -1,5 +1,6 @@
 import {
   prepareTurnInstructions,
+  resolveAgentInstructionRole,
   type TurnInstructionSnapshot,
   type InstructionRecoveryBoundary,
   type SessionView,
@@ -16,6 +17,8 @@ import { sessionFileUrl } from "../../../application/agent/context/file-parts.js
 import type { RuntimeProviderCapability, TurnCapabilities } from "../../../application/agent/runs/capabilities.js";
 import type { RunLeaseToken } from "../../../application/agent/runs/ports.js";
 import type { ModelRunSettings } from "../../../application/model-run-settings.js";
+import { isCanvasSession } from "../../../application/product.js";
+import { chatMemory } from "../../clients/memory.js";
 import { resolveStepProvider } from "../../clients/step-provider.js";
 import { canvasTurnActor, delegationRootSessionId } from "../../persistence/delegation.js";
 import { currentModelRunSettings, parkTurnAttempt } from "../../persistence/physical.js";
@@ -78,6 +81,12 @@ export class CloudKernelHost implements SessionRuntimeHost {
         return file;
       },
     }));
+    const memory =
+      input.capabilities.memory &&
+      !isCanvasSession(input.lease.sessionId) &&
+      resolveAgentInstructionRole(input.initial) === "root"
+        ? chatMemory(input.lease.sessionId)
+        : undefined;
     const catalog = await catalogProvider.resolve(
       {
         extensions: [
@@ -93,6 +102,7 @@ export class CloudKernelHost implements SessionRuntimeHost {
       },
       {
         toolGrant: input.capabilities.toolGrant,
+        memory: memory ? { backend: memory, topics: input.capabilities.memory?.topics ?? [] } : undefined,
         delegation: {
           ...input.delegation,
           async spawn(command, signal) {
@@ -125,7 +135,7 @@ export class CloudKernelHost implements SessionRuntimeHost {
       const instructions = prepareTurnInstructions(
         {
           view: initialView,
-          memories: input.capabilities.memories,
+          memory: memory ? input.capabilities.memory : null,
           activatedSkill: catalog.activatedSkill,
           skills: catalog.skills,
           extensionInstructions: catalog.extensionInstructions,

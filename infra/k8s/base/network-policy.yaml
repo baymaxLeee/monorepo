@@ -160,6 +160,23 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
+  name: allow-runtime-to-chat-memory
+spec:
+  podSelector:
+    matchLabels:
+      app: chat
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: runtime-server
+      ports:
+        - { protocol: TCP, port: 9009 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
   name: allow-runtime-to-dependencies
 spec:
   podSelector:

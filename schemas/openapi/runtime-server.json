@@ -1863,7 +1863,7 @@
           "toolGrant",
           "plugins",
           "skills",
-          "memories"
+          "memory"
         ],
         "properties": {
           "provider": {
@@ -1885,44 +1885,29 @@
               "$ref": "#/components/schemas/FrozenSkillSnapshot"
             }
           },
-          "memories": {
-            "type": "array",
-            "maxItems": 64,
-            "items": {
-              "$ref": "#/components/schemas/MemoryDatum"
+          "memory": {
+            "type": "object",
+            "nullable": true,
+            "additionalProperties": false,
+            "required": [
+              "personal",
+              "topics"
+            ],
+            "properties": {
+              "personal": {
+                "type": "string",
+                "maxLength": 65536,
+                "nullable": true
+              },
+              "topics": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                }
+              }
             }
-          }
-        }
-      },
-      "MemoryDatum": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "id",
-          "category",
-          "content",
-          "confidence"
-        ],
-        "properties": {
-          "id": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 32
-          },
-          "category": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 40
-          },
-          "content": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 2000
-          },
-          "confidence": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 100
           }
         }
       },

@@ -455,6 +455,7 @@ services:
       CLICKHOUSE_HTTP_URL: http://clickhouse:8123
       CHAT_FEEDBACK_CLICKHOUSE_PASSWORD: ${CHAT_FEEDBACK_CLICKHOUSE_PASSWORD:?CHAT_FEEDBACK_CLICKHOUSE_PASSWORD is required}
       PORT: "8009"
+      RPC_PORT: "9009"
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
       POSTGRES_USER: chat
@@ -488,6 +489,7 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       REDIS_DB: "2"
+      CHAT_RPC_TARGET: chat:9009
       CHAT_SERVICE_URL: http://chat:8009
       KNOWLEDGE_SERVICE_URL: http://knowledge:8010
       CANVAS_SERVICE_URL: http://canvas:8012

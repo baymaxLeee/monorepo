@@ -98,6 +98,7 @@ flowchart TB
 | --- | --- | --- |
 | 新建交互会话 | 草稿在内存保存标识、项目、设置和[首次推理所需的模型配置](sandbox-execution-modes.md#本地推理与-provider-凭据)。首条消息被接纳时，持久化会话和设置与首个 Turn 一起提交，完整模型配置不写入会话表 | 提交失败整笔回滚。主动丢弃和断开连接只清理尚未提交的草稿与私有附件 |
 | Session、设置、Turn、Call、Interaction、attempt、恢复凭据 | [LocalJournal](../../packages/runtime-local/src/runtime/journal.ts) 按[共享持久化契约](../../schemas/runtime/persistence-core.json)提交 | 提交前失败回滚，重开按 journal 恢复 |
+| [跨会话记忆](long-term-memory.md) | [本机适配器](../../packages/runtime-local/src/runtime/memory.ts) 在当前身份的 SQLite 内按项目路径和主题读写 `host_memory_documents` | 删除会话不影响同项目其他会话的记忆。项目之间隔离，不同步到云端记忆库。进入模型上下文的偏好和按需读取结果随正常推理请求发送 |
 | 项目路径、标题和展示信息 | [LocalSessionStore](../../packages/runtime-local/src/runtime/session-store.ts) 使用同一个 SQLite 连接 | 创建与首版设置在同一事务。子会话只经父任务投影可见 |
 | 附件与工作目录文件 | [附件目录](../../packages/runtime-local/src/runtime/attachments.ts)及原项目 | 删除先终结执行和提交会话树删除，清完私有附件再删元数据。下次启动清理遗留元数据以及首条消息提交前崩溃留下的私有附件目录，保留已提交会话附件及项目本身 |
 

@@ -12,6 +12,7 @@ import {
   type AgentToolManifest,
   type AuthorizationMode,
   type AgentToolPort,
+  type MemoryDocumentBackend,
 } from "@repo/runtime-core";
 
 import { delegationToolContextSchema, type DelegationToolContext } from "../../../application/agent/tools/context.js";
@@ -25,6 +26,7 @@ import { createMediaToolManifests } from "./builtins/media.js";
 export const browser = defineExtension(browserExtension);
 
 export interface AgentToolProviders {
+  memory?: { backend: MemoryDocumentBackend; topics: readonly string[] };
   toolGrant: ToolGrant;
   delegation: AgentToolPort<DelegationToolContext>;
 }
@@ -82,6 +84,7 @@ export class ToolCatalog {
     ];
     const activeSkillName = skillSource?.activeSkillName;
     const portableTools = createPortableToolRegistry({
+      memory: providers.memory,
       resources: acquired,
       delegation: providers.delegation,
       contextSchema: delegationToolContextSchema,

@@ -28,6 +28,7 @@ spec:
           imagePullPolicy: IfNotPresent
           ports:
             - { name: http, containerPort: 8009 }
+            - { name: rpc, containerPort: 9009 }
           envFrom:
             - configMapRef: { name: chat-config }
             - secretRef: { name: chat-secrets }

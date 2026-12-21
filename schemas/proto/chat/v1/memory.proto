@@ -1,0 +1,35 @@
+syntax = "proto3";
+
+package chat.v1;
+
+option go_package = "github.com/example/monorepo/inner-api-go/gen/chat/v1;chatv1";
+
+// Chat resolves ownership from the root session and checks current membership.
+service MemoryService {
+  rpc ReadMemory(ReadMemoryRequest) returns (ReadMemoryResponse);
+  rpc WriteMemory(WriteMemoryRequest) returns (WriteMemoryResponse);
+}
+
+message ReadMemoryRequest {
+  string session_id = 1;
+  string slot = 2;
+}
+
+message ReadMemoryResponse {
+  string version = 1;
+  string content = 2;
+}
+
+message WriteMemoryRequest {
+  string session_id = 1;
+  string slot = 2;
+  // Empty clears this topic and requires its current version.
+  string content = 3;
+  // Empty for create only.
+  string expected_version = 4;
+}
+
+message WriteMemoryResponse {
+  // False if a concurrent edit won. Reread before retrying.
+  bool applied = 1;
+}

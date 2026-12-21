@@ -2355,29 +2355,6 @@ export interface MCPAppCallInput {
   tool_call_id: string;
 }
 
-export interface MemoryDatum {
-  /**
-   * @minLength 1
-   * @maxLength 40
-   */
-  category: string;
-  /**
-   * @minimum 0
-   * @maximum 100
-   */
-  confidence: number;
-  /**
-   * @minLength 1
-   * @maxLength 2000
-   */
-  content: string;
-  /**
-   * @minLength 1
-   * @maxLength 32
-   */
-  id: string;
-}
-
 export interface RunCancellation {
   cancelled: boolean;
   status?: string;

@@ -5,14 +5,12 @@ import { chatQueries, chatQueryKeys } from "./chat";
 
 const api = vi.hoisted(() => ({
   getTrace: vi.fn(async () => ({ id: "trace" })),
-  listCandidates: vi.fn(async () => ({ candidates: [{ id: "candidate" }] })),
-  listMemories: vi.fn(async () => ({ memories: [{ id: "memory" }] })),
+  listMemoryDocuments: vi.fn(async () => ({ memories: [{ slot: "personal", version: "v1", content: "text" }] })),
 }));
 
 vi.mock("@repo/api/chat", () => ({
   getConversationAgentTrace: api.getTrace,
-  listActiveMemories: api.listMemories,
-  listMemoryCandidates: api.listCandidates,
+  listMemoryDocuments: api.listMemoryDocuments,
 }));
 
 const clients: QueryClient[] = [];
@@ -31,18 +29,12 @@ afterEach(() => {
 test("memory query options deduplicate reads and forward cancellation", async () => {
   const client = createClient();
 
-  const [first, second, active] = await Promise.all([
-    client.query(chatQueries.memoryCandidates()),
-    client.query(chatQueries.memoryCandidates()),
-    client.query(chatQueries.activeMemories()),
-  ]);
+  const [first, second] = await Promise.all([client.query(chatQueries.memory()), client.query(chatQueries.memory())]);
 
   expect(second).toBe(first);
-  expect(api.listCandidates).toHaveBeenCalledOnce();
-  expect(api.listMemories).toHaveBeenCalledOnce();
-  expect(api.listCandidates).toHaveBeenCalledWith({ signal: expect.any(AbortSignal), skipErrorNotify: true });
-  expect(client.getQueryData(chatQueryKeys.memoryCandidates)).toBe(first);
-  expect(client.getQueryData(chatQueryKeys.activeMemories)).toBe(active);
+  expect(api.listMemoryDocuments).toHaveBeenCalledOnce();
+  expect(api.listMemoryDocuments).toHaveBeenCalledWith({ signal: expect.any(AbortSignal), skipErrorNotify: true });
+  expect(client.getQueryData(chatQueryKeys.memory)).toBe(first);
 });
 
 test("trace revisions are isolated while identical observers share one request", async () => {

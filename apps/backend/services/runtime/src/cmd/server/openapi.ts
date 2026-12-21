@@ -722,7 +722,7 @@ const openapi = {
       TurnCapabilities: {
         type: "object",
         additionalProperties: false,
-        required: ["provider", "toolGrant", "plugins", "skills", "memories"],
+        required: ["provider", "toolGrant", "plugins", "skills", "memory"],
         properties: {
           provider: ref("RuntimeProviderCapability"),
           toolGrant: { type: "string", minLength: 1 },
@@ -732,18 +732,16 @@ const openapi = {
             additionalProperties: true,
           },
           skills: { type: "array", maxItems: 64, items: ref("FrozenSkillSnapshot") },
-          memories: { type: "array", maxItems: 64, items: ref("MemoryDatum") },
-        },
-      },
-      MemoryDatum: {
-        type: "object",
-        additionalProperties: false,
-        required: ["id", "category", "content", "confidence"],
-        properties: {
-          id: { type: "string", minLength: 1, maxLength: 32 },
-          category: { type: "string", minLength: 1, maxLength: 40 },
-          content: { type: "string", minLength: 1, maxLength: 2_000 },
-          confidence: { type: "integer", minimum: 0, maximum: 100 },
+          memory: {
+            type: "object",
+            nullable: true,
+            additionalProperties: false,
+            required: ["personal", "topics"],
+            properties: {
+              personal: { type: "string", maxLength: 65536, nullable: true },
+              topics: { type: "array", items: { type: "string", minLength: 1, maxLength: 128 } },
+            },
+          },
         },
       },
       FrozenSkillSnapshot: {

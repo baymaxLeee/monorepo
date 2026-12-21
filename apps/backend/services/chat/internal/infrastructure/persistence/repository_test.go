@@ -98,3 +98,77 @@ func TestRecentConversationCursorWithTiedTimestamps(t *testing.T) {
 		t.Fatal("expected invalid cursor to be rejected")
 	}
 }
+
+func TestMemoryVersionsAndWorkspaceIsolation(t *testing.T) {
+	url := os.Getenv("CHAT_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("requires migrated PostgreSQL")
+	}
+	ctx := t.Context()
+	repo, err := Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(repo.Close)
+	id, err := conversationID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := application.AuthContext{TenantID: id, UserID: "user", WorkspaceID: "workspace"}
+	t.Cleanup(func() {
+		if _, err := repo.pool.Exec(context.Background(), "DELETE FROM memory_documents WHERE tenant_id=$1", id); err != nil {
+			t.Error(err)
+		}
+	})
+	write := func(slot, version, text string) string {
+		v, err := repo.WriteMemoryDocument(ctx, scope, application.MemoryDocument{Slot: slot, Version: version, Content: text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	first := write("发布流程", "", "private steps")
+	if first == "" || write("发布流程", "", "duplicate") != "" {
+		t.Fatal("duplicate replaced a document")
+	}
+	second := write("发布流程", first, "revised steps")
+	if second == "" || second == first || write("发布流程", first, "stale") != "" || write("发布流程", first, "") != "" {
+		t.Fatal("stale edit succeeded")
+	}
+	if ok, err := repo.DeleteMemoryDocument(ctx, scope, first); ok || err != nil {
+		t.Fatalf("stale panel cleared latest: %v", err)
+	}
+	personal := write("personal", "", "brief")
+	memory, err := repo.RecallMemory(ctx, scope)
+	if err != nil || memory == nil || memory.Personal == nil || *memory.Personal != "brief" || len(memory.Topics) != 1 || memory.Topics[0] != "发布流程" {
+		t.Fatalf("bad memory context: %+v %v", memory, err)
+	}
+	for _, other := range []application.AuthContext{
+		{TenantID: id, UserID: "other", WorkspaceID: "workspace"},
+		{TenantID: id, UserID: "user", WorkspaceID: "other"},
+		{TenantID: id + "other", UserID: "user", WorkspaceID: "workspace"},
+	} {
+		if current, err := repo.RecallMemory(ctx, other); err != nil || current.Personal != nil || len(current.Topics) != 0 {
+			t.Fatal("leaked directory")
+		}
+		if current, err := repo.ReadMemoryDocument(ctx, other, "发布流程"); err != nil || current != nil {
+			t.Fatal("leaked body")
+		}
+		if ok, err := repo.DeleteMemoryDocument(ctx, other, personal); ok || err != nil {
+			t.Fatal("unscoped delete")
+		}
+	}
+	doc, err := repo.ReadMemoryDocument(ctx, scope, "发布流程")
+	if err != nil || doc == nil || doc.Content != "revised steps" || doc.Version != second {
+		t.Fatalf("read: %v %v", doc, err)
+	}
+	if write("personal", second, "") != "" || write("发布流程", second, "") != second {
+		t.Fatal("clear must match both topic and version")
+	}
+	if ok, err := repo.DeleteMemoryDocument(ctx, scope, personal); !ok || err != nil {
+		t.Fatalf("clear preferences: %v", err)
+	}
+	if current, err := repo.RecallMemory(ctx, scope); err != nil || current.Personal != nil || len(current.Topics) != 0 {
+		t.Fatal("empty directory was not cleared")
+	}
+}

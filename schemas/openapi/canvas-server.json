@@ -6710,38 +6710,6 @@
         ],
         "type": "object"
       },
-      "MemoryDatum": {
-        "additionalProperties": false,
-        "properties": {
-          "category": {
-            "maxLength": 40,
-            "minLength": 1,
-            "type": "string"
-          },
-          "confidence": {
-            "maximum": 100,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "content": {
-            "maxLength": 2000,
-            "minLength": 1,
-            "type": "string"
-          },
-          "id": {
-            "maxLength": 32,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "category",
-          "content",
-          "confidence"
-        ],
-        "type": "object"
-      },
       "MessageBranchCandidate": {
         "properties": {
           "created_at": {

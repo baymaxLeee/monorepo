@@ -6,7 +6,7 @@ import {
 import { z } from "zod";
 
 import type { RuntimeProviderCapability, TurnCapabilities } from "../../application/agent/runs/capabilities.js";
-import { toolGrantSchema, providerCapabilitySchema } from "../../application/capability.js";
+import { toolGrantSchema, providerCapabilitySchema, memoryContextSchema } from "../../application/capability.js";
 import { sessionProduct } from "../../application/product.js";
 import { getServerSettings } from "../../config/server.js";
 
@@ -54,18 +54,7 @@ const renewedTurnCapabilitiesSchema = z
           .strict(),
       )
       .max(64),
-    memories: z
-      .array(
-        z
-          .object({
-            id: z.string().min(1).max(32),
-            category: z.string().min(1).max(40),
-            content: z.string().min(1).max(2_000),
-            confidence: z.number().int().min(0).max(100),
-          })
-          .strict(),
-      )
-      .max(64),
+    memory: memoryContextSchema,
   })
   .strict();
 

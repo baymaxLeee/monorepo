@@ -20,6 +20,7 @@
 ## Agent 与执行
 
 - [内核](agent-runtime.md) · Turn、ModelRun、Step、上下文、压缩、工具目录与流
+- [长期记忆](long-term-memory.md) · 跨会话复用、按需加载、维护、隔离与恢复
 - [会话持久化](session-runtime.md) · Session journal、Cloud 与本地宿主、交互恢复与 Job 边界
 - [工具交互](tool-execution-and-interactions.md) · Call、Attempt、阻塞 Interaction、审批与恢复
 - [插件](agent-plugins.md) · catalog、release、安装、激活、Turn 快照与 MCP 生命周期

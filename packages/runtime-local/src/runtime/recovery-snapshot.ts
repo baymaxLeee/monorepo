@@ -2,6 +2,7 @@ import {
   canonicalDigest,
   SessionRecovery,
   normalizePersistedTurnPluginSnapshot,
+  type MemoryContext,
   type PersistedTurnPluginSnapshot,
   type PersistedTurnRecoverySnapshot,
   type TurnInstructionSnapshot,
@@ -16,6 +17,7 @@ type RecoveryProvider = Pick<
 >;
 
 export interface LocalRecoveryCapabilities {
+  readonly memory: MemoryContext | null;
   readonly provider: RecoveryProvider;
   readonly plugins: PersistedTurnPluginSnapshot;
 }
@@ -23,6 +25,7 @@ export interface LocalRecoveryCapabilities {
 function contextSourceDigest(input: LocalRecoveryCapabilities) {
   return canonicalDigest({
     binding: input.provider.binding,
+    memory: input.memory,
     plugins: normalizePersistedTurnPluginSnapshot(input.plugins).plugins,
   });
 }

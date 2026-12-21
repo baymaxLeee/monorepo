@@ -20,7 +20,7 @@ import (
 type repositoryStub struct {
 	application.FeedbackRepository
 	conversation application.Conversation
-	memories     []application.UserMemory
+	memories     []application.MemoryDocument
 }
 
 type feedbackRepositoryStub struct {
@@ -97,28 +97,33 @@ func (repositoryStub) UpdateTitle(context.Context, application.AuthContext, stri
 	return nil, nil
 }
 
-func (stub repositoryStub) ListActiveMemories(context.Context, application.AuthContext) ([]application.UserMemory, error) {
+func (stub repositoryStub) ListMemoryDocuments(context.Context, application.AuthContext) ([]application.MemoryDocument, error) {
 	return stub.memories, nil
 }
-
-func (repositoryStub) ListMemoryCandidates(context.Context, application.AuthContext) ([]application.MemoryCandidate, error) {
-	return []application.MemoryCandidate{}, nil
+func (stub repositoryStub) RecallMemory(context.Context, application.AuthContext) (*sessionhost.MemoryContext, error) {
+	m := &sessionhost.MemoryContext{Topics: []string{}}
+	for _, doc := range stub.memories {
+		if doc.Slot == "personal" {
+			m.Personal = &doc.Content
+		} else {
+			m.Topics = append(m.Topics, doc.Slot)
+		}
+	}
+	return m, nil
 }
-
-func (repositoryStub) ApproveMemoryCandidate(context.Context, application.AuthContext, string) (*application.UserMemory, error) {
+func (stub repositoryStub) ReadMemoryDocument(_ context.Context, _ application.AuthContext, slot string) (*application.MemoryDocument, error) {
+	for _, m := range stub.memories {
+		if m.Slot == slot {
+			return &m, nil
+		}
+	}
 	return nil, nil
 }
-
-func (repositoryStub) RejectMemoryCandidate(context.Context, application.AuthContext, string) (bool, error) {
-	return false, nil
+func (repositoryStub) WriteMemoryDocument(context.Context, application.AuthContext, application.MemoryDocument) (string, error) {
+	return "", nil
 }
-
-func (repositoryStub) UpdateMemoryCandidate(context.Context, application.AuthContext, string, *application.MemoryCategory, *string) (*application.MemoryCandidate, error) {
-	return nil, nil
-}
-
-func (repositoryStub) DeleteMemory(context.Context, application.AuthContext, string) (bool, error) {
-	return false, nil
+func (repositoryStub) DeleteMemoryDocument(context.Context, application.AuthContext, string) (bool, error) {
+	return true, nil
 }
 
 func (repositoryStub) BeginDelete(context.Context, application.AuthContext, string) (*application.Conversation, error) {
@@ -226,8 +231,8 @@ func TestProductMemoryIsOwnedByChatAndScopedBeforeRuntimeProjection(t *testing.T
 		RuntimeSessionID: "runtime-session", UserID: "user", TenantID: "tenant", WorkspaceID: "workspace",
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
 	}
-	repository := repositoryStub{conversation: conversation, memories: []application.UserMemory{{
-		ID: "memory", Category: application.MemoryPreference, Content: "Prefer concise answers.", Confidence: 100,
+	repository := repositoryStub{conversation: conversation, memories: []application.MemoryDocument{{
+		Version: "memory", Slot: "personal", Content: "Prefer concise answers.",
 	}}}
 	handler := newTestHandler(repository, &runtimeStub{})
 	for index := 0; index < 100; index++ {
@@ -244,12 +249,12 @@ func TestProductMemoryIsOwnedByChatAndScopedBeforeRuntimeProjection(t *testing.T
 		t.Fatalf("response = %d %s", response.Code, response.Body.String())
 	}
 	var body struct {
-		Memories []application.UserMemory `json:"memories"`
+		Memories []application.MemoryDocument `json:"memories"`
 	}
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if len(body.Memories) != 1 || body.Memories[0].ID != "memory" {
+	if len(body.Memories) != 1 || body.Memories[0].Version != "memory" {
 		t.Fatalf("memories = %#v", body.Memories)
 	}
 }
@@ -734,11 +739,11 @@ func (r *recoveryResolver) ResolveTurn(_ context.Context, scope application.Auth
 	if scope.WorkspaceRole == "" || scope.WorkspaceRole != r.role {
 		return application.TurnCapabilities{}, errors.New("workspace role is required")
 	}
-	return application.TurnCapabilities{Memories: []application.UserMemory{}}, nil
+	return application.TurnCapabilities{}, nil
 }
 
 func TestParkedTurnRenewsOwnerRoleAndContext(t *testing.T) {
-	repo := repositoryStub{conversation: application.Conversation{RuntimeSessionID: "session", UserID: "user", TenantID: "tenant", WorkspaceID: "workspace"}, memories: []application.UserMemory{{ID: "memory"}}}
+	repo := repositoryStub{conversation: application.Conversation{RuntimeSessionID: "session", UserID: "user", TenantID: "tenant", WorkspaceID: "workspace"}, memories: []application.MemoryDocument{{Slot: "release checks", Content: "never inline this private note"}, {Slot: "personal", Content: "fact"}}}
 	resolver := &recoveryResolver{}
 	host := sessionhost.Host{Capabilities: resolver}
 	handler := New(application.NewService(repo, host, resolver), host, "runtime-test")
@@ -757,7 +762,7 @@ func TestParkedTurnRenewsOwnerRoleAndContext(t *testing.T) {
 			continue
 		}
 		var result application.TurnCapabilities
-		if out.Code != 200 || json.Unmarshal(out.Body.Bytes(), &result) != nil || !reflect.DeepEqual(result.Memories, repo.memories) {
+		if out.Code != 200 || json.Unmarshal(out.Body.Bytes(), &result) != nil || result.Memory == nil || result.Memory.Personal == nil || *result.Memory.Personal != "fact" || len(result.Memory.Topics) != 1 || result.Memory.Topics[0] != "release checks" || strings.Contains(out.Body.String(), "never inline") {
 			t.Fatalf("role %q: %d %s", role, out.Code, out.Body)
 		}
 	}

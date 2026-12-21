@@ -111,7 +111,7 @@ for (const timing of ["before admission", "during sampling", "late listener", "r
           capabilities: {
             provider: original,
             skills: [],
-            memories: [],
+            memory: null,
             toolGrant: "test-grant",
             plugins: {
               schemaVersion: 1,

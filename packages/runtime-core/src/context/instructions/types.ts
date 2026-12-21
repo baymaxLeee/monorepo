@@ -1,10 +1,3 @@
-export interface MemoryDatum {
-  id: string;
-  category: string;
-  confidence: number;
-  content: string;
-}
-
 export interface ActivatedSkillInstruction {
   name: string;
   body: string;

@@ -1,44 +1,33 @@
--- name: ListActiveMemories :many
-SELECT * FROM user_memories
-WHERE tenant_id = $1 AND workspace_id = $2 AND user_id = $3 AND status = 'active'
-ORDER BY created_at;
+-- name: RecallMemory :many
+SELECT slot, CASE WHEN slot='personal' THEN content ELSE '' END::text AS personal FROM memory_documents
+WHERE tenant_id = $1 AND workspace_id = $2 AND user_id = $3
+ORDER BY updated_at DESC, slot;
 
--- name: ListPendingMemoryCandidates :many
-SELECT * FROM user_memories
-WHERE tenant_id = $1 AND workspace_id = $2 AND user_id = $3 AND status = 'pending'
-ORDER BY created_at;
+-- name: ListMemoryDocuments :many
+SELECT slot, version::text AS version, content FROM memory_documents
+WHERE tenant_id = $1 AND workspace_id = $2 AND user_id = $3
+ORDER BY slot;
 
--- name: GetMemoryForUpdate :one
-SELECT * FROM user_memories
-WHERE id = $1 AND tenant_id = $2 AND workspace_id = $3 AND user_id = $4
-FOR UPDATE;
+-- name: ReadMemoryDocument :one
+SELECT version::text AS version, content FROM memory_documents
+WHERE tenant_id = $1 AND workspace_id = $2 AND user_id = $3 AND slot = $4;
 
--- name: ActivateMemoryCandidate :one
-UPDATE user_memories
-SET status = 'active', source = 'user-approved', confidence = 100, updated_at = $1
-WHERE id = $2 AND tenant_id = $3 AND workspace_id = $4 AND user_id = $5 AND status = 'pending'
-RETURNING *;
+-- name: CreateMemoryDocument :one
+INSERT INTO memory_documents (tenant_id, workspace_id, user_id, slot, content)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (tenant_id, workspace_id, user_id, slot) DO NOTHING
+RETURNING version::text AS version;
 
--- name: SupersedeActiveMemory :exec
-UPDATE user_memories
-SET status = 'superseded', updated_at = $1
-WHERE id = $2 AND tenant_id = $3 AND workspace_id = $4 AND user_id = $5 AND status = 'active';
+-- name: ReplaceMemoryDocument :one
+UPDATE memory_documents SET content = $5, version = gen_random_uuid(), updated_at = now()
+WHERE tenant_id = $1 AND workspace_id = $2 AND user_id = $3 AND slot = $4 AND version::text = sqlc.arg(expected_version)::text
+RETURNING version::text AS version;
 
--- name: RejectMemoryCandidate :one
-UPDATE user_memories
-SET status = 'rejected', updated_at = $1
-WHERE id = $2 AND tenant_id = $3 AND workspace_id = $4 AND user_id = $5 AND status = 'pending'
-RETURNING id;
+-- name: ClearMemoryTopic :one
+DELETE FROM memory_documents
+WHERE tenant_id = $1 AND workspace_id = $2 AND user_id = $3 AND slot = $4 AND version::text = sqlc.arg(expected_version)::text
+RETURNING version::text AS version;
 
--- name: UpdateMemoryCandidate :one
-UPDATE user_memories
-SET category = COALESCE(sqlc.narg('category'), category),
-    content = COALESCE(sqlc.narg('content'), content),
-    updated_at = $1
-WHERE id = $2 AND tenant_id = $3 AND workspace_id = $4 AND user_id = $5 AND status = 'pending'
-RETURNING *;
-
--- name: DeleteMemory :one
-DELETE FROM user_memories
-WHERE id = $1 AND tenant_id = $2 AND workspace_id = $3 AND user_id = $4
-RETURNING id;
+-- name: DeleteMemoryDocument :execrows
+DELETE FROM memory_documents
+WHERE tenant_id = $1 AND workspace_id = $2 AND user_id = $3 AND version::text = sqlc.arg(expected_version)::text;

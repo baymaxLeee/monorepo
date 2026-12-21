@@ -77,7 +77,7 @@ for (const failure of ["quota", "forbidden", "rate-limit", "interrupted", "eof"]
           capabilities: {
             provider,
             skills: [],
-            memories: [],
+            memory: null,
             toolGrant: "test-grant",
             plugins: {
               schemaVersion: 1,

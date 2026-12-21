@@ -9,6 +9,7 @@ export interface ServerSettings extends DatabaseSettings {
   redisHost: string;
   redisPort: number;
   redisDb: number;
+  chatRpcTarget: string;
   storageRpcTarget: string;
   knowledgeServiceUrl: string;
   chatServiceUrl: string;
@@ -93,6 +94,7 @@ export function parseServerSettings(env: NodeJS.ProcessEnv): ServerSettings {
     redisHost,
     redisPort: positiveInt(env, "REDIS_PORT", 6379),
     redisDb: nonNegativeInt(env, "REDIS_DB", 2),
+    chatRpcTarget: envOr(env, "CHAT_RPC_TARGET", "localhost:9009"),
     storageRpcTarget: envOr(env, "STORAGE_RPC_TARGET", "localhost:9013"),
     knowledgeServiceUrl: serviceUrl(env, "KNOWLEDGE_SERVICE_URL", "http://localhost:8010"),
     chatServiceUrl: serviceUrl(env, "CHAT_SERVICE_URL", "http://localhost:8009"),

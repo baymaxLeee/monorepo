@@ -18,7 +18,7 @@ type Host struct {
 	Capabilities TurnCapabilityResolver
 }
 
-func (service Host) Forward(ctx context.Context, scope AuthContext, product Binding, headers http.Header, method, suffix, rawQuery string, body io.Reader, memories []UserMemory) (*http.Response, error) {
+func (service Host) Forward(ctx context.Context, scope AuthContext, product Binding, headers http.Header, method, suffix, rawQuery string, body io.Reader, memory *MemoryContext) (*http.Response, error) {
 	if suffix != "" && (path.Clean(suffix) != suffix || !strings.HasPrefix(suffix, "/") || strings.ContainsAny(suffix, "\\%?#")) {
 		return nil, BadRequest("invalid conversation route")
 	}
@@ -42,9 +42,7 @@ func (service Host) Forward(ctx context.Context, scope AuthContext, product Bind
 		if err != nil {
 			return nil, err
 		}
-		if memories != nil {
-			capabilities.Memories = memories
-		}
+		capabilities.Memory = memory
 		projected, err := RuntimeRunBody(product, input, capabilities)
 		if err != nil {
 			return nil, err

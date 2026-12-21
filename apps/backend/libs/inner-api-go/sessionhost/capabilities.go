@@ -114,7 +114,7 @@ func (resolver *CapabilityResolver) ResolveTurn(
 		return TurnCapabilities{}, err
 	}
 	return TurnCapabilities{
-		Provider: provider, ToolGrant: provider.ToolGrant, Plugins: plugins, Skills: skills, Memories: []UserMemory{},
+		Provider: provider, ToolGrant: provider.ToolGrant, Plugins: plugins, Skills: skills,
 	}, nil
 }
 

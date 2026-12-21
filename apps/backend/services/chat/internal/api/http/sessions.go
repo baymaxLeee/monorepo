@@ -45,11 +45,11 @@ func (router *Router) forwardConversation(ctx context.Context, scope application
 		return nil, application.BadRequest("Interaction responses require the structured response endpoint")
 	}
 	start := suffix == "/stream" && method == http.MethodPost
-	binding, memories, err := router.service.AuthorizeSession(ctx, scope, conversationID, start)
+	binding, memory, err := router.service.AuthorizeSession(ctx, scope, conversationID, start)
 	if err != nil {
 		return nil, err
 	}
-	projected, err := router.host.Forward(ctx, scope, binding, headers, method, suffix, rawQuery, body, memories)
+	projected, err := router.host.Forward(ctx, scope, binding, headers, method, suffix, rawQuery, body, memory)
 	if err != nil {
 		return nil, err
 	}

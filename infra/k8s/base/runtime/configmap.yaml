@@ -11,6 +11,7 @@ data:
   REDIS_DB: "2"
   KNOWLEDGE_SERVICE_URL: "http://knowledge:8010"
   CHAT_SERVICE_URL: "http://chat:8009"
+  CHAT_RPC_TARGET: "chat:9009"
   CANVAS_SERVICE_URL: "http://canvas:8012"
   STORAGE_RPC_TARGET: "storage:9013"
   TOOLS_SERVICE_URL: "http://tools:8011"

@@ -228,19 +228,19 @@ func (service *Service) Fork(ctx context.Context, scope AuthContext, conversatio
 }
 
 // AuthorizeSession resolves the current binding for every request, including recovery.
-func (service *Service) AuthorizeSession(ctx context.Context, scope AuthContext, id string, start bool) (sessionhost.Binding, []UserMemory, error) {
+func (service *Service) AuthorizeSession(ctx context.Context, scope AuthContext, id string, start bool) (sessionhost.Binding, *sessionhost.MemoryContext, error) {
 	product, err := service.requireReadyConversation(ctx, scope, id)
 	if err != nil {
 		return sessionhost.Binding{}, nil, err
 	}
-	var memories []UserMemory
+	var memory *sessionhost.MemoryContext
 	if start {
-		memories, err = service.ListActiveMemories(ctx, scope)
+		memory, err = service.repository.RecallMemory(ctx, scope)
 		if err != nil {
 			return sessionhost.Binding{}, nil, err
 		}
 	}
-	return product.binding(), memories, nil
+	return product.binding(), memory, nil
 }
 
 func (service *Service) RecordAdmission(ctx context.Context, scope AuthContext, id string, at time.Time) error {
@@ -395,7 +395,7 @@ func (service *Service) ResolveTurnCapabilities(
 	if err != nil {
 		return TurnCapabilities{}, err
 	}
-	memories, err := service.ListActiveMemories(ctx, scope)
+	memory, err := service.repository.RecallMemory(ctx, scope)
 	if err != nil {
 		return TurnCapabilities{}, err
 	}
@@ -403,8 +403,6 @@ func (service *Service) ResolveTurnCapabilities(
 	if err != nil {
 		return TurnCapabilities{}, err
 	}
-	if memories != nil {
-		capabilities.Memories = memories
-	}
+	capabilities.Memory = memory
 	return capabilities, nil
 }

@@ -29,6 +29,7 @@ const plugins: PersistedTurnPluginSnapshot = {
 };
 
 const capabilities = {
+  memory: null,
   provider: {
     providerId: "provider",
     binding: "a".repeat(64),
@@ -41,6 +42,14 @@ const capabilities = {
 } as const;
 
 describe("Local provisional recovery snapshot", () => {
+  it("rejects a change to personal memory without putting it in the snapshot", () => {
+    const snapshot = localRecoverySnapshot("delivery", {
+      ...capabilities,
+      memory: { personal: "private text", topics: [] },
+    });
+    expect(JSON.stringify(snapshot)).not.toContain("private text");
+    expect(() => validateLocalRecoverySnapshot(snapshot, capabilities)).toThrow("context capabilities changed");
+  });
   it("records the admitted plugin activations", () => {
     const snapshot = localRecoverySnapshot("delivery", capabilities);
     expect(snapshot.execution.pluginActivations).toEqual([{ pluginId: "plugin", bindings: { project: "one" } }]);

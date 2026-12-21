@@ -5,5 +5,5 @@ metadata:
 spec:
   selector: { app: chat }
   ports:
-    - port: 8009
-      targetPort: 8009
+    - { name: http, port: 8009, targetPort: http }
+    - { name: rpc, port: 9009, targetPort: rpc }

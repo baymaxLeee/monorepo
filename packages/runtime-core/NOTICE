@@ -34,3 +34,9 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Memory document storage, provider, tools and tests are adapted from
+Vercel, Inc. and contributors, vercel/eve at
+e73aa67909bf1289a5b44a89ff07dd914ea15f9b, packages/eve/src/memory/file
+(Apache License 2.0). Changes include host-bound slots, document headers,
+tool registration, context escaping and storage adapters.

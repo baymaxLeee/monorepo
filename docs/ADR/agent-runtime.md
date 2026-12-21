@@ -163,6 +163,8 @@ Cloud 与本地宿主向共享的 [prepareTurnInstructions](../../packages/runti
 
 已覆盖的用户正文按共享估算器独立计量，上限 20,000 tokens。轻量投影从最新一条向前选择，按原顺序放在摘要之前。正文及完整请求都能放下时，逐字保留每次输入，包括重复和纠偏。超限时只对边界消息做带标记的首尾摘录，按完整 Unicode 码点切分。优先为正文留出空间，再从近期输入中按原有窗口选择附件并逐项读取。文件、宿主补入的路径和消息封装计入模型总输入。新压缩和冷恢复共用这份投影。远端原生替换项不附带旧明文历史。禁止 provider 隐式截断或宿主自行压缩。模型内容、工具参数和文件内容不得进入普通日志、trace 或错误上报。
 
+[跨会话长期记忆](long-term-memory.md)由宿主绑定访问范围。内核在 Turn 开始时注入常用偏好和主题目录，模型按需读取正文，通过工具维护文档。记忆与会话历史、压缩检查点各有独立的生命周期。
+
 ## 工具 catalog 与暴露
 
 一个工具只有一份共享 name、schema、description、policy、planning metadata、UI metadata 和 terminal outcome。Cloud/Desktop 分别注入 implementation port，不能复制近似 manifest。

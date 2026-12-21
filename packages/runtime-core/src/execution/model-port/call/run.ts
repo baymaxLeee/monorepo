@@ -1,3 +1,4 @@
+import type { LanguageModelV4Prompt } from "@ai-sdk/provider";
 import { streamText, type ModelMessage, type UIMessageChunk } from "ai";
 
 import { estimateModelContextTokens } from "../../../context/active-context.js";
@@ -42,6 +43,7 @@ export async function executeSessionModelRun(input: {
   readonly modelRun: Omit<ModelRequest, "middleware" | "instructions"> & { readonly instructions?: string };
   readonly trailingUserNote?: string;
   readonly messages: ModelMessage[];
+  readonly memoryHint?: LanguageModelV4Prompt[number];
   readonly publishedFiles: readonly PublishedFileReference[];
   readonly signal: AbortSignal;
   publishChunk(chunk: UIMessageChunk): void;
@@ -61,14 +63,18 @@ export async function executeSessionModelRun(input: {
           const envelope = { tools, toolChoice, responseFormat, reasoning, temperature, topP, maxOutputTokens };
           const wireTokens = estimateModelContextTokens(prompt) + estimateTextTokens(JSON.stringify(envelope));
           // Account for the actual SDK envelope after history selection and any
-          // compaction. Optional file hints must never force another compaction.
+          // compaction. Optional runtime hints must never force another compaction.
           const { compactAt } = resolveContextWindow(input.contextLimits);
           const used = Math.max(input.inputTokens, wireTokens);
           const note = publishedFileContext(input.publishedFiles, compactAt - used);
-          const framed = note
-            ? prompt.toSpliced(clientContextIndex(prompt, input.pendingProviderCallIds), 0, note)
+          const hints = note ? [note] : [];
+          const available = compactAt - used - estimateModelContextTokens(hints);
+          if (input.memoryHint && estimateModelContextTokens([input.memoryHint]) <= available)
+            hints.push(input.memoryHint);
+          const framed = hints.length
+            ? prompt.toSpliced(clientContextIndex(prompt, input.pendingProviderCallIds), 0, ...hints)
             : prompt;
-          const remaining = contextWindow - used - (note ? estimateModelContextTokens([note]) : 0);
+          const remaining = contextWindow - used - estimateModelContextTokens(hints);
           if (remaining <= 0) throw Object.assign(new Error("模型上下文超出窗口"), { code: "context_length_exceeded" });
           return { ...params, prompt: framed, maxOutputTokens: Math.min(maxOutputTokens, remaining) };
         },

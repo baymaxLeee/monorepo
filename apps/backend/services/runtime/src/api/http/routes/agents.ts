@@ -5,7 +5,7 @@ import { z } from "zod";
 
 import type { Runs } from "../../../application/agent/runs/run.js";
 import type { TurnHost } from "../../../application/agent/runs/turn-host.js";
-import { toolGrantSchema, providerCapabilitySchema } from "../../../application/capability.js";
+import { toolGrantSchema, providerCapabilitySchema, memoryContextSchema } from "../../../application/capability.js";
 import { NotFoundError, RequestError } from "../../../application/errors.js";
 import { callSessionAppTool } from "../../../application/mcp-app-call.js";
 import type { Sessions } from "../../../application/session-runtime.js";
@@ -100,18 +100,7 @@ export function createAgentsRoutes(dependencies: {
       toolGrant: toolGrantSchema,
       plugins: pluginSnapshotSchema,
       skills: z.array(skillSnapshotSchema).max(64),
-      memories: z
-        .array(
-          z
-            .object({
-              id: z.string().min(1).max(32),
-              category: z.string().min(1).max(40),
-              content: z.string().min(1).max(2_000),
-              confidence: z.number().int().min(0).max(100),
-            })
-            .strict(),
-        )
-        .max(64),
+      memory: memoryContextSchema,
     })
     .strict();
 

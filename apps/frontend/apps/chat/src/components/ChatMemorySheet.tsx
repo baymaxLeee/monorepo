@@ -11,7 +11,9 @@ export function ChatMemorySheet() {
       <SheetContent className="w-full gap-0 sm:max-w-md">
         <SheetHeader>
           <SheetTitle>记忆</SheetTitle>
-          <SheetDescription>管理当前用户的长期记忆</SheetDescription>
+          <SheetDescription>
+            每轮对话会带入个人偏好和主题名称，按需读取具体内容。这里仅显示当前工作区的云端记忆。本地记忆可在项目对话中查看或删除。
+          </SheetDescription>
         </SheetHeader>
         <div className="min-h-0 flex-1 overflow-auto">
           <MemoryPanel open={open} />

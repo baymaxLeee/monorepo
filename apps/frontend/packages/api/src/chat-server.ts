@@ -176,26 +176,6 @@ export interface AgentRunTrace {
   totalTokens: number | null;
 }
 
-export type MemoryCategory = (typeof MemoryCategory)[keyof typeof MemoryCategory];
-
-export const MemoryCategory = {
-  preference: "preference",
-  profile: "profile",
-  project: "project",
-  instruction: "instruction",
-} as const;
-
-export interface UserMemory {
-  category: MemoryCategory;
-  confidence: number;
-  content: string;
-  id: string;
-}
-
-export interface ApprovedMemory {
-  memory: UserMemory;
-}
-
 export type AuthorizationMode = (typeof AuthorizationMode)[keyof typeof AuthorizationMode];
 
 export const AuthorizationMode = {
@@ -639,42 +619,14 @@ export interface MCPAppCallInput {
   tool_call_id: string;
 }
 
-export interface MemoryCandidate {
-  category: MemoryCategory;
+export interface MemoryDocument {
   content: string;
-  createdAt: string;
-  id: string;
-  /** @nullable */
-  reason: string | null;
-  /** @nullable */
-  supersedesId: string | null;
+  slot: string;
+  version: string;
 }
 
-export interface MemoryCandidateList {
-  candidates: MemoryCandidate[];
-}
-
-export interface MemoryDatum {
-  /**
-   * @minLength 1
-   * @maxLength 40
-   */
-  category: string;
-  /**
-   * @minimum 0
-   * @maximum 100
-   */
-  confidence: number;
-  /**
-   * @minLength 1
-   * @maxLength 2000
-   */
-  content: string;
-  /**
-   * @minLength 1
-   * @maxLength 32
-   */
-  id: string;
+export interface MemoryDocumentList {
+  memories: MemoryDocument[];
 }
 
 export type MessageRating = (typeof MessageRating)[keyof typeof MessageRating];
@@ -688,10 +640,6 @@ export type MessageFeedbackListRatings = { [key: string]: MessageRating };
 
 export interface MessageFeedbackList {
   ratings: MessageFeedbackListRatings;
-}
-
-export interface RejectedMemory {
-  rejected: boolean;
 }
 
 export interface RunCancellation {
@@ -776,23 +724,6 @@ export interface UpdateConversationModelInput {
    */
   provider_id: string;
   reasoning_effort: ReasoningEffort;
-}
-
-export interface UpdateMemoryCandidate {
-  category?: MemoryCategory;
-  /**
-   * @minLength 5
-   * @maxLength 500
-   */
-  content?: string;
-}
-
-export interface UpdatedMemoryCandidate {
-  candidate: MemoryCandidate;
-}
-
-export interface UserMemoryList {
-  memories: UserMemory[];
 }
 
 export type ListConversationsParams = {
@@ -1301,46 +1232,12 @@ export const chatHealthz = (options?: SecondParameter<typeof apiMutator<void>>) 
   return apiMutator<void>({ url: `/api/chat-server/healthz`, method: "GET" }, options);
 };
 
-export const listActiveMemories = (options?: SecondParameter<typeof apiMutator<UserMemoryList>>) => {
-  return apiMutator<UserMemoryList>({ url: `/api/chat-server/memories`, method: "GET" }, options);
+export const listMemoryDocuments = (options?: SecondParameter<typeof apiMutator<MemoryDocumentList>>) => {
+  return apiMutator<MemoryDocumentList>({ url: `/api/chat-server/memories`, method: "GET" }, options);
 };
 
-export const listMemoryCandidates = (options?: SecondParameter<typeof apiMutator<MemoryCandidateList>>) => {
-  return apiMutator<MemoryCandidateList>({ url: `/api/chat-server/memories/candidates`, method: "GET" }, options);
-};
-
-export const updateMemoryCandidate = (
-  id: string,
-  updateMemoryCandidate: UpdateMemoryCandidate,
-  options?: SecondParameter<typeof apiMutator<UpdatedMemoryCandidate>>,
-) => {
-  return apiMutator<UpdatedMemoryCandidate>(
-    {
-      url: `/api/chat-server/memories/candidates/${id}`,
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      data: updateMemoryCandidate,
-    },
-    options,
-  );
-};
-
-export const approveMemoryCandidate = (id: string, options?: SecondParameter<typeof apiMutator<ApprovedMemory>>) => {
-  return apiMutator<ApprovedMemory>(
-    { url: `/api/chat-server/memories/candidates/${id}/approve`, method: "POST" },
-    options,
-  );
-};
-
-export const rejectMemoryCandidate = (id: string, options?: SecondParameter<typeof apiMutator<RejectedMemory>>) => {
-  return apiMutator<RejectedMemory>(
-    { url: `/api/chat-server/memories/candidates/${id}/reject`, method: "POST" },
-    options,
-  );
-};
-
-export const deleteMemory = (id: string, options?: SecondParameter<typeof apiMutator<DeletedMemory>>) => {
-  return apiMutator<DeletedMemory>({ url: `/api/chat-server/memories/${id}`, method: "DELETE" }, options);
+export const deleteMemoryDocument = (version: string, options?: SecondParameter<typeof apiMutator<DeletedMemory>>) => {
+  return apiMutator<DeletedMemory>({ url: `/api/chat-server/memories/${version}`, method: "DELETE" }, options);
 };
 
 export type ListConversationsResult = NonNullable<Awaited<ReturnType<typeof listConversations>>>;
@@ -1393,9 +1290,5 @@ export type StartConversationStreamResult = NonNullable<Awaited<ReturnType<typeo
 export type ListMessageFeedbackResult = NonNullable<Awaited<ReturnType<typeof listMessageFeedback>>>;
 export type SetMessageFeedbackResult = NonNullable<Awaited<ReturnType<typeof setMessageFeedback>>>;
 export type ChatHealthzResult = NonNullable<Awaited<ReturnType<typeof chatHealthz>>>;
-export type ListActiveMemoriesResult = NonNullable<Awaited<ReturnType<typeof listActiveMemories>>>;
-export type ListMemoryCandidatesResult = NonNullable<Awaited<ReturnType<typeof listMemoryCandidates>>>;
-export type UpdateMemoryCandidateResult = NonNullable<Awaited<ReturnType<typeof updateMemoryCandidate>>>;
-export type ApproveMemoryCandidateResult = NonNullable<Awaited<ReturnType<typeof approveMemoryCandidate>>>;
-export type RejectMemoryCandidateResult = NonNullable<Awaited<ReturnType<typeof rejectMemoryCandidate>>>;
-export type DeleteMemoryResult = NonNullable<Awaited<ReturnType<typeof deleteMemory>>>;
+export type ListMemoryDocumentsResult = NonNullable<Awaited<ReturnType<typeof listMemoryDocuments>>>;
+export type DeleteMemoryDocumentResult = NonNullable<Awaited<ReturnType<typeof deleteMemoryDocument>>>;

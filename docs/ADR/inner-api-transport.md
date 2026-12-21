@@ -29,6 +29,8 @@ application → service-local port/facade → generated gRPC client
 容器/Kubernetes 使用服务 DNS。内网传输使用 HTTP/2（h2c）；单 VPS 与 localhost 不要求 service mesh、sidecar、
 托管网关或额外证书成本。公网 TLS 仍由现有 edge/nginx 终止，RPC 端口不暴露公网。
 
+Runtime 通过 [Chat MemoryService](../../schemas/proto/chat/v1/memory.proto) 按主题读写记忆。Chat 校验 Runtime 调用身份，再从根会话解析当前成员。并发版本冲突作为有条件写入的业务结果返回，传输层不重放写入。
+
 ## 有意保留的 HTTP 边界
 
 - Gateway → 业务服务：公网 HTTP 反向代理边界；

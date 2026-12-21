@@ -153,7 +153,7 @@ test("published destinations fit the remaining budget and leave room for output"
     workspace_path: "报告/报告/" + "文".repeat(74) + i + ".md",
   }));
   const seen = new Error("captured");
-  for (const inputTokens of [0, 28000, 29490]) {
+  for (const inputTokens of [0, 1, 28000, 29490]) {
     let prompt = "";
     let maxOutputTokens: number | undefined;
     await assert.rejects(
@@ -178,7 +178,8 @@ test("published destinations fit the remaining budget and leave room for output"
           tools: {},
         },
         messages: [{ role: "user", content: "Report" }],
-        publishedFiles: files,
+        publishedFiles: inputTokens === 1 ? [] : files,
+        memoryHint: { role: "user", content: [{ type: "text", text: "memory_review" }] },
         signal,
         publishChunk() {},
         onOutput() {},
@@ -186,7 +187,11 @@ test("published destinations fit the remaining budget and leave room for output"
       (e) => e === seen,
     );
     if (inputTokens === 28000) assert.ok(maxOutputTokens && maxOutputTokens < 32768 - inputTokens);
-    if (inputTokens === 29490) assert.doesNotMatch(prompt, /published_files/);
+    if (inputTokens === 1) {
+      assert.match(prompt, /memory_review/);
+      continue;
+    }
+    if (inputTokens === 29490) assert.doesNotMatch(prompt, /published_files|memory_review/);
     else {
       assert.match(prompt, /published_files/);
       const links = prompt.match(/\[file\]\([^)]*\.md\)/gu) ?? [];

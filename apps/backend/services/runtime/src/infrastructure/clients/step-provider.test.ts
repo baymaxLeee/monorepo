@@ -25,7 +25,7 @@ const capability = {
     connectionGrants: [],
   },
   skills: [],
-  memories: [],
+  memory: { personal: null, topics: ["Release checks"] },
 };
 
 test("the same provider ID cannot bind a stale model to new settings", async (t) => {

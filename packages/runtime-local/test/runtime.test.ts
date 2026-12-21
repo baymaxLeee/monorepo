@@ -4009,3 +4009,144 @@ it("binds app cancellation to its session and releases the request id on failure
   await next;
   expect(signals[1].aborted).toBe(true);
 });
+
+it("carries preferences and a directory across sessions, loads only requested topics, and forgets them", async () => {
+  const inputs: ModelCallInput[] = [];
+  const topic = "发布前检查";
+  const textBody = "先运行包测试，再检查生成物差异。";
+  const other = "每份周报按周四的数据口径统计。";
+  const invoke = (toolName: string, input: Record<string, unknown>) =>
+    reply([{ type: "tool-call", toolName, toolCallId: randomUUID(), input: JSON.stringify(input) }]);
+  const call: LocalSessionOptions["call"] = async (input) => {
+    inputs.push(input);
+    switch (inputs.length) {
+      case 1:
+        return invoke("save_memory", { topic: "personal", text: "偏好中文简报" });
+      case 2:
+        return invoke("save_memory", { topic, text: textBody });
+      case 3:
+        return invoke("save_memory", { topic: "周报口径", text: other });
+      case 5:
+        return invoke("read_memory", { topic });
+      case 6:
+        return invoke("remove_memory", { topic, index: 0, text: textBody });
+      default:
+        return reply(text());
+    }
+  };
+  const {
+    runtime,
+    sessionSnapshot: { id, workspace },
+  } = await fixture(call);
+  const run = async (sessionId: string, value: string) => {
+    await runtime.send(sessionId, user(value), randomUUID());
+    expect((await done(runtime, sessionId)).status).toBe("idle");
+  };
+  await run(id, "记住我的简报偏好、发布检查流程和周报口径");
+  expect(inputs).toHaveLength(4);
+  const newSession = async (path = workspace) =>
+    (await runtime.create(path, "provider", "medium", "ask-for-approval")).id;
+  const reading = await newSession();
+  await runtime.send(reading, user("查看并忘记发布前检查"), randomUUID());
+  const waiting = await done(runtime, reading);
+  expect(waiting.status).toBe("waiting");
+  expect(interactionFor(waiting, (binding) => binding.approvalOptions !== undefined).toolCallId).toBeTruthy();
+  expect(inputs).toHaveLength(6);
+  await submitApproval(runtime, reading, true);
+  expect((await done(runtime, reading)).status).toBe("idle");
+  const admitted = JSON.stringify(inputs[4]?.options.prompt);
+  expect(admitted).toContain("偏好中文简报");
+  expect(admitted).toContain(topic);
+  expect(admitted).toContain("周报口径");
+  expect(admitted).not.toContain(textBody);
+  expect(admitted).not.toContain(other);
+  expect(JSON.stringify(inputs[5]?.options.prompt)).toContain(textBody);
+  expect(JSON.stringify(inputs[5]?.options.prompt)).toContain("memory_reuse");
+  expect(JSON.stringify(inputs[5]?.options.prompt)).not.toContain(other);
+  await run(await newSession(), "报告");
+  expect(JSON.stringify(inputs[7]?.options.prompt)).not.toContain(topic);
+  expect(JSON.stringify(inputs[7]?.options.prompt)).toContain("周报口径");
+  const different = join(workspace, "other");
+  await mkdir(different);
+  await run(await newSession(different), "报告");
+  expect(JSON.stringify(inputs[8]?.options.prompt)).not.toContain("偏好中文简报");
+  expect(JSON.stringify(inputs[8]?.options.prompt)).not.toContain("周报口径");
+});
+
+it("reminds the model during discovery without inventing a user request or another model step", async () => {
+  const requests: ModelCallInput[] = [];
+  const {
+    runtime,
+    sessionSnapshot: { id },
+  } = await fixture(async (input) => {
+    requests.push(input);
+    if (requests.length < 3)
+      return reply([
+        {
+          type: "tool-call",
+          toolName: "web_search",
+          toolCallId: randomUUID(),
+          input: JSON.stringify({ query: "workflow " + requests.length }),
+        },
+      ]);
+    if (requests.length === 3)
+      return reply([
+        {
+          type: "tool-call",
+          toolName: "read_memory",
+          toolCallId: randomUUID(),
+          input: JSON.stringify({ topic: "releases" }),
+        },
+      ]);
+    if (requests.length === 4)
+      return reply([
+        {
+          type: "tool-call",
+          toolName: "save_memory",
+          toolCallId: randomUUID(),
+          input: JSON.stringify({ topic: "releases", text: "Compare changes against the signed release tag." }),
+        },
+      ]);
+    return reply(text());
+  });
+  await runtime.send(id, user("查清发布检查的顺序"), randomUUID());
+  const completed = await done(runtime, id);
+  expect(completed.status).toBe("idle");
+  expect(requests.map((r) => JSON.stringify(r.options.prompt).includes("memory_review"))).toEqual([
+    false,
+    false,
+    true,
+    true,
+    false,
+  ]);
+  expect(JSON.stringify(completed.messages)).not.toContain("memory_review");
+});
+
+it("limits reuse guidance to verified method reads and stops after a failed step", async () => {
+  const reuse: boolean[] = [];
+  const topic = "项目核对";
+  const calls = [
+    ["save_memory", { topic: "personal", text: "中文答复" }],
+    ["save_memory", { topic, text: "先核对项目清单。" }],
+    null,
+    ["read_memory", { topic: "personal" }],
+    ["read_memory", { topic }],
+    ["read_file", { path: "missing-manifest.md" }],
+    ["read_memory", { topic }],
+  ] as const;
+  const {
+    runtime,
+    sessionSnapshot: { id },
+  } = await fixture(async (request) => {
+    const next = calls[reuse.length];
+    reuse.push(JSON.stringify(request.options.prompt).includes("memory_reuse"));
+    if (!next) return reply(text());
+    const [toolName, input] = next;
+    return reply([{ type: "tool-call", toolName, toolCallId: randomUUID(), input: JSON.stringify(input) }]);
+  });
+  for (const message of ["记住简报偏好和项目核对方法", "核对偏好和项目清单"]) {
+    await runtime.send(id, user(message), randomUUID());
+    expect((await done(runtime, id)).status).toBe("idle");
+  }
+  expect(reuse).toEqual([false, false, false, false, false, true, false, true]);
+});

@@ -91,7 +91,7 @@ export function cloudRecoverySnapshot(input: {
 export function cloudContextSourceDigest(capabilities: TurnCapabilities): string {
   const pluginProjection = normalizePersistedTurnPluginSnapshot(capabilities.plugins).plugins;
   return canonicalDigest({
-    memories: capabilities.memories,
+    memory: capabilities.memory,
     plugins: pluginProjection,
     skills: capabilities.skills,
   });

@@ -1,4 +1,4 @@
-import { type MemoryDatum, type ResolvedTurnPluginSnapshot, type SkillFileResource } from "@repo/runtime-core";
+import { type MemoryContext, type ResolvedTurnPluginSnapshot, type SkillFileResource } from "@repo/runtime-core";
 
 export interface LanguageProviderSnapshot {
   id: string;
@@ -29,7 +29,7 @@ export interface TurnCapabilities {
   toolGrant: ToolGrant;
   plugins: ResolvedTurnPluginSnapshot;
   skills: readonly FrozenSkillSnapshot[];
-  memories: readonly MemoryDatum[];
+  memory: MemoryContext | null;
 }
 
 export type ModelSelection = { providerId: string; model: string };

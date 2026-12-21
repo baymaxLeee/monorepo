@@ -53,7 +53,7 @@ for (const timing of ["while sampling", "after parking"] as const) {
         maxOutputTokens: 256,
         supportsImageInput: false,
       };
-      const capabilities = { provider, skills: [], memories: [], toolGrant: "test", plugins: knowledgeSnapshot() };
+      const capabilities = { provider, skills: [], memory: null, toolGrant: "test", plugins: knowledgeSnapshot() };
       const { id } = await sessions.createSession({
         request_id: randomUUID(),
         provider_id: provider.id,

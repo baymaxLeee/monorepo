@@ -7,310 +7,217 @@ package sqlc
 
 import (
 	"context"
-
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const activateMemoryCandidate = `-- name: ActivateMemoryCandidate :one
-UPDATE user_memories
-SET status = 'active', source = 'user-approved', confidence = 100, updated_at = $1
-WHERE id = $2 AND tenant_id = $3 AND workspace_id = $4 AND user_id = $5 AND status = 'pending'
-RETURNING id, tenant_id, workspace_id, user_id, category, content, source, confidence, status, reason, origin_turn_id, supersedes_id, created_at, updated_at
+const clearMemoryTopic = `-- name: ClearMemoryTopic :one
+DELETE FROM memory_documents
+WHERE tenant_id = $1 AND workspace_id = $2 AND user_id = $3 AND slot = $4 AND version::text = $5::text
+RETURNING version::text AS version
 `
 
-type ActivateMemoryCandidateParams struct {
-	UpdatedAt   pgtype.Timestamptz
-	ID          string
-	TenantID    string
-	WorkspaceID string
-	UserID      string
+type ClearMemoryTopicParams struct {
+	TenantID        string
+	WorkspaceID     string
+	UserID          string
+	Slot            string
+	ExpectedVersion string
 }
 
-func (q *Queries) ActivateMemoryCandidate(ctx context.Context, arg ActivateMemoryCandidateParams) (UserMemory, error) {
-	row := q.db.QueryRow(ctx, activateMemoryCandidate,
-		arg.UpdatedAt,
-		arg.ID,
+func (q *Queries) ClearMemoryTopic(ctx context.Context, arg ClearMemoryTopicParams) (string, error) {
+	row := q.db.QueryRow(ctx, clearMemoryTopic,
 		arg.TenantID,
 		arg.WorkspaceID,
 		arg.UserID,
+		arg.Slot,
+		arg.ExpectedVersion,
 	)
-	var i UserMemory
-	err := row.Scan(
-		&i.ID,
-		&i.TenantID,
-		&i.WorkspaceID,
-		&i.UserID,
-		&i.Category,
-		&i.Content,
-		&i.Source,
-		&i.Confidence,
-		&i.Status,
-		&i.Reason,
-		&i.OriginTurnID,
-		&i.SupersedesID,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
+	var version string
+	err := row.Scan(&version)
+	return version, err
 }
 
-const deleteMemory = `-- name: DeleteMemory :one
-DELETE FROM user_memories
-WHERE id = $1 AND tenant_id = $2 AND workspace_id = $3 AND user_id = $4
-RETURNING id
+const createMemoryDocument = `-- name: CreateMemoryDocument :one
+INSERT INTO memory_documents (tenant_id, workspace_id, user_id, slot, content)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (tenant_id, workspace_id, user_id, slot) DO NOTHING
+RETURNING version::text AS version
 `
 
-type DeleteMemoryParams struct {
-	ID          string
+type CreateMemoryDocumentParams struct {
 	TenantID    string
 	WorkspaceID string
 	UserID      string
+	Slot        string
+	Content     string
 }
 
-func (q *Queries) DeleteMemory(ctx context.Context, arg DeleteMemoryParams) (string, error) {
-	row := q.db.QueryRow(ctx, deleteMemory,
-		arg.ID,
+func (q *Queries) CreateMemoryDocument(ctx context.Context, arg CreateMemoryDocumentParams) (string, error) {
+	row := q.db.QueryRow(ctx, createMemoryDocument,
 		arg.TenantID,
 		arg.WorkspaceID,
 		arg.UserID,
-	)
-	var id string
-	err := row.Scan(&id)
-	return id, err
-}
-
-const getMemoryForUpdate = `-- name: GetMemoryForUpdate :one
-SELECT id, tenant_id, workspace_id, user_id, category, content, source, confidence, status, reason, origin_turn_id, supersedes_id, created_at, updated_at FROM user_memories
-WHERE id = $1 AND tenant_id = $2 AND workspace_id = $3 AND user_id = $4
-FOR UPDATE
-`
-
-type GetMemoryForUpdateParams struct {
-	ID          string
-	TenantID    string
-	WorkspaceID string
-	UserID      string
-}
-
-func (q *Queries) GetMemoryForUpdate(ctx context.Context, arg GetMemoryForUpdateParams) (UserMemory, error) {
-	row := q.db.QueryRow(ctx, getMemoryForUpdate,
-		arg.ID,
-		arg.TenantID,
-		arg.WorkspaceID,
-		arg.UserID,
-	)
-	var i UserMemory
-	err := row.Scan(
-		&i.ID,
-		&i.TenantID,
-		&i.WorkspaceID,
-		&i.UserID,
-		&i.Category,
-		&i.Content,
-		&i.Source,
-		&i.Confidence,
-		&i.Status,
-		&i.Reason,
-		&i.OriginTurnID,
-		&i.SupersedesID,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
-const listActiveMemories = `-- name: ListActiveMemories :many
-SELECT id, tenant_id, workspace_id, user_id, category, content, source, confidence, status, reason, origin_turn_id, supersedes_id, created_at, updated_at FROM user_memories
-WHERE tenant_id = $1 AND workspace_id = $2 AND user_id = $3 AND status = 'active'
-ORDER BY created_at
-`
-
-type ListActiveMemoriesParams struct {
-	TenantID    string
-	WorkspaceID string
-	UserID      string
-}
-
-func (q *Queries) ListActiveMemories(ctx context.Context, arg ListActiveMemoriesParams) ([]UserMemory, error) {
-	rows, err := q.db.Query(ctx, listActiveMemories, arg.TenantID, arg.WorkspaceID, arg.UserID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []UserMemory{}
-	for rows.Next() {
-		var i UserMemory
-		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.WorkspaceID,
-			&i.UserID,
-			&i.Category,
-			&i.Content,
-			&i.Source,
-			&i.Confidence,
-			&i.Status,
-			&i.Reason,
-			&i.OriginTurnID,
-			&i.SupersedesID,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listPendingMemoryCandidates = `-- name: ListPendingMemoryCandidates :many
-SELECT id, tenant_id, workspace_id, user_id, category, content, source, confidence, status, reason, origin_turn_id, supersedes_id, created_at, updated_at FROM user_memories
-WHERE tenant_id = $1 AND workspace_id = $2 AND user_id = $3 AND status = 'pending'
-ORDER BY created_at
-`
-
-type ListPendingMemoryCandidatesParams struct {
-	TenantID    string
-	WorkspaceID string
-	UserID      string
-}
-
-func (q *Queries) ListPendingMemoryCandidates(ctx context.Context, arg ListPendingMemoryCandidatesParams) ([]UserMemory, error) {
-	rows, err := q.db.Query(ctx, listPendingMemoryCandidates, arg.TenantID, arg.WorkspaceID, arg.UserID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []UserMemory{}
-	for rows.Next() {
-		var i UserMemory
-		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.WorkspaceID,
-			&i.UserID,
-			&i.Category,
-			&i.Content,
-			&i.Source,
-			&i.Confidence,
-			&i.Status,
-			&i.Reason,
-			&i.OriginTurnID,
-			&i.SupersedesID,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const rejectMemoryCandidate = `-- name: RejectMemoryCandidate :one
-UPDATE user_memories
-SET status = 'rejected', updated_at = $1
-WHERE id = $2 AND tenant_id = $3 AND workspace_id = $4 AND user_id = $5 AND status = 'pending'
-RETURNING id
-`
-
-type RejectMemoryCandidateParams struct {
-	UpdatedAt   pgtype.Timestamptz
-	ID          string
-	TenantID    string
-	WorkspaceID string
-	UserID      string
-}
-
-func (q *Queries) RejectMemoryCandidate(ctx context.Context, arg RejectMemoryCandidateParams) (string, error) {
-	row := q.db.QueryRow(ctx, rejectMemoryCandidate,
-		arg.UpdatedAt,
-		arg.ID,
-		arg.TenantID,
-		arg.WorkspaceID,
-		arg.UserID,
-	)
-	var id string
-	err := row.Scan(&id)
-	return id, err
-}
-
-const supersedeActiveMemory = `-- name: SupersedeActiveMemory :exec
-UPDATE user_memories
-SET status = 'superseded', updated_at = $1
-WHERE id = $2 AND tenant_id = $3 AND workspace_id = $4 AND user_id = $5 AND status = 'active'
-`
-
-type SupersedeActiveMemoryParams struct {
-	UpdatedAt   pgtype.Timestamptz
-	ID          string
-	TenantID    string
-	WorkspaceID string
-	UserID      string
-}
-
-func (q *Queries) SupersedeActiveMemory(ctx context.Context, arg SupersedeActiveMemoryParams) error {
-	_, err := q.db.Exec(ctx, supersedeActiveMemory,
-		arg.UpdatedAt,
-		arg.ID,
-		arg.TenantID,
-		arg.WorkspaceID,
-		arg.UserID,
-	)
-	return err
-}
-
-const updateMemoryCandidate = `-- name: UpdateMemoryCandidate :one
-UPDATE user_memories
-SET category = COALESCE($6, category),
-    content = COALESCE($7, content),
-    updated_at = $1
-WHERE id = $2 AND tenant_id = $3 AND workspace_id = $4 AND user_id = $5 AND status = 'pending'
-RETURNING id, tenant_id, workspace_id, user_id, category, content, source, confidence, status, reason, origin_turn_id, supersedes_id, created_at, updated_at
-`
-
-type UpdateMemoryCandidateParams struct {
-	UpdatedAt   pgtype.Timestamptz
-	ID          string
-	TenantID    string
-	WorkspaceID string
-	UserID      string
-	Category    *string
-	Content     *string
-}
-
-func (q *Queries) UpdateMemoryCandidate(ctx context.Context, arg UpdateMemoryCandidateParams) (UserMemory, error) {
-	row := q.db.QueryRow(ctx, updateMemoryCandidate,
-		arg.UpdatedAt,
-		arg.ID,
-		arg.TenantID,
-		arg.WorkspaceID,
-		arg.UserID,
-		arg.Category,
+		arg.Slot,
 		arg.Content,
 	)
-	var i UserMemory
-	err := row.Scan(
-		&i.ID,
-		&i.TenantID,
-		&i.WorkspaceID,
-		&i.UserID,
-		&i.Category,
-		&i.Content,
-		&i.Source,
-		&i.Confidence,
-		&i.Status,
-		&i.Reason,
-		&i.OriginTurnID,
-		&i.SupersedesID,
-		&i.CreatedAt,
-		&i.UpdatedAt,
+	var version string
+	err := row.Scan(&version)
+	return version, err
+}
+
+const deleteMemoryDocument = `-- name: DeleteMemoryDocument :execrows
+DELETE FROM memory_documents
+WHERE tenant_id = $1 AND workspace_id = $2 AND user_id = $3 AND version::text = $4::text
+`
+
+type DeleteMemoryDocumentParams struct {
+	TenantID        string
+	WorkspaceID     string
+	UserID          string
+	ExpectedVersion string
+}
+
+func (q *Queries) DeleteMemoryDocument(ctx context.Context, arg DeleteMemoryDocumentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteMemoryDocument,
+		arg.TenantID,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.ExpectedVersion,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const listMemoryDocuments = `-- name: ListMemoryDocuments :many
+SELECT slot, version::text AS version, content FROM memory_documents
+WHERE tenant_id = $1 AND workspace_id = $2 AND user_id = $3
+ORDER BY slot
+`
+
+type ListMemoryDocumentsParams struct {
+	TenantID    string
+	WorkspaceID string
+	UserID      string
+}
+
+type ListMemoryDocumentsRow struct {
+	Slot    string
+	Version string
+	Content string
+}
+
+func (q *Queries) ListMemoryDocuments(ctx context.Context, arg ListMemoryDocumentsParams) ([]ListMemoryDocumentsRow, error) {
+	rows, err := q.db.Query(ctx, listMemoryDocuments, arg.TenantID, arg.WorkspaceID, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListMemoryDocumentsRow{}
+	for rows.Next() {
+		var i ListMemoryDocumentsRow
+		if err := rows.Scan(&i.Slot, &i.Version, &i.Content); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const readMemoryDocument = `-- name: ReadMemoryDocument :one
+SELECT version::text AS version, content FROM memory_documents
+WHERE tenant_id = $1 AND workspace_id = $2 AND user_id = $3 AND slot = $4
+`
+
+type ReadMemoryDocumentParams struct {
+	TenantID    string
+	WorkspaceID string
+	UserID      string
+	Slot        string
+}
+
+type ReadMemoryDocumentRow struct {
+	Version string
+	Content string
+}
+
+func (q *Queries) ReadMemoryDocument(ctx context.Context, arg ReadMemoryDocumentParams) (ReadMemoryDocumentRow, error) {
+	row := q.db.QueryRow(ctx, readMemoryDocument,
+		arg.TenantID,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.Slot,
+	)
+	var i ReadMemoryDocumentRow
+	err := row.Scan(&i.Version, &i.Content)
 	return i, err
+}
+
+const recallMemory = `-- name: RecallMemory :many
+SELECT slot, CASE WHEN slot='personal' THEN content ELSE '' END::text AS personal FROM memory_documents
+WHERE tenant_id = $1 AND workspace_id = $2 AND user_id = $3
+ORDER BY updated_at DESC, slot
+`
+
+type RecallMemoryParams struct {
+	TenantID    string
+	WorkspaceID string
+	UserID      string
+}
+
+type RecallMemoryRow struct {
+	Slot     string
+	Personal string
+}
+
+func (q *Queries) RecallMemory(ctx context.Context, arg RecallMemoryParams) ([]RecallMemoryRow, error) {
+	rows, err := q.db.Query(ctx, recallMemory, arg.TenantID, arg.WorkspaceID, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RecallMemoryRow{}
+	for rows.Next() {
+		var i RecallMemoryRow
+		if err := rows.Scan(&i.Slot, &i.Personal); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const replaceMemoryDocument = `-- name: ReplaceMemoryDocument :one
+UPDATE memory_documents SET content = $5, version = gen_random_uuid(), updated_at = now()
+WHERE tenant_id = $1 AND workspace_id = $2 AND user_id = $3 AND slot = $4 AND version::text = $6::text
+RETURNING version::text AS version
+`
+
+type ReplaceMemoryDocumentParams struct {
+	TenantID        string
+	WorkspaceID     string
+	UserID          string
+	Slot            string
+	Content         string
+	ExpectedVersion string
+}
+
+func (q *Queries) ReplaceMemoryDocument(ctx context.Context, arg ReplaceMemoryDocumentParams) (string, error) {
+	row := q.db.QueryRow(ctx, replaceMemoryDocument,
+		arg.TenantID,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.Slot,
+		arg.Content,
+		arg.ExpectedVersion,
+	)
+	var version string
+	err := row.Scan(&version)
+	return version, err
 }

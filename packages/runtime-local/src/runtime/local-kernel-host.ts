@@ -16,6 +16,7 @@ import {
   modelAttachmentProjection,
   resolveContextWindow,
   toPersistedTurnPluginSnapshot,
+  type MemoryContext,
   type AgentPluginContext,
   type AgentToolPort,
   type ContextCompactionEvent,
@@ -40,6 +41,7 @@ import type { LocalJournal } from "./journal";
 import { localModel, type ModelCall } from "./local-model";
 import { resolveLocalPlugins } from "./local-plugins";
 import { persistRemoteMedia, resolveLocalMediaReferences } from "./media-tools";
+import type { LocalMemory } from "./memory";
 import {
   localRecoverySnapshot,
   type LocalRecoveryCapabilities,
@@ -48,6 +50,7 @@ import {
 import type { LocalWorkspaces } from "./workspace";
 
 export interface LocalKernelHostInput {
+  readonly memoryBackend: LocalMemory | undefined;
   readonly sessionSnapshot: LocalSessionSnapshot;
   readonly initial: SessionView;
   readonly attemptEpoch: number;
@@ -78,6 +81,7 @@ export interface LocalKernelHostInput {
 }
 
 export interface LocalPreparedCapabilities {
+  readonly memory: MemoryContext | null;
   readonly settings: ReturnType<LocalJournal["settings"]>;
   readonly config: InferenceConfig;
   readonly plugins: Awaited<ReturnType<typeof resolveLocalPlugins>>;
@@ -132,6 +136,7 @@ export class LocalKernelHost implements SessionRuntimeHost {
   readonly #tools: ReturnType<typeof buildAgentToolRouter>;
   readonly #frozenSettings: SessionRuntimeFrozenSettings;
   #model: ReturnType<typeof localModel>;
+  readonly #memory: MemoryContext | null;
   readonly #persistedPlugins: PersistedTurnPluginSnapshot;
   #instructions: ReturnType<typeof prepareTurnInstructions>;
   readonly #workspaceGeneration: string;
@@ -155,6 +160,7 @@ export class LocalKernelHost implements SessionRuntimeHost {
     this.#instructions = instructions;
     this.#model = localModel(config, input.call);
     this.#persistedPlugins = recoveryCapabilities.plugins;
+    this.#memory = recoveryCapabilities.memory;
     this.#workspaceGeneration = canonicalDigest(input.sessionSnapshot.workspace);
   }
 
@@ -175,7 +181,10 @@ export class LocalKernelHost implements SessionRuntimeHost {
     const snapshot =
       input.preparedCapabilities?.plugins ??
       (await resolveLocalPlugins(frozenPluginSnapshot, input.resolvePlugins, input.signal));
-    const recoveryCapabilities = { provider: config, plugins: toPersistedTurnPluginSnapshot(snapshot) };
+    const memory = input.preparedCapabilities
+      ? input.preparedCapabilities.memory
+      : (input.memoryBackend?.recall() ?? null);
+    const recoveryCapabilities = { memory, provider: config, plugins: toPersistedTurnPluginSnapshot(snapshot) };
     const admitted = input.preparedCapabilities?.recoverySnapshot ?? input.recoveryBoundary?.snapshot;
     if (admitted) validateLocalRecoverySnapshot(admitted, recoveryCapabilities);
     if (!frozenPluginSnapshot)
@@ -189,6 +198,7 @@ export class LocalKernelHost implements SessionRuntimeHost {
     const pluginSet = await input.plugins.load(snapshot, { signal: input.signal } satisfies AgentPluginContext);
     acquired.defer(() => pluginSet.dispose());
     const portable = createPortableToolRegistry({
+      memory: input.memoryBackend ? { backend: input.memoryBackend, topics: memory?.topics ?? [] } : undefined,
       resources: acquired,
       delegation: input.delegation,
       webSearch: input.webSearch,
@@ -260,7 +270,7 @@ export class LocalKernelHost implements SessionRuntimeHost {
     const instructions = prepareTurnInstructions(
       {
         view: initialView,
-        memories: [],
+        memory,
         skills: portable.skills,
         extensionInstructions: pluginSet.instructions,
         environment,
@@ -402,6 +412,7 @@ export class LocalKernelHost implements SessionRuntimeHost {
         {
           provider: this.#config,
           plugins: this.#persistedPlugins,
+          memory: this.#memory,
         },
         this.#instructions.snapshot,
       ),

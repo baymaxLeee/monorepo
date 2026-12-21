@@ -10,29 +10,28 @@ import (
 
 type Querier interface {
 	AcknowledgeFeedbackEvents(ctx context.Context, versions []int64) error
-	ActivateMemoryCandidate(ctx context.Context, arg ActivateMemoryCandidateParams) (UserMemory, error)
 	BeginConversationDelete(ctx context.Context, arg BeginConversationDeleteParams) (Conversation, error)
 	BindConversationRuntimeSession(ctx context.Context, arg BindConversationRuntimeSessionParams) (Conversation, error)
 	ClaimFeedbackEvents(ctx context.Context) ([]ClaimFeedbackEventsRow, error)
+	ClearMemoryTopic(ctx context.Context, arg ClearMemoryTopicParams) (string, error)
 	ClearMessageFeedback(ctx context.Context, arg ClearMessageFeedbackParams) error
 	CompleteConversationDelete(ctx context.Context, arg CompleteConversationDeleteParams) (Conversation, error)
-	DeleteMemory(ctx context.Context, arg DeleteMemoryParams) (string, error)
+	CreateMemoryDocument(ctx context.Context, arg CreateMemoryDocumentParams) (string, error)
+	DeleteMemoryDocument(ctx context.Context, arg DeleteMemoryDocumentParams) (int64, error)
 	FindConversationByIdempotency(ctx context.Context, arg FindConversationByIdempotencyParams) (Conversation, error)
 	GetConversation(ctx context.Context, arg GetConversationParams) (Conversation, error)
-	GetMemoryForUpdate(ctx context.Context, arg GetMemoryForUpdateParams) (UserMemory, error)
 	GetStepProviderOwner(ctx context.Context, runtimeSessionID *string) (GetStepProviderOwnerRow, error)
-	ListActiveMemories(ctx context.Context, arg ListActiveMemoriesParams) ([]UserMemory, error)
 	ListConversations(ctx context.Context, arg ListConversationsParams) ([]ListConversationsRow, error)
+	ListMemoryDocuments(ctx context.Context, arg ListMemoryDocumentsParams) ([]ListMemoryDocumentsRow, error)
 	ListMessageFeedback(ctx context.Context, arg ListMessageFeedbackParams) ([]ListMessageFeedbackRow, error)
-	ListPendingMemoryCandidates(ctx context.Context, arg ListPendingMemoryCandidatesParams) ([]UserMemory, error)
+	ReadMemoryDocument(ctx context.Context, arg ReadMemoryDocumentParams) (ReadMemoryDocumentRow, error)
+	RecallMemory(ctx context.Context, arg RecallMemoryParams) ([]RecallMemoryRow, error)
 	RecordConversationActivity(ctx context.Context, arg RecordConversationActivityParams) error
 	RecordConversationSagaFailure(ctx context.Context, arg RecordConversationSagaFailureParams) (Conversation, error)
-	RejectMemoryCandidate(ctx context.Context, arg RejectMemoryCandidateParams) (string, error)
+	ReplaceMemoryDocument(ctx context.Context, arg ReplaceMemoryDocumentParams) (string, error)
 	ReserveConversation(ctx context.Context, arg ReserveConversationParams) (Conversation, error)
 	SetMessageFeedback(ctx context.Context, arg SetMessageFeedbackParams) error
-	SupersedeActiveMemory(ctx context.Context, arg SupersedeActiveMemoryParams) error
 	UpdateConversationTitle(ctx context.Context, arg UpdateConversationTitleParams) (Conversation, error)
-	UpdateMemoryCandidate(ctx context.Context, arg UpdateMemoryCandidateParams) (UserMemory, error)
 }
 
 var _ Querier = (*Queries)(nil)

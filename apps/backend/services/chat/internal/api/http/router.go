@@ -76,12 +76,8 @@ func New(service *application.Service, host sessionhost.Host, runtimeToken strin
 	api.PATCH("/conversations/:conversationID", transport.updateConversation)
 	api.DELETE("/conversations/:conversationID", transport.deleteConversation)
 	api.Any("/conversations/:conversationID/*path", transport.conversationSubroute)
-	api.GET("/memories", transport.listActiveMemories)
-	api.GET("/memories/candidates", transport.listMemoryCandidates)
-	api.PATCH("/memories/candidates/:id", transport.updateMemoryCandidate)
-	api.POST("/memories/candidates/:id/approve", transport.approveMemoryCandidate)
-	api.POST("/memories/candidates/:id/reject", transport.rejectMemoryCandidate)
-	api.DELETE("/memories/:id", transport.deleteMemory)
+	api.GET("/memories", transport.listMemoryDocuments)
+	api.DELETE("/memories/:version", transport.deleteMemory)
 	return router
 }
 
@@ -287,9 +283,9 @@ func (router *Router) conversationSubroute(c *gin.Context) {
 	router.proxyConversation(c)
 }
 
-func (router *Router) listActiveMemories(c *gin.Context) {
+func (router *Router) listMemoryDocuments(c *gin.Context) {
 	writer, request := c.Writer, c.Request
-	memories, err := router.service.ListActiveMemories(request.Context(), auth(request))
+	memories, err := router.service.ListMemoryDocuments(request.Context(), auth(request))
 	if err != nil {
 		writeError(writer, request, err)
 		return
@@ -297,87 +293,9 @@ func (router *Router) listActiveMemories(c *gin.Context) {
 	writeJSON(writer, http.StatusOK, map[string]any{"memories": memories})
 }
 
-func (router *Router) listMemoryCandidates(c *gin.Context) {
-	writer, request := c.Writer, c.Request
-	candidates, err := router.service.ListMemoryCandidates(request.Context(), auth(request))
-	if err != nil {
-		writeError(writer, request, err)
-		return
-	}
-	writeJSON(writer, http.StatusOK, map[string]any{"candidates": candidates})
-}
-
-func (router *Router) approveMemoryCandidate(c *gin.Context) {
-	writer, request := c.Writer, c.Request
-	memory, err := router.service.ApproveMemoryCandidate(request.Context(), auth(request), c.Param("id"))
-	if err != nil {
-		writeError(writer, request, err)
-		return
-	}
-	if memory == nil {
-		writeError(writer, request, application.NotFound("memory candidate not found"))
-		return
-	}
-	writeJSON(writer, http.StatusOK, map[string]any{"memory": memory})
-}
-
-func (router *Router) rejectMemoryCandidate(c *gin.Context) {
-	writer, request := c.Writer, c.Request
-	rejected, err := router.service.RejectMemoryCandidate(request.Context(), auth(request), c.Param("id"))
-	if err != nil {
-		writeError(writer, request, err)
-		return
-	}
-	if !rejected {
-		writeError(writer, request, application.NotFound("memory candidate not found"))
-		return
-	}
-	writeJSON(writer, http.StatusOK, map[string]any{"rejected": true})
-}
-
-func (router *Router) updateMemoryCandidate(c *gin.Context) {
-	writer, request := c.Writer, c.Request
-	var input struct {
-		Category *application.MemoryCategory `json:"category"`
-		Content  *string                     `json:"content"`
-	}
-	if err := decodeJSON(request, &input); err != nil || (input.Category == nil && input.Content == nil) {
-		writeInvalidRequest(writer)
-		return
-	}
-	if input.Category != nil {
-		switch *input.Category {
-		case application.MemoryPreference, application.MemoryProfile, application.MemoryProject, application.MemoryInstruction:
-		default:
-			writeInvalidRequest(writer)
-			return
-		}
-	}
-	if input.Content != nil {
-		content := strings.TrimSpace(*input.Content)
-		if len(content) < 5 || len(content) > 500 {
-			writeInvalidRequest(writer)
-			return
-		}
-		input.Content = &content
-	}
-	candidate, err := router.service.UpdateMemoryCandidate(
-		request.Context(), auth(request), c.Param("id"), input.Category, input.Content,
-	)
-	if err != nil {
-		writeError(writer, request, err)
-		return
-	}
-	if candidate == nil {
-		writeError(writer, request, application.NotFound("memory candidate not found"))
-		return
-	}
-	writeJSON(writer, http.StatusOK, map[string]any{"candidate": candidate})
-}
-
 func (router *Router) deleteMemory(c *gin.Context) {
 	writer, request := c.Writer, c.Request
-	deleted, err := router.service.DeleteMemory(request.Context(), auth(request), c.Param("id"))
+	deleted, err := router.service.DeleteMemoryDocument(request.Context(), auth(request), c.Param("version"))
 	if err != nil {
 		writeError(writer, request, err)
 		return

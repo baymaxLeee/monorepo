@@ -13,5 +13,5 @@ RUN --mount=type=cache,id=go-mod-v2,target=/go/pkg/mod \
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=builder /out/chat-server /chat-server
-EXPOSE 8009
+EXPOSE 8009 9009
 ENTRYPOINT ["/chat-server"]

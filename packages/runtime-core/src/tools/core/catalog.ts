@@ -1,5 +1,7 @@
 import type { FlexibleSchema } from "ai";
 
+import type { MemoryDocumentBackend } from "../../memory/backend.js";
+import { memoryTools } from "../../memory/tools.js";
 import { createAgentToolManifests, type AgentToolPort } from "../delegation/agent-tools.js";
 import { createPlanningToolManifests } from "../interaction/plan.js";
 import { createCodeModeManifest } from "../research/code-mode.js";
@@ -20,6 +22,7 @@ export interface PortableToolBindings<CONTEXT extends Record<string, unknown>> {
   delegation: AgentToolPort<CONTEXT>;
   contextSchema?: FlexibleSchema<CONTEXT>;
   webSearch(input: WebSearchInput, options: { abortSignal?: AbortSignal }): Promise<WebSearchOutput>;
+  memory?: { backend: MemoryDocumentBackend; topics: readonly string[] };
   skillSource?: SkillSource | null;
 }
 
@@ -32,6 +35,7 @@ export function createPortableToolRegistry<CONTEXT extends Record<string, unknow
   delegation,
   contextSchema,
   webSearch,
+  memory,
   skillSource,
 }: PortableToolBindings<CONTEXT>) {
   const webSearchManifest = createWebSearchManifest(webSearch);
@@ -42,6 +46,7 @@ export function createPortableToolRegistry<CONTEXT extends Record<string, unknow
       webSearchManifest,
       webFetchManifest,
       createCodeModeManifest(),
+      ...(memory ? memoryTools(memory.backend, memory.topics) : []),
       ...createPlanningToolManifests(),
       ...createAgentToolManifests({
         port: delegation,

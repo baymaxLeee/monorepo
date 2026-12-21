@@ -4,7 +4,7 @@
 
 ## 核心约定
 
-
+- [记忆面板](../../apps/frontend/apps/chat/src/components/MemoryPanel.tsx)仅展示当前工作区的个人云端记忆。打开后刷新，按纯文本显示偏好和主题内容。确认清除时提交看到的版本。若有并发更新，面板重新读取并要求核对。本机项目记忆通过项目会话管理。
 - 云端使用 AI SDK `useChat` 与 `DefaultChatTransport` 消费 UIMessage SSE。[本地会话](../../apps/frontend/apps/chat/src/pages/local/LocalSession.tsx)通过[本地传输](../../apps/frontend/apps/chat/src/pages/local/transport.ts)接收同一 UIMessage 协议。初始快照提供交互绑定，`onData` 接收后续变化。
 - 云端与本地会话共用[运行状态区](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatRuntimeStatus.tsx)。压缩和模型重连独立结束，提交补充不会清除重连进度。状态区显示后端的实际次数和原因，保留配置待生效通知。已确认失败的请求不再提供连接恢复或请求重放。
 - App 与 Web 共用[会话列表](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatTranscript.tsx)。每轮结束后可通过“执行过程”查看中间步骤，失败或停止提示始终可见。展开和收起保留阅读位置，复制回复只复制最终正文。

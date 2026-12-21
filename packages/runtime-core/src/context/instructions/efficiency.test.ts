@@ -12,7 +12,7 @@ import { prepareTurnInstructions } from "./turn.js";
 const startedAt = "2026-12-06T12:00:00Z";
 const input = {
   view: { deliveries: {} },
-  memories: [],
+  memory: null,
   skills: [],
   environment: {
     id: "test",
@@ -138,7 +138,7 @@ test("product policy precedes skills, memory, calendar and environment exactly o
   const prepared = prepareTurnInstructions(
     {
       ...input,
-      memories: [{ id: "one", category: "notes", confidence: 1, content: "private memory" }],
+      memory: { personal: "<!-- memory-file-v1 lastAllocatedIndex=0 -->\n0: private memory\n", topics: [] },
       skills: [{ name: "review", description: "private description" }],
       activatedSkill: { name: "review", body: "private skill body" },
     },

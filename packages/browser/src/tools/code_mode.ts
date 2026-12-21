@@ -75,7 +75,13 @@ function guidance(cause: unknown) {
 
 function stepGuidance(cause: unknown, action: Action & { signature: string }) {
   if (cause instanceof ConditionError) return cause.message;
-  if (cause instanceof z.ZodError) return "Expected " + action.signature + ".";
+  if (cause instanceof z.ZodError) {
+    const usage = "Expected " + action.signature + ".";
+    return action.name === "locate"
+      ? usage +
+          " Use literal strings. For variable labels filter (await tools.inspect_view()).elements by role and name inside js, then require exactly one match before acting."
+      : usage;
+  }
   if (action.name.startsWith("wait_for_"))
     return "Read a fresh snapshot. Do not repeat the action or wait for guessed content.";
   if (action.name === "snapshot" || action.name === "inspect_view")
@@ -132,7 +138,7 @@ export function codeMode(actions: readonly [Action, string?][]) {
     approval: "once" as const,
     description: [
       "Use one js body through verification. If the next control is hidden until a click, include the click, lookup and guarded action together. Return early on ambiguity, unexpected state, a new permission or a required screenshot.",
-      'For known menu paths chain exact observed names: await tools.click(await tools.locate({role:"button",name:"Account"})); await tools.click(await tools.locate({role:"menuitem",name:"Settings"}));',
+      'For known paths from a previous visit or memory, use this loop with ALL authorized steps in one call. const path=[["button","Account"],["menuitem","Settings"]]; for(const [role,name] of path) await tools.click(await tools.locate({role,name})); return (await tools.inspect_view()).snapshot;',
       'For an authorized form: await tools.fill({selector:"@e1",text:"example"}); await tools.check({selector:"@e2"}); await tools.click({selector:"@e3"}); return (await tools.wait_for_view({pending:["Saving"]})).snapshot;',
       "Await in order. One JSON return. Failures stop the program even in try/catch. No Promise.all, DOM, eval, fetch, timers, imports or filesystem.",
       "inspect_view includes static text and fresh elements. On large pages scope with selector or filter inside js. measure:true already reads boxes and layout CSS (hyphenated keys) for ALL refs in scope. When html.lang tracks the locale, waitForLang waits for that tag or a subtag (fr matches fr-CA). Verify visible copy too.",

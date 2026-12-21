@@ -63,7 +63,7 @@ export const browserExtension = {
   namespace: "browser",
   displayName: "Browser",
   description: "Operate authorized browser tabs, inspect web applications and capture screenshots.",
-  version: "3.3.0+cli." + AGENT_BROWSER_SANDBOX_VERSION,
+  version: "3.3.1+cli." + AGENT_BROWSER_SANDBOX_VERSION,
   instructions,
   skills: [
     {

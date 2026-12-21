@@ -14,3 +14,8 @@ steps:
       checksum: 1c6cf58d4a5fcc6a665eeb44fd1cf7adaab31d84f5f669fb2bcbb08049bfc902
       files:
         v1.0.0.2.up.sql: b6a4b1aeaadd297ea8c0882b8e01e13d1ba618e327f731b12a5a9e066abc4591
+    - version: v1.0.0.3
+      checksum: 9691c1a7e37ceddad7062aa832e566692b0b1e7c85bbfde9934f3be7928429c8
+      files:
+        v1.0.0.3.down.sql: c4c6209432180b8910ca6f565fdaabf1499bc09a40556a6c974bcfcee53509f6
+        v1.0.0.3.up.sql: 96cfdb1e888c05d2a27593beea71eb4da787e64d05dec71c0bd3aca733187543

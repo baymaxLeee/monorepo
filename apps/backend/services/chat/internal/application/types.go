@@ -83,6 +83,7 @@ type ConversationIntent struct {
 }
 
 type Repository interface {
+	MemoryRepository
 	StepProviderOwner(context.Context, string) (AuthContext, error)
 	FeedbackRepository
 	Ping(context.Context) error

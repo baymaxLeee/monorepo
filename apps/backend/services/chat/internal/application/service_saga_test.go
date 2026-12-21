@@ -14,6 +14,7 @@ import (
 )
 
 type sagaRepositoryStub struct {
+	MemoryRepository
 	FeedbackRepository
 	reserve       func(ConversationIntent) (Conversation, error)
 	bind          func(string, string) (Conversation, error)

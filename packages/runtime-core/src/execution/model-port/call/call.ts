@@ -1,4 +1,5 @@
 /** One SDK request per sampling step. The harness owns the next decision. */
+import type { LanguageModelV4Prompt } from "@ai-sdk/provider";
 import type { UIMessageChunk } from "ai";
 
 import type { SessionModelContext } from "../../../context/engine/context-engine.js";
@@ -78,6 +79,7 @@ export function prepareModelContext(input: ModelContextInput): SessionModelConte
 
 export function prepareModelCall(
   input: ModelContextInput & {
+    readonly memoryHint?: LanguageModelV4Prompt[number];
     readonly publishedFiles: readonly PublishedFileReference[];
     readonly sessionId: string;
     readonly turnId: string;
@@ -107,6 +109,7 @@ export function prepareModelCall(
         pendingProviderCallIds: input.pendingProviderCallIds,
         messages: paths?.length ? appendWorkspaceChangeEvent(messages, paths, input.pendingProviderCallIds) : messages,
         publishedFiles: input.publishedFiles,
+        memoryHint: input.memoryHint,
         signal,
         publishChunk: input.publishChunk,
         onOutput,

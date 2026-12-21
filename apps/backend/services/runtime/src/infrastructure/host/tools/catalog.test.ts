@@ -263,3 +263,21 @@ void test("cloud mounts the same bundled browser tools and reads the inspection 
     await catalog.dispose();
   }
 });
+
+void test("memory tools require an owner backend and stay outside code mode", async () => {
+  for (const enabled of [false, true]) {
+    const memory = enabled
+      ? { backend: { read: async () => null, write: async () => {} }, topics: ["Release checks"] }
+      : undefined;
+    const catalog = await new ToolCatalog(loader()).resolve(context, { ...providers, memory }, snapshot);
+    try {
+      for (const name of ["save_memory", "read_memory", "remove_memory"]) {
+        assert.equal(catalog.activeTools.includes(name), enabled);
+        if (enabled) assert.equal(catalog.manifests.find((m) => m.name === name)?.exposure, "direct-model-only");
+        assert.doesNotMatch(String(catalog.tools.code_mode?.description), new RegExp(name));
+      }
+    } finally {
+      await catalog.dispose();
+    }
+  }
+});
