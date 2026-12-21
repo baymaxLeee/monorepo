@@ -3989,6 +3989,20 @@ it("binds app cancellation to its session and releases the request id on failure
   expect(signals[1].aborted).toBe(true);
 });
 
+function memoryFixture(call: LocalSessionOptions["call"]) {
+  // Keep the real journal, approvals and memory store on every platform. Only
+  // the missing file in the failed-step scenario needs a Seatbelt file worker.
+  if (process.platform !== "darwin") {
+    const initialize = vi.spyOn(LocalSandbox.prototype, "initialize").mockResolvedValue(undefined);
+    const file = vi.spyOn(LocalSandbox.prototype, "file").mockResolvedValue(null);
+    onTestFinished(() => {
+      file.mockRestore();
+      initialize.mockRestore();
+    });
+  }
+  return fixture(call);
+}
+
 it("carries preferences and a directory across sessions, loads only requested topics, and forgets them", async () => {
   const inputs: ModelCallInput[] = [];
   const topic = "发布前检查";
@@ -4016,7 +4030,7 @@ it("carries preferences and a directory across sessions, loads only requested to
   const {
     runtime,
     sessionSnapshot: { id, workspace },
-  } = await fixture(call);
+  } = await memoryFixture(call);
   const run = async (sessionId: string, value: string) => {
     await runtime.send(sessionId, user(value), randomUUID());
     expect((await done(runtime, sessionId)).status).toBe("idle");
@@ -4057,7 +4071,7 @@ it("reminds the model during discovery without inventing a user request or anoth
   const {
     runtime,
     sessionSnapshot: { id },
-  } = await fixture(async (input) => {
+  } = await memoryFixture(async (input) => {
     requests.push(input);
     if (requests.length < 3)
       return reply([
@@ -4116,7 +4130,7 @@ it("limits reuse guidance to verified method reads and stops after a failed step
   const {
     runtime,
     sessionSnapshot: { id },
-  } = await fixture(async (request) => {
+  } = await memoryFixture(async (request) => {
     const next = calls[reuse.length];
     reuse.push(JSON.stringify(request.options.prompt).includes("memory_reuse"));
     if (!next) return reply(text());
