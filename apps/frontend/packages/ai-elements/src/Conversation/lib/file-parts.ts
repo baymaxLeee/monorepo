@@ -1,5 +1,7 @@
 import type { FileUIPart, ReasoningFileUIPart } from "ai";
 
+import { workspaceFileRef } from "./workspace-file-path";
+
 export function buildUserFilePart(input: {
   product: "chat" | "canvas";
   conversationId: string;
@@ -15,7 +17,7 @@ export function buildUserFilePart(input: {
   };
 }
 
-export function documentIdFromFilePart(part: FileUIPart | ReasoningFileUIPart): string | null {
+function documentIdFromFilePart(part: FileUIPart | ReasoningFileUIPart): string | null {
   try {
     return new URL(part.url, window.location.origin).searchParams.get("document_id");
   } catch {
@@ -31,10 +33,13 @@ export function conversationFileIdFromFilePart(part: FileUIPart | ReasoningFileU
   );
 }
 
-export function inlineImageUrl(part: FileUIPart | ReasoningFileUIPart): string | undefined {
-  return part.mediaType.startsWith("image/") ? inlineFileUrl(part) : undefined;
-}
-
-export function inlineFileUrl(part: FileUIPart | ReasoningFileUIPart): string | undefined {
-  return part.url.startsWith(`data:${part.mediaType};base64,`) ? part.url : undefined;
+// Resolve the same source for both the visible control and the image gallery.
+// Only user attachments carry local file refs. Tool publications use data-file.
+export function filePartSource(part: FileUIPart | ReasoningFileUIPart, variant: "user" | "assistant") {
+  const workspacePath = variant === "user" && part.type === "file" ? workspaceFileRef(part) : undefined;
+  const fileId = conversationFileIdFromFilePart(part) ?? undefined;
+  const documentId = documentIdFromFilePart(part) ?? undefined;
+  const inlineUrl = part.url.startsWith(`data:${part.mediaType};base64,`) ? part.url : undefined;
+  if (!workspacePath && !fileId && !documentId && !inlineUrl) return;
+  return { workspacePath, fileId, documentId, inlineUrl, filename: part.type === "file" ? part.filename : undefined };
 }

@@ -25,7 +25,7 @@ type TurnParts = {
   visible: ReturnType<typeof visibleMessageParts>;
   summary?: ReturnType<typeof visibleMessageParts>;
   answer: ChatUIMessage["parts"];
-  answerIndex?: number;
+  settled: boolean;
 };
 
 const cache = new WeakMap<ChatUIMessage, TurnParts>();
@@ -36,7 +36,7 @@ export function turnParts(message: ChatUIMessage): TurnParts {
   const cached = cache.get(message);
   if (cached) return cached;
   const visible = visibleMessageParts(message.parts);
-  const result: TurnParts = { visible, answer: message.parts };
+  const result: TurnParts = { visible, answer: message.parts, settled: false };
   cache.set(message, result);
   const status = message.metadata?.status;
   if (
@@ -46,10 +46,8 @@ export function turnParts(message: ChatUIMessage): TurnParts {
     return result;
 
   let answerStart = 0;
-  let hasFiles = false;
   for (const [index, part] of message.parts.entries()) {
     if (isToolUIPart(part) && !toolSettled(part)) return result;
-    if (part.type === "data-file" && !part.data.deleted) hasFiles = true;
     if (part.type === "step-start" || part.type === "steering-message" || isToolUIPart(part)) answerStart = index + 1;
   }
   const summary = visible.map((part, index) => {
@@ -57,12 +55,7 @@ export function turnParts(message: ChatUIMessage): TurnParts {
     if (isToolUIPart(part) && readMCPAppView(part)) return part;
     return null;
   });
-  // An answer can consist entirely of files. In that case the transcript
-  // keeps the disclosure/empty row (-1) even when all tools are folded.
-  if (hasFiles) {
-    const textIndex = summary.findIndex((part) => part?.type === "text");
-    result.answerIndex = textIndex >= 0 ? textIndex : summary.findIndex(Boolean);
-  }
+  result.settled = true;
   if (visible.some((part, index) => part && !summary[index])) {
     result.summary = summary;
     result.answer = summary.filter((part) => part !== null);

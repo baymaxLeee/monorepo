@@ -96,6 +96,7 @@ function FileReference({ reference, children }: { reference: MarkdownFileReferen
   const { target, filename, location } = match;
   return (
     <FileLink
+      filename={filename}
       title={reference.label || filename + location}
       displayPath={workspaceFileDisplayPath(workspaceRoot, target) + location}
       onOpen={() => {

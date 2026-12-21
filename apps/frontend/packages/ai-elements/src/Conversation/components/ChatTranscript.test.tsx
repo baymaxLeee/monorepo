@@ -410,7 +410,9 @@ test("the active reply only shows screenshots referenced in prose until the comp
   view.rerender(transcript(reply, "ready", true));
   expect(links()).toEqual(["界面证据"]);
   view.rerender(transcript(reply, "ready", false));
-  expect(links()).toEqual(["screenshot-b.png", "界面证据"]);
+  expect(links()).toEqual(["界面证据"]);
+  fireEvent.click(screen.getByRole("button", { name: /其他图片.*1/ }));
+  expect(links()).toEqual(["界面证据", "screenshot-b.png"]);
 });
 
 test("a settled turn folds its intermediate steps, keeping all final text and one duration", async () => {

@@ -25,19 +25,18 @@ import {
   ThumbsDownIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { InteractionResponseController } from "../hooks/useInteractionResponseController";
 import type { MessageRating } from "../hooks/useMessageFeedback";
 import type { ChatUIMessage } from "../lib/chat-message";
-import { conversationFileIdFromFilePart, documentIdFromFilePart, inlineImageUrl } from "../lib/file-parts";
+import { filePartSource } from "../lib/file-parts";
 import { indexMessageFiles, type MessageFiles } from "../lib/message-files";
 import { type MessageBranchGroup } from "../lib/product";
-import { workspaceFileRef } from "../lib/workspace-file-path";
 import { shallowEqualSnapshot, shallowEqualSnapshotList } from "./chat-render-cache";
 import { ChatCheckpoint } from "./ChatCheckpoint";
 import { Sources } from "./ChatCitedResponse";
-import { SummaryFileLinks, type MessageFileHost } from "./ChatFileLink";
+import { RemainingFiles, type MessageFileHost } from "./ChatFileLink";
 import { ChatMessagePart, openMessageImage, type MessageImage } from "./ChatMessagePart";
 import { turnParts } from "./turn-parts";
 
@@ -141,25 +140,11 @@ export const ChatMessageView = memo(function ChatMessageView({
   const project = useMemo(() => createStableMessageViewProjection(), []);
   const projection = project(message);
   const { imageRefs, sources, files } = projection;
-  const { visible, summary, answer, answerIndex } = turnParts(message);
+  const { visible, summary, answer, settled } = turnParts(message);
   const [openTurn, setOpenTurn] = useState<string>();
   const open = expanded ?? openTurn === message.id;
   const collapsed = summary && !open && (showHeader || onToggleTurn !== undefined);
   const visibleParts = collapsed ? summary : visible;
-  // Finish metadata can arrive before the active stream or host run has closed.
-  const fileLinks =
-    !streaming && answerIndex !== undefined && (partIndex === undefined || partIndex === answerIndex) ? (
-      <SummaryFileLinks
-        parts={answer}
-        files={files}
-        actions={{
-          workspaceRoot,
-          onOpenWorkspaceFile,
-          onOpenFile,
-          onOpenImage: (index) => openMessageImage(conversationId, imageRefs, index),
-        }}
-      />
-    ) : null;
   const text =
     showFooter && !streaming
       ? answer
@@ -209,44 +194,55 @@ export const ChatMessageView = memo(function ChatMessageView({
                 <TurnDuration durationMs={message.metadata?.durationMs} />
               ))}
             {isUser && delegatedParentSessionId && <span className="sr-only">主 Agent</span>}
-            {answerIndex === -1 && fileLinks}
             {(partIndex === undefined ? visibleParts : [visibleParts[partIndex]]).map((part, offset) => {
               const index = partIndex ?? offset;
               return (
                 part && (
-                  <Fragment key={partKey(message.id, part, index)}>
-                    {index === answerIndex && fileLinks}
-                    <ChatMessagePart
-                      part={part}
-                      sources={sources}
-                      files={files}
-                      partIndex={index}
-                      conversationId={conversationId}
-                      delegatedParentSessionId={delegatedParentSessionId}
-                      streaming={streaming}
-                      variant={variant}
-                      onOpenArtifact={onOpenArtifact}
-                      onOpenFile={onOpenFile}
-                      onOpenWorkspaceFile={onOpenWorkspaceFile}
-                      resolveWorkspaceImage={resolveWorkspaceImage}
-                      workspaceRoot={workspaceRoot}
-                      resolveSourceHref={resolveSourceHref}
-                      resolveSourceAction={resolveSourceAction}
-                      imageRefs={imageRefs}
-                      interactionBindings={
-                        isToolUIPart(part) ? interactionController?.bindingsFor(message.id, part.toolCallId) : undefined
-                      }
-                      interactionResponseState={
-                        isToolUIPart(part)
-                          ? interactionController?.responseStateFor(message.id, part.toolCallId)
-                          : undefined
-                      }
-                      interactionController={interactionController}
-                    />
-                  </Fragment>
+                  <ChatMessagePart
+                    key={partKey(message.id, part, index)}
+                    part={part}
+                    sources={sources}
+                    files={files}
+                    partIndex={index}
+                    conversationId={conversationId}
+                    delegatedParentSessionId={delegatedParentSessionId}
+                    streaming={streaming}
+                    variant={variant}
+                    onOpenArtifact={onOpenArtifact}
+                    onOpenFile={onOpenFile}
+                    onOpenWorkspaceFile={onOpenWorkspaceFile}
+                    resolveWorkspaceImage={resolveWorkspaceImage}
+                    workspaceRoot={workspaceRoot}
+                    resolveSourceHref={resolveSourceHref}
+                    resolveSourceAction={resolveSourceAction}
+                    imageRefs={imageRefs}
+                    interactionBindings={
+                      isToolUIPart(part) ? interactionController?.bindingsFor(message.id, part.toolCallId) : undefined
+                    }
+                    interactionResponseState={
+                      isToolUIPart(part)
+                        ? interactionController?.responseStateFor(message.id, part.toolCallId)
+                        : undefined
+                    }
+                    interactionController={interactionController}
+                  />
                 )
               );
             })}
+            {/* The final row owns the remaining files, including a file-only turn.
+                Expanded child transcripts have no toolbar or virtual rows. */}
+            {settled && !streaming && files.items.length > 0 && (showFooter || partIndex === undefined) && (
+              <RemainingFiles
+                parts={answer}
+                actions={{
+                  files,
+                  workspaceRoot,
+                  onOpenWorkspaceFile,
+                  onOpenFile,
+                  onOpenImage: (index) => openMessageImage(conversationId, imageRefs, index),
+                }}
+              />
+            )}
             {showFooter && !isUser && !streaming && (
               <StableSources
                 sources={sources}
@@ -485,8 +481,7 @@ function sameMessageViewProps(previous: ChatMessageViewProps, next: ChatMessageV
   const b = messageViewProjection(after);
   const left = turnParts(before);
   const right = turnParts(after);
-  if (Boolean(left.summary) !== Boolean(right.summary) || index === left.answerIndex || index === right.answerIndex)
-    return false;
+  if (Boolean(left.summary) !== Boolean(right.summary)) return false;
   const previousPart = left.visible[index];
   const nextPart = right.visible[index];
   return Boolean(
@@ -549,22 +544,8 @@ function messageViewProjection(message: ChatUIMessage): MessageViewProjection {
         ];
       }
       if ((!isFileUIPart(part) && !isReasoningFileUIPart(part)) || !part.mediaType.startsWith("image/")) return [];
-      const fileId = conversationFileIdFromFilePart(part) ?? undefined;
-      const documentId = documentIdFromFilePart(part) ?? undefined;
-      const inlineUrl = inlineImageUrl(part);
-      const workspacePath = isFileUIPart(part) ? workspaceFileRef(part) : undefined;
-      return documentId || fileId || inlineUrl || workspacePath
-        ? [
-            {
-              documentId,
-              fileId,
-              inlineUrl,
-              workspacePath,
-              filename: "filename" in part ? part.filename : undefined,
-              partIndex: index,
-            },
-          ]
-        : [];
+      const source = filePartSource(part, message.role === "user" ? "user" : "assistant");
+      return source ? [{ ...source, partIndex: index }] : [];
     }),
   };
   messageViewProjectionCache.set(message, projection);

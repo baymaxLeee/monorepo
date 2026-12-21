@@ -53,7 +53,7 @@ test("chip tags truncate long names in the middle and expose retry for failed up
 });
 
 test("a reference without a viewer has no interactive affordance", () => {
-  render(<FileLink title="报告" displayPath="example.md" />);
+  render(<FileLink filename="example.md" title="报告" displayPath="example.md" />);
   expect(screen.getByTitle("example.md").textContent).toBe("报告");
   expect(screen.queryByRole("button")).toBeNull();
 });

@@ -53,7 +53,7 @@ SDK API 与协议机制属于官方能力。下文的权限校验、文件发布
 | 权威历史与分支 | Runtime 的 Session journal 持有历史与分支选择。云端写入 PostgreSQL，本地写入 SQLite。两端按相同规则投影 UIMessage。 |
 | schema 与交互响应 | [共享 metadata/data schema](../../schemas/streaming/chat-ui.ts) 经 `just sync` 生成双端校验器，与 SDK `validateUIMessages` 校验结构；[Session response machine](../../packages/runtime-core/src/harness/hitl/responses.ts) 持有不可变 subject、响应 schema、去重与 settlement，Cloud/Desktop 只提交结构化 command。 |
 | 来源与引用 | 搜索 ToolOutcome 保留给模型并投影原生 source part；正文消费原生 citations。文档来源只通过 workspace ACL resolver 和 journal 关系生成可打开链接。 |
-| 文件与产物 | 原生 `file` 和 `reasoning-file` 保留附件语义。工具交付的文件由共享 Runtime 投影为持久 `data-file`，Chat 在正文引用处展示可点击的文字链接，遗漏的交付文件在最终总结中展示。授权和读取归宿主。 |
+| 文件与产物 | 用户附件用 `FileTag`，助手输出用带文件类型图标的 `FileLink`。共享 Runtime 将工具交付的文件投影为持久 `data-file`。引用保留在正文原位，未引用的交付文件放在文末。授权和读取归宿主。 |
 | 工具生命周期 | static/dynamic、preliminary、provider-executed、审批和问答使用 SDK 原生状态；业务 ToolOutcome 只承载业务成功/失败数据。委派工具返回任务受理、等待或中断结果。 |
 | 并发与持久化 | [云端准入](../../apps/backend/services/runtime/src/infrastructure/persistence/physical.ts)校验请求身份与历史版本。工具结果按调用提交。Runtime 在同一事务中结算 Turn 和物理 attempt。 |
 | 恢复与取消 | 断连只释放订阅。显式 Stop 请求取消指定 Turn。恢复依据见[活动流恢复](chat-stream-resumption.md)。 |
@@ -264,19 +264,20 @@ Provider 提供的来源由 `sendSources: true` 进入原生 parts；原生 cita
 | 情况 | 使用的原生表达 | 产品行为 |
 | --- | --- | --- |
 | 用户上传附件 | user `file` part | 上传/授权成功后发送一个稳定引用；Cloud 与 Desktop 都用共享 `FileTag` 展示；草稿和历史图片通过 ImagePreview 查看原图，其他历史文件进入受权文件面板，由 context host adapter 决定模型读取方式 |
-| 模型直接输出图片/文件 | assistant `file` part | 文件发布后展示预览/下载卡，保留 MIME、filename 和原生 metadata |
+| 模型直接输出图片/文件 | assistant `file` part | 保留 MIME、filename 和原生 metadata，通过文件链接打开预览或下载 |
 | `generate_images` / `generate_video` 发布媒体 | 一个普通 `tool-*` 终态 `files[]` output + 每文件一个 `data-file` | 与其他产物使用同一文件结果；工具结果保留生命周期和诊断，预览只由 MIME 决定 |
 | `browser__screenshot` 和 `desktop__screenshot` 发布图片 | 一次成功调用返回一个文件，投影一个 `data-file` | 视觉复核的像素仅进入模型回执。父级消费子任务结果时沿用已发布的图片引用 |
-| 云端 `upload_artifacts` 发布产物 | 一个批量 `tool-*` 终态 output + 每文件一个 `data-file` | 工具结果保留调用、审批、失败与执行记录；成功文件在正文按位置展示文字链接 |
+| 云端 `upload_artifacts` 发布产物 | 一个批量 `tool-*` 终态 output + 每文件一个 `data-file` | 工具结果保留调用、审批、失败与执行记录；成功文件在正文引用处显示文件链接 |
 
 [共享投影](../../packages/runtime-core/src/tools/publication/artifacts.ts)只从声明了发布能力的工具已提交的 `files[]` 产生持久 `data-file`。Desktop 的文件端口在工作区内写入成功后返回文件身份，`write_file` 和 `apply_patch` 随结果提交它。本地删除成功后用同一 ID 的 `deleted: true` 更新撤下文件，移动操作先提交新文件，原路径删除成功后再撤下。撤下的路径不参与正文打开、图片预览或总结，重新写入后恢复。云端普通写入只修改沙箱文件。媒体生成和浏览器截图工具直接发布结果，内部下载地址只用于宿主交接。同一轮中无需重复上传未变的内容。新一轮需要再次交付云端文件时，模型调用 `upload_artifacts` 在当前消息建立引用，内容未变时沿用既有版本。同一提交内按照工具结果的完成顺序更新文件，首次出现的位置不变。分支沿用消息中已合并的文件顺序。共享投影只允许已声明并校验通过的持久数据进入分支，按完整的 `(type, id)` 区分不同类型的同名结果。文件身份、版本和同 ID 更新遵循[流协议](../../schemas/streaming/chat-uimessage-stream.md#file-identity-and-placement)。同一工具调用只展示一次执行详情，文件展示由消息统一处理。
 
-[执行环境指令](../../packages/runtime-core/src/context/environment.ts)要求模型在最终答复中用 Markdown 链接交付各个文件和证据截图，放在相应语句、列表或表格中。每次采样按[剩余输入空间](agent-runtime.md#文件artifact-与命令输出)补充本轮仍有效的链接。正文保留原文和 citation 偏移。模型不生成业务 part、特殊协议或 HTML 控件。
+[执行环境指令](../../packages/runtime-core/src/context/environment.ts)要求模型用普通 Markdown 链接交付用户需要的文件。巡检先给结论，再逐项写明实际与预期表现，在对应问题旁放上能说明画面内容的截图链接。过程截图无需逐张列出。每次采样按[剩余输入空间](agent-runtime.md#文件artifact-与命令输出)补充本轮仍有效的链接。正文保留原文和 citation 偏移。模型不生成业务 part、特殊协议或 HTML 控件。
 
-- [正文解析](../../apps/frontend/packages/ai-elements/src/Conversation/lib/markdown-file-references.ts)对形如 `report.md:12:3` 的 Markdown 目标先转义数字位置中的冒号，避免清洗器将文件名当成协议。Streamdown 清洗后、URL 规范化前保留路径。Markdown 路径链接和图片语法变成无网络请求的候选节点，图片使用替代文字。文字链接沿用整个 Markdown 节点的位置。原生引用落在链接内部时仍显示在链接旁边。行内代码只按完整字面值匹配。代码块、公式、原始 HTML 属性、外部链接的标签和未写完的链接不形成文件操作。流恰好停在标签末尾时，标签里的反引号也不单独触发文件操作。外部 URL 继续通过 harden，受阻目标只保留可读文字。
+- [正文解析](../../apps/frontend/packages/ai-elements/src/Conversation/lib/markdown-file-references.ts)对形如 `report.md:12:3` 的 Markdown 目标先转义数字位置中的冒号，避免清洗器将文件名当成协议。Streamdown 清洗后、URL 规范化前保留路径。Markdown 路径链接和图片语法变成无网络请求的候选节点。匹配成功后两者都在原位生成文件链接，图片使用替代文字。原生引用落在链接内部时仍显示在链接旁边。行内代码只按完整字面值匹配。代码块、公式、原始 HTML 属性、外部链接的标签和未写完的链接不形成文件操作。流恰好停在标签末尾时，标签里的反引号也不单独触发文件操作。外部 URL 继续通过 harden，受阻目标只保留可读文字。
 - [文件匹配](../../apps/frontend/packages/ai-elements/src/Conversation/lib/message-files.ts)只查当前 assistant 消息。链接目标按 URL 解码一次，依据宿主传入的工作目录匹配相对路径和绝对路径。先匹配完整工作区路径，未命中时才去掉 `:行号` 或 `:行号:列号`。只写文件名时必须唯一。显式路径不按末段猜测，歧义、越界或非法路径不触发文件操作。Desktop 的 shell 文件可能没有发布记录，此时只接受明确的 `./` 路径或工作区内绝对链接，仍由宿主受限 helper 授权读取。
 - [报告图片](../../apps/frontend/packages/ai-elements/src/Conversation/lib/report-images.ts)由用户打开文件时按需读取。两端优先使用本条消息内路径唯一的已发布图片，也支持同一会话报告目录内的相对配图。云端由 Runtime 校验报告版本和图片归属，Desktop 通过已授权的工作区读取。正文链接本身不授予文件权限。见[文件预览](editable-conversation-files.md)。
-- [消息视图](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatMessageView.tsx)在两端用相同的文字链接保留每个正文引用。运行和等待期间只显示正文引用。最后一条回复收到完成、失败或取消标记，且消息流和宿主执行均已结束后，最终正文没有引用的文件在总结开头按发布顺序各显示一次。只在进度中出现的文件也遵循这一规则。没有最终文字时，链接本身形成交付内容。文件 part 不占独立虚拟行。未挂载的文本也用相同的 Markdown 块与语法树规则计算。文件先到或后到、断线重连、终止与重新打开均按当前消息计算。图片按原始 part 位置进入 ImagePreview，视频、音频、文档和代码进入对应宿主的 ArtifactPanel。
+- 云端和本地共用[文件组件](../../apps/frontend/packages/ai-elements/src/FileTag.tsx)。用户输入附件用 `FileTag`，助手原生文件和正文引用用 `FileLink`。链接文字描述用途，前置图标按真实文件名选择，行列号和显示文案不参与判断。
+- [消息视图](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatMessageView.tsx)在运行和等待期间只展示正文已引用的交付文件。收到完成、失败或取消标记，且消息流和宿主执行均已结束后，[未引用文件](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatFileLink.tsx)只在正文之后补充一次。只在进度中出现的文件也遵循这一规则。有最终文字时，其余图片折叠在「其他图片」中，其他文件直接显示，各组保留发布顺序。没有最终文字时，直接按发布顺序列出所有有效文件链接。文件 part 不占独立虚拟行。未挂载的文本也用相同的 Markdown 块与语法树规则计算。文件先到或后到、断线重连、终止与重新打开均按当前消息计算。图片按原始 part 位置进入 ImagePreview，视频、音频、文档和代码进入对应宿主的 ArtifactPanel。
 
 ### 9.2 文件发布与访问
 
@@ -286,11 +287,11 @@ Provider 提供的来源由 `sendSources: true` 进入原生 parts；原生 cita
 
 `reasoning-file` 保留自己的 part 类型，放入推理披露区域。服务端从 provider 产生的 `providerReference` 按 provider 语义保存和投影，不当作公开下载地址；客户端提交的 user file 不得自带 providerReference 绕过会话文档授权，入口与 context host adapter 都拒绝。Desktop 的用户附件同样只持久化一个原生 file ref，不另写包含 `workspace_path` 的 UI text part；Desktop context host 在模型调用前才从该 ref 派生工具可用的路径提示，并只把图片 hydrate 为模型媒体输入。图片投影通过 Cloud 的 Knowledge/Storage 或 Desktop host 的受权读取生成模型输入，不把原始图片的 base64 写入 journal；journal 只保存稳定资源引用。模型上下文预算把图片作为媒体项独立预留，不把最后一跳的 base64 传输编码计作文本 token。工具、附件和文档来源可以引用同一不可变资源，UI 通过资源身份避免重复交付展示。
 
-附件 admission 大小与文件预览 transport 是两个边界。Desktop 继续在模型附件 admission 处执行文件大小限制；本地二进制预览不经 bridge 搬运完整 base64，而由主进程为 sandbox 已验证的 file identity 签发不透明 capability URL，并以 Range response 提供给共享 ArtifactPanel。capability URL 不暴露本地路径，绑定会话与 `device + inode`，身份变化、会话删除或登录 scope 变化后失效。正文标签采用链接文字或文件标题，Tooltip 在需要时展示完整路径并允许长路径换行。云端用受权文件 ID 打开，本地用工作区引用打开。草稿文本附件的在线预览同样受 2 MiB 上限保护，超过上限只提供下载，进行中的读取在预览关闭时取消。
+附件 admission 大小与文件预览 transport 是两个边界。Desktop 继续在模型附件 admission 处执行文件大小限制；本地二进制预览不经 bridge 搬运完整 base64，而由主进程为 sandbox 已验证的 file identity 签发不透明 capability URL，并以 Range response 提供给共享 ArtifactPanel。capability URL 不暴露本地路径，绑定会话与 `device + inode`，身份变化、会话删除或登录 scope 变化后失效。正文文件链接采用模型文案或文件标题，Tooltip 在需要时展示完整路径并允许长路径换行。云端用受权文件 ID 打开，本地用工作区引用打开。草稿文本附件的在线预览同样受 2 MiB 上限保护，超过上限只提供下载，进行中的读取在预览关闭时取消。
 
 ### 9.3 给模型的多模态工具结果
 
-文件卡可预览不等于模型已经看到其内容。截图检查、图片复核等确有需要的工具，使用 `toModelOutput` 将受权读取的内容转换为官方多模态 tool result；其 UI output 仍保留稳定文件引用。根据所选 provider 的真实能力决定图片/文档输入表示，不能只把 document id 返回给模型就声称完成视觉检查。此能力需要 provider 集成测试；不支持的模型显示明确能力限制，不静默降成“模型已看过”。
+用户能打开文件预览时，模型仍可能没有读过文件内容。截图检查、图片复核等确有需要的工具，使用 `toModelOutput` 将受权读取的内容转换为官方多模态 tool result；其 UI output 仍保留稳定文件引用。根据所选 provider 的真实能力决定图片/文档输入表示，不能只把 document id 返回给模型就声称完成视觉检查。此能力需要 provider 集成测试；不支持的模型显示明确能力限制，不静默降成“模型已看过”。
 
 ## 10. metadata、业务 data 与 Context
 

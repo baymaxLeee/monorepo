@@ -80,7 +80,7 @@ export function resolveFileReference(ref: MarkdownFileReference, files?: Message
 
 // Only a settled answer needs a second pass. Its other Markdown rows can
 // be offscreen, and references in earlier progress do not count here.
-export function summaryFiles(parts: ChatUIMessage["parts"], files: MessageFiles, workspaceRoot?: string) {
+export function unreferencedFiles(parts: ChatUIMessage["parts"], files: MessageFiles, workspaceRoot?: string) {
   const remaining = new Set(files.items.filter((file) => !file.deleted));
   for (const part of parts) {
     if (part.type !== "text") continue;

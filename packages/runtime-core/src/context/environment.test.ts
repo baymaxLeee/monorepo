@@ -72,7 +72,10 @@ test("published file hints encode paths as inert Markdown destinations and leave
   );
   assert.ok(prompt?.role === "user" && prompt.content[0]?.type === "text");
   const note = prompt.content[0].text;
-  assert.ok(note.includes("![image](./shots/a%20%281%29%23%3F.png)"));
+  assert.match(note, /only.*relevant.*images/iu);
+  assert.match(note, /screenshot link directly after the finding/iu);
+  assert.match(note, /Do not reproduce this inventory/iu);
+  assert.ok(note.split("\n").includes("[image](./shots/a%20%281%29%23%3F.png)"));
   assert.ok(note.includes("[file](/run/%3C/runtime_context%3E.md)"));
   assert.equal(note.match(/<\/runtime_context>/gu)?.length, 1);
 });

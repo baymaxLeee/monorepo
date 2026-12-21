@@ -5,17 +5,13 @@ import { isFileUIPart, isReasoningFileUIPart, isToolUIPart } from "ai";
 import { SparklesIcon } from "lucide-react";
 import { lazy, memo, Suspense, useCallback } from "react";
 
-import { FileTag } from "../../FileTag";
-import { useChatImageSource } from "../hooks/useChatImageSource";
 import type {
   InteractionPresentationBinding,
   InteractionResponseController,
   InteractionResponsePresentationState,
 } from "../hooks/useInteractionResponseController";
 import type { ChatUIMessage } from "../lib/chat-message";
-import { conversationFileIdFromFilePart, documentIdFromFilePart, inlineFileUrl } from "../lib/file-parts";
 import type { MessageFiles } from "../lib/message-files";
-import { workspaceFileDisplayPath, workspaceFileRef } from "../lib/workspace-file-path";
 import { type ImagePreviewRef, useChatStore } from "../store/useChatStore";
 import { shallowEqualSnapshot, shallowEqualSnapshotList } from "./chat-render-cache";
 import { ChatCitedResponse } from "./ChatCitedResponse";
@@ -48,30 +44,6 @@ type ChatMessagePartProps = MessageFileHost & {
   interactionResponseState?: InteractionResponsePresentationState;
   interactionController?: InteractionResponseController;
 };
-
-function ReferencedImageTag({
-  tag,
-  conversationId,
-  fileId,
-  documentId,
-  workspaceRef,
-  resolveWorkspaceImage,
-}: {
-  tag: { filename: string; displayPath: string; onOpen?: () => void };
-  conversationId: string;
-  fileId: string | null;
-  documentId: string | null;
-  workspaceRef?: string;
-  resolveWorkspaceImage?: ChatMessagePartProps["resolveWorkspaceImage"];
-}) {
-  const source = useChatImageSource(
-    conversationId,
-    { fileId: fileId ?? undefined, documentId: documentId ?? undefined, workspacePath: workspaceRef },
-    resolveWorkspaceImage,
-    192,
-  );
-  return <FileTag {...tag} thumbnailUrl={source.src ?? undefined} />;
-}
 
 export const ChatMessagePart = memo(function ChatMessagePart({
   part,
@@ -143,9 +115,17 @@ export const ChatMessagePart = memo(function ChatMessagePart({
               {item.text}
             </span>
           ) : (
-            <span key={`${part.id}-${index}`} className="text-muted-foreground">
-              {item.filename ?? "附件"}
-            </span>
+            <ChatMessageFilePart
+              key={`${part.id}-${index}`}
+              part={item}
+              variant={parentMessage ? "assistant" : "user"}
+              conversationId={conversationId}
+              onOpenArtifact={onOpenArtifact}
+              onOpenFile={onOpenFile}
+              onOpenWorkspaceFile={onOpenWorkspaceFile}
+              resolveWorkspaceImage={resolveWorkspaceImage}
+              workspaceRoot={workspaceRoot}
+            />
           ),
         )}
       </SteeringBubble>
@@ -165,78 +145,27 @@ export const ChatMessagePart = memo(function ChatMessagePart({
     );
   }
 
-  if (isFileUIPart(part)) {
-    if (variant === "user") {
-      const ref = workspaceFileRef(part);
-      const fileId = conversationFileIdFromFilePart(part);
-      const documentId = documentIdFromFilePart(part);
-      const inline = inlineFileUrl(part);
-      const filename = part.filename || ref?.split(/[\\/]/u).at(-1) || "附件";
-      const open =
-        part.mediaType.startsWith("image/") && (ref || inline || documentId || fileId)
-          ? () => onOpenImage(partIndex)
-          : ref
-            ? onOpenWorkspaceFile
-              ? () => onOpenWorkspaceFile(ref)
-              : undefined
-            : fileId
-              ? onOpenFile
-                ? () => onOpenFile(fileId)
-                : undefined
-              : documentId
-                ? onOpenArtifact
-                  ? () => onOpenArtifact(documentId)
-                  : undefined
-                : undefined;
-      const tag = {
-        filename,
-        displayPath: ref ? workspaceFileDisplayPath(workspaceRoot, ref) : filename,
-        onOpen: open,
-      };
-      if (part.mediaType.startsWith("image/") && !inline && (ref || fileId || documentId)) {
-        return (
-          <ReferencedImageTag
-            key={JSON.stringify([conversationId, ref, fileId, documentId])}
-            tag={tag}
-            conversationId={conversationId}
-            fileId={fileId}
-            documentId={documentId}
-            workspaceRef={ref}
-            resolveWorkspaceImage={resolveWorkspaceImage}
-          />
-        );
-      }
-      return <FileTag {...tag} thumbnailUrl={part.mediaType.startsWith("image/") ? inline : undefined} />;
-    }
-    return (
+  if (isFileUIPart(part) || isReasoningFileUIPart(part)) {
+    const file = (
       <ChatMessageFilePart
         part={part}
         conversationId={conversationId}
-        partIndex={partIndex}
         variant={variant}
         onOpenArtifact={onOpenArtifact}
         onOpenFile={onOpenFile}
-        onOpenImage={onOpenImage}
+        onOpenImage={() => onOpenImage(partIndex)}
+        onOpenWorkspaceFile={onOpenWorkspaceFile}
+        resolveWorkspaceImage={resolveWorkspaceImage}
+        workspaceRoot={workspaceRoot}
       />
     );
-  }
-
-  if (isReasoningFileUIPart(part)) {
-    return (
+    return isReasoningFileUIPart(part) ? (
       <Reasoning defaultOpen={false}>
         <ReasoningTrigger>推理附件</ReasoningTrigger>
-        <ReasoningAttachmentContent>
-          <ChatMessageFilePart
-            part={part}
-            conversationId={conversationId}
-            partIndex={partIndex}
-            variant={variant}
-            onOpenArtifact={onOpenArtifact}
-            onOpenFile={onOpenFile}
-            onOpenImage={onOpenImage}
-          />
-        </ReasoningAttachmentContent>
+        <ReasoningAttachmentContent>{file}</ReasoningAttachmentContent>
       </Reasoning>
+    ) : (
+      file
     );
   }
 

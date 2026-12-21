@@ -1,8 +1,9 @@
-import { useCallback, useMemo } from "react";
+import { TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger } from "@repo/design-system/shadcn/trace";
+import { useCallback, useMemo, type ReactElement } from "react";
 
 import { FileLink } from "../../FileTag";
 import type { ChatUIMessage } from "../lib/chat-message";
-import { summaryFiles, type MessageFile, type MessageFiles } from "../lib/message-files";
+import { unreferencedFiles, type MessageFile, type MessageFiles } from "../lib/message-files";
 import { reportImages, type ReportImages } from "../lib/report-images";
 import { workspaceFileDisplayPath } from "../lib/workspace-file-path";
 
@@ -18,25 +19,34 @@ export type FileActions = Omit<MessageFileHost, "resolveWorkspaceImage"> & {
   onOpenImage?: (partIndex: number) => void;
 };
 
-export function SummaryFileLinks({
+export function RemainingFiles({
   parts,
-  files,
   actions,
 }: {
   parts: ChatUIMessage["parts"];
-  files: MessageFiles;
-  actions: FileActions;
+  actions: FileActions & { files: MessageFiles };
 }) {
-  const remaining = useMemo(
-    () => summaryFiles(parts, files, actions.workspaceRoot),
-    [parts, files, actions.workspaceRoot],
-  );
+  const { files, workspaceRoot } = actions;
+  const remaining = useMemo(() => unreferencedFiles(parts, files, workspaceRoot), [parts, files, workspaceRoot]);
   if (!remaining.length) return null;
+  const hasAnswer = parts.some((part) => part.type === "text" && part.text.trim());
+  const links: ReactElement[] = [];
+  const images: ReactElement[] = [];
+  for (const file of remaining) {
+    const group = hasAnswer && file.media_type.startsWith("image/") ? images : links;
+    group.push(<PublishedFileLink key={file.file_id} file={file} actions={actions} />);
+  }
   return (
-    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-      {remaining.map((file) => (
-        <PublishedFileLink key={file.file_id} file={file} actions={{ ...actions, files }} />
-      ))}
+    <div className="flex flex-wrap items-center gap-2">
+      {links}
+      {images.length > 0 && (
+        <TraceCollapsible>
+          <TraceCollapsibleTrigger className="type-label min-h-6 pointer-coarse:min-h-11">
+            其他图片（{images.length}）
+          </TraceCollapsibleTrigger>
+          <TraceCollapsibleContent className="flex flex-wrap gap-2">{images}</TraceCollapsibleContent>
+        </TraceCollapsible>
+      )}
     </div>
   );
 }
@@ -66,6 +76,7 @@ export function PublishedFileLink({
   const canOpen = Boolean((file.media_type.startsWith("image/") && onOpenImage) || onOpenWorkspaceFile || onOpenFile);
   return (
     <FileLink
+      filename={file.filename}
       title={label || file.title}
       displayPath={workspaceFileDisplayPath(workspaceRoot, path)}
       onOpen={canOpen ? open : undefined}

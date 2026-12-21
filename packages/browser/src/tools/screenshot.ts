@@ -9,7 +9,7 @@ import type { screenshotImage } from "../lib/screenshot.js";
 
 const capture = catalogTool("screenshot", {
   description:
-    "Publish one screenshot to the workspace. Include its workspace_path as a Markdown image in your answer. Default viewport, fullPage for a document, selector for a crop. For visual inspection set review:true to also send the image to a vision model. Never capture secrets.",
+    "Publish one screenshot to the workspace. Link its workspace_path beside the finding it supports or the view requested. Default viewport, fullPage for a document, selector for a crop. For visual inspection set review:true to also send the image to a vision model. Never capture secrets.",
 });
 
 // The SDK calls toModelOutput on this result before freezing the model receipt.

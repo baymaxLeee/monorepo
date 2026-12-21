@@ -303,16 +303,17 @@ test("local Markdown links keep their label and expose their full workspace path
     />,
   );
 
-  const tag = screen.getByRole("button", { name: "打开文件 本地报告" });
-  expect(container.querySelector(".lucide-book-open-text")).toBeNull();
-  expect(tag.classList.contains("text-link")).toBe(true);
-  fireEvent.focus(tag);
+  const link = screen.getByRole("button", { name: "打开文件 本地报告" });
+  expect(link.querySelector(".lucide-book-open-text")).toBeTruthy();
+  expect(link.classList.contains("text-link")).toBe(true);
+  expect(container.querySelector("a button")).toBeNull();
+  fireEvent.focus(link);
   await waitFor(() => {
     expect(document.querySelector('[data-slot="tooltip-content"]')?.textContent).toContain(
       "/workspace/reports/local report.md",
     );
   });
-  fireEvent.click(tag);
+  fireEvent.click(link);
   expect(openWorkspaceFile).toHaveBeenCalledWith("reports/local report.md");
   expect(screen.getByRole("link", { name: "外部说明" }).getAttribute("href")).toBe("https://example.com/help");
 });

@@ -233,6 +233,13 @@ test("offers one program for page interactions and keeps individual actions disc
   assert.equal(f.releases(), 1);
 });
 
+test("inspection reports group evidence by finding and identify the view and locale", () => {
+  assert.match(inspection, /each confirmed issue a short heading/iu);
+  assert.match(inspection, /each issue with the relevant screenshot links.*workspace_path/iu);
+  assert.match(inspection, /label each view and locale/iu);
+  assert.match(instructions, /descriptive link \[[^\]]+\]\(workspace_path\) with the corresponding result/iu);
+});
+
 test("the program advertises callable signatures and only exposes browser methods from the same catalog", async () => {
   const f = await fixture();
   try {

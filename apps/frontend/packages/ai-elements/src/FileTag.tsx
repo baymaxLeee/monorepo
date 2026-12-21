@@ -33,19 +33,41 @@ function FileTooltip({ trigger, hint }: { trigger: ReactElement; hint?: string }
   );
 }
 
-export function FileLink({ title, displayPath, onOpen }: { title: string; displayPath: string; onOpen?: () => void }) {
-  if (!onOpen) return <span title={displayPath}>{title}</span>;
+export function FileLink({
+  filename,
+  title,
+  displayPath,
+  onOpen,
+  downloadUrl,
+}: {
+  filename: string;
+  title: string;
+  displayPath: string;
+  onOpen?: () => void;
+  downloadUrl?: string;
+}) {
+  const content = (
+    <>
+      <FileIcon filename={filename} className="mr-1 inline-block size-3.5 align-text-bottom" />
+      {title}
+    </>
+  );
+  const className =
+    "inline max-w-full cursor-pointer rounded-sm text-left font-medium text-link underline-offset-2 [overflow-wrap:anywhere] hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-ring";
+  if (downloadUrl) {
+    return (
+      <a className={className} download={title} href={downloadUrl} aria-label={`下载文件 ${title}`}>
+        {content}
+      </a>
+    );
+  }
+  if (!onOpen) return <span title={displayPath}>{content}</span>;
   return (
     <FileTooltip
       hint={displayPath !== title ? displayPath : undefined}
       trigger={
-        <button
-          type="button"
-          aria-label={`打开文件 ${title}`}
-          onClick={onOpen}
-          className="inline cursor-pointer rounded-sm text-left font-medium text-link underline-offset-2 [overflow-wrap:anywhere] hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-ring"
-        >
-          {title}
+        <button type="button" aria-label={`打开文件 ${title}`} onClick={onOpen} className={className}>
+          {content}
         </button>
       }
     />

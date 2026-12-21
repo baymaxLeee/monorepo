@@ -78,8 +78,74 @@ test("local assistant Markdown links open workspace previews", () => {
     />,
   );
 
-  fireEvent.click(screen.getByRole("button", { name: "打开文件 查看报告" }));
+  const link = screen.getByRole("button", { name: "打开文件 查看报告" });
+  expect(link.querySelector(".lucide-book-open-text")).toBeTruthy();
+  fireEvent.click(link);
   expect(onOpenWorkspaceFile).toHaveBeenCalledWith("reports/demo.md");
+});
+
+test("user supplements keep attachment tags separate from the assistant's file links and gallery", () => {
+  const input = {
+    type: "file" as const,
+    filename: "input.png",
+    mediaType: "image/png",
+    url: "data:image/png;base64,YQ==",
+  };
+  const output = { ...input, filename: "output.png", url: "data:image/png;base64,Yg==" };
+  render(
+    <ChatMessageView
+      {...props}
+      message={{
+        id: "reply",
+        role: "assistant",
+        parts: [{ type: "steering-message", id: "follow-up", parts: [input] }, output],
+      }}
+    />,
+  );
+  const tag = screen.getByRole("button", { name: "打开文件 input.png" });
+  expect(tag.querySelector("img")?.getAttribute("src")).toBe(input.url);
+  fireEvent.click(tag);
+  expect(useChatStore.getState().imagePreview.images).toMatchObject([{ inlineUrl: input.url }]);
+  const link = screen.getByRole("button", { name: "打开文件 output.png" });
+  expect(link.classList.contains("text-link")).toBe(true);
+  expect(link.querySelector("img")).toBeNull();
+  expect(link.querySelector(".lucide-file-image")?.getAttribute("aria-hidden")).toBe("true");
+  fireEvent.click(link);
+  expect(useChatStore.getState().imagePreview.images).toMatchObject([{ inlineUrl: output.url }]);
+  useChatStore.getState().closeImagePreview();
+});
+
+test("assistant files use typed download links and never open arbitrary paths from native parts", () => {
+  const csv = {
+    type: "file" as const,
+    filename: "results.csv",
+    mediaType: "text/csv",
+    url: "data:text/csv;base64,YQ==",
+  };
+  const image = {
+    type: "file" as const,
+    filename: "plot.png",
+    mediaType: "image/png",
+    url: "data:image/png;base64,Yw==",
+  };
+  render(
+    <ChatMessageView
+      {...props}
+      message={{
+        id: "reply",
+        role: "assistant",
+        parts: [csv, { ...image, filename: "private.png", url: "file:///private/private.png" }, image],
+      }}
+    />,
+  );
+  const download = screen.getByRole("link", { name: "下载文件 results.csv" });
+  expect(download.getAttribute("download")).toBe(csv.filename);
+  expect(download.getAttribute("href")).toBe(csv.url);
+  expect(download.querySelector(".lucide-file-spreadsheet")).toBeTruthy();
+  expect(screen.queryByText("private.png")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "打开文件 plot.png" }));
+  expect(useChatStore.getState().imagePreview.images).toMatchObject([{ inlineUrl: image.url }]);
+  useChatStore.getState().closeImagePreview();
 });
 
 test("user supplements align with the assistant text on the left", () => {
@@ -714,7 +780,13 @@ test("reasoning files stay in a separate disclosure instead of becoming final at
       }}
     />,
   );
-  expect(screen.getByRole("button", { name: "推理附件" })).toBeTruthy();
+  const trigger = screen.getByRole("button", { name: "推理附件" });
+  expect(screen.queryByRole("button", { name: "打开文件 附件" })).toBeNull();
+  fireEvent.click(trigger);
+  const link = screen.getByRole("button", { name: "打开文件 附件" });
+  expect(link.querySelector(".lucide-file-text")).toBeTruthy();
+  fireEvent.click(link);
+  expect(props.onOpenArtifact).toHaveBeenCalledWith("reasoning");
   expect(screen.queryByText("思考过程")).toBeNull();
 });
 

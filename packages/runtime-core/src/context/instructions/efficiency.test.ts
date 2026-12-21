@@ -74,6 +74,7 @@ test("multi-step turns receive user update instructions", () => {
   assert.match(instructions, /evidence, scope or direction materially changes/i);
   assert.match(instructions, /final response self-contained/i);
   assert.match(instructions, /links to the files and evidence.*progress updates/i);
+  assert.match(instructions, /each distinct finding.*observed and expected behavior.*evidence/i);
   assert.doesNotMatch(instructions, /web_search|code_mode/i);
 });
 
