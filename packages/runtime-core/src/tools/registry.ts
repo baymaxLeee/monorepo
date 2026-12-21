@@ -53,7 +53,7 @@ export class ToolRegistryHost implements ExecutionHost {
 
   supportsParallel(callId: string, view: SessionView) {
     const name = view.calls[callId]?.capability.name;
-    return name !== undefined && this.input.catalog.manifest(name)?.planning.parallelizable === true;
+    return name !== undefined && this.input.catalog.manifest(name, view)?.planning.parallelizable === true;
   }
 
   async resolveCall(callId: string, scope: SessionProgramScope, execution: HostTransitions): Promise<ToolRuntime> {
@@ -70,7 +70,7 @@ export class ToolRegistryHost implements ExecutionHost {
     if (issued.digest !== call.catalogRevision || !issued.toolOrder.includes(call.capability.name)) {
       throw new Error("Call is outside its issuing tool catalog");
     }
-    const manifest = this.input.catalog.manifest(call.capability.name);
+    const manifest = issued.manifests.find((item) => item.name === call.capability.name);
     const definition = issued.tools[call.capability.name] as Tool<unknown, unknown, RuntimeToolContext> | undefined;
     if (!manifest?.tool || !definition) {
       throw new Error(`Call ${callId} targets unavailable tool ${call.capability.name}`);

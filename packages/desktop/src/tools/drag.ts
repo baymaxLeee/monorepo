@@ -7,5 +7,4 @@ import { desktopTool, point } from "../lib/tool.js";
 export default desktopTool("drag", {
   description: "Drag from one element or point to another.",
   inputSchema: z.object({ from: point, to: point }),
-  deferred: true,
 });

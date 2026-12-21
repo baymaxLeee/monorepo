@@ -1,8 +1,7 @@
 import { createHmac } from "node:crypto";
 
-import { definePlugin, createPluginSnapshot, type McpConnectionGrant } from "@repo/agent-plugins";
-import { browser } from "@repo/agent-product";
-import resources from "@repo/agent-product/resources";
+import { type McpConnectionGrant } from "@repo/agent-plugins";
+import { browser, createProductCatalog } from "@repo/agent-product";
 
 import type { ResourceGrants } from "../../application/capability.js";
 import { CapabilityBindingError } from "../../application/errors.js";
@@ -15,7 +14,9 @@ type Settings = Pick<
 >;
 type Execution = { kind: "turn"; id: string; epoch: string } | { kind: "app"; id: string; epoch: "" };
 
-const packages = resources.cloud;
+const catalog = createProductCatalog<ReturnType<Parameters<typeof browser.mount>[0]>>("cloud", {
+  browser: { manifest: browser.manifest, mount: (port) => browser.mount(() => port) },
+});
 
 // Only this host can route a package's logical endpoint to a deployed service.
 // The product request supplies no URL, manifest, headers, tool policy or executable.
@@ -24,21 +25,7 @@ export function createCloudPlugins(settings: Settings) {
     ["knowledge", settings.knowledgeServiceUrl],
     ["canvas", settings.canvasServiceUrl],
   ]);
-  const plugins = packages.map((input) =>
-    definePlugin({
-      ...input,
-      mcpServers: input.mcpServers?.map((server) => {
-        const origin = endpoints.get(server.name);
-        if (server.transport !== "streamable-http" || !origin || server.url !== "http://" + server.name + "/mcp")
-          throw new CapabilityBindingError("Unconfigured product MCP endpoint: " + server.name);
-        return { ...server, url: new URL("/mcp", origin).href };
-      }),
-    }),
-  );
-
   function resolve(grants: ResourceGrants, sessionId: string, execution: Execution) {
-    const connections: McpConnectionGrant[] = [];
-    const selected = [];
     for (const [name, grant] of Object.entries(grants)) {
       if (
         !endpoints.has(name) ||
@@ -47,41 +34,48 @@ export function createCloudPlugins(settings: Settings) {
       )
         throw new CapabilityBindingError("Invalid or expired product resource grant");
     }
-    for (const { manifest } of plugins) {
-      if (!manifest.mcpServers.every((server) => Object.hasOwn(grants, server.name))) continue;
-      const bindings: Record<string, string> = {};
-      for (const { name } of manifest.mcpServers) {
-        const grant = grants[name]!;
-        for (const [key, value] of Object.entries(grant.bindings ?? {})) {
-          if (Object.hasOwn(bindings, key) && bindings[key] !== value)
-            throw new CapabilityBindingError("Conflicting resource bindings");
-          bindings[key] = value;
+    return catalog.select({
+      allows: (name) => Object.hasOwn(grants, name),
+      bind(manifest) {
+        const bindings: Record<string, string> = {};
+        const routes: Record<string, string> = {};
+        const connections: McpConnectionGrant[] = [];
+        for (const { name, url } of manifest.mcpServers) {
+          const origin = endpoints.get(name);
+          if (!origin || url !== "http://" + name + "/mcp")
+            throw new CapabilityBindingError("Unconfigured product MCP endpoint: " + name);
+          routes[name] = new URL("/mcp", origin).href;
+          const grant = grants[name]!;
+          for (const [key, value] of Object.entries(grant.bindings ?? {})) {
+            if (Object.hasOwn(bindings, key) && bindings[key] !== value)
+              throw new CapabilityBindingError("Conflicting resource bindings");
+            bindings[key] = value;
+          }
+          const { kind, id, epoch } = execution;
+          const proof = createHmac("sha256", settings.internalApiToken)
+            .update(["v2", name, kind, id, epoch, grant.token].join("\n"))
+            .digest("base64url");
+          connections.push({
+            pluginId: manifest.id,
+            serverName: name,
+            expiresAt: grant.expiresAt,
+            headers: {
+              "X-MCP-Resource-Grant": grant.token,
+              "X-Internal-Token": settings.internalApiToken,
+              "X-Caller-Service": "runtime",
+              ...(kind === "turn"
+                ? { "X-Runtime-Turn-ID": id, "X-Runtime-Attempt-Epoch": epoch }
+                : { "X-MCP-App-Call-ID": id }),
+              "X-Runtime-Scope-Credential": "v2." + proof,
+            },
+          });
         }
-        const { kind, id, epoch } = execution;
-        const proof = createHmac("sha256", settings.internalApiToken)
-          .update(["v2", name, kind, id, epoch, grant.token].join("\n"))
-          .digest("base64url");
-        connections.push({
-          pluginId: manifest.id,
-          serverName: name,
-          expiresAt: grant.expiresAt,
-          headers: {
-            "X-MCP-Resource-Grant": grant.token,
-            "X-Internal-Token": settings.internalApiToken,
-            "X-Caller-Service": "runtime",
-            ...(kind === "turn"
-              ? { "X-Runtime-Turn-ID": id, "X-Runtime-Attempt-Epoch": epoch }
-              : { "X-MCP-App-Call-ID": id }),
-            "X-Runtime-Scope-Credential": "v2." + proof,
-          },
-        });
-      }
-      selected.push({ manifest, ...(Object.keys(bindings).length && { bindings }) });
-    }
-    return createPluginSnapshot([browser, ...selected], connections);
+        return { connections, endpoints: routes, ...(Object.keys(bindings).length && { bindings }) };
+      },
+    });
   }
   return {
-    extensions: plugins.map((plugin) => plugin.mount()),
+    mount: catalog.mount,
     authorizeTurn(grants: ResourceGrants, lease: { runId: string; attemptEpoch: bigint }, rootSessionId: string) {
       if (!lease.runId || lease.attemptEpoch < 1n) throw new CapabilityBindingError("Invalid Runtime Turn fence");
       return resolve(grants, rootSessionId, { kind: "turn", id: lease.runId, epoch: String(lease.attemptEpoch) });

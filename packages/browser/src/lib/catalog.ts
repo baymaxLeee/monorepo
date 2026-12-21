@@ -11,8 +11,6 @@ import { interact, scroll } from "./interaction.js";
 import { interactions, OBSERVATIONS, PREFIX } from "./operations.js";
 import { snapshotResult } from "./snapshot.js";
 
-// Keep the common page operations inside the program. Individual commands remain searchable.
-const DIRECT = new Set(["open", "open_isolated", "snapshot", "screenshot", "read", "close"]);
 const initialObservation = {
   type: "boolean",
   default: true,
@@ -142,7 +140,6 @@ export function catalogTool(name: string, options: CatalogToolOptions = {}) {
       return session.run(signal, (ctx) => invoke(input, ctx));
     },
     invoke,
-    deferred: !DIRECT.has(name),
     toModelOutput: (output: unknown) => pageContent(output),
   };
 }

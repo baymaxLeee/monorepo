@@ -137,7 +137,7 @@ func TestCanvasMCPInitializeListAndCall(t *testing.T) {
 			MCPContracts map[string]struct{ Tools []toolContract }
 		}
 	}
-	catalog, err := os.ReadFile("../../../../../../../packages/agent-product/plugins/canvas/plugin.json")
+	catalog, err := os.ReadFile("../../../../../../../packages/agent-plugins/plugins/canvas/plugin.json")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -40,7 +40,10 @@ export type SessionRuntimeFrozenSettings = Omit<
   ExecutionPlaneSettings,
   "turnServices" | "readExecPolicyRules" | "approvalReviewer"
 >;
-export type SessionRuntimeFrozenCatalog = Pick<AgentToolRouter, "tools" | "manifests" | "toolOrder" | "contextHints">;
+export type SessionRuntimeFrozenCatalog = Pick<
+  AgentToolRouter,
+  "tools" | "manifests" | "toolOrder" | "contextHints" | "catalogAt"
+>;
 
 /** Physical capabilities only. The actor owns their lifetime. */
 export interface SessionRuntimeHost extends AsyncDisposable, ModelProvider {

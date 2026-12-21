@@ -7,5 +7,4 @@ import { desktopTool } from "../lib/tool.js";
 export default desktopTool("clipboard_clear", {
   description: "Clear the desktop clipboard.",
   inputSchema: z.object({}),
-  deferred: true,
 });

@@ -5,7 +5,7 @@ import test from "node:test";
 import resources from "@repo/agent-product/resources";
 import { fixture } from "@repo/browser/testing";
 
-const inspection = resources.bundled.browser.skills!.find((skill) => skill.name === "i18n-inspect")!.body;
+const inspection = resources.shared.browser.source.skills!.find((skill) => skill.name === "i18n-inspect")!.body;
 const target = { url: "https://example.com/" };
 test("inspection reports group evidence by finding and identify the view and locale", () => {
   assert.match(inspection, /each confirmed issue a short heading/iu);

@@ -1,8 +1,8 @@
 import { z } from "zod";
 
-import { loadMcpServer, mcpAppCallbackSchema } from "./mcp.js";
+import { loadMcpServer, mcpAppCallbackSchema, mcpToolName } from "./mcp.js";
+import { resolveSnapshot } from "./snapshot.js";
 import type { ResolvedTurnPluginSnapshot } from "./types.js";
-import { validateResolvedSnapshot } from "./validation.js";
 
 const storedCard = z.object({
   type: z.string(),
@@ -27,7 +27,7 @@ export function findAppCallback(parts: unknown[], callId: string, name: string) 
   const card = matches[0];
   const resource = card?.output.data._meta.mcpAppResource;
   const receipt = resource?.callback;
-  const expected = receipt && `mcp__${receipt.server}__${receipt.tool.replace(/[^a-zA-Z0-9_-]+/g, "_")}`;
+  const expected = receipt && mcpToolName(receipt.server, receipt.tool);
   if (
     (card?.type === "dynamic-tool" ? card.toolName : card?.type.slice(5)) !== expected ||
     !(card?.type === "dynamic-tool" || card?.type.startsWith("tool-")) ||
@@ -48,7 +48,7 @@ export async function callMcpAppTool(
   args: Record<string, unknown>,
   signal: AbortSignal,
 ) {
-  validateResolvedSnapshot(snapshot);
+  snapshot = resolveSnapshot(snapshot);
   const current = snapshot.plugins.find(({ manifest }) => manifest.id === receipt.pluginId);
   const server = current?.manifest.mcpServers.find((item) => item.name === receipt.server);
   const grant = snapshot.connectionGrants.find(

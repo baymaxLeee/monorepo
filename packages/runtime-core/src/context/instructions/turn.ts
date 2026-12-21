@@ -1,3 +1,5 @@
+import { renderMemory } from "../../memory/context.js";
+import type { MemoryContext } from "../../memory/provider.js";
 import { canonicalDigest } from "../../protocol/canonical.js";
 import { renderExecutionEnvironment, type ExecutionEnvironment } from "../environment.js";
 import { AUTHORITY_POLICY } from "./authority-policy.js";
@@ -11,6 +13,7 @@ export interface InstructionRecoveryBoundary {
 }
 
 interface TurnInstructionInput {
+  readonly memory?: MemoryContext | null;
   /** Trusted product policy is frozen once. Rebuild contributed context from authorized sources on recovery. */
   readonly policy?: string;
   readonly context?: readonly (string | null)[];
@@ -55,7 +58,13 @@ export function prepareTurnInstructions(
 ): TurnInstructions {
   const snapshot = boundary ? boundary.snapshot.execution.instructions : snapshotInstructions(input.policy, startedAt);
   if (!snapshot) throw new Error("Turn recovery instructions are missing from the durable boundary");
-  const prefix = ["<agent_instructions>", snapshot.policy, ...(input.context ?? []), snapshot.temporalEnvironment]
+  const prefix = [
+    "<agent_instructions>",
+    snapshot.policy,
+    ...(input.context ?? []),
+    renderMemory(input.memory ?? null),
+    snapshot.temporalEnvironment,
+  ]
     .filter((section) => section !== null)
     .join("\n\n");
   const withEnvironment = (environment: ExecutionEnvironment): TurnInstructions => ({

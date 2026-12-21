@@ -1,3 +1,10 @@
+export {
+  MemoryDocumentConflictError,
+  type MemoryDocument,
+  type MemoryDocumentBackend,
+  type MemoryBinding,
+} from "./memory/backend.js";
+export type { MemoryContext } from "./memory/provider.js";
 export { delegatedPublicationIds, importedSessionHistory } from "./hosts/runtime/history.js";
 export { importSessionFork } from "./execution/session/pending-history.js";
 export { SessionUIStream } from "./hosts/runtime/ui-message-stream.js";
@@ -34,6 +41,7 @@ export type { ExecutionEnvironment } from "./context/environment.js";
 export { resolveAgentInstructionRole, type AgentInstructionRole } from "./context/instructions/multi-agent.js";
 export type { TurnInstructionSnapshot } from "./context/instructions/types.js";
 export { prepareTurnInstructions, type InstructionRecoveryBoundary } from "./context/instructions/turn.js";
+export type { AgentToolRouter } from "./tools/router.js";
 export { buildAgentToolRouter } from "./tools/core/catalog.js";
 export type { AgentToolManifest } from "./tools/core/types.js";
 export { ToolBlockedError, isToolOutcome, toolOutcomeData } from "./tools/core/outcome.js";

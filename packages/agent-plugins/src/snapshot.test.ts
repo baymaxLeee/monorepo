@@ -1,64 +1,60 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { resolveTurnPluginSnapshot, toPersistedTurnPluginSnapshot } from "./snapshot.js";
-import type { ResolvedTurnPluginSnapshot } from "./types.js";
+import { createPluginSnapshot, resolveTurnPluginSnapshot, toPersistedTurnPluginSnapshot } from "./snapshot.js";
+import type { AgentPluginManifest } from "./types.js";
+
+function knowledgeSnapshot(authorization: string, digest = `sha256:${"b".repeat(64)}`) {
+  const manifest: AgentPluginManifest = {
+    schemaVersion: 1,
+    id: "knowledge@builtin",
+    version: "1.0.0",
+    digest,
+    displayName: "Knowledge",
+    description: "Search workspace knowledge.",
+    source: "bundled",
+    trust: "system",
+    mcpServers: [
+      {
+        name: "knowledge",
+        url: "http://knowledge:8010/mcp",
+        requiredBindings: ["project_id"],
+        tools: [
+          {
+            name: "knowledge_search",
+            description: "Search knowledge.",
+            inputSchema: { type: "object", properties: { query: { type: "string" } } },
+            policy: {
+              capability: "search",
+              effect: "read",
+              trust: "private-untrusted",
+              execution: "inline",
+            },
+            planning: { summary: "Search knowledge." },
+          },
+        ],
+      },
+    ],
+  };
+  return createPluginSnapshot(
+    [{ manifest, bindings: { project_id: "project-1" } }],
+    [{ pluginId: manifest.id, serverName: "knowledge", headers: { authorization } }],
+  );
+}
 
 test("persisted plugin snapshot strips grants and unknown secret-bearing fields", () => {
-  const resolved = {
-    schemaVersion: 1,
-    snapshotId: "snapshot-1",
-    snapshotDigest: `sha256:${"a".repeat(64)}`,
+  const resolved = structuredClone(knowledgeSnapshot("Bearer must-not-persist"));
+  const plugin = resolved.plugins[0]!;
+  const server = plugin.manifest.mcpServers[0]!;
+  Object.assign(resolved, {
     hostPrivateContext: "host-owned-private-context",
     hostPrivateRevision: 7,
     resolvedAt: "2026-11-19T00:00:00.000Z",
-    plugins: [
-      {
-        manifest: {
-          schemaVersion: 1,
-          id: "knowledge@builtin",
-          version: "1.0.0",
-          digest: `sha256:${"b".repeat(64)}`,
-          displayName: "Knowledge",
-          description: "Search workspace knowledge.",
-          source: "bundled",
-          trust: "system",
-          mcpServers: [
-            {
-              name: "knowledge",
-              url: "http://knowledge:8010/mcp",
-              tools: [
-                {
-                  name: "knowledge_search",
-                  description: "Search knowledge.",
-                  inputSchema: { type: "object", properties: { query: { type: "string" } } },
-                  policy: {
-                    capability: "search",
-                    effect: "read",
-                    trust: "private-untrusted",
-                    execution: "inline",
-                  },
-                  planning: { summary: "Search knowledge." },
-                  hiddenCredential: "must-not-persist",
-                },
-              ],
-              headers: { authorization: "must-not-persist" },
-            },
-          ],
-          credential: "must-not-persist",
-        },
-        activation: { pluginId: "knowledge@builtin", bindings: { project_id: "project-1" } },
-        token: "must-not-persist",
-      },
-    ],
-    connectionGrants: [
-      {
-        pluginId: "knowledge@builtin",
-        serverName: "knowledge",
-        headers: { authorization: "Bearer must-not-persist" },
-      },
-    ],
-  } as unknown as ResolvedTurnPluginSnapshot;
+  });
+  Object.assign(plugin, { token: "must-not-persist" });
+  Object.assign(plugin.manifest, { credential: "must-not-persist" });
+  Object.assign(server, { headers: { authorization: "must-not-persist" } });
+  Object.assign(server.tools[0]!, { hiddenCredential: "must-not-persist" });
 
   const persisted = toPersistedTurnPluginSnapshot(resolved);
   const serialized = JSON.stringify(persisted);
@@ -74,73 +70,20 @@ test("persisted plugin snapshot strips grants and unknown secret-bearing fields"
 });
 
 test("Turn recovery renews grants against the frozen plugin projection instead of resolver identity", async () => {
-  const original: ResolvedTurnPluginSnapshot = {
-    schemaVersion: 1,
-    snapshotId: "original-resolution",
-    snapshotDigest: `sha256:${"a".repeat(64)}`,
-    plugins: [
-      {
-        manifest: {
-          schemaVersion: 1,
-          id: "docs@marketplace",
-          version: "1.0.0",
-          digest: `sha256:${"b".repeat(64)}`,
-          displayName: "Docs",
-          description: "Read documents.",
-          source: "bundled",
-          trust: "system",
-          mcpServers: [],
-        },
-        activation: { pluginId: "docs@marketplace" },
-      },
-    ],
-    connectionGrants: [],
-  };
-  const renewed: ResolvedTurnPluginSnapshot = {
-    ...structuredClone(original),
-    snapshotId: "renewed-resolution",
-    snapshotDigest: `sha256:${"c".repeat(64)}`,
-  };
+  const original = knowledgeSnapshot("Bearer original");
+  const renewed = { ...knowledgeSnapshot("Bearer renewed"), snapshotId: "renewed-resolution" };
 
   const resumed = await resolveTurnPluginSnapshot(toPersistedTurnPluginSnapshot(original), async () => renewed);
 
   assert.equal(resumed.snapshotId, "renewed-resolution");
   assert.equal(resumed.snapshotDigest, original.snapshotDigest);
   assert.deepEqual(resumed.plugins, original.plugins);
+  assert.deepEqual(resumed.connectionGrants, renewed.connectionGrants);
 });
 
 test("Turn recovery rejects a renewed plugin projection that differs from the frozen Turn", async () => {
-  const original: ResolvedTurnPluginSnapshot = {
-    schemaVersion: 1,
-    snapshotId: "original-resolution",
-    snapshotDigest: `sha256:${"a".repeat(64)}`,
-    plugins: [
-      {
-        manifest: {
-          schemaVersion: 1,
-          id: "docs@marketplace",
-          version: "1.0.0",
-          digest: `sha256:${"b".repeat(64)}`,
-          displayName: "Docs",
-          description: "Read documents.",
-          source: "bundled",
-          trust: "system",
-          mcpServers: [],
-        },
-        activation: { pluginId: "docs@marketplace" },
-      },
-    ],
-    connectionGrants: [],
-  };
-  const changed: ResolvedTurnPluginSnapshot = {
-    ...structuredClone(original),
-    snapshotId: "renewed-resolution",
-    snapshotDigest: `sha256:${"c".repeat(64)}`,
-    plugins: original.plugins.map((plugin) => ({
-      ...plugin,
-      manifest: { ...plugin.manifest, digest: `sha256:${"d".repeat(64)}` },
-    })),
-  };
+  const original = knowledgeSnapshot("Bearer original");
+  const changed = knowledgeSnapshot("Bearer renewed", `sha256:${"d".repeat(64)}`);
 
   await assert.rejects(
     resolveTurnPluginSnapshot(toPersistedTurnPluginSnapshot(original), async () => changed),

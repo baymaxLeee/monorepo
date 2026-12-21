@@ -10,7 +10,7 @@ export function createTurnHost(): TurnHost {
   const plugins = createCloudPlugins(getServerSettings());
   const tools = new ToolCatalog();
   return {
-    open: (input) => CloudKernelHost.create(input, tools, plugins.extensions),
+    open: (input) => CloudKernelHost.create(input, tools, plugins.mount),
     resolveProvider: resolveStepProvider,
     renew: (sessionId, providerId, signal, userId) =>
       renewTurnCapabilities(sessionId, providerId, signal, fetch, userId),

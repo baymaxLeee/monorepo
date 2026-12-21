@@ -12,5 +12,4 @@ export default desktopTool("resize_window", {
     width: z.number().positive(),
     height: z.number().positive(),
   }),
-  deferred: true,
 });

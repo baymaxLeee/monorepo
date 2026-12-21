@@ -1,5 +1,5 @@
-import { INSTRUCTION_SECTION_TAGS, escapeXmlText, xmlSection } from "@repo/runtime-core";
-
+import { INSTRUCTION_SECTION_TAGS } from "../context/instructions/section-tags.js";
+import { escapeXmlText, xmlSection } from "../context/instructions/xml.js";
 import { memoryPage, recallMemory, type MemoryContext } from "./provider.js";
 
 export function renderMemory(context: MemoryContext | null): string | null {

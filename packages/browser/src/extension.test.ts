@@ -16,10 +16,6 @@ test("offers one program for page interactions and keeps individual actions disc
   const files = readdirSync(new URL("./tools", import.meta.url)).map((file) => file.replace(/\.ts$/u, ""));
   assert.deepEqual(Object.keys(f.tools).sort(), files.sort());
   assert.equal(files.length, 44);
-  assert.deepEqual(
-    files.filter((name) => !f.tools[name]!.deferred),
-    ["close", "code_mode", "open", "open_isolated", "read", "screenshot", "snapshot"],
-  );
   for (const name of files) {
     if (name === "code_mode") continue;
     const source = catalog.tools.find((t) => t.name === "agent_browser_" + (name === "open_isolated" ? "open" : name));

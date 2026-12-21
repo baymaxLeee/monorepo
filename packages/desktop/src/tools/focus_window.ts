@@ -11,5 +11,4 @@ export default desktopTool("focus_window", {
     app,
     title: z.string().optional().describe("Window title (partial match)."),
   }),
-  deferred: true,
 });

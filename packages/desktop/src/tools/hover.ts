@@ -7,5 +7,4 @@ import { desktopTool, point } from "../lib/tool.js";
 export default desktopTool("hover", {
   description: "Move the pointer over an element or to screen coordinates.",
   inputSchema: z.object({ target: point }),
-  deferred: true,
 });

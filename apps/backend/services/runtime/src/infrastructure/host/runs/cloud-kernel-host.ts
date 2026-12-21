@@ -1,6 +1,6 @@
-import type { MountedExtension } from "@repo/agent-plugins";
-import { prepareProductInstructions, browser } from "@repo/agent-product";
+import { prepareProductInstructions } from "@repo/agent-product";
 import {
+  canonicalDigest,
   resolveAgentInstructionRole,
   type TurnInstructionSnapshot,
   type InstructionRecoveryBoundary,
@@ -20,6 +20,7 @@ import type { RunLeaseToken } from "../../../application/agent/runs/ports.js";
 import type { ModelRunSettings } from "../../../application/model-run-settings.js";
 import { isCanvasSession } from "../../../application/product.js";
 import { chatMemory } from "../../clients/memory.js";
+import type { createCloudPlugins } from "../../clients/plugin-capabilities.js";
 import { resolveStepProvider } from "../../clients/step-provider.js";
 import { canvasTurnActor, delegationRootSessionId } from "../../persistence/delegation.js";
 import { currentModelRunSettings, parkTurnAttempt } from "../../persistence/physical.js";
@@ -70,10 +71,10 @@ export class CloudKernelHost implements SessionRuntimeHost {
   static async create(
     input: CloudKernelHostInput,
     catalogProvider: ToolCatalog,
-    extensions: readonly MountedExtension[],
+    mount: ReturnType<typeof createCloudPlugins>["mount"],
   ): Promise<CloudKernelHost> {
     const skills = input.capabilities.skills.map((skill) => ({
-      id: skill.id,
+      revision: canonicalDigest(skill),
       name: skill.name,
       description: skill.description,
       loadBody: async () => {
@@ -81,7 +82,7 @@ export class CloudKernelHost implements SessionRuntimeHost {
         return files.length === 0 ? skill.body : `${skill.body}\n\nAvailable skill files:\n${files.join("\n")}`;
       },
       loadFile: async (path: string) => {
-        const file = skill.files[path];
+        const file = Object.hasOwn(skill.files, path) ? skill.files[path] : undefined;
         if (file === undefined) throw new Error(`skill ${skill.id} file ${path} is unavailable`);
         return file;
       },
@@ -94,14 +95,11 @@ export class CloudKernelHost implements SessionRuntimeHost {
         : undefined;
     const catalog = await catalogProvider.resolve(
       {
-        extensions: [
-          ...extensions,
-          browser.mount({
-            start: (signal, options) => sandbox.startBrowser(signal, options),
-            publishScreenshot: (capture, signal) => sandbox.publishScreenshot(capture, signal),
-            uploadFiles: (files, signal) => sandbox.browserUploads(files, signal),
-          }),
-        ],
+        extensions: mount(input.pluginSnapshot, {
+          start: (signal, options) => sandbox.startBrowser(signal, options),
+          publishScreenshot: (capture, signal) => sandbox.publishScreenshot(capture, signal),
+          uploadFiles: (files, signal) => sandbox.browserUploads(files, signal),
+        }),
         turnId: input.lease.runId,
         sessionId: input.lease.sessionId,
         signal: input.signal,

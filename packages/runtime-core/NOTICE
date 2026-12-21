@@ -1,6 +1,12 @@
 Copyright 2026 Vercel, Inc. and contributors
 This product includes software developed at Vercel, Inc. (https://vercel.com/).
 
+Memory document storage, provider, tools and tests are adapted from
+Vercel, Inc. and contributors, vercel/eve at
+e73aa67909bf1289a5b44a89ff07dd914ea15f9b, packages/eve/src/memory/file
+(Apache License 2.0). Changes include host-bound slots, document headers,
+tool registration, context escaping and storage adapters.
+
 Copyright 2025 OpenAI
 
 This product includes modified software from Vercel, Inc. (session protocol,

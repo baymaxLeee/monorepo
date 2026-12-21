@@ -7,5 +7,4 @@ import { desktopTool } from "../lib/tool.js";
 export default desktopTool("clipboard_set", {
   description: "Write text to the desktop clipboard.",
   inputSchema: z.object({ text: z.string() }),
-  deferred: true,
 });

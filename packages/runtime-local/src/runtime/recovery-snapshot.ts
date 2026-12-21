@@ -1,5 +1,5 @@
 import { normalizePersistedTurnPluginSnapshot, type PersistedTurnPluginSnapshot } from "@repo/agent-plugins";
-import type { MemoryContext } from "@repo/agent-product";
+import type { MemoryContext } from "@repo/runtime-core";
 import {
   canonicalDigest,
   SessionRecovery,

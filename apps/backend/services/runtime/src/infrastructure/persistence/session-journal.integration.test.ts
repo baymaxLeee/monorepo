@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { after, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { createPluginSnapshot, toPersistedTurnPluginSnapshot } from "@repo/agent-plugins";
 import {
   AgentTreeController,
   canonicalDigest,
@@ -845,16 +846,8 @@ test(
           }),
       );
       const entry = await initialBoundary(sessionId, turnId, (await session.load()).position);
-      await persistAgentRunPluginSnapshot(
-        { sessionId, runId: turnId, attemptEpoch: 0n },
-        {
-          schemaVersion: 1,
-          snapshotId: "frozen-plugin-resolution",
-          snapshotDigest: `sha256:${"a".repeat(64)}`,
-          plugins: [],
-          connectionGrants: [],
-        },
-      );
+      const plugins = createPluginSnapshot([]);
+      await persistAgentRunPluginSnapshot({ sessionId, runId: turnId, attemptEpoch: 0n }, plugins);
       const question = async (attemptEpoch: number, interactionId = `question-${attemptEpoch}`) => {
         await session.forTurnAttempt(turnId, attemptEpoch).transition({ at, commitId: interactionId }, () =>
           transition([
@@ -899,7 +892,7 @@ test(
       const resumed = claims.find((claim) => claim?.state === "claimed");
       if (resumed?.state !== "claimed") assert.fail("answer must make waiting Turn runnable");
       assert.equal(resumed.token.attemptEpoch, 1n);
-      assert.equal((await readAgentRunPluginSnapshot(resumed.token))?.snapshotId, "frozen-plugin-resolution");
+      assert.deepEqual(await readAgentRunPluginSnapshot(resumed.token), toPersistedTurnPluginSnapshot(plugins));
       const inherited = await latestTurnRecoveryBoundary(sessionId, turnId);
       assert.equal(inherited.workspaceDigest, postWrite.workspaceDigest);
       assert.equal(inherited.historyRevision, postWrite.historyRevision);

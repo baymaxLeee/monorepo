@@ -52,14 +52,28 @@ function entry(dir, name, directory = false, optional = false) {
   return path;
 }
 
+function readSkillFiles(directory, prefix = "") {
+  return readdirSync(directory, { withFileTypes: true })
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    .flatMap((item) => {
+      const name = item.name;
+      if (!prefix && name === "SKILL.md") return [];
+      if (item.isDirectory()) return readSkillFiles(entry(directory, name, true), prefix + name + "/");
+      const content = new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(entry(directory, name)));
+      if (content.includes("\0")) throw new Error("Expected a text Skill reference: " + name);
+      return [{ path: prefix + name, content }];
+    });
+}
+
 function readSkill(root, name) {
-  const file = entry(entry(root, name, true), "SKILL.md");
+  const directory = entry(root, name, true);
+  const file = entry(directory, "SKILL.md");
   const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]+)$/u.exec(readFileSync(file, "utf8"));
   if (!match) throw new Error("Missing Skill frontmatter: " + file);
   const info = z
     .strictObject({ name: z.literal(name), description: z.string() })
     .parse(parse(match[1], { maxAliasCount: 0 }));
-  return { ...info, body: match[2].trim() };
+  return { ...info, body: match[2].trim(), files: readSkillFiles(directory) };
 }
 
 function readPlugin(directory, name) {
@@ -97,4 +111,4 @@ function readPlugin(directory, name) {
   };
 }
 
-module.exports = { readPlugin };
+module.exports = { readPlugin, readBuiltin: (name) => readPlugin(join(__dirname, "plugins"), name) };

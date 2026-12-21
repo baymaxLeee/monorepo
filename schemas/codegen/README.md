@@ -31,4 +31,4 @@ HTTP/SSE adapters because buffering them into unary RPC would change their
 streaming or process boundary semantics. They do not use the cross-service
 OpenAPI client generator.
 
-The [product packages](../../packages/agent-product/plugins) own the HTTP MCP contracts and their companion skills. Knowledge and Canvas test their live tool inventories against the corresponding package. The execution host supplies service URLs and credentials.
+The [plugin packages](../../packages/agent-plugins/plugins) own the HTTP MCP contracts and their companion skills. Knowledge and Canvas test their live tool inventories against the corresponding package. The execution host supplies service URLs and credentials.

@@ -11,5 +11,4 @@ export default desktopTool("mouse_wheel", {
     dy: z.number().optional().describe("Vertical lines; positive up, negative down (default -3)."),
     dx: z.number().optional().describe("Horizontal lines; positive right."),
   }),
-  deferred: true,
 });

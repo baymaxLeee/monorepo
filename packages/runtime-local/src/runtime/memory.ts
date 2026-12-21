@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { MemoryDocumentConflictError, type MemoryContext, type MemoryDocumentBackend } from "@repo/agent-product";
+import { MemoryDocumentConflictError, type MemoryContext, type MemoryDocumentBackend } from "@repo/runtime-core";
 
 import type { LocalJournal } from "./journal";
 

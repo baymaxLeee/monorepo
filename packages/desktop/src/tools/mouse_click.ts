@@ -11,5 +11,4 @@ export default desktopTool("mouse_click", {
     button: z.enum(["left", "right", "middle"]).default("left"),
     count: z.number().int().positive().max(3).default(1),
   }),
-  deferred: true,
 });

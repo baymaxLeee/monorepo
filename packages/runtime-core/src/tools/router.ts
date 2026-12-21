@@ -15,6 +15,8 @@ export type ContextHint = (
   before: number,
 ) => LanguageModelV4Prompt[number] | undefined;
 export interface ToolRoutingOptions {
+  /** Host projection of tools from committed history, including historical issuance cutoffs. */
+  catalogAt?: (view: SessionView, before: number) => AgentToolRouter;
   mode?: ToolRoutingMode;
   contextHints?: readonly ContextHint[];
 }
@@ -73,12 +75,14 @@ export class AgentToolRouter {
   readonly manifests: AgentToolManifest[];
   readonly tools: ToolSet;
   readonly contextHints?: readonly ContextHint[];
+  readonly catalogAt?: ToolRoutingOptions["catalogAt"];
   readonly activeTools: string[];
   readonly toolOrder: string[];
   readonly toolSources: Map<string, AgentToolManifest["policy"]["source"]>;
 
   constructor(input: readonly AgentToolManifest[], options: ToolRoutingOptions = {}) {
     this.contextHints = options.contextHints;
+    this.catalogAt = options.catalogAt;
     const mode = options.mode ?? "code-mode";
     const available = input
       .filter((manifest) => manifest.tool && manifest.availability === "available")

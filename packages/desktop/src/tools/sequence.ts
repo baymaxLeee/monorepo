@@ -39,7 +39,6 @@ export default {
   name: "sequence",
   effect: "unknown" as const,
   approval: "once" as const,
-  deferred: false,
   description:
     "Press known, uniquely named buttons in order in one Mac window. Returns its final accessibility tree. Verify the live window after failure before continuing.",
   inputSchema: z.toJSONSchema(input, { target: "draft-7", io: "input" }) as JSONSchema7,

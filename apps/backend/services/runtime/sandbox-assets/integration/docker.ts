@@ -4,8 +4,9 @@ import test from "node:test";
 import { setTimeout } from "node:timers/promises";
 
 import { serve } from "@hono/node-server";
-import { PluginManager, createPluginSnapshot } from "@repo/agent-plugins";
+import { createPluginSnapshot } from "@repo/agent-plugins";
 import { browser } from "@repo/agent-product";
+import { loadTestPlugins } from "@repo/agent-product/testing";
 import { TurnServices } from "@repo/runtime-core/testing";
 
 import { RuntimeSandboxClient, type SandboxProcess, type SandboxScope } from "#runtime/transport";
@@ -625,14 +626,14 @@ test(
         services.processes,
       );
       const snapshot = createPluginSnapshot([browser]);
-      const pluginSet = await new PluginManager().load(snapshot, {
+      const pluginSet = await loadTestPlugins(snapshot, {
         signal: lifetime.signal,
         extensions: [
-          browser.mount({
+          browser.mount(() => ({
             start: (signal, options) => run.startBrowser(signal, options),
             uploadFiles: (files, signal) => run.browserUploads(files, signal),
             publishScreenshot: (input, signal) => run.publishScreenshot(input, signal),
-          }),
+          })),
         ],
       });
       const call = async (name: string, input: Record<string, unknown> = {}) => {

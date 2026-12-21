@@ -7,5 +7,4 @@ import { desktopTool, xy } from "../lib/tool.js";
 export default desktopTool("mouse_move", {
   description: "Move the pointer to absolute screen coordinates.",
   inputSchema: z.object({ xy }),
-  deferred: true,
 });

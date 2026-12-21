@@ -1,36 +1,36 @@
 # 当前决策：Turn-frozen Agent 插件
 
-状态：当前。插件是一次选择和冻结的一组能力，可包含任意非空组合的 MCP 服务、Skill 和 CLI。云端和本机共用[插件装配](../../packages/agent-plugins/src/manager.ts)与[产品组装](../../packages/agent-product/src/catalog.ts)。
+状态：当前。插件是一次选择和冻结的一组能力，可包含任意非空组合的 MCP 服务、Skill 和 CLI。云端和本机共用[插件装配](../../packages/agent-product/src/plugin-manager.ts)与[产品组装](../../packages/agent-product/src/catalog.ts)。
 
 决策键：插件作者如何描述能力，谁有权绑定代码和凭据，如何保证每轮使用已批准的同一版本？
 
 ## 所有权与数据模型
 
-同一套[插件包](../../packages/agent-product/plugins)描述 MCP、Skill、CLI 的任意非空组合。产品选择交付哪些包，执行宿主决定当前会话能用什么。工具与使用指南一起激活、冻结、恢复和释放。
+同一套[插件包](../../packages/agent-plugins/plugins)描述 MCP、Skill、CLI 的任意非空组合。产品选择交付哪些包，执行宿主决定当前会话能用什么。每轮先冻结获准范围，再按任务选包、按需加载技能和工具。
 
 | 位置 | 职责 | 边界 |
 | --- | --- | --- |
-| [runtime-core](../../packages/runtime-core/src) | Turn、模型、调用、审批、挂起与恢复 | 接收工具及其策略，不读取产品清单 |
-| [agent-plugins](../../packages/agent-plugins/src) | 校验包、装配工具和技能索引、连接 MCP、释放资源 | 不识别租户、产品路由和具体插件名 |
-| [agent-product](../../packages/agent-product/src/catalog.ts) | 两端共用的默认工具、指令、[包选择](../../packages/agent-product/resources.cjs) | 不签发凭据，不访问服务配置或本机权限 |
+| [runtime-core](../../packages/runtime-core/src) | Turn、模型、调用、审批、挂起与恢复、[长期记忆](long-term-memory.md) | 接收工具及其策略，不读取产品清单 |
+| [agent-plugins](../../packages/agent-plugins/src) | 持有插件包，校验声明，提供技能、MCP、受管 CLI 和原生工具适配 | 不决定产品授权或构建目标 |
+| [agent-product](../../packages/agent-product/src/catalog.ts) | 默认工具与指令、[注册](../../packages/agent-product/resources.cjs)、[选择与挂载](../../packages/agent-product/src/plugins.ts)、激活和回收 | 不签发凭据，不访问服务配置或本机权限 |
 | [Chat 和 Canvas 宿主](../../apps/backend/libs/inner-api-go/sessionhost/capabilities.go) | 校验成员和资源权限，签发按服务隔离的短期授权 | 不能下发清单、工具策略、地址、命令或请求头 |
 | [云端执行宿主](../../apps/backend/services/runtime/src/infrastructure/clients/plugin-capabilities.ts) | 绑定固定服务地址和本次执行凭据，为获授权的包创建快照 | 连接授权只留在内存，不写入持久层或模型上下文 |
 | [本机执行宿主](../../packages/runtime-local/src/runtime/local-plugins.ts) | 绑定本机浏览器、桌面进程和文件端口 | 无云端服务凭据 |
 
-包使用 `name@builtin` 标识。版本摘要覆盖服务、工具策略、端点、命令、指令和技能修订。执行宿主[逐字段持久化](../../packages/agent-plugins/src/snapshot.ts)清单与非秘密绑定。批准或恢复时重新签发连接凭据，重新计算的插件投影必须与原轮次一致。新凭据、到期时间和请求编号不改变投影。
+随包插件使用 `name@builtin` 标识。完整包摘要覆盖逻辑服务、执行契约、指令、技能和参考文件。宿主将实际端点与资源绑定加入本轮快照。[快照工厂](../../packages/agent-plugins/src/snapshot.ts)校验原始声明，按字段复制、计算摘要并递归冻结。首次使用、审批恢复和历史卡片均校验投影。凭据与有效期只在内存中续签，不能改变本轮可用范围。
 
 共享 MCP 客户端协商官方 Apps 扩展，按 SDK 的可见性规则校验模型工具清单。工具执行成功后，同一授权连接读取工具 `_meta.ui.resourceUri` 声明的 `ui://` 资源并校验 URI 和 MIME。仅宿主生成的资源随这次工具结果存入 journal 的 `_meta.mcpAppResource`，以便重开历史时展示相同版本。读取资源失败时保留工具执行结果。渲染器支持本次资源读取、用户确认的草稿追问和下一条消息的上下文。对于显式声明 `app` 可见且 release 标为同步只读的原工具，宿主在已捕获的资源内保存 release digest、工具名、激活绑定和 SDK 资源指纹。云端 Chat 和 Desktop 本地会话在用户确认卡片内的调用参数后，从当前会话的已提交助手消息查找该调用，按当前身份重新取得资源授权，通过短连接重新核对工具可见性、schema、绑定及 HTML/CSP/permissions 指纹，然后将原生 `CallToolResult` 直接返回 iframe。历史数据缺少宿主绑定时继续支持展示。Code Mode 可调用的工具返回模型可见数据，普通工具的模型投影与历史压缩均移除宿主 `_meta`。参见 [AI SDK MCP Apps](https://ai-sdk.dev/docs/ai-sdk-core/mcp-apps)。
 
-[`loadMcpServer`](../../packages/agent-plugins/src/mcp.ts) 按工具注册范围生成审批键。它计算插件 ID、release digest、server、tool 和资源绑定的摘要，`planToolCall` 将其纳入 authority。系统插件的会话授权随身份作用域隔离。外部及本地 grant 没有可核验的稳定账号标识，需要人工批准的调用只能单次授权。建立连接与执行前核对凭据有效期。[MCP 测试](../../packages/agent-plugins/src/mcp.test.ts)和[调用编排测试](../../packages/runtime-core/src/tools/orchestrator.node.test.ts) 覆盖凭据续期、过期及绑定变化。
+[MCP](../../packages/agent-plugins/src/mcp.ts)、[原生工具与 CLI](../../packages/agent-plugins/src/extension.ts)按工具注册范围生成审批键。随包工具绑定插件身份与版本、可执行契约、工具名、实际目标和资源范围。只改指南不会改变工具权限，完整包发生变化仍会阻止旧轮次接管。外部 MCP 使用其冻结的发布摘要。系统插件的会话授权随身份作用域隔离。外部及本地 grant 没有可核验的稳定账号标识，需要人工批准的调用只能单次授权。建立连接与执行前核对凭据有效期。[MCP 测试](../../packages/agent-plugins/src/mcp.test.ts)和[调用编排测试](../../packages/runtime-core/src/tools/orchestrator.node.test.ts) 覆盖凭据续期、过期及绑定变化。
 
 ## 发布与产品选择
 
-插件跟随宿主构建发布。云端和本机共享浏览器包，本机还提供桌面包。云端按获准访问的资源激活以下包。
+插件跟随宿主构建发布。云端和本机共享浏览器包，本机还提供桌面包。云端按资源授权向模型提供以下候选包。
 
 | 插件 | 可用范围 | 工具 | 使用指南 |
 | --- | --- | --- | --- |
-| [knowledge@builtin](../../packages/agent-product/plugins/knowledge/plugin.json) | 已授权的 Chat 和 Canvas 工作区 | `mcp__knowledge__knowledge_search` | [检索、引用与证据缺口](../../packages/agent-product/plugins/knowledge/skills/knowledge-search/SKILL.md) |
-| [canvas@builtin](../../packages/agent-product/plugins/canvas/plugin.json) | 已校验项目权限的画布会话及其委派任务 | `mcp__canvas__get_canvas_context` | [只读画布上下文](../../packages/agent-product/plugins/canvas/skills/canvas-context/SKILL.md) |
+| [knowledge@builtin](../../packages/agent-plugins/plugins/knowledge/plugin.json) | 已授权的 Chat 和 Canvas 工作区 | `mcp__knowledge__knowledge_search` | [检索、引用与证据缺口](../../packages/agent-plugins/plugins/knowledge/skills/knowledge-search/SKILL.md) |
+| [canvas@builtin](../../packages/agent-plugins/plugins/canvas/plugin.json) | 已校验项目权限的画布会话及其委派任务 | `mcp__canvas__get_canvas_context` | [只读画布上下文](../../packages/agent-plugins/plugins/canvas/skills/canvas-context/SKILL.md) |
 
 工作区自建 Skill 的编辑和发布归 Admin。产品宿主读取已发布的正文和文件引用，交给同一个技能目录。随包插件无需数据库注册、安装或启停。变更插件需要发布宿主。当前没有面向工作区管理员的第三方 MCP 安装入口。
 
@@ -40,10 +40,10 @@
 
 | 包内位置 | 贡献 | 宿主职责 |
 | --- | --- | --- |
-| [plugin.json](../../packages/agent-product/plugins/browser/plugin.json) | 必需的 `$schema`、`name`、`version`、`description`。可选 `extensions["com.comer"]` 提供 `displayName`、`clis` 和 `mcpContracts` | 校验包名与目录一致。随包 ID 为 `name@builtin` |
-| [skills/名称/SKILL.md](../../packages/agent-product/plugins/browser/skills/i18n-inspect/SKILL.md) | 可选。每个目录一份 YAML 头部和 Markdown 正文，`name` 与目录同名，`description` 说明适用场景 | 只公布限定名和描述。正文按需加载，内容摘要绑定本轮版本 |
-| [mcp.json](../../packages/agent-product/plugins/browser/mcp.json) | 可选。按服务名给出 `type: stdio`、`command` 和固定 `args`，可以使用已由宿主提供的程序 | 核对已审核适配器的命令、参数和版本，按需启动。HTTP 服务见下一行 |
-| [HTTP MCP](../../packages/agent-product/plugins/knowledge/mcp.json) | `type: streamable-http` 和逻辑 URL。`extensions["com.comer"].mcpContracts` 按同名服务声明工具、输入输出 schema、策略和绑定 | 云端只接受已配置服务的 `http://<服务名>/mcp`，实际域名和凭据由宿主绑定。缺失或多余的契约均拒绝加载 |
+| [plugin.json](../../packages/agent-plugins/plugins/browser/plugin.json) | 必需的 `$schema`、`name`、`version`、`description`。可选 `extensions["com.comer"]` 提供 `displayName`、`clis` 和 `mcpContracts` | 校验包名与目录一致。随包 ID 为 `name@builtin` |
+| [skills/名称/SKILL.md](../../packages/agent-plugins/plugins/browser/skills/i18n-inspect/SKILL.md) | 可选。每个目录一份 YAML 头部和 Markdown 正文，`name` 与目录同名，`description` 说明适用场景 | 插件激活后公布限定名和描述。正文和目录内的文本参考文件各自计入修订，按需读取 |
+| [mcp.json](../../packages/agent-plugins/plugins/browser/mcp.json) | 可选。按服务名给出 `type: stdio`、`command` 和固定 `args`，可以使用已由宿主提供的程序 | 核对已审核适配器的命令、参数和版本，按需启动。HTTP 服务见下一行 |
+| [HTTP MCP](../../packages/agent-plugins/plugins/knowledge/mcp.json) | `type: streamable-http` 和逻辑 URL。`extensions["com.comer"].mcpContracts` 按同名服务声明工具、输入输出 schema、策略和绑定 | 云端只接受已配置服务的 `http://<服务名>/mcp`，实际域名和凭据由宿主绑定。缺失或多余的契约均拒绝加载 |
 | `extensions["com.comer"].clis[]` | 可选。`registryType: npm`、`identifier`、精确 `version`、`bin`。需要模型直接调用时声明 `tool.name` 和 `tool.description` | 发行或部署流程准备受管程序。单独分发或仅为服务提供可执行文件时不生成命令工具。直接调用必须另行绑定同包、同名、同版执行端口 |
 
 例如，只带 Skill 的插件只需清单和技能目录。只带 CLI 的插件可按以下方式声明一个直接调用的命令，省略 `mcp.json` 与 `skills/`。
@@ -65,15 +65,32 @@
 }
 ```
 
-`notes__review` 只接收 `args: string[]`。宿主约束参数、工作目录、环境和隔离。工具默认延迟发现，按开放目标、未知副作用处理，授权仅限单次调用。命令描述不会触发下载、安装或执行。当前不支持从客户端或平台配置下发本机程序。[组合测试](../../packages/agent-plugins/src/package.test.ts)覆盖七种组合、纯分发、错误绑定、取消和恢复。
+`notes__review` 只接收 `args: string[]`。宿主约束参数、工作目录、环境和隔离。工具默认延迟发现，按开放目标、未知副作用处理，授权仅限单次调用。命令描述不会触发下载、安装或执行。当前不支持从客户端或平台配置下发本机程序。[组合测试](../../packages/agent-product/src/package.test.ts)覆盖七种组合、纯分发、错误绑定、取消和恢复。
 
-每个宿主调用一次 `PluginManager.load`。返回的 `packages` 列出启用的贡献，`manifests` 包含所有可执行工具。存在技能时，工作区与插件共用一个 `load_skill`，按限定名查找，`skills` 只提供索引。续接时从已提交的工具结果恢复选中状态。宿主统一释放本轮句柄。
+## 按任务加载
 
-[产品包](../../packages/agent-product/resources.cjs)选定要交付的目录。云端在 Node 宿主读取，本机在[构建](../../packages/runtime-local/scripts/build.mjs)时只将本机所需资源编入 worker。执行适配器独立提供操作、策略和清理函数，`mount` 绑定执行端口。完整版本摘要包含工具、服务、CLI、指令和 Skill 修订。工具授权只绑定执行声明，单改指南不会改变浏览器工具、权限或发现结果。恢复时完整版本漂移仍拒绝接管。见[边界测试](../../packages/agent-product/src/plugins.test.ts)。
+[产品注册表](../../packages/agent-product/resources.cjs)声明共享、本机与云端的交付范围。`default` 标记默认可用，`mcp` 要求所有服务获授权，`requires` 可为纯指南或 CLI 指定资源条件。包中每个 HTTP 服务都要有独立授权。本机[构建](../../packages/runtime-local/scripts/build.mjs)只将共享和本机资源编入 worker。当前没有外部安装入口，已核准的不同来源共用同一套选择回执和工具投影。
+
+```mermaid
+flowchart TD
+  A[构建目标与宿主授权] --> B[选择一次并冻结本轮候选包]
+  B --> C[load_plugin 显示候选包简介]
+  C --> D[成功回执提供说明、工具名和技能索引]
+  D --> E[load_skill 加载选定指南]
+  E --> F[read_skill_file 读取该指南的参考文件]
+  D --> G[tool_search 发现具体工具或命令]
+  G --> H[内核按签发时的目录校验和审批]
+  H --> I[首次使用时连接 MCP、取得设备端口或运行受管命令]
+  I --> J[执行尝试结束后逆序释放句柄]
+```
+
+[PluginManager](../../packages/agent-product/src/plugin-manager.ts)为每次执行尝试建立一个作用域。初始只展示插件 ID 和简介，显式选取的技能可直接激活所属包。用户任务需要多个包时，模型可依次调用 `load_plugin`。选择自结果提交后生效，不会扩大同一步其他调用的权限。加载插件不会读取指南正文到模型上下文，也不会启动程序。工作区技能与已选包共用 `load_skill`。宿主在第一次模型请求前核对所有声明和端口绑定，缺少必需的适配器或工具重名时拒绝继续。
+
+恢复时按日志位置和本轮成功回执重建目录。插件工具不继承上轮的搜索结果。新一轮重新选择插件，连接和程序句柄不跨执行尝试复用。见[两端共用的浏览器契约测试](../../packages/agent-product/src/test/plugins.ts)与[冻结边界测试](../../packages/agent-product/src/plugins.test.ts)。
 
 ## 随包扩展与浏览器
 
-[浏览器包](../../packages/browser/src/extension.ts)沿用[上游扩展目录](../../packages/browser/NOTICE)的组织方式。单步操作的参数与描述以同版本的 `@agent-browser/sandbox` 目录为基础。[工具注册](../../packages/browser/src/lib/catalog.ts)首轮展示 `browser__open`、`browser__open_isolated`、`browser__code_mode`、`browser__snapshot`、`browser__read`、`browser__screenshot` 和 `browser__close`。另外 37 个单步工具通过 `tool_search` 发现。浏览器提示词、工具策略、截图和页面内容边界只在扩展内定义。
+[浏览器包](../../packages/browser/src/extension.ts)沿用[上游扩展目录](../../packages/browser/NOTICE)的组织方式。单步操作的参数与描述以同版本的 `@agent-browser/sandbox` 目录为基础。选择 `browser@builtin` 后，44 个[浏览器工具](../../packages/browser/src/lib/catalog.ts)通过 `tool_search` 按需发现。浏览器提示词、工具策略、截图和页面内容边界只在扩展内定义。
 
 程序内直接展示已许可的常用操作、定位、视图检查、批量读取、控件状态和条件等待的签名。其余可用方法通过 `await tools.search({query})` 查询。空查询返回全部补充方法。查询仅在程序白名单内匹配名称和描述，返回方法名、描述和签名，不访问页面、不计入页面操作，也不会授予新能力。已知方法可直接调用。外层 `tool_search` 发现的单步工具不会自动获得程序内权限。
 
@@ -95,7 +112,7 @@
 
 程序在前台运行，整段结束后向模型返回一个 JSON 结果。浏览器启动信息留在执行端。原生命令的内容边界经过校验，组合结果只使用程序结束时生成的新边界。扩展按同一份参数定义[生成方法签名](../../packages/browser/src/lib/signature.ts)并校验输入。程序按顺序操作当前选中的任务标签，每个 `await tools.<方法>(参数)` 直接取得操作数据。
 
-两端按需加载[国际化巡检 Skill](../../packages/agent-product/plugins/browser/skills/i18n-inspect/SKILL.md)。快速查验覆盖指定页面和主要路径，优先核实疑点并交代缺口。完整走查按角色、数据、语言、视口和界面状态追踪每个相关操作，继续探索交互后才出现的分支，直到逐项检查或有明确阻塞原因。只报告漏翻与国际化引起的布局问题。每次离开需要取证的视图前单独截图。模型根据实测内容记录复现步骤、截图顺序和相关计算样式，区分已确认和待核实项。答复按问题分段，在描述中用标明语言或界面状态的文件链接引用相关截图。
+两端按需加载[国际化巡检 Skill](../../packages/agent-plugins/plugins/browser/skills/i18n-inspect/SKILL.md)。快速查验覆盖指定页面和主要路径，优先核实疑点并交代缺口。完整走查按角色、数据、语言、视口和界面状态追踪每个相关操作，继续探索交互后才出现的分支，直到逐项检查或有明确阻塞原因。只报告漏翻与国际化引起的布局问题。每次离开需要取证的视图前单独截图。模型根据实测内容记录复现步骤、截图顺序和相关计算样式，区分已确认和待核实项。答复按问题分段，在描述中用标明语言或界面状态的文件链接引用相关截图。
 
 同一语言、同一页面的文案前后不一致时，保留两次结果和中间操作，包括短暂通知。先取证，再在不丢失草稿、不重复写入的前提下对照直接进入和操作后返回的结果。报告说明问题出现的条件，无法隔离触发步骤时标明未验证。浏览器语言、时区和已保存的页面状态可能不同，只有对照验证后才能归因。见[弹窗取证示例测试](../../packages/agent-product/src/skills/i18n-inspect.test.ts)。
 
@@ -180,7 +197,7 @@ flowchart LR
 
 ## 随包桌面扩展
 
-[桌面扩展](../../packages/desktop/src/extension.ts)沿用[上游工具目录](../../packages/desktop/NOTICE)，由[本机宿主](../../packages/runtime-local/src/runtime/local-plugins.ts)将 45 项操作注册为 `desktop__<操作>`。25 项直接可见，窗口管理、剪贴板和鼠标等 20 项通过 `tool_search` 发现。桌面包只在本机启用。
+[桌面扩展](../../packages/desktop/src/extension.ts)沿用[上游工具目录](../../packages/desktop/NOTICE)，由[本机宿主](../../packages/runtime-local/src/runtime/local-plugins.ts)将 45 项操作注册为 `desktop__<操作>`。选中 `desktop@builtin` 后通过 `tool_search` 按需发现具体操作。桌面包只在本机启用。
 
 [连续点按](../../packages/desktop/src/tools/sequence.ts)只接受目标应用、窗口 ID 和有序的按钮名称。整段占用同一队列位置，需要审批时只对本次生效。每步在目标窗口重新读取辅助功能树并按完整名称匹配唯一按钮。目标变化、树不完整、出现对话框、按钮歧义或投递失败立即停止，不自动重发。完成后返回点按数和最终窗口树。键盘、剪贴板、截图、脚本和任意命令不进入连续点按。
 
@@ -194,18 +211,18 @@ flowchart LR
 
 ## Turn resolve 与执行生命周期
 
-每个 Turn 在模型调用前执行以下顺序：
+每个 Turn 在首次采样前冻结权限，后续按已提交结果展开能力。
 
 1. 产品宿主核验会话和成员身份。Canvas 从已授权会话读取 `project_id` 和 `canvas_id`。`resourceGrants` 按目标服务携带密封授权、到期时间和必要的非秘密资源绑定，客户端不能提供这些字段。新一轮、委派、续跑和卡片调用都从产品宿主取得授权。
 2. [签发端](../../apps/backend/libs/inner-api-go/resourcegrant/grant.go)将身份和绑定密封为有效期 30 分钟的目标服务凭据。`KNOWLEDGE_MCP_GRANT_KEY` 仅供 Chat、Canvas 服务端和 Knowledge 使用。`CANVAS_MCP_GRANT_KEY` 仅供 Canvas 服务端使用。Runtime 按根会话确定产品，用自己的工作负载凭据绑定当前运行编号和尝试次数。卡片使用独立请求编号。服务端验证执行证明、授权及资源权限，知识库和画布工具只接受 Turn 调用。
-3. 宿主合并随包扩展。[插件层](../../packages/agent-plugins/src/snapshot.ts)先校验原始声明，再按持久化字段清单冻结插件定义。首次执行和恢复都用这份定义构建[工具目录及其摘要](../../packages/agent-plugins/src/manager.test.ts)。宿主只持久化去除 grants 的快照。`PluginManager` 校验发布版本、工具策略、宿主绑定和每个远端服务的唯一授权。只有随包声明与冻结清单完全匹配时才绑定本轮实现。
-4. 扩展工具以 `<namespace>__<tool>`、远端 MCP 以 `mcp__<server>__<tool>` 进入 Turn-frozen capability catalog。[工具搜索](../../packages/runtime-core/src/tools/discovery/tool-search.ts)按命名空间列出扩展和远端服务。完整名称精确命中带命名空间的延迟工具时只返回该项。关键词查询复用当前目录的搜索索引，有覆盖所有有效词的候选时只返回这些候选，否则按相关性返回部分匹配。见[目录测试](../../packages/runtime-core/src/tools/discovery/tool-search.test.ts)和[本机请求测试](../../packages/runtime-local/test/runtime.test.ts)。每次采样前，[ModelCatalog.project](../../packages/runtime-core/src/tools/core/loadout.ts) 读取所选路径已提交的 `tool_search` 成功结果，包括导入历史中已有的发现记录。只有当前目录允许且已发现的延迟工具才进入本次请求。共享 Runtime 将模型调用记为 Call 并控制执行。用户选择 `full-access`（「完全访问权限」）时，共享 Runtime executor 直接执行本轮已激活且不触发显式 forbidden 的插件工具；`ask-for-approval` 对开放目标写入、破坏性动作和未分类调用创建人工 `Interaction`，`risk-based-approval` 对同类调用发起独立 reviewer ModelRun，人工专属风险仍请求用户。已分类且信任范围已知的只读或无副作用工具，以及明确标记 closed 的非破坏性写入可直接执行。审批依据包括 Turn 冻结的 manifest policy 与签发 Call 时的授权模式，远端 annotations 不能提升权限。
+3. 宿主将同一份选择结果用于生成快照和挂载执行端口。[插件层](../../packages/agent-plugins/src/snapshot.ts)先校验原始声明，再按持久化字段清单冻结插件定义。首次执行和恢复都用这份定义构建[工具目录及其摘要](../../packages/agent-product/src/manager.test.ts)。宿主只持久化去除 grants 的快照。`PluginManager` 校验发布版本、工具策略、宿主绑定和每个远端服务的唯一授权。只有随包声明与冻结清单完全匹配时才绑定本轮实现。
+4. `load_plugin` 成功提交后，扩展工具以 `<namespace>__<tool>`、远端 MCP 以 `mcp__<server>__<tool>` 进入 Turn-frozen capability catalog。[工具搜索](../../packages/runtime-core/src/tools/discovery/tool-search.ts)按命名空间列出扩展和远端服务。完整名称精确命中带命名空间的延迟工具时只返回该项。关键词查询复用当前目录的搜索索引，有覆盖所有有效词的候选时只返回这些候选，否则按相关性返回部分匹配。见[目录测试](../../packages/runtime-core/src/tools/discovery/tool-search.test.ts)和[本机请求测试](../../packages/runtime-local/test/runtime.test.ts)。每次采样前，[ModelCatalog.project](../../packages/runtime-core/src/tools/core/loadout.ts) 读取所选路径已提交的 `tool_search` 成功结果。普通工具可沿用导入历史中的发现记录。声明 `discoveryScope: "turn"` 的工具只使用本轮记录。只有当前目录允许且已发现的延迟工具才进入本次请求。共享 Runtime 将模型调用记为 Call 并控制执行。用户选择 `full-access`（「完全访问权限」）时，共享 Runtime executor 直接执行本轮已激活且不触发显式 forbidden 的插件工具；`ask-for-approval` 对开放目标写入、破坏性动作和未分类调用创建人工 `Interaction`，`risk-based-approval` 对同类调用发起独立 reviewer ModelRun，人工专属风险仍请求用户。已分类且信任范围已知的只读或无副作用工具，以及明确标记 closed 的非破坏性写入可直接执行。审批依据包括 Turn 冻结的 manifest policy 与签发 Call 时的授权模式，远端 annotations 不能提升权限。
 5. 首次实际调用远端服务时用官方 `@ai-sdk/mcp` 客户端建立 Streamable HTTP 连接，客户端名为 `agent-plugins`。远端 inventory、名称和 schema 必须与 immutable release 一致，否则 fail closed。连接与 inventory 握手上限为 10 秒，`maxRetries: 0`。`external-mcp` 的 HTTP transport 注入 `guarded-fetch` 并拒绝 redirect，阻断私网/loopback/link-local、DNS rebinding 与 redirect SSRF；随包云端服务走固定内网地址。云端关闭时先关闭 MCP client，再关闭 guarded transport。直接执行的 MCP Call 使用 SDK 的 `onProgress`。SDK 按请求关联进度并在请求结束后清理回调。共享执行器只将进度值、可选总量与消息作为同一 Call 的 `preliminary` 快照发布，忽略进度令牌和扩展元数据。进度不改变权限、执行期限、模型历史或结算状态。工具请求的取消信号合并单次调用与 Turn 生命周期。单次调用取消时，SDK 取消对应的 HTTP 响应读取，仍有效的连接可供后续调用复用。Turn 结束或失去执行权时释放当前连接的使用权。具体工具的业务 deadline 必须由其 contract 显式声明。见[真实 SDK 与模拟 HTTP 响应测试](../../packages/agent-plugins/src/mcp.test.ts)。
 6. Turn 完成、失败或取消后按逆序 dispose；部分加载失败也释放此前已取得的 client。普通 MCP `isError` 作为统一 `ToolOutcome` 结束对应 Call attempt，并由共享 Runtime 决定是否开始下一 model Step；取消和协议损坏不伪装成业务结果。
 
 外部 MCP 返回的 annotations 或 `_meta` 不是授权来源，不能提升 trust、effect、execution 或 Code Mode 可见性。只有显式发布为 `read + inline + open-world` 的工具可声明 `callableByCodeMode`。tool name、schema 或 inventory 漂移必须发布新 release，不能运行时静默接受。
 
-随包 Skill 只向模型公布限定名和描述，命中后由 `load_skill` 读取正文。工作区内容和包内内容共用同一加载入口，包内名称采用 `name@builtin:skill`。技能正文随包冻结。修改指南不会直接授予执行权限。
+随包 Skill 只向模型公布限定名和描述，命中后由 `load_skill` 读取正文。工作区内容和包内内容共用同一加载入口，包内名称采用 `name@builtin:skill`。同轮可加载不同技能，每个名称与修订只加载一次。`read_skill_file` 按已加载技能和清单相对路径读取，拒绝跨目录、链接和未声明路径。修改指南不会直接授予执行权限。
 
 ## 本地持久化与安全边界
 
@@ -213,7 +230,7 @@ flowchart LR
 
 [本地存储](../../packages/runtime-local/src/runtime/session-store.ts) 只保留会话、消息和反馈等本地事实。调用模型前，宿主在 journal 中冻结本轮去密快照。应用重启或从另一端回答审批时沿用原批次。空快照保持为空，清单或绑定漂移时拒绝恢复。新一轮才使用当前默认值。
 
-云端审批或问答后续跑保持同一 logical Turn，只在需要新 owner 时增加 physical attempt。新 attempt 必须持有效 lease，读取该 Turn 首次持久化的 snapshot，针对冻结 activation 重新取得 grant，并只比较完整 manifest/activation projection；resolver 新签发的 `snapshotId`、`snapshotDigest` 和 grant 生命周期不是配置漂移。fresh projection 真正变化时结束本轮，不允许以新快照覆盖原 Turn authority。
+云端审批或问答后续跑沿用同一个逻辑 Turn。新执行者持有效租约读取首次持久化的快照，重新取得凭据，校验原摘要和完整投影。仅凭据续签可继续。清单、部署端点或资源绑定改变时结束本轮，不能用当前配置覆盖原权限。
 
 云端 PostgreSQL 使用同名语义的 `session_turn_plugin_snapshots` 作为 audit/recovery 事实。两种持久层都不凭 snapshot 自动重放工具；崩溃恢复只恢复已提交 journal。connection grant 仅在执行进程内存中存在，Turn cleanup、utility 退出或 Abort 都结束其可用生命周期。
 
@@ -231,7 +248,7 @@ flowchart LR
 
 ## 实现与验证边界
 
-- shared contract/lifecycle：[plugin types](../../packages/agent-plugins/src/types.ts)、 [manager](../../packages/agent-plugins/src/manager.ts)、 [MCP loader](../../packages/agent-plugins/src/mcp.ts)、 [persistence projection](../../packages/agent-plugins/src/snapshot.ts)
+- shared contract/lifecycle：[plugin types](../../packages/agent-plugins/src/types.ts)、 [manager](../../packages/agent-product/src/plugin-manager.ts)、 [MCP loader](../../packages/agent-plugins/src/mcp.ts)、 [persistence projection](../../packages/agent-plugins/src/snapshot.ts)
 - [产品包选择](../../packages/agent-product/resources.cjs)、[资源授权](../../apps/backend/libs/inner-api-go/sessionhost/capabilities.go)、[执行绑定](../../apps/backend/services/runtime/src/infrastructure/clients/plugin-capabilities.ts)
 - host binding/resolve：[Chat projection](../../apps/backend/services/chat/internal/application/projection.go)、 [Runtime run](../../apps/backend/services/runtime/src/application/agent/runs/run.ts)、 [Desktop session manager](../../packages/runtime-local/src/runtime/session-manager.ts)
 - system MCP surfaces：[Knowledge server](../../apps/backend/services/knowledge/src/api/mcp/server.py)、 [Canvas server](../../apps/backend/services/canvas/internal/api/mcp/server.go)

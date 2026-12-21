@@ -1,5 +1,7 @@
 import type { LanguageModelV4Prompt } from "@ai-sdk/provider";
-import { callTurn, type SessionView } from "@repo/runtime-core";
+
+import { callTurn } from "../protocol/session-projection/selectors.js";
+import type { SessionView } from "../protocol/session-projection/tables.js";
 
 function hint(kind: string, text: string): LanguageModelV4Prompt[number] {
   return {

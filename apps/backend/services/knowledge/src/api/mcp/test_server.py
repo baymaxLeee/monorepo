@@ -54,7 +54,7 @@ async def test_inventory_matches_the_published_release_schema() -> None:
     tools = await mcp.list_tools()
 
     package = json.loads(
-        (Path(__file__).resolve().parents[7] / "packages/agent-product/plugins/knowledge/plugin.json").read_text()
+        (Path(__file__).resolve().parents[7] / "packages/agent-plugins/plugins/knowledge/plugin.json").read_text()
     )
     published = package["extensions"]["com.comer"]["mcpContracts"]["knowledge"]["tools"]
     assert len(tools) == len(published) == 1

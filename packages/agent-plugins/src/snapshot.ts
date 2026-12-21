@@ -4,6 +4,7 @@ import type { JSONSchema7 } from "@ai-sdk/provider";
 import { canonicalDigest } from "@repo/runtime-core";
 import type { AgentToolPlanning, AgentToolPolicy, ToolSourceProjection } from "@repo/runtime-core";
 
+import { freezeDeclaration } from "./immutable.js";
 import type {
   AgentPluginManifest,
   McpToolContribution,
@@ -12,7 +13,7 @@ import type {
   ResolvedPluginActivation,
   ResolvedTurnPluginSnapshot,
 } from "./types.js";
-import { validateResolvedSnapshot } from "./validation.js";
+import { validateSelection, validateGrants } from "./validation.js";
 
 function cloneSchema(schema: JSONSchema7): JSONSchema7 {
   return structuredClone(schema);
@@ -78,6 +79,7 @@ function projectManifest(manifest: AgentPluginManifest): AgentPluginManifest {
 function projectActivation(activation: PluginActivation): PluginActivation {
   return {
     pluginId: activation.pluginId,
+    ...(activation.endpoints && { endpoints: { ...activation.endpoints } }),
     ...(activation.bindings
       ? {
           bindings: Object.fromEntries(
@@ -97,59 +99,75 @@ function projectResolvedPlugin(resolved: ResolvedPluginActivation): ResolvedPlug
   };
 }
 
-/** Build an execution snapshot from host-selected packages. Secrets never affect its identity. */
-export function createPluginSnapshot(
-  packages: readonly { manifest: AgentPluginManifest; bindings?: PluginActivation["bindings"] }[],
-  connectionGrants: ResolvedTurnPluginSnapshot["connectionGrants"] = [],
-): ResolvedTurnPluginSnapshot {
-  const plugins = packages.map(({ manifest, bindings }) => ({
-    manifest,
-    activation: { pluginId: manifest.id, ...(bindings && { bindings }) },
-  }));
-  const snapshotDigest = "sha256:" + canonicalDigest(plugins);
-  const result: ResolvedTurnPluginSnapshot = {
-    schemaVersion: 1,
-    snapshotId: snapshotDigest,
-    snapshotDigest,
-    plugins,
-    connectionGrants,
-  };
-  validateResolvedSnapshot(result);
+function project(plugins: readonly ResolvedPluginActivation[]) {
+  const validated = validateSelection({ plugins });
+  const projection = plugins.map(projectResolvedPlugin);
+  return { validated, plugins: projection, snapshotDigest: "sha256:" + canonicalDigest(projection) };
+}
+
+function checked(snapshot: PersistedTurnPluginSnapshot) {
+  const result = project(snapshot.plugins);
+  if (snapshot.schemaVersion !== 1 || !snapshot.snapshotId || result.snapshotDigest !== snapshot.snapshotDigest)
+    throw new Error("Invalid plugin snapshot identity or digest");
   return result;
 }
 
-/** Canonicalize the persisted projection without retaining host-owned capability context. */
 export function normalizePersistedTurnPluginSnapshot(
   snapshot: PersistedTurnPluginSnapshot,
 ): PersistedTurnPluginSnapshot {
-  return {
+  const { plugins, snapshotDigest } = checked(snapshot);
+  return freezeDeclaration({ schemaVersion: 1, snapshotId: snapshot.snapshotId, snapshotDigest, plugins });
+}
+
+export function validateResolvedSnapshot(snapshot: ResolvedTurnPluginSnapshot): void {
+  validateGrants(snapshot, checked(snapshot).validated);
+}
+
+/** Execute from the checked projection, including on first load and App callbacks. */
+export function resolveSnapshot(snapshot: ResolvedTurnPluginSnapshot): ResolvedTurnPluginSnapshot {
+  const { plugins, snapshotDigest, validated } = checked(snapshot);
+  validateGrants(snapshot, validated);
+  return freezeDeclaration({
     schemaVersion: 1,
     snapshotId: snapshot.snapshotId,
-    snapshotDigest: snapshot.snapshotDigest,
-    plugins: snapshot.plugins.map(projectResolvedPlugin),
+    snapshotDigest,
+    plugins,
+    connectionGrants: structuredClone(snapshot.connectionGrants),
+  });
+}
+
+export function createPluginSnapshot(
+  packages: readonly ({ manifest: AgentPluginManifest } & Omit<PluginActivation, "pluginId">)[],
+  connectionGrants: ResolvedTurnPluginSnapshot["connectionGrants"] = [],
+): ResolvedTurnPluginSnapshot {
+  const { plugins, snapshotDigest, validated } = project(
+    packages.map(({ manifest, bindings, endpoints }) => ({
+      manifest,
+      activation: { pluginId: manifest.id, ...(bindings && { bindings }), ...(endpoints && { endpoints }) },
+    })),
+  );
+  const snapshot = {
+    schemaVersion: 1 as const,
+    snapshotId: snapshotDigest,
+    snapshotDigest,
+    plugins,
+    connectionGrants: structuredClone(connectionGrants),
   };
+  validateGrants(snapshot, validated);
+  return freezeDeclaration(snapshot);
 }
 
-/** Strip all ephemeral connection grants before a plugin snapshot crosses a persistence boundary. */
-export function toPersistedTurnPluginSnapshot(snapshot: ResolvedTurnPluginSnapshot): PersistedTurnPluginSnapshot {
-  return normalizePersistedTurnPluginSnapshot(snapshot);
-}
+export const toPersistedTurnPluginSnapshot = normalizePersistedTurnPluginSnapshot;
 
-/** Build every attempt's catalog from the same frozen fields, with freshly authorized grants. */
 export async function resolveTurnPluginSnapshot(
   frozen: PersistedTurnPluginSnapshot | null,
   resolve: () => Promise<ResolvedTurnPluginSnapshot>,
 ): Promise<ResolvedTurnPluginSnapshot> {
   const canonical = frozen && normalizePersistedTurnPluginSnapshot(frozen);
-  if (canonical?.plugins.length === 0) {
-    return { ...canonical, connectionGrants: [] };
-  }
-  const fresh = await resolve();
-  // Reject runtime-owned policy fields before the projection can discard them.
-  validateResolvedSnapshot(fresh);
-  const projected = toPersistedTurnPluginSnapshot(fresh);
-  if (canonical && !isDeepStrictEqual(projected.plugins, canonical.plugins)) {
+  if (canonical?.plugins.length === 0) return freezeDeclaration({ ...canonical, connectionGrants: [] });
+  const fresh = resolveSnapshot(await resolve());
+  if (canonical && !isDeepStrictEqual(fresh.plugins, canonical.plugins)) {
     throw new Error("插件配置已变更，请开始新一轮会话以使用最新配置");
   }
-  return { ...(canonical ?? projected), snapshotId: fresh.snapshotId, connectionGrants: fresh.connectionGrants };
+  return fresh;
 }

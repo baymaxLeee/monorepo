@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { PluginManager } from "@repo/agent-plugins";
+import { loadTestPlugins } from "@repo/agent-product/testing";
 import { expect, it } from "vitest";
 
 import { MacDesktopHost } from "../src/runtime/desktop";
@@ -16,10 +16,10 @@ it.runIf(process.platform === "darwin")(
     const workspace = await mkdtemp(join(tmpdir(), "desktop-test-"));
     const lifetime = new AbortController();
     const prompts: string[] = [];
-    const plugins = await new PluginManager().load(await defaultLocalPlugins(lifetime.signal), {
+    const plugins = await loadTestPlugins(await defaultLocalPlugins(lifetime.signal), {
       signal: lifetime.signal,
       extensions: [
-        browser.mount({
+        browser.mount(() => ({
           async start() {
             throw new Error("Unexpected browser");
           },
@@ -29,11 +29,12 @@ it.runIf(process.platform === "darwin")(
           async uploadFiles() {
             throw new Error("Unexpected upload");
           },
-        }),
+        })),
         desktop.mount(
-          new MacDesktopHost(resolve("dist"), { workspace, controlDirectories: [] }, (permission) =>
-            prompts.push(permission),
-          ),
+          () =>
+            new MacDesktopHost(resolve("dist"), { workspace, controlDirectories: [] }, (permission) =>
+              prompts.push(permission),
+            ),
         ),
       ],
     });

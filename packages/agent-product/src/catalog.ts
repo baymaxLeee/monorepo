@@ -1,15 +1,13 @@
 import type { ResolvedPluginSet } from "@repo/agent-plugins";
 import {
   buildAgentToolRouter,
+  type MemoryBinding,
   type AgentToolManifest,
   createAgentToolManifests,
   type AgentToolPort,
 } from "@repo/runtime-core";
 import type { FlexibleSchema } from "ai";
 
-import type { MemoryDocumentBackend } from "./memory/backend.js";
-import { memoryHint } from "./memory/maintenance.js";
-import { memoryTools } from "./memory/tools.js";
 import { createPlanningToolManifests } from "./plan.js";
 import { createCodeModeManifest } from "./research/code-mode.js";
 import {
@@ -24,7 +22,7 @@ export interface ProductToolBindings<CONTEXT extends Record<string, unknown>> {
   delegation: AgentToolPort<CONTEXT>;
   contextSchema?: FlexibleSchema<CONTEXT>;
   webSearch(input: WebSearchInput, options: { abortSignal?: AbortSignal }): Promise<WebSearchOutput>;
-  memory?: { backend: MemoryDocumentBackend; topics: readonly string[] };
+  memory?: MemoryBinding;
   plugins?: ResolvedPluginSet;
 }
 
@@ -46,7 +44,6 @@ export function createProductTools<CONTEXT extends Record<string, unknown> = Rec
     webSearchManifest,
     webFetchManifest,
     createCodeModeManifest(),
-    ...(memory ? memoryTools(memory.backend, memory.topics) : []),
     ...createPlanningToolManifests(),
     ...createAgentToolManifests({
       port: delegation,
@@ -58,8 +55,22 @@ export function createProductTools<CONTEXT extends Record<string, unknown> = Rec
     skills: plugins?.skills ?? [],
     extensionInstructions: plugins?.instructions,
     buildRouter(host: readonly AgentToolManifest[]) {
-      return buildAgentToolRouter([...manifests, ...host, ...(plugins?.manifests ?? [])], {
-        contextHints: memory ? [memoryHint] : [],
+      const base = [...manifests, ...host];
+      const routers = new Map<string, ReturnType<typeof buildAgentToolRouter>>();
+      const project = plugins?.project;
+      return buildAgentToolRouter([...base, ...(plugins?.manifests ?? [])], {
+        memory,
+        ...(project && {
+          catalogAt(view, before) {
+            const selection = project(view, before);
+            let router = routers.get(selection.key);
+            if (!router) {
+              router = buildAgentToolRouter([...base, ...selection.manifests], { memory });
+              routers.set(selection.key, router);
+            }
+            return router;
+          },
+        }),
       });
     },
   };

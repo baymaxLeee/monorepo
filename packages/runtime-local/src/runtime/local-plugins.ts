@@ -1,21 +1,26 @@
 import {
   definePlugin,
   resolveTurnPluginSnapshot,
-  createPluginSnapshot,
   type PersistedTurnPluginSnapshot,
   type ResolvedTurnPluginSnapshot,
 } from "@repo/agent-plugins";
-import { browser } from "@repo/agent-product";
+import { browser, createProductCatalog } from "@repo/agent-product";
 import resources from "@repo/agent-product/resources";
 import { desktopExtension } from "@repo/desktop";
 
 export { browser };
-export const desktop = definePlugin(resources.bundled.desktop, desktopExtension);
-const bundled = [browser, desktop];
+export const desktop = definePlugin(resources.local.desktop.source, desktopExtension);
+export const localCatalog = createProductCatalog<{
+  browser: ReturnType<Parameters<typeof browser.mount>[0]>;
+  desktop: ReturnType<Parameters<typeof desktop.mount>[0]>;
+}>("local", {
+  browser: { manifest: browser.manifest, mount: (ports) => browser.mount(() => ports.browser) },
+  desktop: { manifest: desktop.manifest, mount: (ports) => desktop.mount(() => ports.desktop) },
+});
 
 export async function defaultLocalPlugins(signal: AbortSignal): Promise<ResolvedTurnPluginSnapshot> {
   signal.throwIfAborted();
-  return createPluginSnapshot(bundled);
+  return localCatalog.select();
 }
 
 export function resolveLocalPlugins(

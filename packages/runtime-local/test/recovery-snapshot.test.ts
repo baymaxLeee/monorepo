@@ -1,29 +1,45 @@
-import type { PersistedTurnPluginSnapshot } from "@repo/agent-plugins";
+import { createPluginSnapshot, toPersistedTurnPluginSnapshot, type AgentPluginManifest } from "@repo/agent-plugins";
 import { describe, expect, it } from "vitest";
 
 import { localRecoverySnapshot, validateLocalRecoverySnapshot } from "../src/runtime/recovery-snapshot";
 
-const plugins: PersistedTurnPluginSnapshot = {
+const manifest: AgentPluginManifest = {
   schemaVersion: 1,
-  snapshotId: "ephemeral-resolution",
-  snapshotDigest: "ephemeral-digest",
-  plugins: [
+  id: "docs@external",
+  version: "1.0.0",
+  digest: `sha256:${"c".repeat(64)}`,
+  displayName: "Docs",
+  description: "Read documents in a project.",
+  source: "external-mcp",
+  trust: "verified",
+  mcpServers: [
     {
-      activation: { pluginId: "plugin", bindings: { project: "one" } },
-      manifest: {
-        schemaVersion: 1,
-        id: "plugin",
-        version: "1.0.0",
-        digest: "sha256:plugin-one",
-        displayName: "Plugin",
-        description: "Plugin",
-        source: "bundled",
-        trust: "system",
-        mcpServers: [],
-      },
+      name: "docs",
+      url: "https://docs.example/mcp",
+      requiredBindings: ["project"],
+      tools: [
+        {
+          name: "search",
+          description: "Search documents.",
+          inputSchema: { type: "object" },
+          policy: { capability: "external", effect: "read", trust: "open-world", execution: "inline" },
+          planning: { summary: "Search documents." },
+        },
+      ],
     },
   ],
 };
+
+function projectSnapshot(project: string) {
+  return toPersistedTurnPluginSnapshot(
+    createPluginSnapshot(
+      [{ manifest, bindings: { project } }],
+      [{ pluginId: manifest.id, serverName: "docs", headers: { Authorization: "Bearer docs" } }],
+    ),
+  );
+}
+
+const plugins = projectSnapshot("one");
 
 const capabilities = {
   memory: null,
@@ -50,8 +66,7 @@ describe("Local provisional recovery snapshot", () => {
   it("binds activation changes to the context digest without copying the host plugin snapshot", () => {
     const snapshot = localRecoverySnapshot("delivery", capabilities);
     expect(snapshot.execution).not.toHaveProperty("pluginActivations");
-    const changed = structuredClone(plugins);
-    changed.plugins[0]!.activation.bindings = { project: "two" };
+    const changed = projectSnapshot("two");
     expect(() => validateLocalRecoverySnapshot(snapshot, { ...capabilities, plugins: changed })).toThrow(
       "context capabilities changed",
     );
@@ -84,7 +99,7 @@ describe("Local provisional recovery snapshot", () => {
     expect(() =>
       validateLocalRecoverySnapshot(snapshot, {
         ...capabilities,
-        plugins: { ...plugins, snapshotId: "renewed", snapshotDigest: "renewed" },
+        plugins: { ...plugins, snapshotId: "renewed" },
       }),
     ).not.toThrow();
   });

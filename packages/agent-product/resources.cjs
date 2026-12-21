@@ -1,18 +1,19 @@
-const { join } = require("node:path");
-const { readPlugin } = require("@repo/agent-plugins/package");
+const { readBuiltin } = require("@repo/agent-plugins/package");
 
-// The worker bundles these approved packages, without runtime filesystem discovery.
-const directory = join(__dirname, "plugins");
+// The only list of packages shipped to each target. Loading a target never
+// reads the other host's resources. The local build serializes shared + local.
+function entry(name, access, native = false) {
+  return { source: readBuiltin(name), access, native };
+}
 module.exports = {
-  bundled: {
-    get browser() {
-      return readPlugin(directory, "browser");
-    },
-    get desktop() {
-      return readPlugin(directory, "desktop");
-    },
+  shared: { browser: entry("browser", "default", true) },
+  get local() {
+    return { desktop: entry("desktop", "default", true) };
   },
   get cloud() {
-    return ["knowledge", "canvas"].map((name) => readPlugin(directory, name));
+    return {
+      knowledge: entry("knowledge", "mcp"),
+      canvas: entry("canvas", "mcp"),
+    };
   },
 };

@@ -4,7 +4,7 @@ import {
   type ReadMemoryResponse,
   type WriteMemoryResponse,
 } from "@backend/inner-api/gen/chat/v1/memory";
-import { MemoryDocumentConflictError, type MemoryDocumentBackend } from "@repo/agent-product";
+import { MemoryDocumentConflictError, type MemoryDocumentBackend } from "@repo/runtime-core";
 
 import { getServerSettings } from "../../config/server.js";
 

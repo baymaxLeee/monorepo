@@ -55,3 +55,9 @@ export class MemoryDocumentConflictError extends Error {
     );
   }
 }
+
+/** The host chooses the storage scope and the directory frozen for this Turn. */
+export interface MemoryBinding {
+  readonly backend: MemoryDocumentBackend;
+  readonly topics: readonly string[];
+}

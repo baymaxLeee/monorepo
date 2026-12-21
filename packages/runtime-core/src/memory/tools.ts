@@ -1,8 +1,8 @@
-import { defineAgentTool } from "@repo/runtime-core";
 // Adapted from Vercel, Inc. under Apache-2.0. See LICENSE and NOTICE.
 import { tool } from "ai";
 import { z } from "zod";
 
+import { defineAgentTool } from "../tools/core/manifest.js";
 import type { MemoryDocumentBackend } from "./backend.js";
 import { fileMemory, memoryPage } from "./provider.js";
 

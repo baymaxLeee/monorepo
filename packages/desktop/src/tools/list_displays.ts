@@ -7,5 +7,4 @@ import { desktopTool } from "../lib/tool.js";
 export default desktopTool("list_displays", {
   description: "List connected displays with bounds and scale factor.",
   inputSchema: z.object({}),
-  deferred: true,
 });

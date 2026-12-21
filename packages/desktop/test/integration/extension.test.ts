@@ -6,31 +6,11 @@ import test from "node:test";
 import { desktopExtension } from "../../src/index.js";
 import { fixture } from "../support/fixture.js";
 
-test("ships the expected tools and defers the advanced ones", () => {
+test("ships all desktop tools", () => {
   const tools = Object.fromEntries(desktopExtension.tools.map((tool) => [tool.name, tool]));
   assert.equal(desktopExtension.tools.length, 45);
-  assert.equal(desktopExtension.tools.filter((tool) => tool.deferred).length, 20);
   const files = readdirSync(new URL("../../src/tools", import.meta.url)).map((f) => f.replace(/\.ts$/, ""));
   assert.deepEqual(Object.keys(tools).sort(), files.sort());
-  for (const name of [
-    "snapshot",
-    "find",
-    "click",
-    "sequence",
-    "type",
-    "press",
-    "launch",
-    "screenshot",
-    "wait",
-    "list_apps",
-    "status",
-  ]) {
-    assert.ok(name in tools, `missing ${name}`);
-    assert.notEqual(tools[name].deferred, true, `${name} should be listed up front`);
-  }
-  for (const name of ["drag", "hover", "mouse_click", "scroll", "clipboard_get", "focus_window", "resize_window"]) {
-    assert.equal(tools[name].deferred, true, `${name} should be deferred`);
-  }
 });
 
 test("invalid calls and native-only options are rejected before starting the desktop", async () => {

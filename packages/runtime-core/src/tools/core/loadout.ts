@@ -5,10 +5,14 @@ import { canonicalDigest } from "../../protocol/canonical.js";
 import { callTurn, conversation, openingDelivery } from "../../protocol/session-projection/selectors.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
 import type { AgentToolRouter } from "../router.js";
+import type { AgentToolManifest } from "./types.js";
 
-function discoveredTools(view: SessionView, before: number): string[] {
-  const turns = new Set(conversation(view).map((turn) => turn.turnId));
-  const discoveries: { position: number; index: number; output: unknown }[] = [];
+function discoveredTools(view: SessionView, before: number, catalog: FrozenCatalog): string[] {
+  const path = conversation(view);
+  const turns = new Set(path.map((turn) => turn.turnId));
+  const current = path.at(-1)?.turnId;
+  const scoped = new Set(catalog.manifests.filter((item) => item.discoveryScope === "turn").map((item) => item.name));
+  const discoveries: { position: number; index: number; turnId?: string; output: unknown }[] = [];
   for (const turnId of turns) {
     const initial = openingDelivery(view, turnId);
     if (!initial || initial.introducedAt >= before) continue;
@@ -21,47 +25,50 @@ function discoveredTools(view: SessionView, before: number): string[] {
     }
   }
   for (const call of Object.values(view.calls)) {
+    if (call.capability.name !== "tool_search") continue;
+    const turnId = callTurn(view, call);
     if (
-      call.capability.name === "tool_search" &&
       call.outcome === "completed" &&
       call.closedAt !== undefined &&
       call.closedAt < before &&
-      turns.has(callTurn(view, call) ?? "")
+      turnId &&
+      turns.has(turnId)
     ) {
-      discoveries.push({ position: call.closedAt, index: call.closedIndex!, output: call.output });
+      discoveries.push({ turnId, position: call.closedAt, index: call.closedIndex!, output: call.output });
     }
   }
   const names = new Set<string>();
-  for (const { output } of discoveries.sort((a, b) => a.position - b.position || a.index - b.index)) {
+  for (const { turnId, output } of discoveries.sort((a, b) => a.position - b.position || a.index - b.index)) {
     if (!output || typeof output !== "object" || !("tools" in output) || !Array.isArray(output.tools)) continue;
-    for (const entry of output.tools) if (entry && typeof entry.name === "string") names.add(entry.name);
+    for (const entry of output.tools)
+      if (entry && typeof entry.name === "string" && (turnId === current || !scoped.has(entry.name)))
+        names.add(entry.name);
   }
   return [...names];
 }
 
-type FrozenCatalog = Pick<AgentToolRouter, "tools" | "toolOrder" | "manifests">;
+type FrozenCatalog = Pick<AgentToolRouter, "tools" | "toolOrder" | "manifests" | "catalogAt">;
 
 /** One physical owner shares the current schema projection across sampling, checkpointing and execution.
  * Every historical read still derives exposure from its own branch and cutoff. */
 export class ModelCatalog {
-  readonly #byName;
-  readonly #contracts = new Map<string, ReturnType<typeof toolContract>>();
-  #current?: { key: string; projection: ReturnType<typeof project> };
+  readonly #contracts = new WeakMap<AgentToolManifest, ReturnType<typeof toolContract>>();
+  #current?: { catalog: FrozenCatalog; key: string; projection: ReturnType<typeof project> };
 
-  constructor(private readonly frozen: FrozenCatalog) {
-    this.#byName = new Map(frozen.manifests.map((manifest) => [manifest.name, manifest]));
-  }
+  constructor(private readonly frozen: FrozenCatalog) {}
 
-  manifest(name: string) {
-    return this.#byName.get(name);
+  manifest(name: string, view: SessionView) {
+    const catalog = this.frozen.catalogAt?.(view, view.position) ?? this.frozen;
+    return catalog.manifests.find((item) => item.name === name);
   }
 
   project(view: SessionView, before = view.position) {
-    const discovered = discoveredTools(view, before);
+    const catalog = this.frozen.catalogAt?.(view, before) ?? this.frozen;
+    const discovered = discoveredTools(view, before, catalog);
     const role = resolveAgentInstructionRole(view);
     const key = JSON.stringify([role, discovered]);
-    if (this.#current?.key !== key)
-      this.#current = { key, projection: project(this.frozen, discovered, role !== "root", this.#contracts) };
+    if (this.#current?.catalog !== catalog || this.#current.key !== key)
+      this.#current = { catalog, key, projection: project(catalog, discovered, role !== "root", this.#contracts) };
     return this.#current.projection;
   }
 }
@@ -70,6 +77,7 @@ async function toolContract(manifest: FrozenCatalog["manifests"][number]) {
   return {
     name: manifest.name,
     exposure: manifest.exposure,
+    ...(manifest.discoveryScope && { discoveryScope: manifest.discoveryScope }),
     planning: manifest.planning,
     policy: manifest.policy,
     description: manifest.tool?.description,
@@ -81,7 +89,7 @@ async function project(
   catalog: FrozenCatalog,
   discovered: string[],
   rootCapabilitiesRestricted: boolean,
-  cache: Map<string, ReturnType<typeof toolContract>>,
+  cache: WeakMap<AgentToolManifest, ReturnType<typeof toolContract>>,
 ) {
   const rootOnlyToolNames = catalog.manifests
     .filter((manifest) => manifest.policy.execution === "client")
@@ -104,14 +112,15 @@ async function project(
       .filter((manifest) => allowed(manifest.name))
       .map((manifest) => {
         // Only the definition is frozen. Recheck visibility and order at each journal prefix.
-        const existing = cache.get(manifest.name);
+        const existing = cache.get(manifest);
         if (existing) return existing;
         const contract = toolContract(manifest);
-        cache.set(manifest.name, contract);
+        cache.set(manifest, contract);
         return contract;
       }),
   );
   return {
+    manifests: catalog.manifests,
     tools,
     activeTools: toolOrder,
     toolOrder,

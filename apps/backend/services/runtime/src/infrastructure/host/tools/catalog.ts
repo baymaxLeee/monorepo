@@ -1,12 +1,11 @@
 import {
-  PluginManager,
   type AgentPluginContext,
   type ResolvedPluginSet,
   type ResolvedTurnPluginSnapshot,
   type SkillSource,
 } from "@repo/agent-plugins";
-import { createProductTools, type MemoryDocumentBackend } from "@repo/agent-product";
-import type { AgentToolManifest, AuthorizationMode, AgentToolPort } from "@repo/runtime-core";
+import { PluginManager, createProductTools } from "@repo/agent-product";
+import type { MemoryBinding, AgentToolManifest, AuthorizationMode, AgentToolPort } from "@repo/runtime-core";
 
 import { delegationToolContextSchema, type DelegationToolContext } from "../../../application/agent/tools/context.js";
 import type { ToolGrant } from "../../../application/capability.js";
@@ -16,7 +15,7 @@ import { createCloudToolAdapters } from "../adapters/cloud-tools.js";
 import { createMediaToolManifests } from "./builtins/media.js";
 
 export interface AgentToolProviders {
-  memory?: { backend: MemoryDocumentBackend; topics: readonly string[] };
+  memory?: MemoryBinding;
   toolGrant: ToolGrant;
   delegation: AgentToolPort<DelegationToolContext>;
 }

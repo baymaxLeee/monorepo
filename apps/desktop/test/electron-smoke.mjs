@@ -153,6 +153,15 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
         const final = [{ type: "message", id: "msg", role: "assistant" }];
         let content;
         if (calls === 0) {
+          assert.ok(inference.tools.some((entry) => entry.name === "load_plugin"));
+          assert.ok(!inference.tools.some((entry) => entry.name.startsWith("desktop__")));
+          calls++;
+          content = [tool("load-desktop", "load_plugin", { id: "desktop@builtin" })];
+        } else if (calls === 1) {
+          assert.ok(!inference.tools.some((entry) => entry.name === "desktop__status"));
+          calls++;
+          content = [tool("find-status", "tool_search", { query: "desktop__status" })];
+        } else if (calls === 2) {
           const status = inference.tools.find((entry) => entry.name === "desktop__status");
           assert.deepEqual(status?.parameters.properties, {}, "a status query must not opt into screen capture");
           calls++;
@@ -216,7 +225,7 @@ require("node:child_process").execFileSync(process.execPath, ["-e", "process.std
           parentReusedRule = true;
           content = [tool("parent-rule", "bash", approvedCommand)];
         } else {
-          content = calls++ === 1 ? [tool("write", "bash", { command: "node nested-node.cjs > demo.js" })] : final;
+          content = calls++ === 3 ? [tool("write", "bash", { command: "node nested-node.cjs > demo.js" })] : final;
         }
         const item = content[0];
         const parts = [

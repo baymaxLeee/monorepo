@@ -7,5 +7,4 @@ import { desktopTool } from "../lib/tool.js";
 export default desktopTool("clipboard_get", {
   description: "Read the desktop clipboard as text.",
   inputSchema: z.object({}),
-  deferred: true,
 });

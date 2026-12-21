@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import {
+  definePlugin,
+  createPluginSnapshot,
+  resolveTurnPluginSnapshot,
+  toPersistedTurnPluginSnapshot,
+} from "@repo/agent-plugins";
+import type { AgentPluginContext, AgentPluginManifest, ResolvedTurnPluginSnapshot } from "@repo/agent-plugins";
+import { loadTestPlugins } from "@repo/agent-product/testing";
 import { emptySessionView, buildAgentToolRouter } from "@repo/runtime-core";
 import { ModelCatalog } from "@repo/runtime-core/testing";
-
-import { definePlugin } from "./extension.js";
-import { PluginManager } from "./manager.js";
-import { createPluginSnapshot, resolveTurnPluginSnapshot, toPersistedTurnPluginSnapshot } from "./snapshot.js";
-import type { AgentPluginContext, AgentPluginManifest, ResolvedTurnPluginSnapshot } from "./types.js";
 
 const context: AgentPluginContext = {};
 
@@ -48,38 +51,32 @@ function manifest(id = "knowledge@external"): AgentPluginManifest {
   };
 }
 
-function snapshot(
-  plugin = manifest(),
-  overrides: Partial<ResolvedTurnPluginSnapshot> = {},
-): ResolvedTurnPluginSnapshot {
-  return {
-    schemaVersion: 1,
-    snapshotId: "snapshot",
-    snapshotDigest: `sha256:${"b".repeat(64)}`,
-    plugins: [{ manifest: plugin, activation: { pluginId: plugin.id } }],
-    connectionGrants: [
+function snapshot(plugin = manifest()): ResolvedTurnPluginSnapshot {
+  return createPluginSnapshot(
+    [{ manifest: plugin }],
+    [
       {
         pluginId: plugin.id,
         serverName: plugin.mcpServers[0]!.name,
         headers: { "X-Caller-Service": "runtime" },
       },
     ],
-    ...overrides,
-  };
+  );
 }
 
 void test("plugin manager freezes trusted snapshot ownership without connecting eagerly", async () => {
-  const loaded = await new PluginManager().load(snapshot(), context);
-  assert.equal(loaded.snapshotId, "snapshot");
+  const resolved = snapshot();
+  const loaded = await loadTestPlugins(resolved, context);
+  assert.equal(loaded.snapshotId, resolved.snapshotId);
   assert.deepEqual(
     loaded.packages.map((plugin) => plugin.id),
     ["knowledge@external"],
   );
   assert.deepEqual(
     loaded.manifests.map((tool) => tool.name),
-    ["mcp__knowledge__search"],
+    ["load_plugin", "mcp__knowledge__search"],
   );
-  assert.equal(loaded.manifests[0]?.policy.pluginId, "knowledge@external");
+  assert.equal(loaded.manifests[1]?.policy.pluginId, "knowledge@external");
   await loaded.dispose();
 });
 
@@ -94,7 +91,7 @@ void test("the initial and resumed tool catalogs use the same frozen plugin fiel
   const resumed = await resolveTurnPluginSnapshot(frozen, resolve);
 
   async function catalogDigest(snapshot: ResolvedTurnPluginSnapshot) {
-    const loaded = await new PluginManager().load(snapshot, context);
+    const loaded = await loadTestPlugins(snapshot, context);
     t.after(() => loaded.dispose());
     const catalog = new ModelCatalog(buildAgentToolRouter(loaded.manifests));
     return (await catalog.project(emptySessionView())).digest;
@@ -111,68 +108,43 @@ void test("the initial and resumed tool catalogs use the same frozen plugin fiel
 });
 
 void test("plugin resolution rejects runtime-owned policy fields before projecting the snapshot", async () => {
-  const plugin = manifest();
-  Object.assign(plugin.mcpServers[0]!.tools[0]!.policy, { source: "builtin" });
+  const resolved = structuredClone(snapshot());
+  Object.assign(resolved.plugins[0]!.manifest.mcpServers[0]!.tools[0]!.policy, { source: "builtin" });
   await assert.rejects(
-    resolveTurnPluginSnapshot(null, async () => snapshot(plugin)),
+    resolveTurnPluginSnapshot(null, async () => resolved),
     /runtime-owned fields/,
   );
 });
 
 void test("plugin manager rejects duplicate and ungranted snapshots", async () => {
-  const manager = new PluginManager();
-  const plugin = manifest();
+  const resolved = snapshot();
   await assert.rejects(
-    () =>
-      manager.load(
-        snapshot(plugin, {
-          plugins: [
-            { manifest: plugin, activation: { pluginId: plugin.id } },
-            { manifest: plugin, activation: { pluginId: plugin.id } },
-          ],
-        }),
-        context,
-      ),
+    loadTestPlugins({ ...resolved, plugins: [...resolved.plugins, ...resolved.plugins] }, context),
     /duplicate plugin identities/,
   );
   await assert.rejects(
-    () => manager.load(snapshot(plugin, { connectionGrants: [] }), context),
+    loadTestPlugins({ ...resolved, connectionGrants: [] }, context),
     /requires exactly one connection grant/,
   );
 });
 
 void test("external plugins cannot elevate themselves to system trust", async () => {
-  const plugin = { ...manifest("github@external"), trust: "system" as const };
-  await assert.rejects(() => new PluginManager().load(snapshot(plugin), context), /cannot claim system trust/);
+  const resolved = structuredClone(snapshot(manifest("github@external")));
+  resolved.plugins[0]!.manifest.trust = "system";
+  await assert.rejects(loadTestPlugins(resolved, context), /cannot claim system trust/);
 });
 
 void test("plugins cannot expose unsafe tools to Code Mode", async () => {
-  const base = manifest();
-  const tool = base.mcpServers[0]!.tools[0]!;
-  const plugin: AgentPluginManifest = {
-    ...base,
-    mcpServers: [
-      {
-        ...base.mcpServers[0]!,
-        tools: [
-          {
-            ...tool,
-            policy: { ...tool.policy, callableByCodeMode: true, effect: "write" },
-          },
-        ],
-      },
-    ],
-  };
-  await assert.rejects(
-    () => new PluginManager().load(snapshot(plugin), context),
-    /Code Mode tool search has an unsafe policy/,
-  );
+  const resolved = structuredClone(snapshot());
+  const tool = resolved.plugins[0]!.manifest.mcpServers[0]!.tools[0]!;
+  tool.policy = { ...tool.policy, callableByCodeMode: true, effect: "write" };
+  await assert.rejects(loadTestPlugins(resolved, context), /Code Mode tool search has an unsafe policy/);
 });
 
 test("grants are bound to a declared server of the selected plugin", async () => {
   const original = snapshot();
   await assert.rejects(
-    new PluginManager().load(
+    loadTestPlugins(
       {
         ...original,
         connectionGrants: [...original.connectionGrants, { ...original.connectionGrants[0]!, serverName: "unlisted" }],
@@ -183,14 +155,12 @@ test("grants are bound to a declared server of the selected plugin", async () =>
   );
 });
 
-void test("host extensions bind only the frozen release, and release partial acquisitions on failure", async () => {
+void test("host extensions validate the whole release before acquiring any resources", async () => {
   const extension = (namespace: string, instructions = "Follow the selected workflow.", approval?: "once") =>
     definePlugin(
       {
         schemaVersion: 1,
-
         namespace,
-
         version: "1.0.0",
         displayName: "Workflow",
         description: "Review work",
@@ -201,7 +171,6 @@ void test("host extensions bind only the frozen release, and release partial acq
           resources.defer(dispose);
         },
         instructions,
-
         tools: [
           {
             name: "inspect",
@@ -224,19 +193,19 @@ void test("host extensions bind only the frozen release, and release partial acq
     [{ manifest: external.plugins[0]!.manifest }, first, second],
     external.connectionGrants,
   );
-  const manager = new PluginManager();
+
   let disposed = 0;
-  const mount = first.mount(() => {
+  const mount = first.mount(() => () => {
     disposed++;
   });
   assert.throws(() => createPluginSnapshot([first, first]), /duplicate plugin/);
-  await assert.rejects(manager.load(frozen, {}), /Missing or changed extension/);
+  await assert.rejects(loadTestPlugins(frozen, {}), /Missing or changed extension/);
   await assert.rejects(
-    manager.load(frozen, { extensions: [mount, extension("reports", "Changed.").mount(() => {})] }),
+    loadTestPlugins(frozen, { extensions: [mount, extension("reports", "Changed.").mount(() => () => {})] }),
     /changed/,
   );
-  assert.equal(disposed, 1);
-  const loaded = await manager.load(structuredClone(frozen), { extensions: [mount, second.mount(() => {})] });
+  assert.equal(disposed, 0);
+  const loaded = await loadTestPlugins(structuredClone(frozen), { extensions: [mount, second.mount(() => () => {})] });
   assert.deepEqual(
     loaded.skills.map((skill) => skill.name),
     ["workflow@builtin:review", "reports@builtin:review"],
@@ -251,9 +220,11 @@ void test("host extensions bind only the frozen release, and release partial acq
     loaded.manifests.find((tool) => tool.name === "reports__inspect")?.policy.pluginApprovalKey?.session,
     false,
   );
+  const inspect = loaded.manifests.find((item) => item.name === "workflow__inspect")!.tool!;
+  await inspect.execute!({} as never, { messages: [], toolCallId: "inspect", context: undefined });
   await loaded.dispose();
   await loaded.dispose();
-  assert.equal(disposed, 2);
+  assert.equal(disposed, 1);
 });
 
 void test("extensions publish progress only during their own live call", async () => {
@@ -261,7 +232,6 @@ void test("extensions publish progress only during their own live call", async (
   const plugin = definePlugin(
     {
       schemaVersion: 1,
-
       namespace: "steps",
       version: "1.0.0",
       displayName: "Steps",
@@ -269,7 +239,6 @@ void test("extensions publish progress only during their own live call", async (
     },
     {
       instructions: "Run steps.",
-
       activate: () => {},
       tools: [
         {
@@ -306,7 +275,6 @@ void test("a workspace path alone cannot produce a successful extension publicat
   const plugin = definePlugin(
     {
       schemaVersion: 1,
-
       namespace: "export",
       version: "1.0.0",
       displayName: "Export",
@@ -314,7 +282,6 @@ void test("a workspace path alone cannot produce a successful extension publicat
     },
     {
       instructions: "Export files.",
-
       activate: () => {},
       tools: [
         {

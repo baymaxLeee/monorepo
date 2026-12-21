@@ -12,5 +12,4 @@ export default desktopTool("scroll", {
     amount: z.number().int().positive().default(3).describe("Scroll units."),
     timeoutMs,
   }),
-  deferred: true,
 });

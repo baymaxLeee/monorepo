@@ -57,7 +57,7 @@ lifespan 退出时先通知并等待 Claim relay，再退出 MCP 会话管理器
 
 ## Agent MCP surface
 
-Knowledge 通过官方 Python MCP SDK 在 `/mcp` 提供只读 `knowledge_search`。[插件包](../../packages/agent-product/plugins/knowledge)声明工具、文档来源投影和检索技能。服务核对 Runtime 工作负载身份、Turn 执行证明和由 Chat 或 Canvas 密封的工作区授权，再按当前用户、租户和工作区检索。`KNOWLEDGE_MCP_GRANT_KEY` 独立于服务身份密钥。检索内容按不可信资料处理。见 [Agent plugin ADR](../ADR/agent-plugins.md)。
+Knowledge 通过官方 Python MCP SDK 在 `/mcp` 提供只读 `knowledge_search`。[插件包](../../packages/agent-plugins/plugins/knowledge)声明工具、文档来源投影和检索技能。服务核对 Runtime 工作负载身份、Turn 执行证明和由 Chat 或 Canvas 密封的工作区授权，再按当前用户、租户和工作区检索。`KNOWLEDGE_MCP_GRANT_KEY` 独立于服务身份密钥。检索内容按不可信资料处理。见 [Agent plugin ADR](../ADR/agent-plugins.md)。
 
 ## 数据模型
 

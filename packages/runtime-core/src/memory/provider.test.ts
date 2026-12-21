@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { buildAgentToolRouter } from "../tools/core/catalog.js";
 import { MemoryDocumentConflictError, type MemoryDocument, type MemoryDocumentBackend } from "./backend.js";
 import { renderMemory } from "./context.js";
 import { fileMemory, memoryPage } from "./provider.js";
@@ -87,4 +88,17 @@ test("reusing a topic preserves one method and corrections require a fresh versi
   assert.equal((await topic.save("Check the manifest and revision", signal, { index: 0, version })).status, "updated");
   await assert.rejects(topic.save("Overwrite a newer rule", signal, { index: 0, version }), /changed/);
   assert.deepEqual((await topic.read(signal)).entries, [{ index: 0, text: "Check the manifest and revision" }]);
+});
+
+test("the kernel exposes memory only with a host storage binding, independently of other tools", () => {
+  const { backend } = fixture();
+  const unbound = buildAgentToolRouter([]);
+  assert.ok(!unbound.tools.read_memory);
+  assert.ok(!unbound.contextHints?.length);
+  const scoped = buildAgentToolRouter([], { memory: { backend, topics: [] } });
+  assert.deepEqual(
+    scoped.manifests.filter((m) => m.policy.capability === "memory").map((m) => m.name),
+    ["read_memory", "save_memory", "remove_memory"],
+  );
+  assert.equal(scoped.contextHints?.length, 1);
 });

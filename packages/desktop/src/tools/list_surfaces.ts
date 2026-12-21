@@ -7,5 +7,4 @@ import { desktopTool } from "../lib/tool.js";
 export default desktopTool("list_surfaces", {
   description: "List an app's accessibility surfaces: windows, open menus, sheets, and alerts.",
   inputSchema: z.object({ app: z.string().optional() }),
-  deferred: true,
 });

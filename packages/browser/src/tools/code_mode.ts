@@ -134,7 +134,6 @@ export function codeMode(actions: readonly [Action, string?][]) {
   return {
     name: "code_mode",
     effect: "unknown" as const,
-    deferred: false,
     approval: "once" as const,
     description: [
       "Use one js body through verification. If the next control is hidden until a click, include the click, lookup and guarded action together. Return early on ambiguity, unexpected state, a new permission or a required screenshot.",

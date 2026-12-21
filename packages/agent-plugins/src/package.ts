@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import { z } from "zod";
 
+import { freezeDeclaration } from "./immutable.js";
 import type { AgentPluginManifest, PluginSkillContribution, McpToolContribution } from "./types.js";
 
 const name = z
@@ -81,6 +82,25 @@ const skill = z.strictObject({
     .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u),
   description: text,
   body: text,
+  files: z
+    .array(
+      z.strictObject({
+        path: z
+          .string()
+          .min(1)
+          .max(1024)
+          .refine(
+            (path) =>
+              path !== "SKILL.md" &&
+              !/[\\:\x00-\x1f]/u.test(path) &&
+              path.split("/").every((part) => part !== "" && part !== "." && part !== ".."),
+            "Invalid Skill reference path",
+          ),
+        content: z.string(),
+      }),
+    )
+    .refine((files) => new Set(files.map((file) => file.path)).size === files.length, "Duplicate Skill reference")
+    .optional(),
 });
 
 /** Trusted, JSON-serializable input to the build. Hosts own credentials, deployment routing and executable bindings. */
@@ -146,14 +166,15 @@ export function compilePackage(input: BundledPlugin) {
     clis = [],
     mcpServers = [],
     skills = [],
-  } = bundledPluginSchema.parse(input);
+  } = bundledPluginSchema.parse(structuredClone(input));
   const id = namespace + "@builtin";
   const httpServers = mcpServers
     .filter((server) => server.transport === "streamable-http")
     .map(({ transport: _, ...server }) => server);
   const stdioServers = mcpServers.filter((server) => server.transport === "stdio");
   const bodies = new Map<string, string>();
-  const inventory = Object.freeze({
+  const references = new Map<string, Map<string, string>>();
+  const inventory = freezeDeclaration({
     id,
     displayName,
     description,
@@ -165,12 +186,26 @@ export function compilePackage(input: BundledPlugin) {
       ),
     ),
     skills: Object.freeze(
-      skills.map(({ name, description, body }) => {
+      skills.map(({ name, description, body, files = [] }) => {
         const sha256 = createHash("sha256").update(body).digest("hex");
-        bodies.set(name, body);
-        return Object.freeze({ name, description, id: name, sha256 });
+        const contents = new Map(files.map((file) => [file.path, file.content]));
+        const paths = [...contents.keys()].sort();
+        const resources = paths.map((path) => ({
+          path,
+          sha256: createHash("sha256").update(contents.get(path)!).digest("hex"),
+        }));
+        references.set(name, contents);
+        bodies.set(name, paths.length ? body + "\n\nAvailable skill files:\n" + paths.join("\n") : body);
+        return { name, description, id: name, sha256, resources };
       }),
     ),
   } satisfies PluginPackage);
-  return { namespace, inventory, stdioServers, httpServers, loadBody: (name: string) => bodies.get(name) };
+  return {
+    namespace,
+    inventory,
+    stdioServers,
+    httpServers,
+    loadBody: (name: string) => bodies.get(name),
+    loadFile: (name: string, path: string) => references.get(name)?.get(path),
+  };
 }

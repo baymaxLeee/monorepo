@@ -7,5 +7,4 @@ import { app, desktopTool, windowId } from "../lib/tool.js";
 export default desktopTool("move_window", {
   description: "Move an app window to a screen position.",
   inputSchema: z.object({ app, windowId, x: z.number(), y: z.number() }),
-  deferred: true,
 });

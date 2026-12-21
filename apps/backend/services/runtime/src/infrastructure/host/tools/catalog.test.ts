@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { createPluginSnapshot, type ResolvedPluginSet, type ResolvedTurnPluginSnapshot } from "@repo/agent-plugins";
 import { browser } from "@repo/agent-product";
+import { pluginReceipt } from "@repo/agent-product/testing";
 import type { AgentToolPort } from "@repo/runtime-core";
 
 import type { DelegationToolContext } from "../../../application/agent/tools/context.js";
@@ -24,18 +25,13 @@ const delegation = {
 
 const providers = { toolGrant: "test-grant", delegation };
 
-const snapshot: ResolvedTurnPluginSnapshot = {
-  schemaVersion: 1,
-  snapshotId: "snapshot",
-  snapshotDigest: `sha256:${"a".repeat(64)}`,
-  plugins: [],
-  connectionGrants: [],
-};
+const snapshot = createPluginSnapshot([]);
 
 function pluginSet(overrides: Partial<ResolvedPluginSet> = {}): ResolvedPluginSet {
   return {
     snapshotId: snapshot.snapshotId,
     snapshotDigest: snapshot.snapshotDigest,
+    project: () => ({ key: "[]", manifests: [], skills: [] }),
     manifests: [],
     packages: [],
     skills: [],
@@ -127,22 +123,27 @@ void test("cloud product skills load on demand and resume from the same package 
   };
   const ctx = {
     ...context,
-    extensions: [...host.extensions, browser.mount({ start: port, uploadFiles: port, publishScreenshot: port })],
+    extensions: host.mount(frozen, { start: port, uploadFiles: port, publishScreenshot: port }),
   };
   const name = "knowledge@builtin:knowledge-search";
   const catalog = new ToolCatalog();
   const first = await catalog.resolve(ctx, providers, frozen);
   try {
-    assert.ok(first.manifests.some((item) => item.name === "mcp__knowledge__knowledge_search"));
-    assert.ok(first.skills.some((item) => item.name === name));
-    const result = await first.tools.load_skill.execute?.({ name }, { toolCallId: "load", messages: [] } as never);
+    assert.ok(!first.manifests.some((item) => item.name === "mcp__knowledge__knowledge_search"));
+    assert.ok(!first.skills.some((item) => item.name === name));
+    const view = await pluginReceipt(first.tools.load_plugin!, "knowledge@builtin");
+    const opened = first.catalogAt!(view, view.position);
+    assert.ok(opened.tools.mcp__knowledge__knowledge_search?.deferLoading);
+    const result = await opened.tools.load_skill.execute?.({ name }, { toolCallId: "load", messages: [] } as never);
     assert.match(JSON.stringify(result), /mcp__knowledge__knowledge_search/);
   } finally {
     await first.dispose();
   }
   const resumed = await catalog.resolve(ctx, providers, frozen, {
     activeSkillName: name,
-    skills: [{ id: "ws", name: "knowledge-search", description: "workspace skill", loadBody: async () => "workspace" }],
+    skills: [
+      { revision: "ws", name: "knowledge-search", description: "workspace skill", loadBody: async () => "workspace" },
+    ],
   });
   try {
     assert.equal(resumed.activatedSkill?.name, name);
@@ -171,7 +172,7 @@ void test("catalog reports cleanup failures and releases each acquired resource 
 });
 
 void test("cloud mounts the same bundled browser tools and reads the inspection skill offline", async () => {
-  const mounted = browser.mount({
+  const mounted = browser.mount(() => ({
     async start() {
       throw new Error("Unexpected process");
     },
@@ -181,49 +182,35 @@ void test("cloud mounts the same bundled browser tools and reads the inspection 
     async uploadFiles() {
       throw new Error("Unexpected upload");
     },
-  });
+  }));
   const catalog = await new ToolCatalog().resolve(
     { ...context, extensions: [mounted] },
     providers,
     createPluginSnapshot([browser]),
   );
   try {
-    assert.ok(catalog.extensionInstructions?.some((text) => text.includes("browser__open")));
+    assert.deepEqual(catalog.extensionInstructions, []);
+    assert.ok(!catalog.tools.browser__open);
+    const view = await pluginReceipt(catalog.tools.load_plugin!, "browser@builtin");
+    const opened = catalog.catalogAt!(view, view.position);
+    assert.match(JSON.stringify(view.calls), /browser__open/);
     assert.equal(
       catalog.manifests.some((tool) => tool.name.startsWith("desktop__")),
       false,
     );
-    assert.equal(
-      catalog.extensionInstructions?.some((text) => text.includes("desktop__")),
-      false,
-    );
-    const tools = catalog.manifests.filter((tool) => tool.policy.pluginId === "browser@builtin");
-    assert.deepEqual(
-      tools
-        .filter((tool) => tool.exposure === "direct")
-        .map((tool) => tool.name)
-        .sort(),
-      [
-        "browser__close",
-        "browser__code_mode",
-        "browser__open",
-        "browser__open_isolated",
-        "browser__read",
-        "browser__screenshot",
-        "browser__snapshot",
-      ],
-    );
+    const tools = opened.manifests.filter((tool) => tool.policy.pluginId === "browser@builtin");
+    assert.equal(tools.length, 44);
+    assert.ok(tools.every((tool) => tool.exposure === "deferred"));
     const screenshot = tools.find((tool) => tool.name === "browser__screenshot");
     assert.equal(screenshot?.policy.uiKind, "artifact");
     assert.equal(screenshot?.policy.effect, "add");
     const program = tools.find((tool) => tool.name === "browser__code_mode");
-    assert.match(String(catalog.tools.browser__code_mode?.description), /tools\.inspect_view\(input\?: .*waitForLang/u);
+    assert.match(String(opened.tools.browser__code_mode?.description), /tools\.inspect_view\(input\?: .*waitForLang/u);
     assert.equal(program?.policy.effect, "unknown");
     assert.equal(program?.policy.pluginApprovalKey?.session, false);
     assert.equal(program?.policy.callableByCodeMode, undefined);
-    assert.equal(tools.filter((tool) => tool.exposure === "deferred").length, 37);
     assert.equal(tools.find((tool) => tool.name === "browser__open")?.policy.effect, "unknown");
-    const result = await catalog.tools.load_skill.execute?.({ name: "browser@builtin:i18n-inspect" }, {
+    const result = await opened.tools.load_skill.execute?.({ name: "browser@builtin:i18n-inspect" }, {
       toolCallId: "skill",
       messages: [],
     } as never);

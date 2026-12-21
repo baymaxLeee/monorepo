@@ -1,16 +1,18 @@
 import type { JSONSchema7 } from "@ai-sdk/provider";
-import type { AgentToolManifest, AgentToolPlanning, AgentToolPolicy } from "@repo/runtime-core";
+import type { SessionView, AgentToolManifest, AgentToolPlanning, AgentToolPolicy } from "@repo/runtime-core";
 
 import type { MountedExtension } from "./extension.js";
 import type { PluginPackage } from "./package.js";
 import type { SkillSource, SkillSourceEntry, SkillListing } from "./skills.js";
 
-/** Host-authorized activation. Endpoints, credentials and tool policy never enter this shape. */
+/** Non-secret host authorization. Credentials and tool policy never enter this shape. */
 export interface PluginActivation {
   /** Stable `name@marketplace` identity selected by the product host. */
   pluginId: string;
   /** Manifest-declared, non-secret resource bindings such as project or canvas IDs. */
   bindings?: Readonly<Record<string, string>>;
+  /** Actual HTTP routes for logical package endpoints, supplied only by the trusted host. */
+  endpoints?: Readonly<Record<string, string>>;
 }
 
 export type PluginSourceKind = "external-mcp" | "bundled";
@@ -27,12 +29,7 @@ export interface PluginSkillContribution {
   name: string;
   description: string;
   sha256: string;
-}
-
-/** Manifest skill annotated with the immutable plugin release that owns it. */
-export interface ResolvedPluginSkillContribution extends PluginSkillContribution {
-  loadBody: () => Promise<string>;
-  pluginId: string;
+  resources: readonly { path: string; sha256: string }[];
 }
 
 export interface McpToolContribution {
@@ -137,6 +134,7 @@ export interface LoadedPluginContribution {
 }
 
 export interface ResolvedPluginSet {
+  project(view: SessionView, before: number): { key: string; manifests: AgentToolManifest[]; skills: SkillListing[] };
   instructions?: readonly string[];
   snapshotId: string;
   snapshotDigest: string;

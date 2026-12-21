@@ -107,4 +107,4 @@ Runtime sandbox 独占容器和 Pod 控制权限。Runtime server 持有调用�
 
 [云端服务](../../apps/backend/services/runtime/src/application/agent/runs/run.ts)与[本机宿主](../../packages/runtime-local/src/runtime/session-manager.ts)通过 `@repo/runtime-core` 的 `createSessionRuntime` 注入持久化、模型和执行环境。本地会话由 CLI 和 Desktop 通过本机 App Server 共享。Web 和 Desktop 通过 Gateway 和 Chat 访问云端会话。[依赖图测试](../../scripts/repository.test.mjs)核对宿主、产品层、插件层、内核和设备适配器的依赖方向，以及两个本地客户端对宿主包的直接依赖。见[产品边界](client-resource-boundaries.md)和[内核契约](agent-runtime.md)。
 
-两个宿主使用[共享产品层](../../packages/agent-product/src/catalog.ts)和[插件包定义 definePlugin](../../packages/agent-plugins/src/extension.ts) 装配[随包扩展](agent-plugins.md)。两端共用[浏览器扩展](../../packages/browser/src/extension.ts)，按执行位置提供浏览器进程和文件访问能力。[桌面扩展](../../packages/desktop/src/extension.ts)只在本机提供。两种扩展与内核之间没有包依赖。
+内核负责[长期记忆](long-term-memory.md)，宿主提供存储和授权。[插件包](../../packages/agent-plugins/src/extension.ts)组合 MCP、Skill 和 CLI，[共享产品层](../../packages/agent-product/src/plugin-manager.ts)按任务激活[随包扩展](agent-plugins.md)并回收资源。两端共用[浏览器扩展](../../packages/browser/src/extension.ts)，按执行位置提供浏览器进程和文件访问能力。[桌面扩展](../../packages/desktop/src/extension.ts)只在本机提供。两种扩展与内核之间没有包依赖。

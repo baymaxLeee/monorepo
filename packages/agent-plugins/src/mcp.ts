@@ -39,6 +39,7 @@ const MAX_TOOL_PAGES = 100;
 const MCP_HANDSHAKE_TIMEOUT_MS = 10_000;
 
 export interface ResolvedMcpServer {
+  executionDigest?: string;
   plugin: AgentPluginManifest;
   activation: PluginActivation;
   server: McpServerContribution;
@@ -51,6 +52,10 @@ interface McpPluginDependencies {
 
 function component(value: string): string {
   return value.replace(/[^a-zA-Z0-9_-]+/g, "_");
+}
+
+export function mcpToolName(server: string, tool: string) {
+  return "mcp__" + component(server) + "__" + component(tool);
 }
 
 function stableJSON(value: unknown): string {
@@ -168,7 +173,12 @@ export function loadMcpServer(
 ): LoadedPluginContribution & {
   callAppTool(receipt: AppCallback, args: Record<string, unknown>): Promise<CallToolResult>;
 } {
-  const { plugin, server, grant } = resolved;
+  const { plugin, server, grant, activation } = resolved;
+  const url = activation.endpoints?.[server.name] ?? server.url;
+  // A historical App card pins the full release and the actual deployment.
+  const receiptDigest = activation.endpoints
+    ? "sha256:" + canonicalDigest({ release: plugin.digest, endpoints: activation.endpoints })
+    : plugin.digest;
   const appTools = new Set<string>();
   const appUris = new Map<string, string>();
   let clientPromise: Promise<MCPClient> | undefined;
@@ -220,7 +230,7 @@ export function loadMcpServer(
         const client = await connectMcp(
           {
             type: "http",
-            url: server.url,
+            url,
             headers: { ...grant.headers },
             redirect: "error",
             terminateSessionOnClose: true,
@@ -289,7 +299,7 @@ export function loadMcpServer(
 
   const exposedNames = new Set<string>();
   const manifests = server.tools.map((contribution) => {
-    const exposedName = `mcp__${component(server.name)}__${component(contribution.name)}`;
+    const exposedName = mcpToolName(server.name, contribution.name);
     if (exposedNames.has(exposedName)) {
       throw new Error(`MCP tool namespace collision at ${exposedName}`);
     }
@@ -349,7 +359,7 @@ export function loadMcpServer(
             appTools.has(contribution.name)
               ? {
                   pluginId: plugin.id,
-                  digest: plugin.digest,
+                  digest: receiptDigest,
                   server: server.name,
                   tool: contribution.name,
                   bindings: { ...resolved.activation.bindings },
@@ -379,11 +389,10 @@ export function loadMcpServer(
         // Other grants expose no stable account identity across refreshes.
         pluginApprovalKey: {
           digest: canonicalDigest({
-            pluginId: plugin.id,
-            release: plugin.digest,
-            server: server.name,
-            tool: contribution.name,
-            bindings: resolved.activation.bindings ?? {},
+            activation,
+            executionDigest: resolved.executionDigest ?? plugin.digest,
+            name: exposedName,
+            url,
           }),
           session: plugin.trust === "system",
         },
@@ -399,7 +408,7 @@ export function loadMcpServer(
       const tool = server.tools.find((candidate) => candidate.name === receipt.tool);
       if (
         receipt.pluginId !== plugin.id ||
-        receipt.digest !== plugin.digest ||
+        receipt.digest !== receiptDigest ||
         receipt.server !== server.name ||
         stableJSON(receipt.bindings) !== stableJSON(resolved.activation.bindings ?? {}) ||
         !tool ||

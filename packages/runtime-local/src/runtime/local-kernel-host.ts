@@ -9,15 +9,11 @@ import {
   type ResolvedTurnPluginSnapshot,
   type PersistedTurnPluginSnapshot,
 } from "@repo/agent-plugins";
-import {
-  prepareProductInstructions,
-  createMediaToolManifests,
-  createProductTools,
-  type MemoryContext,
-} from "@repo/agent-product";
+import { prepareProductInstructions, createMediaToolManifests, createProductTools } from "@repo/agent-product";
 import type { RemoteMediaRequest, RemoteMediaResult } from "@repo/platform-client/tools";
 import {
   type buildAgentToolRouter,
+  type MemoryContext,
   TurnPreparationRejectedError,
   canonicalDigest,
   compilePermissionProfile,

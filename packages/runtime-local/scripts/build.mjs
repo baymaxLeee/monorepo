@@ -32,7 +32,7 @@ export async function buildLocalApp(output, entries = {}) {
     resolve: { extensions: [".ts", ".js", ".json"], extensionAlias: { ".js": [".ts", ".js"] } },
     externals: {
       // Capture the approved plugin resources in the worker. No runtime disk discovery.
-      "@repo/agent-product/resources": "var " + JSON.stringify({ bundled: resources.bundled }),
+      "@repo/agent-product/resources": "var " + JSON.stringify({ shared: resources.shared, local: resources.local }),
       electron: "commonjs electron",
       "node:sqlite": "commonjs node:sqlite",
     },

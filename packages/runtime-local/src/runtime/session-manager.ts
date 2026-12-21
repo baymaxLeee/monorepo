@@ -1,16 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { cp, rm, stat } from "node:fs/promises";
-import { dirname, join, relative } from "node:path";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
-  PluginManager,
   type AgentPluginContext,
   type ResolvedPluginSet,
   type ResolvedTurnPluginSnapshot,
   toPersistedTurnPluginSnapshot,
 } from "@repo/agent-plugins";
+import { PluginManager } from "@repo/agent-product";
 import type { WebSearchInput, WebSearchOutput } from "@repo/platform-client/contracts";
 import type { RemoteMediaRequest, RemoteMediaResult } from "@repo/platform-client/tools";
 import {
@@ -55,15 +55,13 @@ import { within } from "../sandboxing/path";
 import { requireWorkspaceDirectory } from "../workspace-grants";
 import { AppCalls } from "./app-calls";
 import { attachmentDirectory, resolveAttachmentReference, selectedWorkspacePath, storeAttachment } from "./attachments";
-import { LocalBrowserSandbox } from "./browser";
-import { findUserChrome } from "./chrome";
 import { DelegatedStreams } from "./delegated-streams";
-import { MacDesktopHost } from "./desktop";
 import { LocalJournal } from "./journal";
 import { assertLocalProviderConfig, LocalKernelHost, type LocalPreparedCapabilities } from "./local-kernel-host";
 import type { ModelCall } from "./local-model";
-import { browser, desktop, resolveLocalPlugins } from "./local-plugins";
+import { resolveLocalPlugins } from "./local-plugins";
 import { localMemory } from "./memory";
+import { mountLocalPlugins } from "./plugin-ports";
 import { localRecoverySnapshot } from "./recovery-snapshot";
 import { projectPendingInputs, LocalSessionStore } from "./session-store";
 import { StreamSegmentRegistry, type SegmentHandle } from "./stream-segments";
@@ -831,30 +829,7 @@ export class LocalSessionManager {
             load: (snapshot, context) =>
               this.plugins.load(snapshot, {
                 ...context,
-                extensions: [
-                  desktop.mount(
-                    new MacDesktopHost(
-                      dirname(this.options.fileWorker),
-                      { workspace: sessionSnapshot.workspace, controlDirectories: this.options.controlDirectories },
-                      (permission) => {
-                        this.options.emit({
-                          type: "desktop-permission-required",
-                          sessionId: sessionSnapshot.id,
-                          permission,
-                        });
-                      },
-                    ),
-                  ),
-                  browser.mount(
-                    new LocalBrowserSandbox({
-                      binary: join(dirname(this.options.fileWorker), "agent-browser"),
-                      findChrome: findUserChrome,
-                      supervisor: this.options.supervisor,
-                      controlDirectories: this.options.controlDirectories,
-                      workspace: sessionSnapshot.workspace,
-                    }),
-                  ),
-                ],
+                extensions: mountLocalPlugins(snapshot, sessionSnapshot, this.options),
               }),
           },
           delegation: this.delegationPort(sessionSnapshot, storedSession, attemptEpoch),

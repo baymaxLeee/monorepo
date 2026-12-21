@@ -13,7 +13,6 @@ export function desktopTool(
   spec: {
     description: string;
     inputSchema: z.ZodObject;
-    deferred?: boolean;
   },
 ) {
   const schema = spec.inputSchema.strict();
@@ -21,7 +20,6 @@ export function desktopTool(
     name,
     description: spec.description,
     inputSchema: z.toJSONSchema(schema, { target: "draft-7", io: "input" }) as JSONSchema7,
-    deferred: spec.deferred,
     effect: name === "status" ? ("read" as const) : ("unknown" as const),
     async execute(input: Record<string, unknown>, session: DesktopSession, signal: AbortSignal) {
       return session.call(name, commandArguments(name, schema.parse(input)), signal);
@@ -110,11 +108,10 @@ export const surface = z
   .describe("Surface to read instead of the main window, such as an open menu or dialog.");
 
 /** Tools that act on one ref and take only an optional timeout. */
-export function refAction(command: string, description: string, options: { deferred?: boolean } = {}) {
+export function refAction(command: string, description: string) {
   return desktopTool(command.replaceAll("-", "_"), {
     description,
     inputSchema: z.object({ ref, timeoutMs }),
-    deferred: options.deferred,
   });
 }
 
@@ -123,6 +120,5 @@ export function windowAction(command: string, description: string) {
   return desktopTool(command.replaceAll("-", "_"), {
     description,
     inputSchema: z.object({ app, windowId }),
-    deferred: true,
   });
 }

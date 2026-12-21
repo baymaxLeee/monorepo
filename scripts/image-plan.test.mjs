@@ -60,8 +60,8 @@ test("builds only the directly changed backend service", () => {
 test("only deployed runtime consumers affect cloud images", () => {
   for (const source of [
     "packages/runtime-core/src/execution/session/turn.ts",
-    "packages/agent-plugins/src/manager.ts",
-    "packages/agent-product/plugins/browser/skills/i18n-inspect/SKILL.md",
+    "packages/agent-plugins/src/contributions.ts",
+    "packages/agent-plugins/plugins/browser/skills/i18n-inspect/SKILL.md",
   ])
     assert.deepEqual(imagePlan([source]).build, ["runtime"]);
   assert.deepEqual(
@@ -139,4 +139,23 @@ test("quality metadata does not widen a runtime change", () => {
   ]);
   assert.deepEqual(plan.build, ["web"]);
   assert.equal(plan.conservative, false);
+});
+
+test("sandbox browser command and installed version match the shared plugin", () => {
+  const assets = resolve(root, "apps/backend/services/runtime/sandbox-assets/runtime");
+  const pkg = resolve(root, "packages/agent-plugins/plugins/browser");
+  const { command, args } = JSON.parse(readFileSync(resolve(pkg, "mcp.json"), "utf8")).mcpServers.browser;
+  const cli = JSON.parse(readFileSync(resolve(pkg, "plugin.json"), "utf8")).extensions["com.comer"].clis.find(
+    (item) => item.bin === command,
+  );
+  assert.ok(
+    readFileSync(resolve(assets, "Dockerfile"), "utf8")
+      .split(/\s+/)
+      .includes(cli.identifier + "@" + cli.version),
+  );
+  assert.ok(
+    readFileSync(resolve(assets, "browser"), "utf8")
+      .split("\n")
+      .includes("exec /usr/local/bin/" + [command, ...args, "--config", "/tmp/config.json"].join(" ")),
+  );
 });

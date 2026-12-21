@@ -79,19 +79,29 @@ function validateManifest(manifest: AgentPluginManifest, activation: PluginActiv
     manifest.mcpServers.map((server) => server.name),
     "MCP server names",
   );
+  if (
+    activation.endpoints &&
+    (manifest.source !== "bundled" ||
+      Object.keys(activation.endpoints).length !== manifest.mcpServers.length ||
+      manifest.mcpServers.some((server) => !Object.hasOwn(activation.endpoints!, server.name)))
+  ) {
+    throw new Error("Invalid host endpoint bindings: " + manifest.id);
+  }
   for (const server of manifest.mcpServers) {
     if (!SERVER_NAME_PATTERN.test(server.name) || server.tools.length === 0) {
       throw new Error(`agent plugin ${manifest.id} has an invalid MCP server manifest`);
     }
-    const endpoint = new URL(server.url);
-    if (
-      !["http:", "https:"].includes(endpoint.protocol) ||
-      endpoint.username ||
-      endpoint.password ||
-      endpoint.search ||
-      endpoint.hash
-    ) {
-      throw new Error(`agent plugin ${manifest.id} MCP server ${server.name} must use a fixed HTTP endpoint`);
+    for (const url of activation.endpoints ? [server.url, activation.endpoints[server.name]!] : [server.url]) {
+      const endpoint = new URL(url);
+      if (
+        !["http:", "https:"].includes(endpoint.protocol) ||
+        endpoint.username ||
+        endpoint.password ||
+        endpoint.search ||
+        endpoint.hash
+      ) {
+        throw new Error(`agent plugin ${manifest.id} MCP server ${server.name} must use a fixed HTTP endpoint`);
+      }
     }
     unique(
       server.tools.map((tool) => tool.name),
@@ -123,10 +133,7 @@ function validateManifest(manifest: AgentPluginManifest, activation: PluginActiv
   validateBindings(manifest.mcpServers, activation);
 }
 
-export function validateResolvedSnapshot(snapshot: ResolvedTurnPluginSnapshot): void {
-  if (snapshot.schemaVersion !== 1 || !snapshot.snapshotId || !DIGEST_PATTERN.test(snapshot.snapshotDigest)) {
-    throw new Error("resolved plugin snapshot has an invalid identity");
-  }
+export function validateSelection(snapshot: Pick<ResolvedTurnPluginSnapshot, "plugins">) {
   const pluginIds = snapshot.plugins.map((plugin) => plugin.manifest.id);
   unique(pluginIds, "plugin identities");
   const serverOwners = new Map<string, string>();
@@ -140,6 +147,13 @@ export function validateResolvedSnapshot(snapshot: ResolvedTurnPluginSnapshot): 
       serverOwners.set(server.name, resolved.manifest.id);
     }
   }
+  return { pluginIds, serverOwners };
+}
+
+export function validateGrants(
+  snapshot: ResolvedTurnPluginSnapshot,
+  { pluginIds, serverOwners }: ReturnType<typeof validateSelection>,
+) {
   unique(
     snapshot.connectionGrants.map((grant) => `${grant.pluginId}\u0000${grant.serverName}`),
     "MCP connection grants",

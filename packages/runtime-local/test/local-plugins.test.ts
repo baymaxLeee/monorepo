@@ -1,8 +1,9 @@
-import { PluginManager, toPersistedTurnPluginSnapshot, validateResolvedSnapshot } from "@repo/agent-plugins";
+import { createPluginSnapshot, toPersistedTurnPluginSnapshot, validateResolvedSnapshot } from "@repo/agent-plugins";
+import { assertBrowserContract, loadTestPlugins } from "@repo/agent-product/testing";
 import { expect, it, vi } from "vitest";
 
 import { LocalBrowserSandbox } from "../src/runtime/browser";
-import { browser, desktop, defaultLocalPlugins, resolveLocalPlugins } from "../src/runtime/local-plugins";
+import { localCatalog, defaultLocalPlugins, resolveLocalPlugins } from "../src/runtime/local-plugins";
 import { sessionCommand } from "../src/session-commands";
 
 const signal = new AbortController().signal;
@@ -21,15 +22,17 @@ it("registers browser tools and the inspection skill offline, without reading us
       controlDirectories: [],
     });
     const start = vi.spyOn(sandbox, "start");
-    const set = await new PluginManager().load(snapshot, {
-      signal,
-      extensions: [browser.mount(sandbox), desktop.mount({ start, publishScreenshot: vi.fn() })],
+    const extensions = localCatalog.mount(snapshot, {
+      browser: sandbox,
+      desktop: { start, publishScreenshot: vi.fn() },
     });
+    await assertBrowserContract(snapshot, { signal, extensions });
+    const set = await loadTestPlugins(snapshot, { signal, extensions });
     try {
-      expect(set.manifests).toHaveLength(90);
+      expect(set.manifests).toHaveLength(91);
       const program = set.manifests.find((tool) => tool.name === "browser__code_mode");
       expect(program?.policy).toMatchObject({ effect: "unknown", pluginApprovalKey: { session: false } });
-      expect(program?.exposure).toBe("direct");
+      expect(program?.exposure).toBe("deferred");
       const mac = set.manifests.filter((tool) => tool.name.startsWith("desktop__"));
       expect(mac).toHaveLength(45);
       expect(mac.find((m) => m.name === "desktop__sequence")?.policy.pluginApprovalKey?.session).toBe(false);
@@ -70,18 +73,25 @@ it("registers browser tools and the inspection skill offline, without reading us
 
 it("refuses releases without a matching compiled extension", async () => {
   const snapshot = await defaultLocalPlugins(signal);
-  await expect(new PluginManager().load(snapshot, { signal })).rejects.toThrow(/Missing or changed/);
+  await expect(loadTestPlugins(snapshot, { signal })).rejects.toThrow(/Missing or changed/);
 });
 
 it("keeps the frozen release on resume and rejects a changed release", async () => {
   const snapshot = await defaultLocalPlugins(signal);
   const frozen = toPersistedTurnPluginSnapshot(snapshot);
   expect(await resolveLocalPlugins(frozen, defaultLocalPlugins, signal)).toEqual(snapshot);
-  const empty = await resolveLocalPlugins({ ...frozen, plugins: [] }, defaultLocalPlugins, signal);
+  await expect(resolveLocalPlugins({ ...frozen, plugins: [] }, defaultLocalPlugins, signal)).rejects.toThrow("digest");
+  const empty = await resolveLocalPlugins(
+    toPersistedTurnPluginSnapshot(createPluginSnapshot([])),
+    defaultLocalPlugins,
+    signal,
+  );
   expect(empty.plugins).toEqual([]);
   const changed = structuredClone(frozen);
   changed.plugins[0].manifest.version = "different";
-  await expect(resolveLocalPlugins(changed, defaultLocalPlugins, signal)).rejects.toThrow("已变更");
+  await expect(resolveLocalPlugins(changed, defaultLocalPlugins, signal)).rejects.toThrow("digest");
+  const other = createPluginSnapshot(changed.plugins);
+  await expect(resolveLocalPlugins(other, defaultLocalPlugins, signal)).rejects.toThrow("已变更");
 });
 
 it("rejects client-supplied activations even when the list is empty", () => {

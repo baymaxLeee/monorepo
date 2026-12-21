@@ -44,7 +44,7 @@ Studio 通过 `/api/canvas-server` 访问助手。打开时 `GET /projects/{proj
 
 ## Agent MCP surface
 
-Canvas 在 `/mcp` 通过 Go MCP SDK 提供只读 `get_canvas_context`。[画布包](../../packages/agent-product/plugins/canvas)声明工具、必需绑定和使用指南。服务端从已授权会话读取项目和画布，使用独立的 `CANVAS_MCP_GRANT_KEY` 密封授权。每次调用核对 Runtime 身份、Turn 执行证明与密封授权，重新检查项目权限。Canvas 服务端还使用 `KNOWLEDGE_MCP_GRANT_KEY` 签发知识库授权。Worker 无需这两项密钥。见 [Agent plugin ADR](../ADR/agent-plugins.md)。
+Canvas 在 `/mcp` 通过 Go MCP SDK 提供只读 `get_canvas_context`。[画布包](../../packages/agent-plugins/plugins/canvas)声明工具、必需绑定和使用指南。服务端从已授权会话读取项目和画布，使用独立的 `CANVAS_MCP_GRANT_KEY` 密封授权。每次调用核对 Runtime 身份、Turn 执行证明与密封授权，重新检查项目权限。Canvas 服务端还使用 `KNOWLEDGE_MCP_GRANT_KEY` 签发知识库授权。Worker 无需这两项密钥。见 [Agent plugin ADR](../ADR/agent-plugins.md)。
 
 ## 媒体链路
 

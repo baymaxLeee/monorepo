@@ -65,6 +65,8 @@ export interface AgentToolManifest {
   name: string;
   tool?: ToolSet[string];
   exposure: ToolExposure;
+  /** Limit deferred tool discovery to the active Turn instead of the full conversation. */
+  discoveryScope?: "turn";
   policy: AgentToolPolicy;
   planning: AgentToolPlanning;
   availability: ToolAvailability;

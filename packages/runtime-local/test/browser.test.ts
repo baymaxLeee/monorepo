@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { PluginManager } from "@repo/agent-plugins";
+import { loadTestPlugins } from "@repo/agent-product/testing";
 import { expect, it } from "vitest";
 
 import { LocalBrowserSandbox } from "../src/runtime/browser";
@@ -177,18 +177,18 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
       headless: true,
     });
     const lifetime = new AbortController();
-    const plugins = await new PluginManager().load(await defaultLocalPlugins(lifetime.signal), {
+    const plugins = await loadTestPlugins(await defaultLocalPlugins(lifetime.signal), {
       signal: lifetime.signal,
       extensions: [
-        browser.mount(sandbox),
-        desktop.mount({
+        browser.mount(() => sandbox),
+        desktop.mount(() => ({
           async publishScreenshot() {
             throw new Error("Unexpected Mac screenshot");
           },
           async start() {
             throw new Error("Unexpected Mac operation");
           },
-        }),
+        })),
       ],
     });
     const progress: unknown[] = [];

@@ -64,14 +64,19 @@ for (const timing of ["while sampling", "after parking"] as const) {
         }
         assert.equal(url.pathname, "/v1/responses");
         samples.push(String(init?.body));
-        const first = samples.length === 1;
+        const first = samples.length === 3;
         if (first && timing === "while sampling") await changeMode();
         const response = { id: "resp_" + samples.length, created_at: 1700000000, model: provider.model };
-        const call = { type: "function_call", id: "fc_1", call_id: "open", name: "browser__open" };
-        const args = JSON.stringify({ url: "https://example.test/" });
+        const [name, params, callId] = [
+          ["load_plugin", { id: "browser@builtin" }, "activate"],
+          ["tool_search", { query: "browser__open" }, "discover"],
+          ["browser__open", { url: "https://example.test/" }, "open"],
+        ][Math.min(2, samples.length - 1)]!;
+        const call = { type: "function_call", id: "fc_" + samples.length, call_id: callId, name };
+        const args = JSON.stringify(params);
         const events = [
           { type: "response.created", response },
-          ...(first
+          ...(samples.length <= 3
             ? [
                 {
                   type: "response.output_item.added",
@@ -138,17 +143,23 @@ for (const timing of ["while sampling", "after parking"] as const) {
         ["withdrawn"],
       );
       assert.equal(view.calls.open?.outcome, "rejected");
-      assert.deepEqual(Object.keys(view.attempts), []);
-      assert.deepEqual(Object.keys(view.effects), []);
+      assert.deepEqual(
+        Object.values(view.attempts).map((row) => row.callId),
+        ["activate", "discover"],
+      );
+      assert.deepEqual(
+        Object.values(view.effects).map((row) => row.callId),
+        ["activate", "discover"],
+      );
       assert.deepEqual(
         Object.values(view.modelRuns).map((row) => row.settingsRevision),
-        [1, 2],
+        [1, 1, 1, 2],
       );
-      assert.equal(samples.length, 2);
+      assert.equal(samples.length, 4);
       assert.equal(renewals, timing === "after parking" ? 1 : 0);
       assert.match(samples[0]!, /ask-for-approval/);
-      assert.match(samples[1]!, /full-access/);
-      assert.match(samples[1]!, /The execution policy changed before approval/);
+      assert.match(samples[3]!, /full-access/);
+      assert.match(samples[3]!, /The execution policy changed before approval/);
       const reply = (await sessions.listMessages(id)).at(-1);
       assert.equal(reply?.status, "ok");
       assert.ok(reply.content.parts.some((part) => part.type === "text" && part.text === "continued"));

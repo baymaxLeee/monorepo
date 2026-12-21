@@ -3,24 +3,25 @@ import test from "node:test";
 
 import {
   definePlugin,
-  PluginManager,
   resolveTurnPluginSnapshot,
   toPersistedTurnPluginSnapshot,
   createPluginSnapshot,
 } from "@repo/agent-plugins";
 import resources from "@repo/agent-product/resources";
+import { loadTestPlugins } from "@repo/agent-product/testing";
 import { browserExtension } from "@repo/browser";
 import { fixture } from "@repo/browser/testing";
 import { buildAgentToolRouter, emptySessionView } from "@repo/runtime-core";
 import { ModelCatalog } from "@repo/runtime-core/testing";
 
+import { PluginManager } from "./plugin-manager.js";
 import { browser } from "./plugins.js";
 
 test("editing an inspection changes its package revision, never browser tools or approvals", async () => {
   const next = definePlugin(
     {
-      ...resources.bundled.browser,
-      skills: resources.bundled.browser.skills!.map((skill) => ({
+      ...resources.shared.browser.source,
+      skills: resources.shared.browser.source.skills!.map((skill) => ({
         ...skill,
         body: skill.body + "\\nReview all labels.",
       })),
@@ -37,11 +38,13 @@ test("editing an inspection changes its package revision, never browser tools or
   const f = await fixture();
   await using scope = f.resources;
   async function catalog(plugin: typeof browser) {
-    const loaded = await new PluginManager().load(createPluginSnapshot([plugin]), {
-      extensions: [plugin.mount(f.sandbox)],
+    const loaded = await loadTestPlugins(createPluginSnapshot([plugin]), {
+      extensions: [plugin.mount(() => f.sandbox)],
     });
     scope.defer(loaded.dispose);
-    const model = new ModelCatalog(buildAgentToolRouter(loaded.manifests));
+    const model = new ModelCatalog(
+      buildAgentToolRouter(loaded.manifests.filter((tool) => tool.name !== "load_plugin")),
+    );
     return {
       tools: loaded.manifests.map(({ name, policy }) => [name, policy.pluginApprovalKey]),
       digest: (await model.project(emptySessionView())).digest,
@@ -52,5 +55,30 @@ test("editing an inspection changes its package revision, never browser tools or
   assert.doesNotMatch(
     JSON.stringify([browserExtension.instructions, browserExtension.tools]),
     /i18n-inspect|漏翻|Language settings English|each confirmed issue/iu,
+  );
+});
+
+test("first load pins a private copy of nested schemas and validates the frozen digest", async (t) => {
+  const raw = structuredClone(resources.cloud.knowledge!.source);
+  const server = raw.mcpServers![0]!;
+  assert.equal(server.transport, "streamable-http");
+  const plugin = definePlugin(raw);
+  const grant = { pluginId: plugin.manifest.id, serverName: server.name, headers: {} };
+  const snapshot = createPluginSnapshot([plugin], [grant]);
+  const original = structuredClone(snapshot);
+  Object.assign(server.tools[0]!.inputSchema, { title: "changed by caller" });
+  Object.assign(server.tools[0]!.policy, { effect: "write" });
+  assert.deepEqual(snapshot, original);
+  const first = await resolveTurnPluginSnapshot(null, async () => snapshot);
+  const context = { extensions: [plugin.mount()] };
+  const loaded = await new PluginManager().load(first, context);
+  t.after(loaded.dispose);
+  assert.ok(Object.isFrozen(first.plugins[0]!.manifest.mcpServers[0]!.tools[0]!.inputSchema));
+  assert.ok(Object.isFrozen(plugin.manifest.mcpServers[0]!.tools[0]!.policy));
+  const invalid = { ...snapshot, snapshotDigest: "sha256:" + "0".repeat(64) };
+  await assert.rejects(new PluginManager().load(invalid, context), /digest/);
+  await assert.rejects(
+    resolveTurnPluginSnapshot(null, async () => invalid),
+    /digest/,
   );
 });

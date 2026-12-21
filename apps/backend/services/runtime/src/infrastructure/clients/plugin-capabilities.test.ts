@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { PluginManager, resolveTurnPluginSnapshot, toPersistedTurnPluginSnapshot } from "@repo/agent-plugins";
-import { browser } from "@repo/agent-product";
+import { resolveTurnPluginSnapshot, toPersistedTurnPluginSnapshot } from "@repo/agent-plugins";
+import { assertBrowserContract, loadTestPlugins } from "@repo/agent-product/testing";
 
 import { resourceGrantsSchema } from "../../application/capability.js";
 import { createCloudPlugins } from "./plugin-capabilities.js";
@@ -24,22 +24,19 @@ test("cloud loads the tool and skill from each authorized package together", asy
     [canvasLease, { knowledge, canvas }, ["knowledge", "canvas"]],
   ] as const) {
     const snapshot = host.authorizeTurn(resources, token, token.sessionId);
-    const loaded = await new PluginManager().load(snapshot, {
-      extensions: [
-        ...host.extensions,
-        browser.mount({
-          start: async () => {
-            throw new Error("browser must stay idle");
-          },
-          publishScreenshot: async () => {
-            throw new Error("no screenshot");
-          },
-          uploadFiles: async () => {
-            throw new Error("no upload");
-          },
-        }),
-      ],
+    const extensions = host.mount(snapshot, {
+      start: async () => {
+        throw new Error("browser must stay idle");
+      },
+      publishScreenshot: async () => {
+        throw new Error("no screenshot");
+      },
+      uploadFiles: async () => {
+        throw new Error("no upload");
+      },
     });
+    await assertBrowserContract(snapshot, { extensions });
+    const loaded = await loadTestPlugins(snapshot, { extensions });
     try {
       const tools = loaded.manifests.map((item) => item.name);
       for (const [name, skill, tool] of [
@@ -53,10 +50,10 @@ test("cloud loads the tool and skill from each authorized package together", asy
           enabled,
         );
         if (enabled) {
-          const plugin = host.extensions.find((item) => item.manifest.id === name + "@builtin")!;
+          const plugin = extensions.find((item) => item.manifest.id === name + "@builtin")!;
           assert.ok(plugin.loadBody(skill)?.includes("mcp__" + name + "__" + tool));
           assert.equal(
-            plugin.manifest.mcpServers[0]?.url,
+            snapshot.plugins.find((p) => p.manifest.id === plugin.manifest.id)?.activation.endpoints?.[name],
             "http://localhost:" + (name === "knowledge" ? "8010" : "8012") + "/mcp",
           );
         }
