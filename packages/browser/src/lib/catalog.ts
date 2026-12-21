@@ -5,6 +5,7 @@ import { AGENT_BROWSER_SANDBOX_VERSION } from "@agent-browser/sandbox";
 import catalog from "@agent-browser/sandbox/mcp-tools.json" with { type: "json" };
 import type { JSONSchema7 } from "@ai-sdk/provider";
 
+import { afterOpen } from "../instructions.js";
 import type { BrowserSession, BrowserToolContext, ContentBoundary } from "./browser.js";
 import { DEFAULT_CONDITION_MS, timeout } from "./condition.js";
 import { interact, scroll } from "./interaction.js";
@@ -143,7 +144,11 @@ export function catalogTool(name: string, options: CatalogToolOptions = {}) {
     },
     invoke,
     deferred: !DIRECT.has(name),
-    toModelOutput: (output: unknown) => pageContent(output),
+    toModelOutput(output: unknown) {
+      const page = pageContent(output);
+      if (!opening || !output || typeof output !== "object" || !("observation" in output)) return page;
+      return { ...page, value: page.value + "\n" + afterOpen };
+    },
   };
 }
 

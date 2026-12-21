@@ -68,5 +68,23 @@ export function collectEvidence(messages: UIMessage[]) {
     const image = publishedImage.safeParse(part.data);
     if (image.success) images.push(image.data.workspace_path);
   }
-  return { calls, images, report: images.length ? report.trim() : "" };
+  const programs = calls.filter((call) => call.name === prefix + "code_mode");
+  const settingsCheckedInOneProgram = programs.some(({ steps }) => {
+    const open = steps.indexOf("click");
+    const select = steps.indexOf("select", open + 1);
+    return (
+      open >= 0 &&
+      select > open &&
+      steps
+        .slice(select + 1)
+        .some((name) => ["inspect_view", "snapshot", "wait_for_view", "read_elements"].includes(name))
+    );
+  });
+  return {
+    calls,
+    images,
+    report: images.length ? report.trim() : "",
+    programCalls: programs.length,
+    settingsCheckedInOneProgram,
+  };
 }

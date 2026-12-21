@@ -247,6 +247,7 @@ void test("cloud mounts the same bundled browser tools and reads the inspection 
     assert.equal(screenshot?.policy.uiKind, "artifact");
     assert.equal(screenshot?.policy.effect, "add");
     const program = tools.find((tool) => tool.name === "browser__code_mode");
+    assert.match(String(catalog.tools.browser__code_mode?.description), /tools\.inspect_view\(input\?: .*waitForLang/u);
     assert.equal(program?.policy.effect, "unknown");
     assert.equal(program?.policy.pluginApprovalKey?.session, false);
     assert.equal(program?.policy.callableByCodeMode, undefined);

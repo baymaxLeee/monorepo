@@ -128,7 +128,7 @@ async function inspect(url: URL) {
       });
       continue;
     }
-    const { report, images, calls } = collectEvidence(session.messages);
+    const { report, images, calls, programCalls, settingsCheckedInOneProgram } = collectEvidence(session.messages);
     for (const call of calls) {
       if (call.name === "browser__code_mode") console.log(call.name, call.state, call.steps.join(" → "));
     }
@@ -137,10 +137,14 @@ async function inspect(url: URL) {
       model: session.model,
       status: session.status,
       ms: elapsed(),
+      programCalls,
+      ...(!external && { settingsCheckedInOneProgram }),
       actions,
       calls,
       screenshots: images.length,
     };
+    console.log("Browser programs:", programCalls);
+    if (!external) console.log("Settings checked in one program:", settingsCheckedInOneProgram);
     await writeFile(join(output, "run.json"), JSON.stringify(stats, null, 2) + "\n");
     const summary = report.replaceAll(url.origin, external ? "[QA]" : "[local]");
     await writeFile(join(output, "report.md"), summary + "\n");

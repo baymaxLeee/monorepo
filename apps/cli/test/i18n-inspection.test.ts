@@ -121,3 +121,30 @@ it("attributes only completed program actions to the host's step list, never to 
   expect(evidence.calls.map((call) => call.steps)).toEqual([[], ["select", "snapshot"]]);
   expect(evidence.images).toHaveLength(0);
 });
+
+it("distinguishes opening the panel, switching and checking in one program from separate observations", () => {
+  const inspect = (...programs: string[][]) =>
+    collectEvidence([
+      {
+        id: "turn",
+        role: "assistant",
+        parts: programs.map((steps, i) => ({
+          type: "dynamic-tool" as const,
+          toolName: browser + "code_mode",
+          toolCallId: String(i),
+          state: "output-available" as const,
+          input: {},
+          output: { status: "completed", data: { steps } },
+        })),
+      },
+    ]);
+  expect(inspect(["click", "inspect_view"], ["select", "inspect_view"])).toMatchObject({
+    programCalls: 2,
+    settingsCheckedInOneProgram: false,
+  });
+  expect(inspect(["click", "inspect_view", "select"])).toMatchObject({ settingsCheckedInOneProgram: false });
+  expect(inspect(["locate", "click", "inspect_view", "select", "inspect_view"])).toMatchObject({
+    programCalls: 1,
+    settingsCheckedInOneProgram: true,
+  });
+});

@@ -22,6 +22,8 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
     const phases = ["等待控件出现", "等待控件启用", "等待遮挡消失", "等待内容更新"];
     const gates = phases.map(() => Promise.withResolvers<void>());
     const saved = Promise.withResolvers<void>();
+    const language = Promise.withResolvers<void>();
+    let switches = 0;
     let submissions = 0;
     const server = createServer((req, res) => {
       if (req.url?.startsWith("/phase/")) {
@@ -51,6 +53,28 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
             line.textContent = await (await fetch("/save",{method:"POST"})).text();
           };
           </script>`);
+        return;
+      }
+      if (req.url === "/language") {
+        switches++;
+        void language.promise.then(() => res.end("ja-JP"));
+        return;
+      }
+      if (req.url === "/preferences") {
+        res.end(`<!doctype html><html lang="en"><meta charset="UTF-8">
+          <button onclick="this.remove(); document.querySelector('section').hidden=false">Settings</button>
+          <section hidden>
+            <button onclick="this.remove(); document.querySelector('label').hidden=false">Language settings English</button>
+            <label hidden><input type="radio" onchange="switchLanguage()">日本語</label>
+          </section>
+          <script>
+          async function switchLanguage() {
+            document.querySelector("section").remove();
+            const lang = await (await fetch("/language")).text();
+            document.documentElement.lang = lang;
+            document.body.innerHTML = "<h1>設定</h1>" + "<button>Unrelated</button>".repeat(80);
+          }
+          </script></html>`);
         return;
       }
       if (req.url === "/inspection") {
@@ -364,6 +388,17 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
         call("code_mode", { js: 'await Promise.all([tools.get_title(),tools.get_text({selector:"#status"})])' }),
       ).rejects.toThrow(/failed/i);
       expect((await call("get_text", { selector: "#status" })).text).toBe("Saved 1");
+      await call("open", { url: url + "preferences" });
+      const skill = await plugins.skills.find((s) => s.name === "i18n-inspect")?.loadBody?.();
+      const js = /```js\n([\s\S]*?)\n```/u.exec(skill ?? "")?.[1];
+      expect(js).toBeTruthy();
+      const switched = await call("code_mode", { js }, (message) => {
+        if (message === "等待内容更新") language.resolve();
+      });
+      expect(switches).toBe(1);
+      expect(switched.steps).toEqual(["locate", "click", "locate", "click", "locate", "click", "inspect_view"]);
+      expect(switched.result).toMatchObject({ lang: "ja-JP", headings: [{ name: "設定" }] });
+      expect(JSON.stringify(switched.result)).not.toContain("Unrelated");
       await call("open", { url: url + "inspection" });
       const audit = await call("code_mode", {
         js: `const viewport=await tools.set_viewport({width:390,height:844});

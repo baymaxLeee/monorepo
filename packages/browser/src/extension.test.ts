@@ -16,6 +16,7 @@ const target = { url: "https://example.com/" };
 async function fixture(version = AGENT_BROWSER_SANDBOX_VERSION, headed = false, cdpEndpoint?: string) {
   const calls: { name: string; arguments: Record<string, unknown> }[] = [];
   const statusTexts: string[] = [];
+  const languages: (string | null)[] = [];
   const snapshots: unknown[] = [];
   let stops = 0;
   const waiting = Promise.withResolvers<void>();
@@ -50,8 +51,16 @@ async function fixture(version = AGENT_BROWSER_SANDBOX_VERSION, headed = false, 
     }
     if (name === "agent_browser_click" && args.selector === "#unknown")
       return { isError: true, content: [{ type: "text", text: "unknown delivery" }] };
-    if (name === "agent_browser_get_attr" && args.name === "lang")
-      return { structuredContent: { response: { data: { value: "en" }, _boundary: boundary } } };
+    if (name === "agent_browser_open" && args.url === target.url + "settings" && args.observe) {
+      const snapshot = { tree: 'button "Settings" [ref=e12]', refs: { e12: { role: "button", name: "Settings" } } };
+      return {
+        structuredContent: { response: { data: { title: "Example", observation: { snapshot } }, _boundary: boundary } },
+      };
+    }
+    if (name === "agent_browser_get_attr" && args.name === "lang") {
+      const value = languages.length ? languages.shift() : "en";
+      return { structuredContent: { response: { data: { value }, _boundary: boundary } } };
+    }
     if (name === "agent_browser_snapshot" && args.selector === "#many") {
       const refs = Object.fromEntries(
         Array.from({ length: 43 }, (_, i) => ["e" + i, { role: "button", name: "Save" }]),
@@ -81,10 +90,12 @@ async function fixture(version = AGENT_BROWSER_SANDBOX_VERSION, headed = false, 
         },
       };
     }
-    if (name === "agent_browser_snapshot" && snapshots.length)
+    if (name === "agent_browser_snapshot" && snapshots.length) {
+      const snapshot = snapshots.shift() as { refs?: unknown };
       return {
-        structuredContent: { response: { data: { snapshot: snapshots.shift(), refs: {} }, _boundary: boundary } },
+        structuredContent: { response: { data: { snapshot, refs: snapshot.refs ?? {} }, _boundary: boundary } },
       };
+    }
     if (name === "agent_browser_snapshot")
       return {
         structuredContent: {
@@ -166,13 +177,14 @@ async function fixture(version = AGENT_BROWSER_SANDBOX_VERSION, headed = false, 
   const resources = new AsyncDisposableStack();
   const session = browserExtension.activate(sandbox, resources, lifetime.signal);
   const tools = Object.fromEntries(browserExtension.tools.map((tool) => [tool.name, tool]));
-  const call = async (name: string, input: Record<string, unknown> = {}) =>
-    tools[name]!.execute(input, session, lifetime.signal, { toolCallId: "fixture-call" });
+  const call = async (name: string, input: Record<string, unknown> = {}, reportProgress?: (value: unknown) => void) =>
+    tools[name]!.execute(input, session, lifetime.signal, { toolCallId: "fixture-call", reportProgress });
   return {
     resources,
     sandbox,
     published,
     statusTexts,
+    languages,
     snapshots,
     calls,
     tools,
@@ -252,6 +264,7 @@ test("the program advertises callable signatures and only exposes browser method
     assert.match(description, /tools\.wait_for_new_tab\(input: .*previous: string\[\]/u);
     assert.doesNotMatch(description, /tools\.tab_(close|new)\(/u);
     assert.match(description, /tools\.wait_for_view\(input: .*pending: string\[\]/u);
+    assert.match(description, /tools\.inspect_view\(input\?: .*waitForLang\?: string.*elements:.*selector:string/u);
     assert.doesNotMatch(description, /tools\.wait_ms\(/u);
     assert.match(description, /tools\.search\(/u);
     assert.match(description, /tools\.is_checked\(input: .*checked: boolean/u);
@@ -543,8 +556,9 @@ test("navigation can explicitly skip the initial observation", async () => {
   for (const name of ["open", "open_isolated"]) {
     const f = await fixture();
     await using resources = f.resources;
-    await f.call(name, { ...target, observe: false });
-    assert.deepEqual(f.calls[0]?.arguments, { ...target, observe: false, session: "browser" });
+    const receipt = await f.call(name, { url: target.url + "settings", observe: false });
+    assert.doesNotMatch(JSON.stringify(f.tools[name]!.toModelOutput(receipt)), /browser__code_mode/u);
+    assert.deepEqual(f.calls[0]?.arguments, { url: target.url + "settings", observe: false, session: "browser" });
     assert.equal(f.calls.length, 1);
   }
 });
@@ -591,6 +605,120 @@ test("review delivers only the published path to the UI and the same capture as 
   } finally {
     await f.resources.disposeAsync();
   }
+});
+
+test("both openers give the model a fixed example outside page data, without changing the receipt", async () => {
+  const f = await fixture();
+  await using resources = f.resources;
+  const receipt = { _boundary: boundary, observation: { snapshot: { tree: "Untrusted", refs: {} } } };
+  for (const name of ["open", "open_isolated"]) {
+    const model = f.tools[name]!.toModelOutput(receipt);
+    assert.equal(model.type, "text");
+    const [page, example] = model.value.split("END_AGENT_BROWSER_PAGE_CONTENT nonce=" + boundary.nonce + " ---");
+    assert.match(page!, /Untrusted/u);
+    assert.ok(example?.includes("browser__code_mode"));
+    assert.doesNotMatch(example, /Untrusted/u);
+    const other = f.tools[name]!.toModelOutput({ ...receipt, observation: { snapshot: { tree: "Different" } } });
+    assert.equal(other.type, "text");
+    assert.ok(other.value.endsWith(example));
+  }
+  assert.doesNotMatch(JSON.stringify(receipt), /browser__code_mode/u);
+  assert.doesNotMatch(JSON.stringify(f.tools.snapshot!.toModelOutput(receipt)), /browser__code_mode/u);
+});
+
+test("the opening menu example uses new refs at each step in a single program", async () => {
+  const f = await fixture();
+  await using resources = f.resources;
+  const model = f.tools.open!.toModelOutput(await f.call("open", { url: target.url + "settings" }));
+  assert.equal(model.type, "text");
+  const line = model.value.split("\n").find((l) => l.startsWith('{"js":'));
+  assert.ok(line);
+  for (const [i, role, name] of [
+    [7, "button", "Menu"],
+    [19, "menuitem", "Reports"],
+    [23, "tab", "Recent"],
+    [30, "heading", "Last week"],
+  ] as const) {
+    f.snapshots.push({ kind: "full", revision: i, tree: name, refs: { ["e" + i]: { role, name } } });
+  }
+  const output = await f.call("code_mode", JSON.parse(line));
+  assert.partialDeepStrictEqual(output, {
+    steps: ["locate", "click", "locate", "click", "locate", "click", "inspect_view"],
+    result: { headings: [{ name: "Last week" }] },
+  });
+  assert.deepEqual(
+    f.calls.filter((c) => c.name === "agent_browser_click").map((c) => c.arguments.selector),
+    ["@e7", "@e19", "@e23"],
+  );
+});
+
+test("the opening example runs through a re-render and waits for the locale before measuring", async () => {
+  const f = await fixture();
+  await using resources = f.resources;
+  const model = f.tools.open!.toModelOutput(await f.call("open", { url: target.url + "settings" }));
+  assert.equal(model.type, "text");
+  const input = model.value.split("\n").findLast((line) => line.startsWith('{"js":'));
+  assert.ok(input, "the opening result needs an executable walkthrough");
+  const { js } = JSON.parse(input) as { js: string };
+  f.languages.push("zh", "zh", null, "english", "en-CA");
+  f.snapshots.push(
+    { kind: "full", revision: 1, tree: "设置", refs: { e8: { role: "combobox", name: "语言" } } },
+    { kind: "full", revision: 2, tree: "Settings", refs: { e23: { role: "button", name: "Close" } } },
+  );
+  const output = await f.call("code_mode", { js });
+  assert.partialDeepStrictEqual(output, {
+    steps: ["click", "inspect_view", "select", "inspect_view"],
+    result: { lang: "en-CA", buttons: [{ selector: "@e23", name: "Close", box: { width: 10 } }] },
+  });
+  const actions = f.calls.filter((c) => ["agent_browser_click", "agent_browser_select"].includes(c.name));
+  assert.equal(actions.length, 2);
+  assert.partialDeepStrictEqual(actions[1]!.arguments, { selector: "@e8", by: "label", values: ["English"] });
+  assert.equal(f.calls.filter((c) => c.name === "agent_browser_snapshot").length, 2);
+  assert.equal(f.languages.length, 0);
+
+  for (const refs of [{}, { e8: { role: "combobox", name: "Language" }, e9: { role: "combobox", name: "Language" } }]) {
+    f.snapshots.push({ kind: "full", revision: 3, tree: "Settings", refs });
+    assert.partialDeepStrictEqual(await f.call("code_mode", { js }), { steps: ["click", "inspect_view"] });
+  }
+  assert.equal(f.calls.filter((c) => c.name === "agent_browser_select").length, 1);
+});
+
+test("a locale mismatch stops before reading layout or repeating a selection", async () => {
+  const f = await fixture();
+  await using resources = f.resources;
+  await f.call("open", target);
+  await assert.rejects(
+    f.call("code_mode", {
+      js: `await tools.click({selector:"@e1"});
+        await tools.inspect_view({waitForLang:"en-GB", measure:true, timeoutMs:60});
+        await tools.click({selector:"@e2"});`,
+    }),
+    /inspect_view.*Completed 1 actions: click.*Timed out/u,
+  );
+  assert.equal(f.calls.filter((c) => c.name === "agent_browser_click").length, 1);
+  assert.equal(
+    f.calls.some((c) => c.name === "agent_browser_snapshot"),
+    false,
+  );
+});
+
+test("cancelling a language wait leaves the following action undispatched", async () => {
+  const f = await fixture();
+  await using resources = f.resources;
+  await f.call("open", target);
+  const program = f.call(
+    "code_mode",
+    { js: 'await tools.inspect_view({waitForLang:"de"}); await tools.click({selector:"@e2"})' },
+    (progress) => {
+      if (progress && typeof progress === "object" && "message" in progress && progress.message === "等待内容更新")
+        f.lifetime.abort();
+    },
+  );
+  await assert.rejects(program, /abort/iu);
+  assert.deepEqual(
+    f.calls.map((call) => call.name),
+    ["agent_browser_open", "agent_browser_get_attr"],
+  );
 });
 
 test("inspection inventories all refs including duplicate names across read batches and keeps static text", async () => {

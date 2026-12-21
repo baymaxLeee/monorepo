@@ -70,7 +70,19 @@ function guidance(cause: unknown) {
       return "Use (await tools.is_visible({selector})).visible or (await tools.is_checked({selector})).checked.";
     return "Use the methods listed by browser__code_mode or look up a signature with tools.search({query}).";
   }
-  return "Use an async function body and await each browser method in order.";
+  return "Await each browser method in order. Use tools.locate for known controls or filter (await tools.inspect_view()).elements. Check for exactly one match before using its selector.";
+}
+
+function stepGuidance(cause: unknown, action: Action & { signature: string }) {
+  if (cause instanceof ConditionError) return cause.message;
+  if (cause instanceof z.ZodError) return "Expected " + action.signature + ".";
+  if (action.name.startsWith("wait_for_"))
+    return "Read a fresh snapshot. Do not repeat the action or wait for guessed content.";
+  if (action.name === "snapshot" || action.name === "inspect_view")
+    return "Check the current view without a selector. For a known region that appears later use tools.wait_for_selector before a scoped read.";
+  if ("selector" in (action.inputSchema.properties ?? {}))
+    return "Use a fresh snapshot ref or verify a CSS selector with tools.get_count. For checkboxes use tools.check or tools.uncheck. For covered inputs inspect the visible label.";
+  return "";
 }
 
 function failure(cause: unknown, steps: readonly string[], message: string, hint: string) {
@@ -119,12 +131,15 @@ export function codeMode(actions: readonly [Action, string?][]) {
     deferred: false,
     approval: "once" as const,
     description: [
-      "Run ONE async js body through the next decision, including verification. Await each tools method in order. Return one JSON value. Failures stop the program even in try/catch. No Promise.all, DOM, eval, fetch, timers, imports or filesystem.",
-      'For a form, substitute actual refs and values from the task and open. await tools.fill({selector:"@e1",text:"example"}); await tools.check({selector:"@e2"}); await tools.click({selector:"@e3"}); return (await tools.wait_for_view({pending:["Saving"]})).snapshot;',
-      "wait_for_view returns a compact snapshot with static text and fresh refs once pending phrases are absent. If the status selector is known, wait_for_change compares exact texts. Verify outcomes, including failures. Never repeat a submission. Default condition timeoutMs is " +
+      "Use one js body through verification. If the next control is hidden until a click, include the click, lookup and guarded action together. Return early on ambiguity, unexpected state, a new permission or a required screenshot.",
+      'For known menu paths chain exact observed names: await tools.click(await tools.locate({role:"button",name:"Account"})); await tools.click(await tools.locate({role:"menuitem",name:"Settings"}));',
+      'For an authorized form: await tools.fill({selector:"@e1",text:"example"}); await tools.check({selector:"@e2"}); await tools.click({selector:"@e3"}); return (await tools.wait_for_view({pending:["Saving"]})).snapshot;',
+      "Await in order. One JSON return. Failures stop the program even in try/catch. No Promise.all, DOM, eval, fetch, timers, imports or filesystem.",
+      "inspect_view includes static text and fresh elements. On large pages scope with selector or filter inside js. measure:true already reads boxes and layout CSS (hyphenated keys) for ALL refs in scope. When html.lang tracks the locale, waitForLang waits for that tag or a subtag (fr matches fr-CA). Verify visible copy too.",
+      "wait_for_view returns static text and fresh refs as soon as pending phrases are absent, even on the first read. For a known status selector wait_for_change compares exact texts. Verify outcomes, including failures. Never repeat a submission. Default condition timeoutMs is " +
         DEFAULT_CONDITION_MS +
         ".",
-      "Selectors wait for a unique ready target. Use fresh refs or CSS verified with get_count. For re-rendered controls use await tools.click(await tools.locate({role:'button',name:'Save'})). Double-click editable text itself. Set checkboxes with check/uncheck. For custom toggles use the visible label and verify is_checked.",
+      'Selectors wait for a unique ready target. Use fresh refs or CSS verified with get_count. For a native dropdown use tools.select({selector,by:"label",values:[label]}) directly without clicking options. Double-click editable text itself. Set checkboxes with check/uncheck. For custom toggles use the visible label and verify is_checked.',
       "Use read_elements once for independent checks. Use value for inputs and checked for checkboxes. Absent or ambiguous targets yield null. For absence use get_count. After a change, use one scoped snapshot over per-row calls. The text is .snapshot. For repeated checks use full:true once then delta:true in the same scope. Only full views have refs.",
       "For a delayed tab use const {tabs}=await tools.tab_list(); await tools.click({selector}); const child=await tools.wait_for_new_tab({previous:tabs.map(t=>t.tabId)}); return {child,view:(await tools.snapshot()).snapshot}; Switch back via tools.tab_switch with the original tabId and take a fresh snapshot.",
       ...available.filter((action) => action.core).map((action) => action.signature),
@@ -135,7 +150,12 @@ export function codeMode(actions: readonly [Action, string?][]) {
     inputSchema: {
       type: "object",
       properties: {
-        js: { type: "string", minLength: 1, description: "Async function body with await and return." },
+        js: {
+          type: "string",
+          minLength: 1,
+          description:
+            "One async body. Include the next actions even if their refs are unknown: click, inspect_view, guard the match, act, verify. Return only useful evidence.",
+        },
         demonstrate: {
           type: "boolean",
           description:
@@ -230,16 +250,7 @@ export function codeMode(actions: readonly [Action, string?][]) {
                 return data;
               };
               pending = run().catch((cause: unknown) => {
-                const hint =
-                  cause instanceof ConditionError
-                    ? cause.message
-                    : cause instanceof z.ZodError
-                      ? "Expected " + action.signature + "."
-                      : action.name.startsWith("wait_for_")
-                        ? "Read a fresh snapshot. Do not repeat the action or wait for guessed content."
-                        : "selector" in (action.inputSchema.properties ?? {})
-                          ? "Use a fresh snapshot ref or verify a CSS selector with tools.get_count. For checkboxes use tools.check or tools.uncheck. For covered inputs inspect the visible label."
-                          : "";
+                const hint = stepGuidance(cause, action);
                 const error = failure(cause, steps, `Browser step ${steps.length + 1} (${action.name}) failed.`, hint);
                 end.abort(error);
                 throw error;

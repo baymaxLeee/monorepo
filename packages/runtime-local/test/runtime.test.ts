@@ -1398,6 +1398,9 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     await f.runtime.send(f.sessionSnapshot.id, user("inspect the page"), randomUUID());
     expect((await done(f.runtime, f.sessionSnapshot.id)).status).toBe("idle");
     expect(JSON.stringify(requests[0]?.options.prompt)).toContain("browser@builtin:i18n-inspect");
+    expect(requests[0]?.options.tools?.find((t) => t.name === "browser__code_mode")).toMatchObject({
+      description: expect.stringMatching(/tools\.inspect_view\(input\?: .*waitForLang/u),
+    });
     for (const { options } of requests) {
       const tools = options.tools?.map((t) => t.name);
       expect(tools).toContain("browser__code_mode");
