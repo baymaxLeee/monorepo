@@ -21,6 +21,20 @@ export {
   type WebSearchInput,
   type WebSearchOutput,
 } from "@repo/platform-client/contracts";
+export const CODE_MODE_WEB_BATCH_EXAMPLE = `const searches = await Promise.all([
+  tools.web_search({ query: "first focused query", max_results: 5 }),
+  tools.web_search({ query: "second focused query", max_results: 5 }),
+]);
+const urls = [...new Set(searches.flatMap(result =>
+  result.status === "completed" ? result.data.results.map(item => item.url) : []
+))].slice(0, 8);
+const pages = await Promise.all(urls.map(url => tools.web_fetch({ url })));
+return pages.flatMap(result =>
+  result.status === "completed" && result.data.type === "document"
+    ? [{ url: result.data.finalUrl, title: result.data.title, excerpt: result.data.content.slice(0, 500) }]
+    : []
+);`;
+
 type WebFetchError = { type: "error"; errorCode: string; message: string; statusCode?: number };
 
 export function webFetchIssue(result: WebFetchError): ToolIssue {

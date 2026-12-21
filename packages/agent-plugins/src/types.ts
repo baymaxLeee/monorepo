@@ -1,9 +1,16 @@
 import type { JSONSchema7 } from "@ai-sdk/provider";
-import type { SessionView, AgentToolManifest, AgentToolPlanning, AgentToolPolicy } from "@repo/runtime-core";
+import type {
+  SkillSource,
+  SkillSourceEntry,
+  SkillListing,
+  SessionView,
+  AgentToolManifest,
+  AgentToolPlanning,
+  AgentToolPolicy,
+} from "@repo/runtime-core";
 
 import type { MountedExtension } from "./extension.js";
 import type { PluginPackage } from "./package.js";
-import type { SkillSource, SkillSourceEntry, SkillListing } from "./skills.js";
 
 /** Non-secret host authorization. Credentials and tool policy never enter this shape. */
 export interface PluginActivation {

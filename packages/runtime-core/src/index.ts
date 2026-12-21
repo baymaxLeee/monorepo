@@ -1,3 +1,13 @@
+export { createPlanningToolManifests } from "./tools/interaction/plan.js";
+export { createCodeModeManifest } from "./tools/research/code-mode.js";
+export { createPluginDiscovery, type PluginListing } from "./tools/discovery/load-plugin.js";
+export {
+  createSkillCatalog,
+  type SkillListing,
+  type SkillFileResource,
+  type SkillSource,
+  type SkillSourceEntry,
+} from "./tools/discovery/load-skill.js";
 export {
   MemoryDocumentConflictError,
   type MemoryDocument,

@@ -1,11 +1,12 @@
 import { renderMemory } from "../../memory/context.js";
 import type { MemoryContext } from "../../memory/provider.js";
 import { canonicalDigest } from "../../protocol/canonical.js";
+import type { SkillListing } from "../../tools/discovery/load-skill.js";
 import { renderExecutionEnvironment, type ExecutionEnvironment } from "../environment.js";
 import { AUTHORITY_POLICY } from "./authority-policy.js";
 import { INSTRUCTION_SECTION_TAGS } from "./section-tags.js";
 import type { TurnInstructionSnapshot } from "./types.js";
-import { xmlSection } from "./xml.js";
+import { escapeXmlText, xmlSection } from "./xml.js";
 
 export interface InstructionRecoveryBoundary {
   readonly snapshot: { readonly execution: { readonly instructions: TurnInstructionSnapshot | null } };
@@ -13,6 +14,8 @@ export interface InstructionRecoveryBoundary {
 }
 
 interface TurnInstructionInput {
+  readonly skills?: readonly SkillListing[];
+  readonly activatedSkill?: { name: string; body: string } | null;
   readonly memory?: MemoryContext | null;
   /** Trusted product policy is frozen once. Rebuild contributed context from authorized sources on recovery. */
   readonly policy?: string;
@@ -24,6 +27,15 @@ interface TurnInstructions {
   readonly snapshot: TurnInstructionSnapshot;
   readonly text: string;
   withEnvironment(environment: ExecutionEnvironment): TurnInstructions;
+}
+
+function renderSkills(skills: readonly SkillListing[]): string | null {
+  if (!skills.length) return null;
+  const body = [
+    "Skills available for on-demand loading. Load relevant skills one at a time and combine their guidance when the task spans multiple capabilities.",
+    ...skills.map((skill) => `- ${escapeXmlText(skill.name)}: ${escapeXmlText(skill.description)}`),
+  ].join("\n");
+  return xmlSection(INSTRUCTION_SECTION_TAGS.availableSkills, body);
 }
 
 function renderTemporalEnvironment(now: Date): string {
@@ -62,6 +74,12 @@ export function prepareTurnInstructions(
     "<agent_instructions>",
     snapshot.policy,
     ...(input.context ?? []),
+    renderSkills(input.skills ?? []),
+    input.activatedSkill
+      ? xmlSection(INSTRUCTION_SECTION_TAGS.activatedSkill, escapeXmlText(input.activatedSkill.body), {
+          name: input.activatedSkill.name,
+        })
+      : null,
     renderMemory(input.memory ?? null),
     snapshot.temporalEnvironment,
   ]

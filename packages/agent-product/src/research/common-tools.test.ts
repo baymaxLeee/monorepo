@@ -3,11 +3,10 @@ import { promises as dns } from "node:dns";
 import test from "node:test";
 
 import { experimental_getToolCaller as getToolCaller } from "@ai-sdk/provider-utils";
-import { isToolOutcome } from "@repo/runtime-core";
+import { createCodeModeManifest, isToolOutcome } from "@repo/runtime-core";
 import type { Tool, ToolExecutionOptions } from "ai";
 
-import { createCodeModeManifest } from "./code-mode.js";
-import { createWebFetchManifest, createWebSearchManifest, webFetchIssue } from "./web.js";
+import { CODE_MODE_WEB_BATCH_EXAMPLE, createWebFetchManifest, createWebSearchManifest, webFetchIssue } from "./web.js";
 
 function executable(definition: Tool<unknown, unknown> | undefined) {
   assert.ok(definition?.execute);
@@ -109,7 +108,7 @@ test("Code Mode executes isolated ECMAScript and preserves its SDK caller", asyn
 
 test("common web tools describe routing and the QuickJS boundary", async () => {
   await using resources = new AsyncDisposableStack();
-  const code = createCodeModeManifest().tool;
+  const code = createCodeModeManifest([CODE_MODE_WEB_BATCH_EXAMPLE]).tool;
   const fetch = createWebFetchManifest(resources).tool;
   const search = createWebSearchManifest(async (input) => ({ query: input.query, untrusted: true, results: [] })).tool;
   assert.match(staticDescription(code), /two or more independent/i);

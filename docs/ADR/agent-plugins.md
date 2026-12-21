@@ -10,8 +10,8 @@
 
 | 位置 | 职责 | 边界 |
 | --- | --- | --- |
-| [runtime-core](../../packages/runtime-core/src) | Turn、模型、调用、审批、挂起与恢复、[长期记忆](long-term-memory.md) | 接收工具及其策略，不读取产品清单 |
-| [agent-plugins](../../packages/agent-plugins/src) | 持有插件包，校验声明，提供技能、MCP、受管 CLI 和原生工具适配 | 不决定产品授权或构建目标 |
+| [runtime-core](../../packages/runtime-core/src) | Turn、模型、调用与审批、挂起与恢复、[长期记忆](long-term-memory.md)、[插件发现](../../packages/runtime-core/src/tools/discovery/load-plugin.ts)和[技能加载](../../packages/runtime-core/src/tools/discovery/load-skill.ts) | 仅消费公开索引和读取端口，不读取产品清单 |
+| [agent-plugins](../../packages/agent-plugins/src) | 持有插件包，校验声明，提供技能资源、MCP、受管 CLI 和原生工具适配 | 不决定产品授权或构建目标 |
 | [agent-product](../../packages/agent-product/src/catalog.ts) | 默认工具与指令、[注册](../../packages/agent-product/resources.cjs)、[选择与挂载](../../packages/agent-product/src/plugins.ts)、激活和回收 | 不签发凭据，不访问服务配置或本机权限 |
 | [Chat 和 Canvas 宿主](../../apps/backend/libs/inner-api-go/sessionhost/capabilities.go) | 校验成员和资源权限，签发按服务隔离的短期授权 | 不能下发清单、工具策略、地址、命令或请求头 |
 | [云端执行宿主](../../apps/backend/services/runtime/src/infrastructure/clients/plugin-capabilities.ts) | 绑定固定服务地址和本次执行凭据，为获授权的包创建快照 | 连接授权只留在内存，不写入持久层或模型上下文 |

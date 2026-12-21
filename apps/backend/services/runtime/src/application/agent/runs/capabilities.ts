@@ -1,5 +1,4 @@
-import type { SkillFileResource } from "@repo/agent-plugins";
-import type { MemoryContext } from "@repo/runtime-core";
+import type { SkillFileResource, MemoryContext } from "@repo/runtime-core";
 
 import type { ResourceGrants, ToolGrant } from "../../capability.js";
 

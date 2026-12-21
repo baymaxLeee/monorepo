@@ -4,13 +4,14 @@ import {
   type MemoryBinding,
   type AgentToolManifest,
   createAgentToolManifests,
+  createPlanningToolManifests,
+  createCodeModeManifest,
   type AgentToolPort,
 } from "@repo/runtime-core";
 import type { FlexibleSchema } from "ai";
 
-import { createPlanningToolManifests } from "./plan.js";
-import { createCodeModeManifest } from "./research/code-mode.js";
 import {
+  CODE_MODE_WEB_BATCH_EXAMPLE,
   createWebFetchManifest,
   createWebSearchManifest,
   type WebSearchInput,
@@ -43,7 +44,7 @@ export function createProductTools<CONTEXT extends Record<string, unknown> = Rec
   const manifests = [
     webSearchManifest,
     webFetchManifest,
-    createCodeModeManifest(),
+    createCodeModeManifest([CODE_MODE_WEB_BATCH_EXAMPLE]),
     ...createPlanningToolManifests(),
     ...createAgentToolManifests({
       port: delegation,

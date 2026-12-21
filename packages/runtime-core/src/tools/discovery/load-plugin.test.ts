@@ -1,0 +1,52 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { emptySessionView } from "../../protocol/session-projection/index.js";
+import { toolOutcomeData } from "../core/outcome.js";
+import { createPluginDiscovery } from "./load-plugin.js";
+
+test("only a committed activation on the selected Turn can expand the issuing catalog", async () => {
+  const controller = new AbortController();
+  const pkg = {
+    id: "sample",
+    description: "Review notes",
+    digest: "v1",
+    instructions: "Detailed instructions",
+    tools: ["inspect"],
+    skills: [{ name: "review", description: "Review" }],
+  };
+  const discovery = createPluginDiscovery([pkg], controller.signal);
+  const loader = discovery.manifests[0]!.tool!;
+  assert.match(String(loader.description), /Review notes/);
+  assert.doesNotMatch(String(loader.description), /Detailed instructions/);
+  const run = (id: string) => loader.execute!({ id } as never, { toolCallId: id, messages: [], context: undefined });
+  assert.match(JSON.stringify(await run("unknown")), /PLUGIN_NOT_AVAILABLE/);
+  const output = await run(pkg.id);
+  assert.partialDeepStrictEqual(toolOutcomeData(output), {
+    id: pkg.id,
+    digest: pkg.digest,
+    skills: pkg.skills,
+    tools: pkg.tools,
+  });
+  const view = emptySessionView();
+  const call = {
+    owner: { turnId: "one" },
+    capability: { name: "load_plugin" },
+    outcome: "completed",
+    closedAt: 2,
+    output,
+  };
+  const state = {
+    ...view,
+    session: { ...view.session, latestTurnId: "two" },
+    calls: { load: call },
+  } as unknown as typeof view;
+  assert.deepEqual([...discovery.selected(state, 3)], []);
+  const branch = { ...state, selection: { turnId: "one" } };
+  assert.deepEqual([...discovery.selected(branch, 2)], []);
+  assert.deepEqual([...discovery.selected(branch, 3)], [pkg.id]);
+  const changed = createPluginDiscovery([{ ...pkg, digest: "v2" }], controller.signal);
+  assert.throws(() => changed.selected(branch, 3), /Mismatched/);
+  assert.throws(() => createPluginDiscovery([pkg, pkg], controller.signal), /Duplicate/);
+  assert.deepEqual(createPluginDiscovery([], controller.signal).manifests, []);
+});

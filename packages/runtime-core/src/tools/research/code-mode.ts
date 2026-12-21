@@ -1,29 +1,16 @@
 import { experimental_codeModeTool as codeModeTool } from "@ai-sdk/code-mode";
-import { defineAgentTool, transformToolPreservingCaller } from "@repo/runtime-core";
 import type { ToolSet } from "ai";
+
+import { defineAgentTool, transformToolPreservingCaller } from "../core/manifest.js";
 
 const CODE_MODE_WALL_CLOCK_LIMIT_MS = 2_147_483_647;
 
 const CODE_MODE_GUIDANCE = [
-  "Use Code Mode for two or more independent public searches or fetches, or when intermediate results need programmatic deduplication, filtering, joining, or reduction before reaching the model.",
-  "For one focused query call web_search directly; for one known URL call web_fetch directly.",
+  "Use Code Mode for two or more independent read-only tool calls, or when intermediate results need programmatic deduplication, filtering, joining, or reduction before reaching the model.",
+  "For a single result, call the relevant tool directly.",
   "The isolated QuickJS runtime supports ordinary ECMAScript, Promise, JSON, and regular expressions, but URL, fetch, process, require, module, Buffer, filesystem, WebCrypto, eval, and dynamic Function are not available.",
   "Use only tools from the latest capability catalog for network access, await every tool call, use Promise.all for independent calls, and return compact JSON-serializable results instead of complete source documents.",
 ].join(" ");
-
-const CODE_MODE_WEB_BATCH_EXAMPLE = `const searches = await Promise.all([
-  tools.web_search({ query: "first focused query", max_results: 5 }),
-  tools.web_search({ query: "second focused query", max_results: 5 }),
-]);
-const urls = [...new Set(searches.flatMap(result =>
-  result.status === "completed" ? result.data.results.map(item => item.url) : []
-))].slice(0, 8);
-const pages = await Promise.all(urls.map(url => tools.web_fetch({ url })));
-return pages.flatMap(result =>
-  result.status === "completed" && result.data.type === "document"
-    ? [{ url: result.data.finalUrl, title: result.data.title, excerpt: result.data.content.slice(0, 500) }]
-    : []
-);`;
 
 const UNAVAILABLE_GLOBALS = new Set([
   "Buffer",
@@ -89,7 +76,7 @@ export function codeModeFailure(error: unknown): unknown {
   return recovery ? new CodeModeGuidanceError(code, `${error.message} ${recovery}`, details) : error;
 }
 
-export function createAgentCodeModeTool(): ToolSet[string] {
+function createAgentCodeModeTool(examples: readonly string[]): ToolSet[string] {
   const base = codeModeTool({
     toolDiscovery: "description",
     executionPolicy: { timeoutMs: CODE_MODE_WALL_CLOCK_LIMIT_MS },
@@ -104,7 +91,7 @@ export function createAgentCodeModeTool(): ToolSet[string] {
     return {
       ...candidate,
       description: `${candidate.description ?? ""}\n\n${CODE_MODE_GUIDANCE}`,
-      inputExamples: [...(candidate.inputExamples ?? []), { input: { js: CODE_MODE_WEB_BATCH_EXAMPLE } }],
+      inputExamples: [...(candidate.inputExamples ?? []), ...examples.map((js) => ({ input: { js } }))],
       ...(execute
         ? {
             execute: async (input: unknown, options: { abortSignal?: AbortSignal }) => {
@@ -121,10 +108,10 @@ export function createAgentCodeModeTool(): ToolSet[string] {
   });
 }
 
-export function createCodeModeManifest() {
+export function createCodeModeManifest(examples: readonly string[] = []) {
   return defineAgentTool(
     "code_mode",
-    createAgentCodeModeTool(),
+    createAgentCodeModeTool(examples),
     {
       capability: "search",
       codeModeCaller: true,
@@ -133,7 +120,7 @@ export function createCodeModeManifest() {
       execution: "inline",
     },
     {
-      summary: "Use JavaScript to search and fetch public sources concurrently, then filter or combine results.",
+      summary: "Use JavaScript to call eligible read tools concurrently, then filter or combine results.",
       constraints: ["Only explicitly eligible read tools are callable from generated code."],
     },
   );

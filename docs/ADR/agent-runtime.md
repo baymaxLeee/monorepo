@@ -41,7 +41,7 @@ Workflow 只承载 detached durable Job 或工具内部可查询的长任务，�
 - host-neutral instruction、stream 和 UIMessage 投影；
 - Cloud/Desktop 共用的恢复分类和协议不变量。
 
-[插件层](../../packages/agent-plugins/src/index.ts)持有包、技能和执行适配器，依赖内核公开的工具和会话契约。[产品层](../../packages/agent-product/src/index.ts)组装默认工具、身份与交付策略，统一管理插件选择、按需激活和释放。浏览器与桌面各有独立的通用操作和执行端口。依赖方向由[分层测试](../../scripts/repository.test.mjs)约束。
+[插件层](../../packages/agent-plugins/src/index.ts)持有包、技能资源和执行适配器，依赖内核公开的工具和会话契约。[产品层](../../packages/agent-product/src/index.ts)组装默认工具、身份与交付策略，统一管理插件选择、按需激活和释放。浏览器与桌面各有独立的通用操作和执行端口。依赖方向由[分层测试](../../scripts/repository.test.mjs)约束。
 
 内核不拥有 PostgreSQL、SQLite、Electron API、容器、Seatbelt、Storage、Admin/AI Gateway 查询或产品 tenant。宿主只注入真实能力：
 
@@ -125,7 +125,7 @@ canonical journal 与 bounded model projection 分离。每次 ModelRun 从权�
 3. 工作区技能索引、显式选择的技能及所属[插件指令](agent-plugins.md)、记忆、Turn 开始日期与执行环境；
 4. journal 投影、附件、当前 Turn 输入与必要的 compaction replacement。
 
-两个宿主调用同一个 [prepareProductInstructions](../../packages/agent-product/src/instructions/policy.ts) 生成产品策略和已授权内容。[prepareTurnInstructions](../../packages/runtime-core/src/context/instructions/turn.ts) 追加授权约束、长期记忆、日期与执行环境，并冻结系统指令。模型配置只提供绑定与能力。宿主和 worker 不拼接指令。新 Turn 在 `snapshot.execution.instructions` 中冻结内置策略、角色和日期。同一 Turn 切换设置时，下一次采样只替换执行环境段，已签发的 Call 继续使用签发时的权限。
+两个宿主调用同一个 [prepareProductInstructions](../../packages/agent-product/src/instructions/policy.ts) 生成产品策略和已授权内容。[prepareTurnInstructions](../../packages/runtime-core/src/context/instructions/turn.ts) 渲染技能索引和显式选中的技能，追加授权约束、长期记忆、日期与执行环境，并冻结系统指令。模型配置只提供绑定与能力。宿主和 worker 不拼接指令。新 Turn 在 `snapshot.execution.instructions` 中冻结内置策略、角色和日期。同一 Turn 切换设置时，下一次采样只替换执行环境段，已签发的 Call 继续使用签发时的权限。
 
 恢复完整边界时，共享内核用冻结段和重新核准的技能、记忆与执行环境重建指令。缺少快照或完整指令摘要不符就拒绝恢复。[恢复测试](../../packages/agent-product/src/instructions/policy.test.ts)覆盖这两种失败和日期冻结。模型绑定由宿主独立校验。
 
@@ -168,6 +168,8 @@ canonical journal 与 bounded model projection 分离。每次 ModelRun 从权�
 [跨会话长期记忆](long-term-memory.md)由宿主绑定访问范围。内核在 Turn 开始时注入常用偏好和主题目录，直接注册记忆工具和维护提示，模型按需读取正文，通过工具维护文档。记忆与会话历史、压缩检查点各有独立的生命周期。
 
 ## 工具 catalog 与暴露
+
+通用工具的协议、执行规则与回执归内核。内核按获准的[插件简介](../../packages/runtime-core/src/tools/discovery/load-plugin.ts)提供 `load_plugin`，通过[技能读取端口](../../packages/runtime-core/src/tools/discovery/load-skill.ts)提供 `load_skill` 和 `read_skill_file`。独立技能无需插件管理器。产品提供策略与资源索引，具体插件负责内容和操作。[规划](../../packages/runtime-core/src/tools/interaction/plan.ts)与 [Code Mode](../../packages/runtime-core/src/tools/research/code-mode.ts)同样由内核定义。Code Mode 只允许调用显式标记的只读工具，网页批处理示例由[产品层](../../packages/agent-product/src/research/web.ts)提供。
 
 [产品目录](../../packages/agent-product/src/catalog.ts)合并默认工具、宿主端口与已选插件贡献。`load_plugin` 的成功回执决定本轮可搜索的工具和可加载的技能。内核按签发位置还原调用当时的目录。暴露策略在声明处指定，内核统一查重、冻结和投影。一个工具只有一份共享 name、schema、description、policy、planning metadata、UI metadata 和 terminal outcome。Cloud/Desktop 分别注入 implementation port，不能复制近似 manifest。
 

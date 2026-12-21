@@ -12,7 +12,8 @@
 ## 宿主接入
 
 - 云端和本地经 `createSessionRuntime` 注入模型、沙箱、持久化、进程、观测与真实领域能力。内核不引服务源码、数据库、Electron、凭据、配置查询、Storage 或宿主文件系统。仅公开根 API，测试入口限宿主测试。
-- [插件声明、技能和执行适配](../../docs/ADR/agent-plugins.md#插件作者入口)归 `@repo/agent-plugins`，插件选择、生命周期和产品策略归 `@repo/agent-product`。内核按调用签发时的日志位置投影获准工具，不识别具体插件。
+- 内核定义规划、Code Mode、[插件发现](src/tools/discovery/load-plugin.ts)、[技能加载](src/tools/discovery/load-skill.ts)和工具搜索。只接收获准的元数据与读取端口，按调用签发时的日志位置投影工具，不识别具体插件。
+- [插件声明、技能资源和执行适配](../../docs/ADR/agent-plugins.md#插件作者入口)归 `@repo/agent-plugins`。插件注册、宿主授权范围内的选择与生命周期、默认能力组装和产品示例归 `@repo/agent-product`。
 - [长期记忆](../../docs/ADR/long-term-memory.md)的文档、工具、上下文与维护提示归内核。宿主绑定授权范围和存储端口，不经插件目录。
 - [产品工具](../agent-product/src/catalog.ts)共享名称、输入输出、暴露、发现文本、策略、UI 元数据和可见生命周期。重名拒绝，宿主不重列、遗漏或重定义清单。长媒体工具经 `tool_search` 发现后调用。图片接受图片参考，视频接受图、视频和音频参考。共享层只处理句柄与 MIME，供应商限制归实现端。
 - 工具变更联验两端目录与交互。公共生命周期、清单或协议变化跑 `just test shared/runtime-core`、两端宿主测试与构建、`just lint`。

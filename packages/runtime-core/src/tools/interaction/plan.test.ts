@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { planSnapshotSchema, updatePlanArgs, isToolOutcome } from "@repo/runtime-core";
-
+import { planSnapshotSchema, updatePlanArgs } from "../../protocol/generated/chat-ui.js";
+import { isToolOutcome } from "../core/outcome.js";
 import { createPlanningToolManifests } from "./plan.js";
 
 test("update_plan preserves one explicit publication batch per step in the committed outcome", async () => {

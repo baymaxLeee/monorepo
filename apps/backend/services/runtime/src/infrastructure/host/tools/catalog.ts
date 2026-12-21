@@ -1,11 +1,12 @@
-import {
-  type AgentPluginContext,
-  type ResolvedPluginSet,
-  type ResolvedTurnPluginSnapshot,
-  type SkillSource,
-} from "@repo/agent-plugins";
+import { type AgentPluginContext, type ResolvedPluginSet, type ResolvedTurnPluginSnapshot } from "@repo/agent-plugins";
 import { PluginManager, createProductTools } from "@repo/agent-product";
-import type { MemoryBinding, AgentToolManifest, AuthorizationMode, AgentToolPort } from "@repo/runtime-core";
+import type {
+  SkillSource,
+  MemoryBinding,
+  AgentToolManifest,
+  AuthorizationMode,
+  AgentToolPort,
+} from "@repo/runtime-core";
 
 import { delegationToolContextSchema, type DelegationToolContext } from "../../../application/agent/tools/context.js";
 import type { ToolGrant } from "../../../application/capability.js";

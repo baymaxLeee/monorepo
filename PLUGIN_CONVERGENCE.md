@@ -15,7 +15,7 @@
 | 安装 | 启用范围、跟随通道或固定版本、凭据引用 | 官方走查默认跟随稳定版，保留显式停用 |
 | 本轮激活 | 结合安装选择、身份、产品资源、宿主能力和审批规则 | 本机可连接授权 Chrome，云端使用沙箱 |
 
-参考 [OpenAI 插件组成](https://developers.openai.com/plugins/concepts/plugins)与 [Eve 扩展](https://github.com/vercel/eve/blob/main/docs/extensions/index.md)组织内容和执行能力。[Lark CLI](https://github.com/larksuite/cli/blob/v1.0.99/README.zh.md)的一个程序可以服务多份指南。用它的[聚合入口](https://github.com/larksuite/cli/blob/v1.0.99/isolated-skills/lark-suite/SKILL.md)组织跨业务工作流时，把共享规则、日历和任务指南放在同版资源树下，按需读取。现有[加载器](packages/agent-plugins/src/skills.ts)每轮只允许加载一次 Skill，适合先用一个入口加同版参考文件验证。彼此独立的流程可以有多个可发现的入口。无需额外创建 MCP 服务或允许任意命令执行。
+参考 [OpenAI 插件组成](https://developers.openai.com/plugins/concepts/plugins)与 [Eve 扩展](https://github.com/vercel/eve/blob/main/docs/extensions/index.md)组织内容和执行能力。[Lark CLI](https://github.com/larksuite/cli/blob/v1.0.99/README.zh.md)的一个程序可以服务多份指南。用它的[聚合入口](https://github.com/larksuite/cli/blob/v1.0.99/isolated-skills/lark-suite/SKILL.md)组织跨业务工作流时，把共享规则、日历和任务指南放在同版资源树下，按需读取。[内核加载器](packages/runtime-core/src/tools/discovery/load-skill.ts)允许同轮组合多个 Skill，按限定名和修订恢复已加载的指南，按需读取同版参考文件。彼此独立的流程可以有多个可发现的入口。无需额外创建 MCP 服务或允许任意命令执行。
 
 ## 哪些入口需要收敛
 
