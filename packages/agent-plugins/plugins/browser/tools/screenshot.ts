@@ -8,7 +8,7 @@ import type { screenshotImage } from "../lib/screenshot.js";
 
 const capture = catalogTool("screenshot", {
   description:
-    "Publish one screenshot per requested view. Use fullPage for a document or selector for a crop. For requested visual inspection set review:true to include pixels. Never capture secrets. Only link the exact workspace_path returned on success. Never copy or re-upload captures.",
+    "Publish one screenshot per requested view. Use fullPage for a document or selector for a crop. For requested visual inspection set review:true to include pixels. Never capture secrets. Use the returned workspace_path for chat links and Markdown image embeds. Never copy or re-upload captures.",
 });
 
 // The SDK calls toModelOutput on this result before freezing the model receipt.

@@ -2440,7 +2440,9 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
               const context = request.options.prompt.find(
                 (message) => message.role === "user" && JSON.stringify(message.content).includes("published_files"),
               );
-              expect(prompt).toContain("Link each requested deliverable");
+              expect(prompt).toMatch(
+                /link each requested deliverable beside its result using the exact workspace_path/iu,
+              );
               finalContext = context ? JSON.stringify(context.content) : "";
               const links = finalContext.match(/!?\[(?:file|image)\]\(\.\/[^)]+\)/gu);
               return reply(text(links?.join("、")));

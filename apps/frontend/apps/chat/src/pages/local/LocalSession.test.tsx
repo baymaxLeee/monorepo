@@ -85,6 +85,7 @@ vi.mock("@repo/ai-elements/conversation", async (importOriginal) => ({
         <button disabled={!onOpenWorkspaceFile} onClick={() => onOpenWorkspaceFile?.("report.md")}>
           report.md
         </button>
+        <button onClick={() => onOpenWorkspaceFile?.("reports/review.html")}>review.html</button>
         <ChatRuntimeStatus {...runtimeStatus} />
         {composer(null)}
         <button
@@ -700,6 +701,48 @@ test("enables published workspace files in a local session", async () => {
   fireEvent.click(screen.getByRole("button", { name: "report.md" }));
   await waitFor(() =>
     expect(useLocalArtifact.getState().selected).toEqual({ sessionId: f.sessionSnapshot.id, path: "report.md" }),
+  );
+});
+
+test("a later HTML report can use earlier screenshots from this session but not withdrawn or ambiguous files", async () => {
+  const f = fixture();
+  const capture = (name: string, deleted = false) => ({
+    type: "data-file" as const,
+    data: {
+      file_id: name,
+      filename: name,
+      title: name,
+      workspace_path: "screenshots/" + name,
+      media_type: "image/png",
+      etag: "version",
+      updated: false,
+      ...(deleted && { deleted: true as const }),
+    },
+  });
+  f.sessionSnapshot.messages = [
+    {
+      id: "inspection",
+      role: "assistant",
+      parts: [capture("en.png"), capture("zh.png"), capture("old.png"), capture("dup.png")],
+    },
+    { id: "follow-up", role: "user", parts: [{ type: "text", text: "Export HTML" }] },
+    {
+      id: "report",
+      role: "assistant",
+      parts: [capture("old.png", true), capture("dup.png"), { type: "text", text: "[Report](reports/review.html)" }],
+    },
+  ];
+  render(<LocalSession bridge={f.bridge} initial={f.sessionSnapshot} transport={f.transport} />);
+  fireEvent.click(screen.getByRole("button", { name: "review.html" }));
+  await waitFor(() =>
+    expect(useLocalArtifact.getState().selected).toMatchObject({
+      sessionId: f.sessionSnapshot.id,
+      path: "reports/review.html",
+      report: {
+        images: [{ workspace_path: "screenshots/en.png" }, { workspace_path: "screenshots/zh.png" }],
+        blockedPaths: ["screenshots/old.png", "screenshots/dup.png"],
+      },
+    }),
   );
 });
 

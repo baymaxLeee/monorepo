@@ -21,6 +21,7 @@ test("exposes individual actions and points to the shared program runner", async
     const tool = f.tools[name]!;
     if (name === "screenshot") {
       assert.match(tool.description, /workspace_path/u);
+      assert.doesNotMatch(tool.description, /only link/i);
       assert.match(tool.description, /review:true/u);
       assert.doesNotMatch(tool.description, /saved path/u);
     } else if (name === "open_isolated") assert.match(tool.description, /explicitly/u);

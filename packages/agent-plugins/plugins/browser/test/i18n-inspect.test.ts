@@ -5,12 +5,33 @@ import packages from "@repo/agent-plugins/package";
 
 import { fixture } from "./browser-fixture.js";
 
-const inspection = packages.readBuiltin("browser").skills!.find((skill) => skill.name === "i18n-inspect")!.body;
+const skill = packages.readBuiltin("browser").skills!.find((skill) => skill.name === "i18n-inspect")!;
+const inspection = skill.body;
 const target = { url: "https://example.com/" };
-test("inspection reports group evidence by finding and identify the view and locale", () => {
-  assert.match(inspection, /each confirmed issue a short heading/iu);
-  assert.match(inspection, /each issue with the relevant screenshot links.*workspace_path/iu);
-  assert.match(inspection, /label each view and locale/iu);
+test("inspection loads the finding format and only the requested export guide from its package", () => {
+  const files = new Map(skill.files?.map(({ path, content }) => [path, content]));
+  assert.match(inspection, /read_skill_file/u);
+  for (const path of ["references/findings.md", "references/markdown.md", "references/html.md"]) {
+    assert.ok(inspection.includes(path));
+    assert.ok(files.has(path));
+  }
+  assert.doesNotMatch(inspection, /never.*suggest fixes|end each issue with the relevant screenshot links/iu);
+  const finding = files.get("references/findings.md")!;
+  assert.match(finding, /\*\*\[P1\] .+\*\*\n\n问题描述[\s\S]+根因[\s\S]+截图证据[\s\S]+修复建议/u);
+  assert.match(finding, /P0[\s\S]*P1[\s\S]*P2/u);
+  assert.match(finding, /(?<!!)\[[^\]]+\]\(screenshots\/[^)]+\.png\)/u);
+  assert.match(finding, /根因待验证/u);
+  assert.ok(!inspection.includes(finding));
+});
+
+test("file examples embed the same evidence relative to reports/ and use static HTML", () => {
+  const guide = (name: string) => skill.files!.find((file) => file.path === "references/" + name + ".md")!.content;
+  const markdown = guide("markdown");
+  const html = guide("html");
+  const paths = Array.from(markdown.matchAll(/^!\[[^\]]+\]\((\.\.\/screenshots\/[^)]+\.png)\)$/gmu), (m) => m[1]!);
+  assert.equal(new Set(paths).size, 2);
+  for (const path of paths) assert.ok(html.includes('<img src="' + path + '"'));
+  assert.doesNotMatch(html, /<script|onclick=|src="(?:file:|https?:|data:)/iu);
 });
 
 test("the inspection example preserves different dialog labels at the same URL and document language", async () => {

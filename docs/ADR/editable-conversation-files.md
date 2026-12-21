@@ -136,9 +136,9 @@ HTML iframe 预览最近一次保存成功的原文件；源码草稿不自动�
 
 打开 Markdown 或 HTML 报告后，[图片解析器](../../apps/frontend/packages/ai-elements/src/Conversation/lib/report-images.ts)按报告目录解析图片地址。文件面板只接收宿主提供的图片加载函数。两端支持 PNG、JPEG、WebP 和 GIF。
 
-- 两端优先匹配当前消息中路径唯一的已发布图片。报告目录及子目录中的相对图片可以是前几轮截图的改名副本，无需再次发布。绝对路径、隐藏路径和跳出报告目录的引用必须命中发布记录。已撤回或有歧义的路径不能通过相对引用重新打开。
-- 云端用已发布图片的文件 ID 读取。对其余合规的相对引用，[文件面板](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatFileArtifactPanel.tsx)向报告的文件交付接口传入报告版本 `revision_id` 和 `relative_image`。[Runtime](../../apps/backend/services/runtime/src/infrastructure/persistence/session-files.ts)核对当前会话、报告版本和 `/workspace/work/` 下的报告目录，只为仍在工作区且扩展名和媒体类型均受支持的图片签发读取地址。报告版本已变时返回冲突。父会话打开子任务发布的报告并不获得其目录的读取权。见[文件归属与路径测试](../../apps/backend/services/runtime/src/infrastructure/persistence/session-files.integration.test.ts)。
-- [Desktop](../../apps/frontend/apps/chat/src/components/LocalFileArtifactPanel.tsx)通过当前会话已授权的工作区读取图片。
+- 两端按路径匹配已发布图片。报告目录及子目录中的相对图片可以是前几轮截图的改名副本，无需再次发布。绝对路径、隐藏路径和跳出报告目录的引用必须命中发布记录。已撤回或有歧义的路径不能通过相对引用重新打开。
+- 云端用当前消息内唯一匹配的已发布图片文件 ID 读取。对其余合规的相对引用，[文件面板](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatFileArtifactPanel.tsx)向报告的文件交付接口传入报告版本 `revision_id` 和 `relative_image`。[Runtime](../../apps/backend/services/runtime/src/infrastructure/persistence/session-files.ts)核对当前会话、报告版本和 `/workspace/work/` 下的报告目录，只为仍在工作区且扩展名和媒体类型均受支持的图片签发读取地址。报告版本已变时返回冲突。父会话打开子任务发布的报告并不获得其目录的读取权。见[文件归属与路径测试](../../apps/backend/services/runtime/src/infrastructure/persistence/session-files.integration.test.ts)。
+- [Desktop 打开报告](../../apps/frontend/apps/chat/src/pages/local/LocalSession.tsx)时，合并所选消息与当前分支已加载助手消息中的图片发布记录，再通过[当前会话已授权的工作区](../../apps/frontend/apps/chat/src/components/LocalFileArtifactPanel.tsx)按需读取。后续轮次的 `reports/review.html` 可引用上一轮已发布的 `../screenshots/view.png`。路径冲突和撤回优先阻止读取，普通链接不会授予目录访问权。见[跨轮报告测试](../../apps/frontend/apps/chat/src/pages/local/LocalSession.test.tsx)。
 - 每个引用先检查路径再复用图片。Markdown 编辑器保留原始路径。只移动光标时，编辑器为末尾图片补出的空段落不计入草稿修改。解析配图的 HTML 预览用静态沙箱和内容安全策略隔离脚本与外部请求，只有预览副本包含图片数据。授权地址和图像编码不写回源文件。复制报告时保留图片的相对目录结构。见 [Markdown 保存测试](../../apps/frontend/packages/ai-elements/src/Conversation/components/ConversationMarkdownEditor.test.tsx)和 [Desktop 预览测试](../../apps/frontend/apps/chat/src/components/LocalFileArtifactPanel.test.tsx)。
 
 CodeEditor 保存原始文本，不做 JSON parse/stringify 或默认格式化；支持的编码须明确，不能用替换字符静默解码后覆盖原件。Markdown 使用已有 MarkdownEditor，初始化和外部赋值不触发保存；实际编辑才更新草稿。源码回退只依据首次加载的原文判断，不随输入或保存响应自动切换编辑器。编辑器支持的下划线 `<u>` 保持富文本编辑，包括保存后重新打开；其他原始 HTML 使用源码回退以免解析丢失标签。用户可显式切换源码。保真测试覆盖代码围栏、链接和表格。

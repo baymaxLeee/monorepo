@@ -1,6 +1,8 @@
 import { getToolName, isToolUIPart, type UIMessage } from "ai";
 import { z } from "zod";
 
+import { Marked } from "#tui";
+
 import { field } from "../../src/core/tools/tool-result.ts";
 
 const prefix = "browser__";
@@ -73,6 +75,11 @@ export function collectEvidence(messages: UIMessage[]) {
     if (image.success) images.push(image.data.workspace_path);
   }
   const programs = calls.filter((call) => call.browserProgram);
+  const markdown = new Marked();
+  const embeddedPaths = new Set<string>();
+  markdown.walkTokens(markdown.lexer(report), (token) => {
+    if (token.type === "image") embeddedPaths.add(token.href.replace(/^\.\//u, ""));
+  });
   const settingsCheckedInOneProgram = programs.some(({ steps }) => {
     const open = steps.indexOf("click");
     const select = steps.indexOf("select", open + 1);
@@ -87,6 +94,7 @@ export function collectEvidence(messages: UIMessage[]) {
   return {
     calls,
     images,
+    embedded: images.length > 0 && images.every((path) => embeddedPaths.has(path)),
     report: images.length ? report.trim() : "",
     programCalls: programs.length,
     settingsCheckedInOneProgram,

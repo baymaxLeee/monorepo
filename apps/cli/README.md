@@ -167,9 +167,17 @@ CLI、Desktop 和云端使用同一个[浏览器扩展](../../packages/agent-plu
 
 视觉走查时，截图会交给支持图片的模型复核。纯文本模型只能根据文字和测量结果判断，无法核实的画布文字或截断需对照截图。普通截图默认只把工作区路径交给模型。
 
-截图会保存在当前工作区的 `screenshots/` 目录。最终回复会在相关结论处引用截图。终端在轮次结束后列出已发布的文件路径。纯文本输出和复制保留回复原文，`--json` 另含文件记录。写报告时按文件所在目录引用，例如在 `reports/check.md` 里将 Markdown 图片路径写成 `../screenshots/view.png`，同目录的 HTML 用 `<img src="../screenshots/view.png" alt="检查结果">`。请使用工具实际返回的文件名。移动报告时一起保留图片目录。
+截图会保存在当前工作区的 `screenshots/` 目录。巡检回复按 P0 到 P2 排列确认问题，逐项给出描述、根因、截图链接和修复建议。缺乏实测依据的根因标为待验证。终端在轮次结束后列出已发布的文件路径。纯文本输出和复制保留回复原文，`--json` 另含文件记录。写报告时按文件所在目录引用。请使用工具实际返回的文件名。移动报告时一起保留图片目录。
 
-请在操作前核对目标和授权范围。读取页面和截图可能把业务数据写入会话，避免截取敏感内容。Desktop 和 Chat 在回复中提供可点击的截图，打开同一回复中的 Markdown 和 HTML 报告也能查看配图。云端使用沙箱内的无头浏览器，目标须符合出口策略且从沙箱可达，当前没有远程登录窗口。
+例如，在 `reports/check.md` 里用图片语法内嵌截图，普通链接无法显示图片。
+
+```markdown
+![检查结果](../screenshots/view.png)
+```
+
+同目录的 HTML 用 `<img src="../screenshots/view.png" alt="检查结果">`。
+
+请在操作前核对目标和授权范围。读取页面和截图可能把业务数据写入会话，避免截取敏感内容。Desktop 和 Chat 在回复中提供可点击的截图，打开同一回复中的 Markdown 和 HTML 报告也能查看配图。Desktop 还支持引用当前会话分支已加载的历史回复中唯一发布的图片。云端使用沙箱内的无头浏览器，目标须符合出口策略且从沙箱可达，当前没有远程登录窗口。
 
 ## 操作本机 Mac
 
@@ -193,7 +201,7 @@ CLI、Desktop 和云端使用同一个[浏览器扩展](../../packages/agent-plu
 just i18n-demo deepseek preview
 ```
 
-[示例程序](examples/i18n/run.mts)明确要求隔离测试，首轮直接用 `browser__open_isolated` 打开测试页。[示例审批](examples/i18n/inspection.ts)只允许从这个入口打开指定网址。终端打印的 `Evidence` 目录就是巡检工作区，保留 `report.md`、`screenshots/` 和 `run.json`。退出成功只表示完成了取证和报告流程，需人工核对截图、语言和结论。
+[示例程序](examples/i18n/run.mts)明确要求隔离测试，首轮直接用 `browser__open_isolated` 打开测试页。[示例审批](examples/i18n/inspection.ts)只允许从这个入口打开指定网址。终端打印的 `Evidence` 目录就是巡检工作区，保留 `report.md`、`screenshots/` 和 `run.json`。示例会检查最终回复中是否内嵌了所有已发布截图，只写普通链接会判为失败。成功后仍需人工核对截图、语言和结论。
 
 - `just i18n-demo deepseek preview` 打开[本地设置页](examples/i18n/settings.html)，页面故意留下两处漏翻和一处截断。打开本地样例后，示例逐项自动批准清单内的浏览器操作，要求至少完成一次多步调用。`Evidence` 目录下 `run.json` 的 `calls[].steps` 只记录成功程序里的浏览器操作。请对照截图核实画布中绘制的文字。把场景换成 `release` 检查修复版，模型名称换成 `kimi` 可比较模型。使用浏览器默认视口。
 - `run.json` 中的 `programCalls` 统计至少执行了一次浏览器操作的成功程序数。对本地样例，`settingsCheckedInOneProgram` 表示同一段成功程序是否依次完成了点击、选择和结果读取。这个指标用来比较模型的操作方式，不判断翻译是否正确，也不影响示例退出状态。

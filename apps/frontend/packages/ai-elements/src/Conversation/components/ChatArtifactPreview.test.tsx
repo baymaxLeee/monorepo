@@ -2,7 +2,12 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useStorageResource } from "../hooks/useStorageResource";
-import { reportImageLoader, reportImages, workspaceReportImageLoader } from "../lib/report-images";
+import {
+  reportImageLoader,
+  reportImages,
+  workspaceReportImageLoader,
+  workspaceReportImages,
+} from "../lib/report-images";
 import { ChatArtifactPreview } from "./ChatArtifactPreview";
 
 vi.mock("../hooks/useStorageResource", () => ({ useStorageResource: vi.fn() }));
@@ -108,6 +113,33 @@ describe("conversation artifact rendering", () => {
 
 const capture = { file_id: "shot", workspace_path: "screenshots/view.png", etag: "1", media_type: "image/png" };
 const image = () => Promise.resolve(new Blob(["png"], { type: "image/png" }));
+
+it("combines local report evidence across turns without authorizing arbitrary siblings or conflicting versions", async () => {
+  const path = "reports/review.html";
+  const data = { ...capture, filename: "view.png", title: "English", updated: false };
+  const baseline = { ...capture, file_id: "baseline", workspace_path: "screenshots/zh.png" };
+  const messages = [{ id: "prior", role: "assistant" as const, parts: [{ type: "data-file" as const, data }] }];
+  const read = vi.fn(image);
+  const report = workspaceReportImages(path, messages, { path, images: [baseline] });
+  const load = workspaceReportImageLoader(path, report, read);
+  render(
+    <ChatArtifactPreview
+      title="Report"
+      filename={path}
+      content={
+        '<img src="../screenshots/view.png"><img src="../screenshots/zh.png"><img src="../screenshots/other.png"><img src="../screenshots/view.png">'
+      }
+      imageLoader={load}
+    />,
+  );
+  const frame = await screen.findByTitle("Report");
+  expect(frame.getAttribute("srcdoc")?.match(/data:image\/png;base64,cG5n/g)).toHaveLength(3);
+  expect(frame.getAttribute("sandbox")).toBe("");
+  expect(read.mock.calls).toEqual([[capture.workspace_path], [baseline.workspace_path]]);
+  const conflict = workspaceReportImages(path, messages, { path, images: [{ ...capture, etag: "2" }] });
+  expect(await workspaceReportImageLoader(path, conflict, read)("../screenshots/view.png")).toBe("");
+  expect(read).toHaveBeenCalledTimes(2);
+});
 
 it("does not reopen a withdrawn or ambiguous image as an unregistered report resource", async () => {
   const path = "reports/report.html";

@@ -72,6 +72,7 @@ test("multi-step turns receive user update instructions", () => {
   assert.match(instructions, /evidence, scope or direction materially changes/i);
   assert.match(instructions, /final response self-contained/i);
   assert.match(instructions, /links to the files and evidence.*progress updates/i);
+  assert.match(instructions, /Markdown files.*!\[alt text\]\(relative\/image\.png\)/u);
   assert.doesNotMatch(instructions, /For inspections|screenshot link directly after/i);
   assert.doesNotMatch(instructions, /web_search|workflow/i);
 });

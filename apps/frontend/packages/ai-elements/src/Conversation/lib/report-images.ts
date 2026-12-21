@@ -1,13 +1,15 @@
-import type { MessageFile, MessageFiles } from "./message-files";
+import type { ChatUIMessage } from "./chat-message";
+import { indexMessageFiles, type MessageFile, type MessageFiles } from "./message-files";
 
 type ReportImage = Pick<MessageFile, "file_id" | "workspace_path" | "etag" | "media_type">;
 export type ReportImages = { path: string; images: ReportImage[]; blockedPaths?: string[] };
 export type ReportImageLoader = (src: string) => Promise<string>;
 
 const raster = /^image\/(?:png|jpeg|webp|gif)$/iu;
+const reportExtension = /\.(?:md|markdown|html?)$/iu;
 
 export function reportImages(path: string, files?: MessageFiles, mediaType = ""): ReportImages | undefined {
-  if (!files || (!/\.(?:md|markdown|html?)$/iu.test(path) && !/^text\/(?:markdown|html)$/iu.test(mediaType))) return;
+  if (!files || (!reportExtension.test(path) && !/^text\/(?:markdown|html)$/iu.test(mediaType))) return;
   const images: ReportImage[] = [];
   const blockedPaths: string[] = [];
   for (const [filePath, file] of files.paths) {
@@ -21,6 +23,30 @@ export function reportImages(path: string, files?: MessageFiles, mediaType = "")
   }
   if (blockedPaths.length) return { path, images, blockedPaths };
   return images.length ? { path, images } : undefined;
+}
+
+// Resolve prior publications only when opening a local report, within the active branch.
+export function workspaceReportImages(path: string, messages: readonly ChatUIMessage[], current?: ReportImages) {
+  if (!reportExtension.test(path)) return current;
+  const files = indexMessageFiles(
+    messages.flatMap((message) =>
+      message.role === "assistant" ? message.parts.filter((part) => part.type === "data-file") : [],
+    ),
+  );
+  const published = reportImages(path, files);
+  if (!current || !published) return current ?? published;
+
+  // The clicked message may be on a separately loaded history page.
+  const blocked = new Set([...(published.blockedPaths ?? []), ...(current.blockedPaths ?? [])]);
+  const images = new Map(published.images.map((image) => [image.workspace_path, image]));
+  for (const image of current.images) {
+    const previous = images.get(image.workspace_path);
+    if (previous && (previous.file_id !== image.file_id || previous.etag !== image.etag))
+      blocked.add(image.workspace_path);
+    images.set(image.workspace_path, image);
+  }
+  for (const key of blocked) images.delete(key);
+  return { path, images: [...images.values()], ...(blocked.size && { blockedPaths: [...blocked] }) };
 }
 
 // Resolve against the document directory, never against the host origin or a signed URL.

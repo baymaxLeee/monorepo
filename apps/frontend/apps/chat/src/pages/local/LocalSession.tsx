@@ -16,6 +16,7 @@ import {
 } from "@repo/ai-elements/conversation";
 import type { ChatTranscriptHandle } from "@repo/ai-elements/conversation/components/ChatTranscript";
 import { useIdempotentSubmission } from "@repo/ai-elements/conversation/hooks/useIdempotentSubmission";
+import { workspaceReportImages } from "@repo/ai-elements/conversation/lib/report-images";
 import { useChatStore } from "@repo/ai-elements/conversation/store/useChatStore";
 import type { PromptInputRef, PromptInputValue } from "@repo/ai-elements/prompt-input";
 import { getErrorMessage, randomId } from "@repo/shared";
@@ -211,10 +212,14 @@ export function LocalSession({
           .getState()
           .openImagePreview(initial.id, [{ workspacePath: path, filename: path.split(/[\\/]/u).at(-1) }], 0);
       } else {
-        void selectLocalArtifact({ sessionId: initial.id, path, report });
+        void selectLocalArtifact({
+          sessionId: initial.id,
+          path,
+          report: workspaceReportImages(path, chat.messages, report),
+        });
       }
     },
-    [initial.id],
+    [chat, initial.id],
   );
   useEffect(
     () => () => {

@@ -133,7 +133,13 @@ flowchart TD
 
 程序完成后向模型返回 `data.result` 和 `data.steps`，后者按调用顺序记录完整工具名。程序中每次 `await tools.browser__snapshot()` 直接取得操作数据。原生命令的内容边界经过校验，组合结果使用程序结束时生成的新边界。
 
-两端按需加载[国际化巡检 Skill](../../packages/agent-plugins/plugins/browser/skills/i18n-inspect/SKILL.md)。快速查验覆盖指定页面和主要路径，优先核实疑点并交代缺口。完整走查按角色、数据、语言、视口和界面状态追踪每个相关操作，继续探索交互后才出现的分支，直到逐项检查或有明确阻塞原因。只报告漏翻与国际化引起的布局问题。每次离开需要取证的视图前单独截图。模型根据实测内容记录复现步骤、截图顺序和相关计算样式，区分已确认和待核实项。答复按问题分段，在描述中用标明语言或界面状态的文件链接引用相关截图。
+两端按需加载[国际化巡检 Skill](../../packages/agent-plugins/plugins/browser/skills/i18n-inspect/SKILL.md)。快速查验覆盖指定页面和主要路径，优先核实疑点并交代缺口。完整走查按角色、数据、语言、视口和界面状态追踪每个相关操作，继续探索交互后才出现的分支，直到逐项检查或有明确阻塞原因。只报告漏翻与国际化引起的布局问题。每次离开需要取证的视图前单独截图。模型根据实测内容记录复现步骤、截图顺序和相关计算样式，区分已确认和待核实项。
+
+输出阶段用 `read_skill_file` 读取同包[问题格式](../../packages/agent-plugins/plugins/browser/skills/i18n-inspect/references/findings.md)。确认问题按 P0 到 P2 排序，每项用加粗标题独占一行，依次写问题描述、结合元素和计算样式的根因、截图证据和修复建议。无法证实原因时标为待验证。聊天正文保留截图文件链接。需要文件时按格式补读 [Markdown 指南](../../packages/agent-plugins/plugins/browser/skills/i18n-inspect/references/markdown.md)或 [HTML 指南](../../packages/agent-plugins/plugins/browser/skills/i18n-inspect/references/html.md)。后续导出复用已核实的结论和已发布图片。Markdown 报告用相对报告目录的图片语法内嵌截图。普通链接无法显示配图。例如在 `reports/check.md` 中可这样引用。
+
+```markdown
+![英文导航截断](../screenshots/view.png)
+```
 
 同一语言、同一页面的文案前后不一致时，保留两次结果和中间操作，包括短暂通知。先取证，再在不丢失草稿、不重复写入的前提下对照直接进入和操作后返回的结果。报告说明问题出现的条件，无法隔离触发步骤时标明未验证。浏览器语言、时区和已保存的页面状态可能不同，只有对照验证后才能归因。见[弹窗取证示例测试](../../packages/agent-plugins/plugins/browser/test/i18n-inspect.test.ts)。
 
@@ -168,8 +174,8 @@ flowchart LR
     HostFiles -->|发布成功| Evidence[文件引用]
     Evidence -->|data-file| Reply[本轮回复]
     Reply -->|问题描述中的截图链接| Preview[图片预览]
-    Reply -->|已发布图片| Report[报告预览]
-    HostFiles -->|Desktop 校验工作区授权| Report
+    Reply -->|Markdown 图片或 HTML img 引用已发布截图| Report[报告预览]
+    HostFiles -->|Desktop 核对当前分支发布记录和工作区授权| Report
     HostFiles -->|云端校验报告版本和相对配图归属| Report
     Browser -->|请求视觉复核| Review[按模型能力投影图片]
     Browser -->|当前步骤和等待原因| Progress[临时工具进度]

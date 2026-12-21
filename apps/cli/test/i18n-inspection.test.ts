@@ -92,6 +92,28 @@ it("uses published workspace images and only reports subsequent text", () => {
   expect(report).toBe("Panel checked");
 });
 
+it("rejects a link-only report even when progress embedded the screenshot", () => {
+  const turn = message("completed");
+  turn.parts.push(
+    { type: "text", text: "![Preview](./screenshots/screen.png)" },
+    { type: "step-start" },
+    { type: "text", text: "证据：[英文导航截断](./screenshots/screen.png)" },
+  );
+  expect(collectEvidence([turn]).embedded).toBe(false);
+});
+
+it("requires a rendered image for both locales, ignoring links and code samples", () => {
+  const turn = message("completed");
+  turn.parts.push(
+    { type: "data-file", id: "baseline", data: { workspace_path: "screenshots/zh.png", media_type: "image/png" } },
+    { type: "text", text: "![英文导航截断](./screenshots/screen.png)\n\n[中文基线](screenshots/zh.png)" },
+    { type: "text", text: "`![示例](screenshots/zh.png)`" },
+  );
+  expect(collectEvidence([turn]).embedded).toBe(false);
+  turn.parts.push({ type: "text", text: "![中文基线](screenshots/zh.png)" });
+  expect(collectEvidence([turn]).embedded).toBe(true);
+});
+
 it("saves the final Markdown exactly, excluding progress that mentioned the screenshot", () => {
   const turn = message("completed");
   turn.parts.push(
@@ -99,7 +121,10 @@ it("saves the final Markdown exactly, excluding progress that mentioned the scre
     { type: "step-start" },
     { type: "text", text: "The label is clipped. ![English view](./screenshots/screen.png)" },
   );
-  expect(collectEvidence([turn]).report).toBe("The label is clipped. ![English view](./screenshots/screen.png)");
+  expect(collectEvidence([turn])).toMatchObject({
+    report: "The label is clipped. ![English view](./screenshots/screen.png)",
+    embedded: true,
+  });
 });
 
 it("does not present a partial tool result or narration as screenshot evidence", () => {
