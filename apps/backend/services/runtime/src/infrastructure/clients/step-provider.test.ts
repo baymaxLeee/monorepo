@@ -17,13 +17,7 @@ const capability = {
     providerKind: "chat",
   },
   toolGrant: "test-grant",
-  plugins: {
-    schemaVersion: 1,
-    snapshotId: "snapshot",
-    snapshotDigest: `sha256:${"0".repeat(64)}`,
-    plugins: [],
-    connectionGrants: [],
-  },
+  resourceGrants: {},
   skills: [],
   memory: { personal: null, topics: ["Release checks"] },
 };

@@ -14,6 +14,7 @@ import type { SessionView } from "../../protocol/session-projection/tables.js";
 import { estimateReviewTokens } from "../../tools/guardian/prompt.js";
 import type { ApprovalReviewRequest } from "../../tools/guardian/reviewer.js";
 import { collectTranscript } from "../../tools/guardian/transcript.js";
+import { sourceProjection } from "../../tools/research/source-stream.js";
 import { resolveContextWindow } from "../budget.js";
 import { COMPACTION_STATE_VERSION } from "../compaction/compactor.js";
 import { compactionCut, openContextWindow, projectRuntimeContext, type RuntimeContextCheckpoint } from "../history.js";
@@ -63,10 +64,16 @@ async function captureContextRange(
   const positions = new Map(facts.map((item, index) => [item.id, index]));
   const receipts = new Map<string, number>();
   const pending = new Set<string>();
+  const pageReads = new Map<string, Set<string>>();
   for (const call of Object.values(view.calls)) {
     if (!("modelRunId" in call.owner)) continue;
     const issuer = "model:" + call.owner.modelRunId;
     if (call.status !== "settled") pending.add(issuer);
+    else if (call.outcome === "completed" && sourceProjection(call.capability.metadata)?.kind === "fetched-page") {
+      const reads = pageReads.get(issuer) ?? new Set<string>();
+      reads.add(call.callId);
+      pageReads.set(issuer, reads);
+    }
     if (!call.providerResult) continue;
     const receipt = positions.get("model:" + call.providerResult.modelRunId);
     if (receipt !== undefined) receipts.set(issuer, Math.max(receipt, receipts.get(issuer) ?? -1));
@@ -82,6 +89,7 @@ async function captureContextRange(
       id: item.id,
       role: item.role,
       source: item.source,
+      pageReads: pageReads.get(item.id),
       joinsPrevious,
       protected:
         pending.has(item.id) || (index > latestModelIndex && item.turnId === turnId && item.id.startsWith("delivery:")),

@@ -41,6 +41,7 @@ export type ToolSourceProjection =
 export interface AgentToolPolicy {
   capability: ToolCapability;
   callableByCodeMode?: boolean;
+  codeModeCaller?: boolean;
   effect: ToolEffect;
   trust: ToolTrust;
   execution: ToolExecution;

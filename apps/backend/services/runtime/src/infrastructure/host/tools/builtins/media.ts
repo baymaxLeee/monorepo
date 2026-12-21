@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
 
-import { downloadMedia } from "@repo/platform-client/media-download";
 import {
   publishMediaBatch,
   createMediaToolManifests as createSharedMediaToolManifests,
   type GenerateImagesInput,
   type GenerateVideoInput,
   type GeneratedMediaOutput,
-} from "@repo/runtime-core";
+} from "@repo/agent-product";
+import { downloadMedia } from "@repo/platform-client/media-download";
 import type { ToolExecutionOptions } from "ai";
 
 import { mediaToolContextSchema, type MediaToolContext } from "../../../../application/agent/tools/context.js";

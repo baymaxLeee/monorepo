@@ -266,14 +266,21 @@ test("native and service hosts resolve a shared infrastructure package across st
   ]);
 });
 
-test("only the cloud and local hosts depend directly on the kernel", () => {
+test("the two hosts share product and plugin assembly without reversing kernel or device dependencies", () => {
   const projects = discoverProjects(process.cwd());
   const direct = (id) =>
     projects
       .filter((p) => p.dependencies.includes(id))
       .map((p) => p.id)
       .sort();
-  assert.deepEqual(direct("shared/runtime-core"), ["backend/runtime", "shared/runtime-local"]);
+  const hosts = ["backend/runtime", "shared/runtime-local"];
+  assert.deepEqual(direct("shared/agent-product"), hosts);
+  assert.deepEqual(direct("shared/agent-plugins"), [...hosts, "shared/agent-product"].sort());
+  assert.deepEqual(direct("shared/runtime-core"), [...hosts, "shared/agent-plugins", "shared/agent-product"].sort());
+  for (const id of ["shared/browser", "shared/desktop"]) {
+    assert.ok(!direct(id).includes("shared/runtime-core"));
+    assert.ok(!direct(id).includes("shared/agent-plugins"));
+  }
   assert.deepEqual(direct("shared/runtime-local"), ["client/cli", "client/desktop"]);
 });
 

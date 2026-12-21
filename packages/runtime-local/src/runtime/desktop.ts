@@ -7,6 +7,7 @@ import { Readable, Writable } from "node:stream";
 
 import type { DesktopHost, DesktopProcess } from "@repo/desktop";
 
+import { desktop } from "./local-plugins";
 import { publishWorkspaceScreenshot, type ScreenshotWorkspace } from "./screenshots";
 
 /** The worker owns the control process and transient refs. The user owns the Mac and its applications. */
@@ -28,9 +29,10 @@ export class MacDesktopHost implements DesktopHost {
     const cleanup = () => rm(state, { force: true, recursive: true });
     try {
       signal.throwIfAborted();
+      const server = desktop.server("desktop");
       const child = spawn(
         join(this.directory, "supervisor"),
-        ["desktop", "--native", join(this.directory, "agent-desktop"), "--headed", "mcp"],
+        ["desktop", "--native", join(this.directory, server.command), ...server.args],
         {
           cwd: state,
           stdio: ["pipe", "pipe", "ignore"],

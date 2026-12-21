@@ -7,7 +7,6 @@ outputs=(
   apps/backend/libs/inner-api-ts/src/gen/
   apps/backend/libs/inner-api-py/generated/
   apps/backend/services/admin/internal/api/generated/
-  apps/backend/services/admin/seed/system-plugins.generated.json
   'apps/backend/services/*/internal/infrastructure/persistence/sqlc/*'
   apps/backend/services/runtime/src/infrastructure/transport/schema/runtime-sandbox.ts
   apps/backend/services/ai-gateway/internal/application/model_limits.gen.go

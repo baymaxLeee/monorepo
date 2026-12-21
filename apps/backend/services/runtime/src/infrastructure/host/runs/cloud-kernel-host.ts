@@ -1,5 +1,6 @@
+import type { MountedExtension } from "@repo/agent-plugins";
+import { prepareProductInstructions, browser } from "@repo/agent-product";
 import {
-  prepareTurnInstructions,
   resolveAgentInstructionRole,
   type TurnInstructionSnapshot,
   type InstructionRecoveryBoundary,
@@ -28,7 +29,7 @@ import { RunSandbox } from "../adapters/cloud-sandbox.js";
 import { loadContextCheckpoint, workspaceContentDigest } from "../context/model-context.js";
 import { transformFilePartsForModel } from "../context/model-files.js";
 import { publishNativeFile } from "../streams/native-parts.js";
-import { browser, type ToolCatalog } from "../tools/catalog.js";
+import type { ToolCatalog } from "../tools/catalog.js";
 
 type ResolvedCatalog = Awaited<ReturnType<ToolCatalog["resolve"]>>;
 type CloudToolOptions = ReturnType<SessionRuntimeHost["executionOptions"]>;
@@ -46,14 +47,14 @@ export class CloudKernelHost implements SessionRuntimeHost {
   #provider: RuntimeProviderCapability;
   #binding: ReturnType<typeof createInferenceModel>;
   #preparedSettings: ModelRunSettings;
-  #instructions: ReturnType<typeof prepareTurnInstructions>;
+  #instructions: ReturnType<typeof prepareProductInstructions>;
   #disposed = false;
 
   private constructor(
     input: CloudKernelHostInput,
     catalog: ResolvedCatalog,
     sandbox: RunSandbox,
-    instructions: ReturnType<typeof prepareTurnInstructions>,
+    instructions: ReturnType<typeof prepareProductInstructions>,
     toolContext: CloudToolContext,
   ) {
     this.#input = input;
@@ -66,7 +67,11 @@ export class CloudKernelHost implements SessionRuntimeHost {
     this.#binding = createInferenceModel(this.#provider, this.#preparedSettings.reasoningEffort);
   }
 
-  static async create(input: CloudKernelHostInput, catalogProvider: ToolCatalog): Promise<CloudKernelHost> {
+  static async create(
+    input: CloudKernelHostInput,
+    catalogProvider: ToolCatalog,
+    extensions: readonly MountedExtension[],
+  ): Promise<CloudKernelHost> {
     const skills = input.capabilities.skills.map((skill) => ({
       id: skill.id,
       name: skill.name,
@@ -90,6 +95,7 @@ export class CloudKernelHost implements SessionRuntimeHost {
     const catalog = await catalogProvider.resolve(
       {
         extensions: [
+          ...extensions,
           browser.mount({
             start: (signal, options) => sandbox.startBrowser(signal, options),
             publishScreenshot: (capture, signal) => sandbox.publishScreenshot(capture, signal),
@@ -116,7 +122,7 @@ export class CloudKernelHost implements SessionRuntimeHost {
         },
       },
       input.pluginSnapshot,
-      { activeSkillName: input.activeSkillName, skills },
+      { activeSkillName: input.activeSkillName, skills, history: { view: input.initial, turnId: input.lease.runId } },
       input.initialSettings.authorizationMode,
     );
     const toolContext = {
@@ -132,7 +138,7 @@ export class CloudKernelHost implements SessionRuntimeHost {
       if (Object.values(initialView.tasks).some((task) => task.status === "running")) {
         await sandbox.ensure(input.signal);
       }
-      const instructions = prepareTurnInstructions(
+      const instructions = prepareProductInstructions(
         {
           view: initialView,
           memory: memory ? input.capabilities.memory : null,

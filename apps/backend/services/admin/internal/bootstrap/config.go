@@ -26,7 +26,6 @@ type Config struct {
 	StorageRPCTarget      string
 	InternalAPIToken      string
 	InternalServiceTokens map[string]string
-	ResourceGrantKeys     map[string]string
 	ShutdownTimeout       time.Duration
 	RPCTimeout            time.Duration
 }
@@ -73,18 +72,8 @@ func Load() (Config, error) {
 			return Config{}, fmt.Errorf("INTERNAL_SERVICE_TOKENS must define exactly canvas and chat")
 		}
 	}
-	knowledgeToken, configured := os.LookupEnv("KNOWLEDGE_INTERNAL_API_TOKEN")
-	if !configured && environment == "development" {
-		knowledgeToken = "dev-knowledge-internal-token"
-	}
-	if strings.TrimSpace(knowledgeToken) == "" || knowledgeToken == raw.InternalAPIToken || knowledgeToken == internalServiceTokens["canvas"] || knowledgeToken == internalServiceTokens["chat"] {
-		return Config{}, fmt.Errorf("KNOWLEDGE_INTERNAL_API_TOKEN must be a distinct resource credential")
-	}
 	if environment != "development" {
 		var unsafe []string
-		if len(knowledgeToken) < 32 || strings.HasPrefix(knowledgeToken, "dev-") {
-			unsafe = append(unsafe, "KNOWLEDGE_INTERNAL_API_TOKEN")
-		}
 		if raw.PostgresHost == "localhost" || raw.PostgresHost == "127.0.0.1" {
 			unsafe = append(unsafe, "POSTGRES_HOST")
 		}
@@ -117,7 +106,6 @@ func Load() (Config, error) {
 		RedisAddress: fmt.Sprintf("%s:%d", raw.RedisHost, raw.RedisPort), RedisDB: raw.RedisDB,
 		AdminSecretKey: raw.AdminSecretKey, AIGatewayRPCTarget: raw.AIGatewayRPCTarget, StorageRPCTarget: raw.StorageRPCTarget,
 		InternalAPIToken: raw.InternalAPIToken, InternalServiceTokens: internalServiceTokens,
-		ResourceGrantKeys: map[string]string{"canvas": internalServiceTokens["canvas"], "knowledge": knowledgeToken},
-		ShutdownTimeout:   raw.ShutdownTimeout, RPCTimeout: raw.RPCTimeout,
+		ShutdownTimeout: raw.ShutdownTimeout, RPCTimeout: raw.RPCTimeout,
 	}, nil
 }

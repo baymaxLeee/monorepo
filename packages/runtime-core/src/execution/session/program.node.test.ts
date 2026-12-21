@@ -48,7 +48,6 @@ import { estimateReviewTokens } from "../../tools/guardian/prompt.js";
 import { collectTranscript } from "../../tools/guardian/transcript.js";
 import { createInteractionToolManifests } from "../../tools/interaction/ask-user.js";
 import type { ExecutionPlane, ToolPlan } from "../../tools/orchestrator.js";
-import { createWebFetchManifest } from "../../tools/research/web.js";
 import { TurnServices } from "../../unified-exec/turn-services.js";
 import { freezeToolResultOutput } from "../ai-sdk-values.js";
 import { driveKernel } from "../core/kernel-host.js";
@@ -818,7 +817,7 @@ test("driver stops after completing its Turn and leaves an ordinary queued deliv
 
   const physical = {
     settingsRevision: 1,
-    recoverySnapshot: { execution: { activeSkillName: null } } as RuntimeTurnAttemptRecord["recoverySnapshot"] & {},
+    recoverySnapshot: { execution: { contextSelection: null } } as RuntimeTurnAttemptRecord["recoverySnapshot"] & {},
   };
   await assert.rejects(
     admitTurnOwner(
@@ -1890,7 +1889,21 @@ async function providerRound(journal = new MemoryJournal()) {
         event,
         preview,
         {
-          ...manifestsToTools(createInteractionToolManifests()),
+          ...manifestsToTools([
+            ...createInteractionToolManifests(),
+            defineAgentTool(
+              "page_reader",
+              tool({ inputSchema: z.object({ url: z.string() }) }),
+              {
+                capability: "external",
+                effect: "read",
+                trust: "open-world",
+                execution: "inline",
+                sourceProjection: { kind: "fetched-page" },
+              },
+              { summary: "Read one page." },
+            ),
+          ]),
           search: { type: "provider", id: "test.search", args: {}, supportsDeferredResults: deferred } as never,
         },
         [],
@@ -1915,9 +1928,6 @@ test("a provider outcome followed by final text settles without an extra sample"
 
 async function recordedPageReads(contents: string[], journal?: MemoryJournal) {
   const { session, run, writer } = await providerRound(journal);
-  await using resources = new AsyncDisposableStack();
-  const tool = createWebFetchManifest(resources).tool;
-  assert.ok(tool?.toModelOutput);
   const url = "https://example.org/report";
   for (const [step, content] of contents.entries()) {
     const callId = "fetch-" + step;
@@ -1932,8 +1942,11 @@ async function recordedPageReads(contents: string[], journal?: MemoryJournal) {
       totalLength: content.length,
     };
     const output = { ok: true, status: "completed", data };
-    await run(step, [{ type: "tool-call", toolCallId: callId, toolName: "web_fetch", input }]);
-    const modelOutput = freezeToolResultOutput(await tool.toModelOutput({ toolCallId: callId, input, output }));
+    await run(step, [{ type: "tool-call", toolCallId: callId, toolName: "page_reader", input }]);
+    const modelOutput = freezeToolResultOutput({
+      type: "text",
+      value: "URL: " + data.finalUrl + "\nContent-Type: " + data.contentType + "\n\n" + content,
+    });
     await writer.settleCallWithoutExecution({
       callId,
       source: "journal-native",
@@ -2294,7 +2307,7 @@ test("an unfit approval or aborted or failed compaction admits no reviewer and i
 test("a frozen result reference is resolved once per preparation, including review estimation and compaction", async () => {
   const { session, run, writer } = await providerRound();
   await run(0, [
-    { type: "tool-call", toolCallId: "read", toolName: "web_fetch", input: { url: "https://example.org/" } },
+    { type: "tool-call", toolCallId: "read", toolName: "page_reader", input: { url: "https://example.org/" } },
   ]);
   await writer.settleCallWithoutExecution({
     callId: "read",

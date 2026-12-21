@@ -1,156 +1,93 @@
 import { createHmac } from "node:crypto";
 
-import type { ResolvedTurnPluginSnapshot } from "@repo/runtime-core";
+import { definePlugin, createPluginSnapshot, type McpConnectionGrant } from "@repo/agent-plugins";
+import { browser } from "@repo/agent-product";
+import resources from "@repo/agent-product/resources";
 
-import { CapabilityBindingError, RequestError } from "../../application/errors.js";
+import type { ResourceGrants } from "../../application/capability.js";
+import { CapabilityBindingError } from "../../application/errors.js";
+import { isCanvasSession } from "../../application/product.js";
 import type { getServerSettings } from "../../config/server.js";
 
-type PlatformPluginCredentialSettings = Pick<
+type Settings = Pick<
   ReturnType<typeof getServerSettings>,
   "internalApiToken" | "knowledgeServiceUrl" | "canvasServiceUrl"
 >;
+type Execution = { kind: "turn"; id: string; epoch: string } | { kind: "app"; id: string; epoch: "" };
 
-const firstPartyMcpResources = {
-  "knowledge@platform": { serverName: "knowledge", serviceUrl: "knowledgeServiceUrl" },
-  "canvas@platform": { serverName: "canvas", serviceUrl: "canvasServiceUrl" },
-} as const;
+const packages = resources.cloud;
 
-const businessIdentityHeaders = new Set(["x-project-id", "x-canvas-id"]);
-
-function isBusinessIdentityHeader(header: string): boolean {
-  const normalized = header.toLowerCase();
-  return normalized.startsWith("x-auth-") || businessIdentityHeaders.has(normalized);
-}
-
-function assertTenantNeutralHeaders(headers: Readonly<Record<string, string>>): void {
-  if (Object.keys(headers).some(isBusinessIdentityHeader)) {
-    throw new CapabilityBindingError("plugin capability contains a business identity header");
-  }
-}
-
-interface TurnFence {
-  runId: string;
-  attemptEpoch: number | bigint;
-}
-
-/** Adds Runtime's workload credential only to fixed first-party MCP endpoints. */
-export function attachPlatformMcpCredential(
-  snapshot: ResolvedTurnPluginSnapshot,
-  settings: PlatformPluginCredentialSettings,
-): ResolvedTurnPluginSnapshot {
-  const platformGrantKeys = new Set<string>();
-  for (const resolved of snapshot.plugins) {
-    const resource = firstPartyMcpResources[resolved.manifest.id as keyof typeof firstPartyMcpResources];
-    if (!resource) continue;
-    if (resolved.manifest.source !== "system" || resolved.manifest.trust !== "system") {
-      throw new CapabilityBindingError(`${resolved.manifest.id} is not a trusted system release`);
-    }
-    const servers = resolved.manifest.mcpServers.filter((server) => server.name === resource.serverName);
-    const expectedUrl = new URL("/mcp", settings[resource.serviceUrl]).toString();
-    if (
-      resolved.manifest.mcpServers.length !== 1 ||
-      servers.length !== 1 ||
-      new URL(servers[0].url).toString() !== expectedUrl
-    ) {
-      throw new CapabilityBindingError(`${resolved.manifest.id} does not target its configured platform MCP endpoint`);
-    }
-    platformGrantKeys.add(`${resolved.manifest.id}\u0000${resource.serverName}`);
-  }
-  return {
-    ...snapshot,
-    connectionGrants: snapshot.connectionGrants.map((grant) => {
-      assertTenantNeutralHeaders(grant.headers);
-      if (
-        Object.keys(grant.headers).some((header) =>
-          [
-            "x-internal-token",
-            "x-runtime-turn-id",
-            "x-runtime-attempt-epoch",
-            "x-mcp-app-call-id",
-            "x-runtime-scope-credential",
-          ].includes(header.toLowerCase()),
-        )
-      ) {
-        throw new CapabilityBindingError("upper host returned a reserved workload credential header");
-      }
-      const key = `${grant.pluginId}\u0000${grant.serverName}`;
-      return platformGrantKeys.has(key)
-        ? {
-            ...grant,
-            headers: {
-              ...grant.headers,
-              "X-Internal-Token": settings.internalApiToken,
-              "X-Caller-Service": "runtime",
-            },
-          }
-        : { ...grant, headers: { ...grant.headers } };
+// Only this host can route a package's logical endpoint to a deployed service.
+// The product request supplies no URL, manifest, headers, tool policy or executable.
+export function createCloudPlugins(settings: Settings) {
+  const endpoints = new Map([
+    ["knowledge", settings.knowledgeServiceUrl],
+    ["canvas", settings.canvasServiceUrl],
+  ]);
+  const plugins = packages.map((input) =>
+    definePlugin({
+      ...input,
+      mcpServers: input.mcpServers?.map((server) => {
+        const origin = endpoints.get(server.name);
+        if (server.transport !== "streamable-http" || !origin || server.url !== "http://" + server.name + "/mcp")
+          throw new CapabilityBindingError("Unconfigured product MCP endpoint: " + server.name);
+        return { ...server, url: new URL("/mcp", origin).href };
+      }),
     }),
-  };
-}
-
-// The resource owner can verify both the encrypted scope and the exact kind of execution.
-function executionHeaders(
-  grant: ResolvedTurnPluginSnapshot["connectionGrants"][number],
-  kind: "turn" | "app",
-  id: string,
-  epoch: string,
-) {
-  const headers = {
-    ...grant.headers,
-    ...(kind === "turn" ? { "X-Runtime-Turn-ID": id, "X-Runtime-Attempt-Epoch": epoch } : { "X-MCP-App-Call-ID": id }),
-  };
-  const token = grant.headers["X-Internal-Token"];
-  if (!token) return headers;
-  const scope = grant.headers["X-MCP-Resource-Grant"];
-  if (!scope) throw new CapabilityBindingError("missing platform resource grant");
-  const proof = createHmac("sha256", token)
-    .update(["v2", grant.serverName, kind, id, epoch, scope].join("\n"))
-    .digest("base64url");
-  return { ...headers, "X-Runtime-Scope-Credential": "v2." + proof };
-}
-
-export function bindAppReadGrants(snapshot: ResolvedTurnPluginSnapshot, requestId: string): ResolvedTurnPluginSnapshot {
-  return {
-    ...snapshot,
-    connectionGrants: snapshot.connectionGrants.map((grant) => ({
-      ...grant,
-      headers: executionHeaders(grant, "app", requestId, ""),
-    })),
-  };
-}
-
-/** Fences every live grant to the exact Runtime attempt without adding product identity. */
-export function bindTurnPluginGrants(
-  snapshot: ResolvedTurnPluginSnapshot,
-  token: TurnFence,
-): ResolvedTurnPluginSnapshot {
-  const validEpoch =
-    typeof token.attemptEpoch === "bigint"
-      ? token.attemptEpoch >= 1n
-      : Number.isSafeInteger(token.attemptEpoch) && token.attemptEpoch >= 1;
-  if (!token.runId || !validEpoch) {
-    throw new CapabilityBindingError("invalid Runtime Turn fence");
-  }
-  return {
-    ...snapshot,
-    connectionGrants: snapshot.connectionGrants.map((grant) => {
-      assertTenantNeutralHeaders(grant.headers);
-      return {
-        ...grant,
-        headers: executionHeaders(grant, "turn", token.runId, String(token.attemptEpoch)),
-      };
-    }),
-  };
-}
-
-/** Desktop is outside the service trust domain and cannot receive platform workload credentials. */
-export function assertLocalPluginExecutionAllowed(snapshot: ResolvedTurnPluginSnapshot): ResolvedTurnPluginSnapshot {
-  const systemPlugin = snapshot.plugins.find(
-    ({ manifest }) => manifest.source === "system" || manifest.trust === "system",
   );
-  if (systemPlugin) {
-    throw new RequestError(`${systemPlugin.manifest.id} requires cloud Runtime execution`);
+
+  function resolve(grants: ResourceGrants, sessionId: string, execution: Execution) {
+    const connections: McpConnectionGrant[] = [];
+    const selected = [];
+    for (const [name, grant] of Object.entries(grants)) {
+      if (
+        !endpoints.has(name) ||
+        (name === "canvas" && !isCanvasSession(sessionId)) ||
+        !(Date.parse(grant.expiresAt) > Date.now())
+      )
+        throw new CapabilityBindingError("Invalid or expired product resource grant");
+    }
+    for (const { manifest } of plugins) {
+      if (!manifest.mcpServers.every((server) => Object.hasOwn(grants, server.name))) continue;
+      const bindings: Record<string, string> = {};
+      for (const { name } of manifest.mcpServers) {
+        const grant = grants[name]!;
+        for (const [key, value] of Object.entries(grant.bindings ?? {})) {
+          if (Object.hasOwn(bindings, key) && bindings[key] !== value)
+            throw new CapabilityBindingError("Conflicting resource bindings");
+          bindings[key] = value;
+        }
+        const { kind, id, epoch } = execution;
+        const proof = createHmac("sha256", settings.internalApiToken)
+          .update(["v2", name, kind, id, epoch, grant.token].join("\n"))
+          .digest("base64url");
+        connections.push({
+          pluginId: manifest.id,
+          serverName: name,
+          expiresAt: grant.expiresAt,
+          headers: {
+            "X-MCP-Resource-Grant": grant.token,
+            "X-Internal-Token": settings.internalApiToken,
+            "X-Caller-Service": "runtime",
+            ...(kind === "turn"
+              ? { "X-Runtime-Turn-ID": id, "X-Runtime-Attempt-Epoch": epoch }
+              : { "X-MCP-App-Call-ID": id }),
+            "X-Runtime-Scope-Credential": "v2." + proof,
+          },
+        });
+      }
+      selected.push({ manifest, ...(Object.keys(bindings).length && { bindings }) });
+    }
+    return createPluginSnapshot([browser, ...selected], connections);
   }
-  snapshot.connectionGrants.forEach((grant) => assertTenantNeutralHeaders(grant.headers));
-  return snapshot;
+  return {
+    extensions: plugins.map((plugin) => plugin.mount()),
+    authorizeTurn(grants: ResourceGrants, lease: { runId: string; attemptEpoch: bigint }, rootSessionId: string) {
+      if (!lease.runId || lease.attemptEpoch < 1n) throw new CapabilityBindingError("Invalid Runtime Turn fence");
+      return resolve(grants, rootSessionId, { kind: "turn", id: lease.runId, epoch: String(lease.attemptEpoch) });
+    },
+    authorizeApp(grants: ResourceGrants, sessionId: string, requestId: string) {
+      return resolve(grants, sessionId, { kind: "app", id: requestId, epoch: "" });
+    },
+  };
 }

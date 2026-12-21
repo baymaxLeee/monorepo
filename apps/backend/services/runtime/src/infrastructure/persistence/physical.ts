@@ -1,9 +1,14 @@
 import { createHash } from "node:crypto";
 
 import {
+  normalizePersistedTurnPluginSnapshot,
+  toPersistedTurnPluginSnapshot,
+  type PersistedTurnPluginSnapshot,
+  type ResolvedTurnPluginSnapshot,
+} from "@repo/agent-plugins";
+import {
   settleOwnedTurn,
   runtimeErrorInfo,
-  normalizePersistedTurnPluginSnapshot,
   runSessionLoop,
   admitTurnOwner,
   TurnAdmissionError,
@@ -11,10 +16,7 @@ import {
   SessionRecovery,
   type RuntimeSessionCommit,
   RuntimeTurnAttemptOwnershipConflictError,
-  toPersistedTurnPluginSnapshot,
-  type PersistedTurnPluginSnapshot,
   type PersistedTurnRecoverySnapshot,
-  type ResolvedTurnPluginSnapshot,
   type RuntimeTurnAttemptRecord,
   type ContextProjectionBinding,
 } from "@repo/runtime-core";

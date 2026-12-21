@@ -11,6 +11,7 @@ import type { BrowserProcess, BrowserSandbox, ScreenshotPublication } from "@rep
 import { resolveAttachmentReference } from "./attachments";
 import { acquireChrome, chromeExecutable } from "./chrome";
 import { observeChromeTabs } from "./chrome-tabs";
+import { browser } from "./local-plugins";
 import { publishWorkspaceScreenshot } from "./screenshots";
 
 // Follow agent-browser's dashboard kill_session for an interrupted command.
@@ -96,7 +97,7 @@ export class LocalBrowserSandbox implements BrowserSandbox {
     // Chrome installs its own renderer sandbox and must run outside a nested Seatbelt profile.
     const child = spawn(
       this.options.supervisor,
-      ["browser", "--native", binary, "mcp", "--tools", "all", "--config", config],
+      ["browser", "--native", binary, ...browser.server("browser").args, "--config", config],
       { ...options, stdio: ["pipe", "pipe", "ignore"] },
     );
     const exited = new Promise<{ exitCode: number }>((resolve, reject) => {

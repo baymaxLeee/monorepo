@@ -15,6 +15,8 @@ import (
 )
 
 type Config struct {
+	CanvasGrantKey     string
+	KnowledgeGrantKey  string
 	Environment        string
 	Port               string
 	DatabaseURL        string
@@ -39,9 +41,11 @@ func serviceURL(key, value string) (string, error) {
 	return value, nil
 }
 
-func Load() (Config, error) {
+func loadConfig(role processRole) (Config, error) {
 	_ = godotenv.Load()
 	raw, err := envconfig.ParseAs[struct {
+		CanvasGrantKey        string `env:"CANVAS_MCP_GRANT_KEY" envDefault:"dev-canvas-grant-key"`
+		KnowledgeGrantKey     string `env:"KNOWLEDGE_MCP_GRANT_KEY" envDefault:"dev-knowledge-grant-key"`
 		Environment           string `env:"ENVIRONMENT" envDefault:"development"`
 		Port                  string `env:"PORT" envDefault:"8012"`
 		PostgresHost          string `env:"POSTGRES_HOST" envDefault:"localhost"`
@@ -121,7 +125,18 @@ func Load() (Config, error) {
 	if environment == "production" && !strings.HasPrefix(publicGatewayURL, "https://") {
 		return Config{}, fmt.Errorf("production PUBLIC_GATEWAY_URL must use https")
 	}
+	if role == roleWorker {
+		raw.KnowledgeGrantKey = ""
+		raw.CanvasGrantKey = ""
+	} else if strings.TrimSpace(raw.KnowledgeGrantKey) == "" || raw.KnowledgeGrantKey == raw.InternalAPIToken || raw.KnowledgeGrantKey == runtimeCallerToken || (environment != "development" && (len(raw.KnowledgeGrantKey) < 32 || strings.HasPrefix(raw.KnowledgeGrantKey, "dev-"))) {
+		return Config{}, fmt.Errorf("KNOWLEDGE_MCP_GRANT_KEY must be a distinct resource credential")
+	}
+	if role == roleServer && (strings.TrimSpace(raw.CanvasGrantKey) == "" || raw.CanvasGrantKey == raw.KnowledgeGrantKey || raw.CanvasGrantKey == raw.InternalAPIToken || raw.CanvasGrantKey == runtimeCallerToken || (deployed && (len(raw.CanvasGrantKey) < 32 || strings.HasPrefix(raw.CanvasGrantKey, "dev-")))) {
+		return Config{}, fmt.Errorf("CANVAS_MCP_GRANT_KEY must be a distinct resource credential")
+	}
 	return Config{
+		CanvasGrantKey:    raw.CanvasGrantKey,
+		KnowledgeGrantKey: raw.KnowledgeGrantKey,
 		Environment:       environment,
 		Port:              raw.Port,
 		RuntimeServiceURL: runtimeURL, PublicGatewayURL: publicGatewayURL,

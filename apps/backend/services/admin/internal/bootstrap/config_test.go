@@ -40,22 +40,3 @@ func TestLoadRejectsUnboundedRPCTimeout(t *testing.T) {
 		t.Fatal("must reject invalid RPC_TIMEOUT", err)
 	}
 }
-
-func TestPluginKeysAreSeparateFromTheCallerAllowlist(t *testing.T) {
-	t.Setenv("ENVIRONMENT", "development")
-	t.Setenv("INTERNAL_SERVICE_TOKENS", `{"canvas":"canvas-token","chat":"chat-token"}`)
-	t.Setenv("KNOWLEDGE_INTERNAL_API_TOKEN", "knowledge-test")
-	cfg, err := Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.ResourceGrantKeys["knowledge"] != "knowledge-test" || cfg.ResourceGrantKeys["canvas"] != "canvas-token" || len(cfg.ResourceGrantKeys) != 2 || cfg.InternalServiceTokens["knowledge"] != "" {
-		t.Fatal("MCP grant audiences and inbound RPC callers must stay separate")
-	}
-	for _, bad := range []string{"", "chat-token", "canvas-token"} {
-		t.Setenv("KNOWLEDGE_INTERNAL_API_TOKEN", bad)
-		if _, err := Load(); err == nil {
-			t.Fatal("accepted a missing or reused Knowledge credential")
-		}
-	}
-}

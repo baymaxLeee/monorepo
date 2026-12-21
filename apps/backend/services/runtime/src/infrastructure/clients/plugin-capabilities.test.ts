@@ -1,0 +1,120 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { PluginManager, resolveTurnPluginSnapshot, toPersistedTurnPluginSnapshot } from "@repo/agent-plugins";
+import { browser } from "@repo/agent-product";
+
+import { resourceGrantsSchema } from "../../application/capability.js";
+import { createCloudPlugins } from "./plugin-capabilities.js";
+
+const host = createCloudPlugins({
+  internalApiToken: "workload-secret",
+  knowledgeServiceUrl: "http://localhost:8010",
+  canvasServiceUrl: "http://localhost:8012",
+});
+const lease = { sessionId: "chat", runId: "run", attemptEpoch: 1n };
+const canvasLease = { ...lease, sessionId: "cv" + "a".repeat(30) };
+const knowledge = { token: "opaque-resource", expiresAt: new Date(Date.now() + 1800000).toISOString() };
+const canvas = { ...knowledge, bindings: { project_id: "p", canvas_id: "c" } };
+
+test("cloud loads the tool and skill from each authorized package together", async () => {
+  for (const [token, resources, expected] of [
+    [lease, {}, []],
+    [lease, { knowledge }, ["knowledge"]],
+    [canvasLease, { knowledge, canvas }, ["knowledge", "canvas"]],
+  ] as const) {
+    const snapshot = host.authorizeTurn(resources, token, token.sessionId);
+    const loaded = await new PluginManager().load(snapshot, {
+      extensions: [
+        ...host.extensions,
+        browser.mount({
+          start: async () => {
+            throw new Error("browser must stay idle");
+          },
+          publishScreenshot: async () => {
+            throw new Error("no screenshot");
+          },
+          uploadFiles: async () => {
+            throw new Error("no upload");
+          },
+        }),
+      ],
+    });
+    try {
+      const tools = loaded.manifests.map((item) => item.name);
+      for (const [name, skill, tool] of [
+        ["knowledge", "knowledge-search", "knowledge_search"],
+        ["canvas", "canvas-context", "get_canvas_context"],
+      ] as const) {
+        const enabled = expected.some((value) => value === name);
+        assert.equal(tools.includes("mcp__" + name + "__" + tool), enabled);
+        assert.equal(
+          loaded.skills.some((entry) => entry.name === name + "@builtin:" + skill),
+          enabled,
+        );
+        if (enabled) {
+          const plugin = host.extensions.find((item) => item.manifest.id === name + "@builtin")!;
+          assert.ok(plugin.loadBody(skill)?.includes("mcp__" + name + "__" + tool));
+          assert.equal(
+            plugin.manifest.mcpServers[0]?.url,
+            "http://localhost:" + (name === "knowledge" ? "8010" : "8012") + "/mcp",
+          );
+        }
+      }
+      assert.equal(tools.filter((name) => name === "load_skill").length, 1);
+    } finally {
+      await loaded.dispose();
+    }
+  }
+});
+test("only the authenticated product can supply opaque grants, never tool declarations or credentials", () => {
+  assert.throws(() => host.authorizeTurn({ canvas }, lease, lease.sessionId));
+  assert.throws(
+    () => host.authorizeTurn({ canvas: knowledge }, canvasLease, canvasLease.sessionId),
+    /requires binding/,
+  );
+  assert.throws(() => host.authorizeTurn({ other: knowledge }, lease, lease.sessionId));
+  assert.throws(() =>
+    host.authorizeTurn({ knowledge: { ...knowledge, expiresAt: "2000-01-01T00:00:00Z" } }, lease, lease.sessionId),
+  );
+  assert.throws(() => host.authorizeTurn({ knowledge }, { ...lease, attemptEpoch: 0n }, lease.sessionId));
+  for (const field of ["headers", "url", "manifest", "tools"])
+    assert.throws(() => resourceGrantsSchema.parse({ knowledge: { ...knowledge, [field]: "forged" } }));
+});
+test("attempts and App calls receive distinct proofs, only stable package state is persisted", async () => {
+  const initial = host.authorizeTurn({ knowledge, canvas }, canvasLease, canvasLease.sessionId);
+  const frozen = toPersistedTurnPluginSnapshot(initial);
+  assert.doesNotMatch(JSON.stringify(frozen), /workload-secret|opaque-resource|X-Internal-Token|X-MCP-Resource-Grant/);
+  const fresh = await resolveTurnPluginSnapshot(frozen, async () =>
+    host.authorizeTurn(
+      { knowledge: { ...knowledge, token: "rotated" }, canvas },
+      { ...canvasLease, attemptEpoch: 2n },
+      canvasLease.sessionId,
+    ),
+  );
+  assert.equal(fresh.snapshotDigest, initial.snapshotDigest);
+  assert.equal(fresh.connectionGrants[0]?.headers["X-MCP-Resource-Grant"], "rotated");
+  const app = host.authorizeApp({ knowledge }, lease.sessionId, "app");
+  const headers = app.connectionGrants[0]!.headers;
+  assert.equal(headers["X-MCP-App-Call-ID"], "app");
+  assert.equal(headers["X-Runtime-Turn-ID"], undefined);
+  assert.notEqual(
+    headers["X-Runtime-Scope-Credential"],
+    initial.connectionGrants[0]?.headers["X-Runtime-Scope-Credential"],
+  );
+  await assert.rejects(
+    resolveTurnPluginSnapshot(frozen, async () =>
+      host.authorizeTurn({ knowledge }, canvasLease, canvasLease.sessionId),
+    ),
+    /插件配置/,
+  );
+});
+
+test("a delegated Turn uses root product authority with its own execution fence", () => {
+  const child = { runId: "child-turn", attemptEpoch: 4n };
+  assert.throws(() => host.authorizeTurn({ canvas }, child, lease.sessionId));
+  const snapshot = host.authorizeTurn({ canvas }, child, canvasLease.sessionId);
+  const headers = snapshot.connectionGrants[0]!.headers;
+  assert.equal(headers["X-Runtime-Turn-ID"], child.runId);
+  assert.equal(headers["X-Runtime-Attempt-Epoch"], "4");
+});

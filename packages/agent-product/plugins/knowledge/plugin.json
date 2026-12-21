@@ -1,0 +1,138 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "knowledge",
+  "version": "1.0.0",
+  "description": "检索当前工作区有权访问的知识库文档。",
+  "extensions": {
+    "com.comer": {
+      "displayName": "知识库",
+      "mcpContracts": {
+        "knowledge": {
+          "tools": [
+            {
+              "name": "knowledge_search",
+              "description": "Search the workspace's private knowledge base for uploaded documents, incident write-ups, runbooks, internal policies and workspace-specific facts.",
+              "inputSchema": {
+                "properties": {
+                  "query": {
+                    "description": "Focused semantic query for private knowledge.",
+                    "maxLength": 2000,
+                    "minLength": 1,
+                    "title": "Query",
+                    "type": "string"
+                  },
+                  "top_k": {
+                    "anyOf": [
+                      {
+                        "maximum": 20,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "Optional maximum passage count.",
+                    "title": "Top K"
+                  }
+                },
+                "required": ["query"],
+                "title": "_searchArguments",
+                "type": "object"
+              },
+              "outputSchema": {
+                "$defs": {
+                  "KnowledgeSearchHit": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "document_id": {
+                        "title": "Document Id",
+                        "type": "string"
+                      },
+                      "title": {
+                        "title": "Title",
+                        "type": "string"
+                      },
+                      "filename": {
+                        "title": "Filename",
+                        "type": "string"
+                      },
+                      "media_type": {
+                        "title": "Media Type",
+                        "type": "string"
+                      },
+                      "chunk_index": {
+                        "title": "Chunk Index",
+                        "type": "integer"
+                      },
+                      "score": {
+                        "title": "Score",
+                        "type": "number"
+                      },
+                      "content": {
+                        "title": "Content",
+                        "type": "string"
+                      }
+                    },
+                    "required": ["document_id", "title", "filename", "media_type", "chunk_index", "score", "content"],
+                    "title": "KnowledgeSearchHit",
+                    "type": "object"
+                  }
+                },
+                "additionalProperties": false,
+                "properties": {
+                  "query": {
+                    "title": "Query",
+                    "type": "string"
+                  },
+                  "note": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Note"
+                  },
+                  "untrusted": {
+                    "const": true,
+                    "default": true,
+                    "title": "Untrusted",
+                    "type": "boolean"
+                  },
+                  "results": {
+                    "items": {
+                      "$ref": "#/$defs/KnowledgeSearchHit"
+                    },
+                    "title": "Results",
+                    "type": "array"
+                  }
+                },
+                "required": ["query", "note", "results"],
+                "title": "KnowledgeSearchOutput",
+                "type": "object"
+              },
+              "policy": {
+                "capability": "search",
+                "effect": "read",
+                "trust": "private-untrusted",
+                "execution": "inline",
+                "sourceProjection": {
+                  "kind": "document-results",
+                  "resolver": "knowledge-document"
+                }
+              },
+              "planning": {
+                "summary": "检索当前工作区有权访问的知识库文档。",
+                "parallelizable": true
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

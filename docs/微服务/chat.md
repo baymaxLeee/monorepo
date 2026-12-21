@@ -21,7 +21,7 @@ infrastructure 负责数据库与内部 HTTP adapter。Chat 变薄只减少业�
 
 禁止在 Chat 中重新引入模型、`ToolLoopAgent`、run lease、Redis stream、Sandbox controller 或
 Workflow。Chat 的执行类路由校验 product conversation scope 后，以 `X-Caller-Service: chat`
-调用 Runtime `/v1/sessions`，把模型、Media、plugin、Skill 与 Memory 解析为冻结的 tenant-neutral
+调用 Runtime `/v1/sessions`，使用 `KNOWLEDGE_MCP_GRANT_KEY` 签发[知识库资源授权](../ADR/agent-plugins.md)，与模型、Media、工作区 Skill 及 Memory 共同构成 tenant-neutral
 Turn capability，并透明转发响应流和取消信号。proxy adapter 不向 Runtime 转发任何 `X-Auth-*`；
 有需要时，Chat 从已鉴权的 scope 单独设置 `X-Authenticated-User-ID`。客户端请求头只透传 `Content-Type`、`traceparent` 与 `tracestate`，并始终覆盖调用方传入的
 `X-Caller-Service`、`X-Internal-Token`，避免浏览器输入伪造 workload identity。

@@ -1,17 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { withExtensions } from "@repo/runtime-core";
-import type { AgentToolPort, ResolvedPluginSet, ResolvedTurnPluginSnapshot } from "@repo/runtime-core";
+import { createPluginSnapshot, type ResolvedPluginSet, type ResolvedTurnPluginSnapshot } from "@repo/agent-plugins";
+import { browser } from "@repo/agent-product";
+import type { AgentToolPort } from "@repo/runtime-core";
 
 import type { DelegationToolContext } from "../../../application/agent/tools/context.js";
-import {
-  browser,
-  ToolCatalog,
-  type HostPluginContext,
-  type PluginSkillAssetLoader,
-  type TurnPluginLoader,
-} from "./catalog.js";
+import { createCloudPlugins } from "../../clients/plugin-capabilities.js";
+import { ToolCatalog, type HostPluginContext, type TurnPluginLoader } from "./catalog.js";
 
 const context: HostPluginContext = {
   turnId: "turn",
@@ -41,7 +37,7 @@ function pluginSet(overrides: Partial<ResolvedPluginSet> = {}): ResolvedPluginSe
     snapshotId: snapshot.snapshotId,
     snapshotDigest: snapshot.snapshotDigest,
     manifests: [],
-    activePlugins: [],
+    packages: [],
     skills: [],
     dispose: async () => undefined,
     ...overrides,
@@ -106,11 +102,11 @@ void test("core tool catalog does not install plugins outside the resolved Turn 
   try {
     assert.equal(receivedSnapshot, snapshot);
     assert.equal(
-      resolved.manifests.some((manifest) => manifest.name === "knowledge_search"),
+      resolved.manifests.some((manifest) => manifest.name === "mcp__knowledge__knowledge_search"),
       false,
     );
     assert.equal(
-      resolved.manifests.some((manifest) => manifest.name === "get_canvas_context"),
+      resolved.manifests.some((manifest) => manifest.name === "mcp__canvas__get_canvas_context"),
       false,
     );
   } finally {
@@ -118,68 +114,42 @@ void test("core tool catalog does not install plugins outside the resolved Turn 
   }
 });
 
-void test("plugin skills use the host immutable loader through progressive disclosure", async () => {
-  let disposed = false;
-  let loaded = 0;
-  const catalog = new ToolCatalog(
-    loader(async () =>
-      pluginSet({
-        skills: [
-          {
-            pluginId: "knowledge@platform",
-            id: "skill",
-            name: "Research",
-            description: "Research workspace knowledge.",
-            assetId: "asset",
-            revisionId: "revision",
-            sha256: "a".repeat(64),
-          },
-        ],
-        dispose: async () => {
-          disposed = true;
-        },
-      }),
-    ),
-    {
-      loadBody: async (skill) => {
-        loaded += 1;
-        assert.equal(skill.pluginId, "knowledge@platform");
-        return "# Research";
-      },
-    } satisfies PluginSkillAssetLoader,
-  );
-
-  const resolved = await catalog.resolve(context, providers, snapshot);
+void test("cloud product skills load on demand and resume from the same package as the MCP tool", async () => {
+  const host = createCloudPlugins({
+    internalApiToken: "runtime",
+    knowledgeServiceUrl: "http://knowledge",
+    canvasServiceUrl: "http://canvas",
+  });
+  const grants = { knowledge: { token: "opaque", expiresAt: new Date(Date.now() + 60000).toISOString() } };
+  const frozen = host.authorizeTurn(grants, { runId: "run", attemptEpoch: 1n }, "chat");
+  const port = async () => {
+    throw new Error("Unexpected browser access");
+  };
+  const ctx = {
+    ...context,
+    extensions: [...host.extensions, browser.mount({ start: port, uploadFiles: port, publishScreenshot: port })],
+  };
+  const name = "knowledge@builtin:knowledge-search";
+  const catalog = new ToolCatalog();
+  const first = await catalog.resolve(ctx, providers, frozen);
   try {
-    assert.equal(loaded, 0);
-    assert.deepEqual(resolved.skills, [
-      { name: "knowledge@platform:Research", description: "Research workspace knowledge." },
-    ]);
-    const output = await resolved.tools.load_skill.execute?.({ name: "knowledge@platform:Research" }, {
-      toolCallId: "load",
-      messages: [],
-      abortSignal: undefined,
-    } as never);
-    assert.equal(loaded, 1);
-    assert.deepEqual(output, {
-      ok: true,
-      status: "completed",
-      data: { name: "knowledge@platform:Research", instructions: "# Research" },
-    });
+    assert.ok(first.manifests.some((item) => item.name === "mcp__knowledge__knowledge_search"));
+    assert.ok(first.skills.some((item) => item.name === name));
+    const result = await first.tools.load_skill.execute?.({ name }, { toolCallId: "load", messages: [] } as never);
+    assert.match(JSON.stringify(result), /mcp__knowledge__knowledge_search/);
   } finally {
-    await resolved.dispose();
+    await first.dispose();
   }
-  const resumed = await catalog.resolve(context, providers, snapshot, {
-    activeSkillName: "knowledge@platform:Research",
-    skills: [{ id: "ws", name: "Research", description: "workspace skill", loadBody: async () => "workspace" }],
+  const resumed = await catalog.resolve(ctx, providers, frozen, {
+    activeSkillName: name,
+    skills: [{ id: "ws", name: "knowledge-search", description: "workspace skill", loadBody: async () => "workspace" }],
   });
   try {
-    assert.deepEqual(resumed.activatedSkill, { name: "knowledge@platform:Research", body: "# Research" });
-    assert.equal(loaded, 2);
+    assert.equal(resumed.activatedSkill?.name, name);
+    assert.match(resumed.activatedSkill!.body, /mcp__knowledge__knowledge_search/);
   } finally {
     await resumed.dispose();
   }
-  assert.equal(disposed, true);
 });
 
 void test("catalog reports cleanup failures and releases each acquired resource once", async () => {
@@ -215,7 +185,7 @@ void test("cloud mounts the same bundled browser tools and reads the inspection 
   const catalog = await new ToolCatalog().resolve(
     { ...context, extensions: [mounted] },
     providers,
-    withExtensions(snapshot, [browser]),
+    createPluginSnapshot([browser]),
   );
   try {
     assert.ok(catalog.extensionInstructions?.some((text) => text.includes("browser__open")));

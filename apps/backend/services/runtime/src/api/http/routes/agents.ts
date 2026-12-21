@@ -1,11 +1,10 @@
-import { validateResolvedSnapshot, type ResolvedTurnPluginSnapshot } from "@repo/runtime-core";
 import { Hono } from "hono";
 import { defineHandler } from "hono/handler";
 import { z } from "zod";
 
 import type { Runs } from "../../../application/agent/runs/run.js";
 import type { TurnHost } from "../../../application/agent/runs/turn-host.js";
-import { toolGrantSchema, providerCapabilitySchema, memoryContextSchema } from "../../../application/capability.js";
+import { capabilitiesSchema, resourceGrantsSchema } from "../../../application/capability.js";
 import { NotFoundError, RequestError } from "../../../application/errors.js";
 import { callSessionAppTool } from "../../../application/mcp-app-call.js";
 import type { Sessions } from "../../../application/session-runtime.js";
@@ -33,39 +32,6 @@ export function createAgentsRoutes(dependencies: {
   const runParamSchema = sessionParamSchema.extend({ runId: z.string().min(1) });
   const inputParamSchema = runParamSchema.extend({ clientMessageId: z.string().min(1) });
 
-  const skillFileSchema = z.discriminatedUnion("storageKind", [
-    z.object({ storageKind: z.literal("inline"), mimeType: z.string().nullable(), content: z.string() }).strict(),
-    z
-      .object({
-        storageKind: z.literal("asset"),
-        mimeType: z.string().nullable(),
-        assetId: z.string().min(1),
-        revisionId: z.string().min(1),
-        sizeBytes: z.number().int().nonnegative(),
-        sha256: z.string().regex(/^[a-f0-9]{64}$/),
-        url: z.string().min(1),
-      })
-      .strict(),
-  ]);
-  const skillSnapshotSchema = z
-    .object({
-      id: z.string().min(1).max(128),
-      name: z.string().min(1).max(128),
-      description: z.string().max(4_096),
-      body: z.string().min(1).max(1_048_576),
-      files: z.record(z.string().min(1).max(1_024), skillFileSchema),
-    })
-    .strict()
-    .refine((skill) => Object.keys(skill.files).length <= 128, "a skill may contain at most 128 files");
-  const pluginSnapshotSchema = z.unknown().transform((value, context): ResolvedTurnPluginSnapshot => {
-    try {
-      validateResolvedSnapshot(value as ResolvedTurnPluginSnapshot);
-      return value as ResolvedTurnPluginSnapshot;
-    } catch (error) {
-      context.addIssue({ code: "custom", message: error instanceof Error ? error.message : "invalid plugin snapshot" });
-      return z.NEVER;
-    }
-  });
   agentsRoutes.post(
     "/:sessionId/mcp-apps/call",
     defineHandler({
@@ -75,7 +41,8 @@ export function createAgentsRoutes(dependencies: {
           tool_call_id: z.string().min(1),
           name: z.string().min(1),
           arguments: z.record(z.string(), z.unknown()),
-          plugins: pluginSnapshotSchema,
+          plugin_id: z.string().min(1),
+          resourceGrants: resourceGrantsSchema,
         })
         .strict(),
     })(async (c, { param, json }) => {
@@ -88,22 +55,13 @@ export function createAgentsRoutes(dependencies: {
           json.tool_call_id,
           json.name,
           json.arguments,
-          json.plugins,
+          json.plugin_id,
+          json.resourceGrants,
           c.req.raw.signal,
         ),
       );
     }),
   );
-  const capabilitiesSchema = z
-    .object({
-      provider: providerCapabilitySchema,
-      toolGrant: toolGrantSchema,
-      plugins: pluginSnapshotSchema,
-      skills: z.array(skillSnapshotSchema).max(64),
-      memory: memoryContextSchema,
-    })
-    .strict();
-
   const runSchema = z
     .object({
       id: z.string().optional(),

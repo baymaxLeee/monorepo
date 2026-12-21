@@ -94,8 +94,6 @@ def sync_receiver_maps(paths: dict[str, Path], caller_tokens: dict[str, str], fi
         if actual != expected:
             changes["INTERNAL_SERVICE_TOKENS"] = json.dumps(expected, separators=(",", ":"))
         # The resource grant recipient is independent of the inbound RPC allowlist.
-        if receiver == "admin" and values.get("KNOWLEDGE_INTERNAL_API_TOKEN") != caller_tokens["knowledge"]:
-            changes["KNOWLEDGE_INTERNAL_API_TOKEN"] = caller_tokens["knowledge"]
         if not changes:
             continue
         if not fix:

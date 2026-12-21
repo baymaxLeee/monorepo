@@ -4,7 +4,6 @@ import {
   TurnAbortError,
   RuntimeTurnAttemptOwnershipConflictError,
   SessionRecovery,
-  normalizePersistedTurnPluginSnapshot,
   type AuthorizationMode,
   type PersistedTurnRecoverySnapshot,
   RUNTIME_CONTEXT_PROJECTION_VERSION,
@@ -79,9 +78,8 @@ export function cloudRecoverySnapshot(input: {
   return {
     execution: {
       operation: input.operation === "regenerate-message" ? "regenerate" : "delivery",
-      pluginActivations: input.capabilities.plugins.plugins.map(({ activation }) => activation),
       contextSourceDigest: cloudContextSourceDigest(input.capabilities),
-      activeSkillName: input.activeSkillName,
+      contextSelection: input.activeSkillName,
       instructions: null,
       providerBinding: providerResumeBinding(input.capabilities.provider),
     },
@@ -89,10 +87,12 @@ export function cloudRecoverySnapshot(input: {
 }
 
 export function cloudContextSourceDigest(capabilities: TurnCapabilities): string {
-  const pluginProjection = normalizePersistedTurnPluginSnapshot(capabilities.plugins).plugins;
+  // Plugin manifests have their own frozen snapshot. Credentials rotate on every attempt.
   return canonicalDigest({
     memory: capabilities.memory,
-    plugins: pluginProjection,
+    resources: Object.fromEntries(
+      Object.entries(capabilities.resourceGrants).map(([audience, grant]) => [audience, grant.bindings ?? {}]),
+    ),
     skills: capabilities.skills,
   });
 }

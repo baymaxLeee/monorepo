@@ -75,7 +75,9 @@ OS firewall ≠ cloud security group. Go to your cloud console:
 
 ### 3. Configure operator secrets (run on your laptop, ONE time)
 
-You only manage a handful of secrets; database passwords etc. are generated on the VPS automatically. Install `sops` + `age` locally (`brew install sops age`), then:
+The deploy script generates independent `KNOWLEDGE_MCP_GRANT_KEY` and `CANVAS_MCP_GRANT_KEY` entries in `.env.secrets`. Only the Chat and Canvas servers and Knowledge receive the first key. Only the Canvas server receives the second. Back up the Admin database before migration `v1.0.0.2`, which removes the retired plugin catalog and all workspace installations. Drain active sessions for the coordinated host and Runtime protocol change.
+
+You only manage a handful of secrets. database passwords etc. are generated on the VPS automatically. Install `sops` + `age` locally (`brew install sops age`), then:
 
 ```bash
 cd /path/to/monorepo
@@ -289,7 +291,7 @@ gh workflow run deploy-single-vps.yml --ref main \
 ```
 
 This destroys every project datastore and volume, then rebuilds AI Gateway providers,
-Admin plugins, IAM login identity and all service schemas from the selected immutable release.
+IAM login identity and all service schemas from the selected immutable release.
 Observe the resulting deployment through health checks.
 
 ### Look at what's running

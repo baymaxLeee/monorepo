@@ -1,4 +1,4 @@
-import { findAppCallback, callMcpAppTool } from "@repo/runtime-core";
+import { findAppCallback, callMcpAppTool } from "@repo/agent-plugins";
 
 import type { LocalSessionOptions } from "./session-manager";
 import type { LocalSessionStore } from "./session-store";
@@ -29,7 +29,7 @@ export class AppCalls {
     this.requests.set(requestId, { id, controller });
     try {
       const snapshot = await this.options.resolvePlugins(controller.signal);
-      if (snapshot.plugins.some((p) => p.manifest.source === "system" || p.manifest.trust === "system"))
+      if (snapshot.plugins.some((p) => p.manifest.id === receipt.pluginId && p.manifest.trust === "system"))
         throw new Error("系统插件需要云端执行");
       return await callMcpAppTool(snapshot, receipt, args, controller.signal);
     } catch {

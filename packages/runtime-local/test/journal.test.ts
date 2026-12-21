@@ -796,9 +796,8 @@ it("persists a recovery boundary before replay and fences the replacement attemp
     snapshot: {
       execution: {
         operation: "delivery",
-        pluginActivations: [],
         contextSourceDigest: "context",
-        activeSkillName: null,
+        contextSelection: null,
         instructions: null,
         providerBinding: { id: "provider", model: "model", supportsImageInput: true },
       },
@@ -972,9 +971,8 @@ it("recovers an admitted Turn from its atomic attempt snapshot before the first 
       recoverySnapshot: {
         execution: {
           operation: "delivery",
-          pluginActivations: [],
           contextSourceDigest: "context",
-          activeSkillName: null,
+          contextSelection: null,
           instructions: null,
           providerBinding: { id: "provider", model: "model", supportsImageInput: true },
         },

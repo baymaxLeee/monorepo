@@ -1,5 +1,5 @@
+import { webSearchInputSchema } from "@repo/platform-client/contracts";
 import { requestSearch, rejectedResponseMessage, type ToolsTransport } from "@repo/platform-client/tools";
-import { webSearchInputSchema } from "@repo/runtime-core";
 import { z } from "zod";
 
 import type { LocalEvent } from "../../contracts/bridge.generated";

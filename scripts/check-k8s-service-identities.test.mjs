@@ -58,8 +58,10 @@ function validSecrets() {
         INTERNAL_API_TOKEN: tokens.chat,
         INTERNAL_SERVICE_TOKENS: JSON.stringify({ runtime: tokens.runtime }),
       }),
+      secret("canvas-mcp-secrets", { CANVAS_MCP_GRANT_KEY: "test-independent-canvas-grant-key" }),
       secret("knowledge-secrets", {
         INTERNAL_API_TOKEN: tokens.knowledge,
+        KNOWLEDGE_MCP_GRANT_KEY: "test-independent-knowledge-grant-key",
         INTERNAL_SERVICE_TOKENS: JSON.stringify({ runtime: tokens.runtime }),
       }),
       secret("runtime-server-secrets", {
@@ -142,4 +144,13 @@ test("production service identity preflight rejects token reuse without leaking 
   assert.equal(result.status, 1);
   assert.match(result.stderr, /tokens must be unique per caller/);
   assert.doesNotMatch(result.stderr, /admin-sensitive-token/);
+});
+
+test("production requires a separate knowledge grant key", () => {
+  const document = validSecrets();
+  const data = document.items.find((item) => item.metadata.name === "knowledge-secrets").data;
+  delete data.KNOWLEDGE_MCP_GRANT_KEY;
+  assert.match(run(document).stderr, /missing required key KNOWLEDGE_MCP_GRANT_KEY/);
+  data.KNOWLEDGE_MCP_GRANT_KEY = data.INTERNAL_API_TOKEN;
+  assert.match(run(document).stderr, /KNOWLEDGE_MCP_GRANT_KEY must be independent/);
 });

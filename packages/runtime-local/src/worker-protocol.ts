@@ -1,5 +1,6 @@
+import type { WebSearchInput } from "@repo/platform-client/contracts";
 import type { RemoteMediaRequest } from "@repo/platform-client/tools";
-import type { ModelNetworkFailureReason, WebSearchInput } from "@repo/runtime-core";
+import type { ModelNetworkFailureReason } from "@repo/runtime-core";
 import { z } from "zod";
 
 import type { LocalEvent } from "../contracts/bridge.generated";

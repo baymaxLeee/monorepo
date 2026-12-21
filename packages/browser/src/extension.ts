@@ -1,7 +1,7 @@
 // Adapted from Vercel, Inc. under Apache-2.0. See LICENSE and NOTICE.
 import { AGENT_BROWSER_SANDBOX_VERSION } from "@agent-browser/sandbox";
 
-import { instructions, inspection } from "./instructions.js";
+import { instructions } from "./instructions.js";
 import { BrowserSession, type BrowserSandbox } from "./lib/browser.js";
 import { catalogTool } from "./lib/catalog.js";
 import { dialogStatus, respondDialog } from "./lib/dialog.js";
@@ -60,19 +60,15 @@ export const browserExtension = {
     resources.defer(() => session.dispose());
     return session;
   },
-  namespace: "browser",
-  displayName: "Browser",
-  description: "Operate authorized browser tabs, inspect web applications and capture screenshots.",
-  version: "3.3.1+cli." + AGENT_BROWSER_SANDBOX_VERSION,
-  instructions,
-  skills: [
+  servers: [
     {
-      name: "i18n-inspect",
-      description:
-        "Explore web app flows for missing translations and localized layout defects (国际化走查、漏翻、排版巡检). Collect screenshots and report findings. Skip ordinary browsing, form completion and code fixes.",
-      body: inspection,
+      args: ["mcp", "--tools", "all"],
+      name: "browser",
+      command: "agent-browser",
+      version: AGENT_BROWSER_SANDBOX_VERSION,
     },
   ],
+  instructions,
   tools: [
     toolBack,
     toolCheck,

@@ -273,16 +273,15 @@ class DeploymentSecretsTest(unittest.TestCase):
                     json.loads(services[service]["environment"]["INTERNAL_SERVICE_TOKENS"]),
                     {"runtime": values["RUNTIME_INTERNAL_API_TOKEN"]},
                 )
-        with self.subTest(service="admin-bootstrap"):
-            seed = services["admin-bootstrap"]
-            self.assertEqual(seed["entrypoint"], ["/admin-seed"])
-            self.assertEqual(seed["environment"]["PGUSER"], "admin")
-            self.assertEqual(seed["environment"]["PGPASSWORD"], values["ADMIN_POSTGRES_PASSWORD"])
-            for name in ("CANVAS_SERVICE_URL", "KNOWLEDGE_SERVICE_URL"):
-                self.assertEqual(seed["environment"][name], services["runtime"]["environment"][name])
+        for service in ("chat", "knowledge", "canvas"):
             self.assertEqual(
-                services["admin"]["depends_on"]["admin-bootstrap"]["condition"], "service_completed_successfully"
+                services[service]["environment"]["KNOWLEDGE_MCP_GRANT_KEY"], values["KNOWLEDGE_MCP_GRANT_KEY"]
             )
+        self.assertEqual(services["canvas"]["environment"]["CANVAS_MCP_GRANT_KEY"], values["CANVAS_MCP_GRANT_KEY"])
+        for service in ("admin", "runtime", "knowledge", "chat", "canvas-worker"):
+            self.assertNotIn("CANVAS_MCP_GRANT_KEY", services[service]["environment"])
+        for service in ("admin", "runtime", "canvas-worker"):
+            self.assertNotIn("KNOWLEDGE_MCP_GRANT_KEY", services[service]["environment"])
         with self.subTest(service="ai-gateway-bootstrap"):
             seed = services["ai-gateway-bootstrap"]
             self.assertEqual(seed["entrypoint"], ["/seed"])

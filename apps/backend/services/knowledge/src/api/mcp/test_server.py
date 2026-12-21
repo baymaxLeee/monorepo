@@ -21,33 +21,24 @@ from starlette.datastructures import Headers
 _TRUSTED_HEADERS = {
     "X-Caller-Service": "runtime",
     "X-Internal-Token": server.settings.runtime_caller_token,
-    "X-Auth-User-ID": "user",
-    "X-Auth-Tenant-ID": "tenant",
-    "X-Auth-Workspace-ID": "workspace",
-    "X-Auth-Workspace-Role": "member",
     "X-Runtime-Turn-ID": "run",
     "X-Runtime-Attempt-Epoch": "1",
 }
 
 
 def _scope_credential(headers: dict[str, str]) -> str:
-    values = [
-        "v1",
-        "knowledge",
-        headers["X-Runtime-Turn-ID"],
-        headers["X-Runtime-Attempt-Epoch"],
-        headers["X-Auth-User-ID"],
-        headers["X-Auth-Tenant-ID"],
-        headers["X-Auth-Workspace-ID"],
-        headers["X-Auth-Workspace-Role"],
-        "",
-        "",
-    ]
+    key = hmac.digest(
+        server.settings.knowledge_mcp_grant_key.encode(), b"platform/mcp/resource-grant/v1/knowledge", "sha256"
+    )
+    claims = {"user": "user", "tenant": "tenant", "workspace": "workspace", "role": "member"}
+    token = Fernet(base64.urlsafe_b64encode(key)).encrypt(json.dumps(claims).encode()).decode()
+    headers["X-MCP-Resource-Grant"] = token
+    values = ["v2", "knowledge", "turn", headers["X-Runtime-Turn-ID"], headers["X-Runtime-Attempt-Epoch"], token]
     signature = hmac.new(
         server.settings.runtime_caller_token.encode(), "\n".join(values).encode(), hashlib.sha256
     ).digest()
     encoded = base64.urlsafe_b64encode(signature).decode().rstrip("=")
-    return f"v1.{encoded}"
+    return f"v2.{encoded}"
 
 
 _TRUSTED_HEADERS["X-Runtime-Scope-Credential"] = _scope_credential(_TRUSTED_HEADERS)
@@ -62,8 +53,10 @@ async def test_inventory_matches_the_published_release_schema() -> None:
     mcp, _ = server.create_mcp(unexpected_search)
     tools = await mcp.list_tools()
 
-    releases = json.loads((Path(__file__).resolve().parents[7] / "schemas/mcp/system-plugins.json").read_text())
-    published = next(release for release in releases if release["id"] == "knowledge@platform")["mcpServers"][0]["tools"]
+    package = json.loads(
+        (Path(__file__).resolve().parents[7] / "packages/agent-product/plugins/knowledge/plugin.json").read_text()
+    )
+    published = package["extensions"]["com.comer"]["mcpContracts"]["knowledge"]["tools"]
     assert len(tools) == len(published) == 1
     assert tools[0].name == published[0]["name"] == "knowledge_search"
     assert tools[0].inputSchema == published[0]["inputSchema"]
@@ -153,9 +146,9 @@ async def test_runtime_can_initialize_list_and_call_the_tool() -> None:
         {**_TRUSTED_HEADERS, "X-Caller-Service": "gateway"},
         {key: value for key, value in _TRUSTED_HEADERS.items() if key != "X-Internal-Token"},
         {**_TRUSTED_HEADERS, "X-Internal-Token": "forged-token"},
-        {**_TRUSTED_HEADERS, "X-Auth-User-ID": "victim"},
+        {**_TRUSTED_HEADERS, "X-MCP-Resource-Grant": "forged"},
         {**_TRUSTED_HEADERS, "X-Runtime-Attempt-Epoch": "2"},
-        {key: value for key, value in _TRUSTED_HEADERS.items() if key != "X-Auth-Workspace-Role"},
+        {key: value for key, value in _TRUSTED_HEADERS.items() if key != "X-MCP-Resource-Grant"},
     ],
 )
 async def test_untrusted_requests_are_rejected_before_mcp_dispatch(headers: dict[str, str]) -> None:
@@ -177,7 +170,7 @@ async def test_untrusted_requests_are_rejected_before_mcp_dispatch(headers: dict
 @pytest.mark.parametrize("kind", ["turn", "app"])
 def test_resource_grant_only_authorizes_turn_search(kind: str) -> None:
     key = hmac.digest(
-        server.settings.internal_api_token.encode(), b"platform/mcp/resource-grant/v1/knowledge", "sha256"
+        server.settings.knowledge_mcp_grant_key.encode(), b"platform/mcp/resource-grant/v1/knowledge", "sha256"
     )
     claims = {"user": "u", "tenant": "t", "workspace": "w", "role": "member"}
     token = Fernet(base64.urlsafe_b64encode(key)).encrypt(json.dumps(claims).encode()).decode()

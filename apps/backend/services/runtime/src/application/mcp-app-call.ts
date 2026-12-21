@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 
-import { findAppCallback, callMcpAppTool, type ResolvedTurnPluginSnapshot } from "@repo/runtime-core";
+import { findAppCallback, callMcpAppTool } from "@repo/agent-plugins";
 
 import type { TurnHost } from "./agent/runs/turn-host.js";
+import type { ResourceGrants } from "./capability.js";
 import { ConflictError, ForbiddenError } from "./errors.js";
 import type { Sessions } from "./session-runtime.js";
 
@@ -13,7 +14,8 @@ export async function callSessionAppTool(
   callId: string,
   name: string,
   args: Record<string, unknown>,
-  snapshot: ResolvedTurnPluginSnapshot,
+  pluginId: string,
+  resources: ResourceGrants,
   signal: AbortSignal,
 ) {
   const messages = await listMessages(sessionId);
@@ -26,8 +28,9 @@ export async function callSessionAppTool(
   } catch {
     throw new ForbiddenError("此卡片没有该工具的调用权限");
   }
+  if (receipt.pluginId !== pluginId) throw new ForbiddenError("此卡片没有该插件的调用权限");
   const requestId = randomUUID();
-  const grants = host.authorizeApp(snapshot, requestId);
+  const grants = host.authorizeApp(resources, sessionId, requestId);
   const audit = { requestId, sessionId, toolCallId: callId, pluginId: receipt.pluginId, tool: name };
   try {
     const result = await callMcpAppTool(grants, receipt, args, signal);

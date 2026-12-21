@@ -1,64 +1,15 @@
-import {
-  TurnPreparationRejectedError,
-  validateResolvedSnapshot,
-  type ResolvedTurnPluginSnapshot,
-} from "@repo/runtime-core";
-import { z } from "zod";
+import { TurnPreparationRejectedError } from "@repo/runtime-core";
 
-import type { RuntimeProviderCapability, TurnCapabilities } from "../../application/agent/runs/capabilities.js";
-import { toolGrantSchema, providerCapabilitySchema, memoryContextSchema } from "../../application/capability.js";
+import {
+  type RuntimeProviderCapability,
+  type TurnCapabilities,
+  matchesModel,
+  type ModelSelection,
+} from "../../application/agent/runs/capabilities.js";
+import { capabilitiesSchema, providerCapabilitySchema } from "../../application/capability.js";
 import { sessionProduct } from "../../application/product.js";
 import { getServerSettings } from "../../config/server.js";
 
-const skillFileSchema = z.union([
-  z.object({ storageKind: z.literal("inline"), mimeType: z.string().nullable(), content: z.string() }).strict(),
-  z
-    .object({
-      storageKind: z.literal("asset"),
-      mimeType: z.string().nullable(),
-      assetId: z.string().min(1),
-      revisionId: z.string().min(1),
-      sizeBytes: z.number().int().nonnegative(),
-      sha256: z.string().regex(/^[a-f0-9]{64}$/),
-      url: z.string().min(1),
-    })
-    .strict(),
-]);
-
-const renewedTurnCapabilitiesSchema = z
-  .object({
-    provider: providerCapabilitySchema,
-    toolGrant: toolGrantSchema,
-    plugins: z.unknown().transform((value, context): ResolvedTurnPluginSnapshot => {
-      try {
-        validateResolvedSnapshot(value as ResolvedTurnPluginSnapshot);
-        return value as ResolvedTurnPluginSnapshot;
-      } catch (error) {
-        context.addIssue({
-          code: "custom",
-          message: error instanceof Error ? error.message : "invalid plugin snapshot",
-        });
-        return z.NEVER;
-      }
-    }),
-    skills: z
-      .array(
-        z
-          .object({
-            id: z.string().min(1).max(128),
-            name: z.string().min(1).max(128),
-            description: z.string().max(4_096),
-            body: z.string().min(1).max(1_048_576),
-            files: z.record(z.string().min(1).max(1_024), skillFileSchema),
-          })
-          .strict(),
-      )
-      .max(64),
-    memory: memoryContextSchema,
-  })
-  .strict();
-
-import { matchesModel, type ModelSelection } from "../../application/agent/runs/capabilities.js";
 function productServiceUrl(sessionId: string) {
   const settings = getServerSettings();
   const product = sessionProduct(sessionId);
@@ -126,7 +77,7 @@ export async function renewTurnCapabilities(
       response.status,
       `Turn capability authorization failed (HTTP ${response.status})`,
     );
-  const parsed = renewedTurnCapabilitiesSchema.safeParse(await response.json());
+  const parsed = capabilitiesSchema.safeParse(await response.json());
   if (!parsed.success)
     throw new TurnPreparationRejectedError("Turn capability authorization returned an invalid snapshot");
   const capabilities = parsed.data;

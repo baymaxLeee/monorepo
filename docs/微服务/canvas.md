@@ -44,12 +44,7 @@ Studio 通过 `/api/canvas-server` 访问助手。打开时 `GET /projects/{proj
 
 ## Agent MCP surface
 
-Canvas server 在 `/mcp` 挂载官方 Go MCP SDK 的 Streamable HTTP handler。每次请求只信任 Runtime
-注入的 user/tenant/workspace/role 以及 manifest binding 映射出的 project/canvas headers，并复用
-Canvas application access checker；tool annotations 不参与授权。当前 inventory 严格只有只读
-`get_canvas_context`，没有节点更新、节点生成或故事板提交。Runtime 不保留 Canvas gRPC tool client；
-endpoint、schema、bindings 与 trust 由 Admin immutable release 管理，见
-[Agent plugin ADR](../ADR/agent-plugins.md)。
+Canvas 在 `/mcp` 通过 Go MCP SDK 提供只读 `get_canvas_context`。[画布包](../../packages/agent-product/plugins/canvas)声明工具、必需绑定和使用指南。服务端从已授权会话读取项目和画布，使用独立的 `CANVAS_MCP_GRANT_KEY` 密封授权。每次调用核对 Runtime 身份、Turn 执行证明与密封授权，重新检查项目权限。Canvas 服务端还使用 `KNOWLEDGE_MCP_GRANT_KEY` 签发知识库授权。Worker 无需这两项密钥。见 [Agent plugin ADR](../ADR/agent-plugins.md)。
 
 ## 媒体链路
 

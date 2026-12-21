@@ -189,6 +189,6 @@ func (s Service) Authorize(ctx context.Context, id string, scope sessionhost.Aut
 	if err = s.Access.Check(ctx, b.TenantID, &b.WorkspaceID, scope.UserID, b.ProjectID, access); err != nil {
 		return scope, result, err
 	}
-	result = sessionhost.Binding{Product: "canvas", ID: id, RuntimeSessionID: id, Selections: []sessionhost.ConversationPluginSelection{{PluginID: "canvas@platform", Bindings: map[string]string{"project_id": b.ProjectID, "canvas_id": b.CanvasID}}}}
+	result = sessionhost.Binding{Product: "canvas", ID: id, RuntimeSessionID: id, Resources: sessionhost.ResourceBindings{"canvas": {"project_id": b.ProjectID, "canvas_id": b.CanvasID}}}
 	return scope, result, nil
 }

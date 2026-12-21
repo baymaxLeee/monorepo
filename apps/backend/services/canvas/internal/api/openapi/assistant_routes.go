@@ -100,7 +100,7 @@ func assistantRequest(s assistant.Service, host sessionhost.Host, r *http.Reques
 		if dec.Decode(&input) != nil || input.ProviderID == "" {
 			return nil, sessionhost.BadRequest("provider required")
 		}
-		return host.Capabilities.ResolveTurn(ctx, scope, &input.ProviderID, b.Selections)
+		return host.Capabilities.ResolveTurn(ctx, scope, &input.ProviderID, b.Resources)
 	}
 	suffix := strings.TrimPrefix(r.URL.Path, "/conversations/"+id)
 	if suffix == "" {

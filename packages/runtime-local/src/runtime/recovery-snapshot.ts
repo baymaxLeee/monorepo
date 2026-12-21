@@ -1,9 +1,8 @@
+import { normalizePersistedTurnPluginSnapshot, type PersistedTurnPluginSnapshot } from "@repo/agent-plugins";
+import type { MemoryContext } from "@repo/agent-product";
 import {
   canonicalDigest,
   SessionRecovery,
-  normalizePersistedTurnPluginSnapshot,
-  type MemoryContext,
-  type PersistedTurnPluginSnapshot,
   type PersistedTurnRecoverySnapshot,
   type TurnInstructionSnapshot,
 } from "@repo/runtime-core";
@@ -48,9 +47,8 @@ export function localRecoverySnapshot(
   return {
     execution: {
       operation,
-      pluginActivations: capabilities.plugins.plugins.map(({ activation }) => structuredClone(activation)),
       contextSourceDigest: contextSourceDigest(capabilities),
-      activeSkillName: null,
+      contextSelection: null,
       instructions,
       providerBinding: providerBinding(capabilities.provider),
     },

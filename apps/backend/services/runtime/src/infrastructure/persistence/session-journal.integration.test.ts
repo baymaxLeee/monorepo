@@ -391,9 +391,8 @@ function initialBoundary(sessionId: string, turnId: string, position: number, at
       snapshot: {
         execution: {
           operation: "delivery",
-          pluginActivations: [],
           contextSourceDigest: "context",
-          activeSkillName: null,
+          contextSelection: null,
           instructions: null,
           providerBinding: { id: "provider", model: "model", supportsImageInput: false },
         },
@@ -414,9 +413,8 @@ function submission(session: Awaited<ReturnType<typeof getSessionRecord>>) {
     recoverySnapshot: {
       execution: {
         operation: "delivery",
-        pluginActivations: [],
         contextSourceDigest: "context",
-        activeSkillName: null,
+        contextSelection: null,
         instructions: null,
         providerBinding: { id: "provider", model: "model", supportsImageInput: false },
       },

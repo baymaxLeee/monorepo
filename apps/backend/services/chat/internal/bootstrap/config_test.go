@@ -15,6 +15,11 @@ func TestLoadConfigRequiresStrongWorkloadCredentialOutsideDevelopment(t *testing
 	t.Setenv("INTERNAL_API_TOKEN", "strong-chat-internal-token-value-123")
 	t.Setenv("IAM_RPC_TARGET", "iam:9002")
 	t.Setenv("INTERNAL_SERVICE_TOKENS", `{"runtime":"runtime-test-workload-token-0123456789"}`)
+	t.Setenv("KNOWLEDGE_MCP_GRANT_KEY", "")
+	if _, err := LoadConfig(); err == nil || !strings.Contains(err.Error(), "KNOWLEDGE_MCP_GRANT_KEY") {
+		t.Fatal("missing grant key accepted")
+	}
+	t.Setenv("KNOWLEDGE_MCP_GRANT_KEY", "separate-knowledge-grant-test-value")
 	config, err := LoadConfig()
 	if err != nil {
 		t.Fatal(err)

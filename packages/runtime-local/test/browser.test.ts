@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { PluginManager } from "@repo/runtime-core";
+import { PluginManager } from "@repo/agent-plugins";
 import { expect, it } from "vitest";
 
 import { LocalBrowserSandbox } from "../src/runtime/browser";
@@ -389,8 +389,15 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
       ).rejects.toThrow(/failed/i);
       expect((await call("get_text", { selector: "#status" })).text).toBe("Saved 1");
       await call("open", { url: url + "preferences" });
-      const skill = await plugins.skills.find((s) => s.name === "i18n-inspect")?.loadBody?.();
-      const js = /```js\n([\s\S]*?)\n```/u.exec(skill ?? "")?.[1];
+      const load = plugins.manifests.find((item) => item.name === "load_skill")!.tool!;
+      const result = await load.execute!({ name: "browser@builtin:i18n-inspect" } as never, {
+        toolCallId: randomUUID(),
+        messages: [],
+        context: undefined,
+        abortSignal: lifetime.signal,
+      });
+      const skill = (result as { data: { instructions: string } }).data.instructions;
+      const js = /```js\n([\s\S]*?)\n```/u.exec(skill)?.[1];
       expect(js).toBeTruthy();
       const switched = await call("code_mode", { js }, (message) => {
         if (message === "等待内容更新") language.resolve();

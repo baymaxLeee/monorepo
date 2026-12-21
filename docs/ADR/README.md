@@ -23,7 +23,7 @@
 - [长期记忆](long-term-memory.md) · 跨会话复用、按需加载、维护、隔离与恢复
 - [会话持久化](session-runtime.md) · Session journal、Cloud 与本地宿主、交互恢复与 Job 边界
 - [工具交互](tool-execution-and-interactions.md) · Call、Attempt、阻塞 Interaction、审批与恢复
-- [插件](agent-plugins.md) · catalog、release、安装、激活、Turn 快照与 MCP 生命周期
+- [插件](agent-plugins.md) · MCP、Skill、CLI 组合，宿主授权、激活与 Turn 快照
 - [执行模式](sandbox-execution-modes.md) · 本地与云端 Sandbox、工作区、attempt fencing 与恢复
 - [搜索与媒体](durable-execution.md) · Tools、Workflow、持久任务与取消
 

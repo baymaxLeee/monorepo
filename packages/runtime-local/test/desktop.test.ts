@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { PluginManager } from "@repo/runtime-core";
+import { PluginManager } from "@repo/agent-plugins";
 import { expect, it } from "vitest";
 
 import { MacDesktopHost } from "../src/runtime/desktop";

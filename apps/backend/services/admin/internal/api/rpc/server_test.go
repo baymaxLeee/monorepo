@@ -9,8 +9,8 @@ import (
 func TestAuthorizerUsesExactCallerMethodMatrix(t *testing.T) {
 	authorizer := Authorizer()
 	allowed := map[string][]string{
-		"chat":   {adminv1.ConfigurationService_ListSkills_FullMethodName, adminv1.AgentPluginService_GetAgentPluginRuntimeConfiguration_FullMethodName, adminv1.AgentPluginService_ResolveAgentPlugins_FullMethodName},
-		"canvas": {adminv1.AgentPluginService_ResolveAgentPlugins_FullMethodName, adminv1.ConfigurationService_ListSkills_FullMethodName, adminv1.ConfigurationService_GetCanvasSettings_FullMethodName, adminv1.BenefitPackageService_ReserveReview_FullMethodName},
+		"chat":   {adminv1.ConfigurationService_ListSkills_FullMethodName},
+		"canvas": {adminv1.ConfigurationService_ListSkills_FullMethodName, adminv1.ConfigurationService_GetCanvasSettings_FullMethodName, adminv1.BenefitPackageService_ReserveReview_FullMethodName},
 	}
 	for caller, methods := range allowed {
 		for _, method := range methods {
@@ -22,9 +22,7 @@ func TestAuthorizerUsesExactCallerMethodMatrix(t *testing.T) {
 	for _, denied := range []struct{ caller, method string }{
 		{"runtime", adminv1.ConfigurationService_ListSkills_FullMethodName},
 		{"chat", adminv1.ConfigurationService_GetCanvasSettings_FullMethodName},
-		{"chat", adminv1.AgentPluginService_ListAgentPlugins_FullMethodName},
 		{"knowledge", adminv1.ConfigurationService_ListSkills_FullMethodName},
-		{"canvas", adminv1.AgentPluginService_ListAgentPlugins_FullMethodName},
 		{"chat", "/admin.v1.OtherService/GetProvider"},
 	} {
 		if authorizer.Authorize(denied.caller, denied.method) {

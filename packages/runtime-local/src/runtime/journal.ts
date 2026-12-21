@@ -3,6 +3,12 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import {
+  normalizePersistedTurnPluginSnapshot,
+  toPersistedTurnPluginSnapshot,
+  type PersistedTurnPluginSnapshot,
+  type ResolvedTurnPluginSnapshot,
+} from "@repo/agent-plugins";
+import {
   prepareJournalCommit,
   SessionCommands,
   SessionRecovery,
@@ -11,8 +17,6 @@ import {
   replaySessionCommits,
   isRuntimePersistenceJsonColumn,
   parseCheckpointState,
-  normalizePersistedTurnPluginSnapshot,
-  toPersistedTurnPluginSnapshot,
   projectSessionCommit,
   type RuntimeSessionPersistenceTableProjection,
   type AppendCommitResult,
@@ -36,9 +40,7 @@ import {
   type RuntimeTurnAttemptRecord,
   type RuntimeTurnAttemptOwnership,
   type RuntimeTurnAttemptSettlement,
-  type PersistedTurnPluginSnapshot,
   type PersistedTurnRecoverySnapshot,
-  type ResolvedTurnPluginSnapshot,
   type SessionView,
   type TurnRecovery,
 } from "@repo/runtime-core";

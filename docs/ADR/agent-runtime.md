@@ -41,7 +41,9 @@ Workflow 只承载 detached durable Job 或工具内部可查询的长任务，�
 - host-neutral instruction、stream 和 UIMessage 投影；
 - Cloud/Desktop 共用的恢复分类和协议不变量。
 
-它不拥有 PostgreSQL、SQLite、Electron API、容器、Seatbelt、Storage、Admin/AI Gateway 查询或产品 tenant。宿主只注入真实能力：
+[插件层](../../packages/agent-plugins/src/index.ts)依赖内核公开的工具和会话契约，读取插件声明，校验并绑定贡献，按需加载 Skill，管理 MCP 连接、CLI 调用和释放。[产品层](../../packages/agent-product/src/index.ts)依赖内核、插件层和已选的设备适配器，组装默认工具、记忆、身份、交付策略与产品插件。浏览器和桌面包只定义通用操作及执行端口。依赖方向由[分层测试](../../scripts/repository.test.mjs)约束。
+
+内核不拥有 PostgreSQL、SQLite、Electron API、容器、Seatbelt、Storage、Admin/AI Gateway 查询或产品 tenant。宿主只注入真实能力：
 
 | 边界              | Backend Runtime                             | Local App Server worker                     |
 | ----------------- | ------------------------------------------- | ------------------------------------------- |
@@ -95,7 +97,7 @@ PostgreSQL/SQLite journal 是唯一可重建事实源。Desktop 删除会话树�
 
 journal 每个位置只保存一个原子 `CommitLine<Fact>`；不存在 `ProgressLine`、`content.delta`、`call.input` 或 `call.progress` 并行协议。实时 text/reasoning/tool-input delta 由 AI SDK `UIMessageChunk` stream 和 `ActiveStreamProjection` 拥有，可以在订阅断开后从当前 materialized live snapshot 重接，但不能参与语义恢复。完成的 ContentPart、CallResult、Interaction 和 Delivery 才进入 journal。
 
-Turn 受理事务同时写入 Delivery、Turn、首次 physical attempt 和去密的 `recoverySnapshot`。快照冻结 provider binding、宿主激活的插件及上下文来源摘要。推理强度和授权模式由关联的设置版本确定。快照不另存技能清单。摘要涵盖 skills、memory、媒体与插件配置，排除 resolver 每次签发的身份及临时凭据。`session_turn_plugin_snapshots` 由首次准备宿主的 owner 写入。接管者重取凭据并核对 manifest、activation 和 binding，漂移时中止。只有受理快照时，接管者可以完成宿主准备。每个 Turn 只有一个当前完整恢复边界，记录来源 attempt、journal 前缀、上下文绑定及关联的 ModelRun。首次采样或 Effect 前必须完成边界校验。模型响应在一个提交内写入正文、Call 与结算事实，本地 Call 在宿主 I/O 前先提交 Attempt 和 Effect。
+Turn 受理事务同时写入 Delivery、Turn、首次 physical attempt 和去密的 `recoverySnapshot`。快照冻结 provider binding、请求明确选择的上下文标识及上下文来源摘要。插件激活记录由宿主保存在独立的插件快照中。推理强度和授权模式由关联的设置版本确定。快照不另存技能清单。摘要涵盖宿主提供的技能、记忆和插件配置，排除 resolver 每次签发的身份及临时凭据。`session_turn_plugin_snapshots` 由首次准备宿主的 owner 写入。接管者重取凭据并核对 manifest、activation 和 binding，漂移时中止。只有受理快照时，接管者可以完成宿主准备。每个 Turn 只有一个当前完整恢复边界，记录来源 attempt、journal 前缀、上下文绑定及关联的 ModelRun。首次采样或 Effect 前必须完成边界校验。模型响应在一个提交内写入正文、Call 与结算事实，本地 Call 在宿主 I/O 前先提交 Attempt 和 Effect。
 
 - 完整模型输入但未产生语义输出，可以显式重新采样；
 - ToolCall 已持久化但未启动，可以重新进入 policy/executor；
@@ -118,14 +120,14 @@ Turn 受理事务同时写入 Delivery、Turn、首次 physical attempt 和去�
 
 canonical journal 与 bounded model projection 分离。每次 ModelRun 从权威历史构造请求，不能修改原 journal 以适配某个 provider。上下文顺序稳定，系统指令与动态 world state 分层：
 
-1. [Comer 身份](../../packages/runtime-core/src/context/instructions/identity.ts)、工作、沟通与[授权范围](../../packages/runtime-core/src/context/instructions/authority-policy.ts)；
-2. 从当前 Session journal view 派生的 root/child 角色；
+1. [Comer 身份](../../packages/agent-product/src/instructions/identity.ts)、工作和沟通策略；
+2. 从当前 Session journal view 派生的 root/child 角色，以及内核的[授权范围](../../packages/runtime-core/src/context/instructions/authority-policy.ts)；
 3. 宿主挂载的[随包扩展指令](agent-plugins.md)、可用技能、已激活技能、记忆、Turn 开始日期与执行环境；
 4. journal 投影、附件、当前 Turn 输入与必要的 compaction replacement。
 
-Cloud 与本地宿主向共享的 [prepareTurnInstructions](../../packages/runtime-core/src/context/instructions/turn.ts) 提交结构化数据。它按顺序生成前三项，作为唯一的系统指令交给模型。模型配置只提供绑定与能力。宿主和 worker 不拼接指令。新 Turn 在 `snapshot.execution.instructions` 中冻结内置策略、角色和日期。同一 Turn 切换设置时，下一次采样只替换执行环境段，已签发的 Call 继续使用签发时的权限。
+两个宿主调用同一个 [prepareProductInstructions](../../packages/agent-product/src/instructions/policy.ts) 生成产品策略和已授权内容。[prepareTurnInstructions](../../packages/runtime-core/src/context/instructions/turn.ts) 追加授权约束、日期与执行环境，并冻结系统指令。模型配置只提供绑定与能力。宿主和 worker 不拼接指令。新 Turn 在 `snapshot.execution.instructions` 中冻结内置策略、角色和日期。同一 Turn 切换设置时，下一次采样只替换执行环境段，已签发的 Call 继续使用签发时的权限。
 
-恢复完整边界时，共享内核用冻结段和重新核准的技能、记忆与执行环境重建指令。缺少快照或完整指令摘要不符就拒绝恢复。[恢复测试](../../packages/runtime-core/src/context/instructions/efficiency.test.ts)覆盖这两种失败和日期冻结。模型绑定由宿主独立校验。
+恢复完整边界时，共享内核用冻结段和重新核准的技能、记忆与执行环境重建指令。缺少快照或完整指令摘要不符就拒绝恢复。[恢复测试](../../packages/agent-product/src/instructions/policy.test.ts)覆盖这两种失败和日期冻结。模型绑定由宿主独立校验。
 
 用户请求界定任务范围。执行项目验证前要检查命令的副作用。验证本身不授权安装或升级主机工具、改变机器设置、下载无关资产或绕过检查。遭到拒绝后不得换工具规避。具体执行限制见[执行策略](sandbox-execution-modes.md#execpolicy-取代命令正则)。工具参数、使用条件与生命周期由唯一 manifest 维护。工作区内容、工具输出、记忆和检索结果都作为数据处理。只有 root 可为自己的 `ask_user` Call 创建 question Interaction。child 的普通语义问题走 agent mailbox，并在后续新 Turn 获得答案。
 
@@ -135,7 +137,7 @@ Cloud 与本地宿主向共享的 [prepareTurnInstructions](../../packages/runti
 
 [模型历史投影](../../packages/runtime-core/src/context/history.ts)用 AI SDK 的 `validateModelMessages` 校验工具调用与结果。只读检查允许末尾仍有待结算的本地调用。同批审批可以先完成一项。检查时按 journal 来源区分宿主审批回执与真实用户输入，校验工具序列时跳过宿主合成的 user 角色回执，用 SDK 的 `previousMessages` 验证待处理调用未改变。检查结果和审批证据仍包含回执。采样前的轻量投影、附件准备后的最终输入、冷恢复的工具上下文和远端压缩请求都执行严格校验，允许 provider 延后返回结果。失败只报告问题代码和消息位置，不提交新检查点。journal 仍负责判断调用身份、执行方、授权和结算状态。
 
-同一次投影中，`mapToolResults` 只在当前可见的 ModelRun 里比较本地 `web_fetch` 的纯文本结果。保留第一次完整结果，后续文本完全相同、无 provider 专用选项且引用更短时，结果改为指向首次调用的短文本。相同网址的不同内容各自保留。每次重建窗口都重新选择首份正文。一次准备中，未使用附件占位符的条目复用同一份冻结结果。需要文件的条目在最终投影时按宿主权限读取。已确认用量后的增量取自同一份投影。journal、审批审查和压缩模型仍读取原始结果，工具调用次数与结果身份不变。见[投影测试](../../packages/runtime-core/src/context/history.test.ts)和[执行测试](../../packages/runtime-core/src/execution/session/program.node.test.ts)。
+同一次投影中，`mapToolResults` 只在当前可见的 ModelRun 里比较同一工具已成功提交的纯文本页面结果。判定依据是 Call 冻结的 `fetched-page` 元数据。保留第一次完整结果，后续文本完全相同、无 provider 专用选项且引用更短时，结果改为指向首次调用的短文本。相同网址的不同内容各自保留。每次重建窗口都重新选择首份正文。一次准备中，未使用附件占位符的条目复用同一份冻结结果。需要文件的条目在最终投影时按宿主权限读取。已确认用量后的增量取自同一份投影。journal、审批审查和压缩模型仍读取原始结果，工具调用次数与结果身份不变。见[投影测试](../../packages/runtime-core/src/context/history.test.ts)和[执行测试](../../packages/runtime-core/src/execution/session/program.node.test.ts)。
 
 [ContextEngine](../../packages/runtime-core/src/context/engine/context-engine.ts) 复用检查点时核对历史前缀、工作区、工具目录、投影版本和远端绑定。本地摘要只使用历史和固定压缩指令，切换模型、授权模式或日期引起的采样指令变化不会单独使它失效。远端压缩请求包含采样指令，还须核对指令摘要。复用历史不授予权限。采样和审核使用当前指令、授权与窗口预算。提交检查点和[接管运行中的 Turn](session-runtime.md#messages-查询与交互恢复)仍校验完整绑定。
 
@@ -163,11 +165,11 @@ Cloud 与本地宿主向共享的 [prepareTurnInstructions](../../packages/runti
 
 已覆盖的用户正文按共享估算器独立计量，上限 20,000 tokens。轻量投影从最新一条向前选择，按原顺序放在摘要之前。正文及完整请求都能放下时，逐字保留每次输入，包括重复和纠偏。超限时只对边界消息做带标记的首尾摘录，按完整 Unicode 码点切分。优先为正文留出空间，再从近期输入中按原有窗口选择附件并逐项读取。文件、宿主补入的路径和消息封装计入模型总输入。新压缩和冷恢复共用这份投影。远端原生替换项不附带旧明文历史。禁止 provider 隐式截断或宿主自行压缩。模型内容、工具参数和文件内容不得进入普通日志、trace 或错误上报。
 
-[跨会话长期记忆](long-term-memory.md)由宿主绑定访问范围。内核在 Turn 开始时注入常用偏好和主题目录，模型按需读取正文，通过工具维护文档。记忆与会话历史、压缩检查点各有独立的生命周期。
+[跨会话长期记忆](long-term-memory.md)由宿主绑定访问范围。产品层在 Turn 开始时注入常用偏好和主题目录，模型按需读取正文，通过工具维护文档。记忆与会话历史、压缩检查点各有独立的生命周期。
 
 ## 工具 catalog 与暴露
 
-一个工具只有一份共享 name、schema、description、policy、planning metadata、UI metadata 和 terminal outcome。Cloud/Desktop 分别注入 implementation port，不能复制近似 manifest。
+[产品目录](../../packages/agent-product/src/catalog.ts)合并默认工具、宿主端口与插件贡献。暴露策略在声明处指定，内核统一查重、冻结和投影。一个工具只有一份共享 name、schema、description、policy、planning metadata、UI metadata 和 terminal outcome。Cloud/Desktop 分别注入 implementation port，不能复制近似 manifest。
 
 小核心是 exposure contract，不是固定工具名单：初始 ModelRun 保留完成读、改、执行、检索、规划、澄清所需的稳定能力；其余通过 `tool_search` 延迟加载。catalog 在 Turn/ModelRun boundary 冻结并持久化 digest，恢复时重建相同 loadout。共享内核从选中分支的已提交 CallResult 和导入历史恢复发现顺序，把允许暴露的定义交给本次单步采样。恢复校验使用边界的历史位置。[ModelCatalog](../../packages/runtime-core/src/tools/core/loadout.ts) 在当前执行者内复用冻结的工具定义和最近一次目录投影。每次仍按指定的日志前缀确定角色和发现顺序，按当前权限筛选定义后计算摘要。接管后重新构造目录。工具搜索由 Runtime executor 执行。
 
@@ -197,7 +199,7 @@ delegation 是父 Call 创建的 Session-owned Task actor 与 ChildSession，Chi
 
 `ask_user` 不进入 child 模型目录；目录投影和 ModelRun 结果准入都执行该限制。child 需要判断时通过 `send_message` 向 parent 发送普通协作消息，然后完成当前 assignment 并进入 idle；parent 能决定时直接形成答案，需要用户决定时由 root 自己调用 `ask_user`。获得答案后只能用 `followup_task` 在同一 ChildSession 创建新 Turn，不能为等待普通答案挂住旧 child Turn，也不能用 Interaction 或专用回复工具承载它。approval、permission、sign-in、network approval 和 budget 等绑定具体执行 Call 的 blocking Interaction 仍由 source child Session 持有并挂起原 Turn。根会话独立于子卡片挂载持有递归 child stream 订阅，在 composer 上方的统一审批区展示并响应它；响应精确携带 `{sourceSessionId, interactionId}`，以 root Session 校验 tree authorization 后直接在 source Session 结算，不创建 parent mirror。
 
-[角色指令](../../packages/runtime-core/src/context/instructions/multi-agent.ts)由委派来源选择。为保留主会话自动分工的能力，同时避免每层重复鼓励拆分同一份工作，主动委派建议只给根 Agent。根 Agent 在委派可以保护工作上下文、提高质量或节省时间时主动使用 `spawn_agent`。需要筛查大量材料且只需结论时，先用 `fork_turns=none` 交代问题、范围和交付要求。子 Agent 专注完成分配的工作并向直接父级汇报，保留在任务范围内继续委派的能力，不注入主动派发建议，也不要求用户另行授权。需要已有上下文的后续工作复用原有子会话。恢复时仍校验按角色约束后的目录摘要。
+[角色指令](../../packages/agent-product/src/instructions/role.ts)由委派来源选择。为保留主会话自动分工的能力，同时避免每层重复鼓励拆分同一份工作，主动委派建议只给根 Agent。根 Agent 在委派可以保护工作上下文、提高质量或节省时间时主动使用 `spawn_agent`。需要筛查大量材料且只需结论时，先用 `fork_turns=none` 交代问题、范围和交付要求。子 Agent 专注完成分配的工作并向直接父级汇报，保留在任务范围内继续委派的能力，不注入主动派发建议，也不要求用户另行授权。需要已有上下文的后续工作复用原有子会话。恢复时仍校验按角色约束后的目录摘要。
 
 [并发策略](../../packages/runtime-core/src/agent/capacity.ts)按根会话共享 4 个名额，根保留 1 个，所有层级合计最多 3 个运行中的 Agent Task。允许递归和同一步多个派发，不设单独的深度或累计创建数限制。[提交投影](../../packages/runtime-core/src/hosts/fenced/session-record.ts)只在运行中的 Agent Task 净增加时检查[整树容量](session-runtime.md#数据与部署)。派发和空闲后续派都在写入前检查，满额时返回工具错误，不创建子会话、投递或排队等待。向运行中任务发送消息不重复占位。待启动、执行中或等待审批的任务保留名额，成功、失败或取消在任务转为 idle 或 ended 后释放名额。
 
@@ -215,11 +217,11 @@ delegation 是父 Call 创建的 Session-owned Task actor 与 ChildSession，Chi
 
 ## 文件、Artifact 与命令输出
 
-Cloud 在工作区最后一个成员退出后冻结并写回文件。显式发布绑定稳定文件身份和不可变 revision。Desktop 直接使用选定的工作区，生成媒体和原生文件工具在同一路径上共用文件身份。工具在共享 manifest 声明结果用途。[展示投影](../../packages/runtime-core/src/hosts/runtime/tool-presentation.ts)读取已提交结果，校验允许持久化的业务数据，并在分支中绑定目标资源。通用 Delivery 只校验 SDK 数据部件的类型、身份和 JSON 结构。新的展示类型在协议和投影中定义。只有需要改变执行、等待或恢复语义时，才调整相应的状态转换和执行权限。两端从[同一份协议](../../schemas/streaming/chat-ui.ts)校验并投影已提交的 `data-file`。模型用返回的 `workspace_path` 在相关段落写普通 Markdown 链接。巡检按问题组织实际表现、预期和对应的截图证据，区分已确认和待核实项。[媒体工具](../../packages/runtime-core/src/tools/media/media.ts)写入前为同批文件分配互不冲突的名称，等待全部写入结束，再按请求顺序返回已发布文件。仅部分图片成功时返回不可自动重试的 `partial`，全部失败或取消时不构造成功批次。当轮已发布的内容没有变化时直接引用。后续 Turn 需要再次交付云端文件时，通过 `upload_artifacts` 发布当轮引用。[正文引用与预览](chat-ui-protocol.md#91-文件身份与正文引用)由 Chat 处理，文件定位不依赖模型编写 ID、流标记或临时下载地址。
+Cloud 在工作区最后一个成员退出后冻结并写回文件。显式发布绑定稳定文件身份和不可变 revision。Desktop 直接使用选定的工作区，生成媒体和原生文件工具在同一路径上共用文件身份。工具在共享 manifest 声明结果用途。[展示投影](../../packages/runtime-core/src/hosts/runtime/tool-presentation.ts)读取已提交结果，校验允许持久化的业务数据，并在分支中绑定目标资源。通用 Delivery 只校验 SDK 数据部件的类型、身份和 JSON 结构。新的展示类型在协议和投影中定义。只有需要改变执行、等待或恢复语义时，才调整相应的状态转换和执行权限。两端从[同一份协议](../../schemas/streaming/chat-ui.ts)校验并投影已提交的 `data-file`。模型用返回的 `workspace_path` 在相关段落写普通 Markdown 链接。巡检按问题组织实际表现、预期和对应的截图证据，区分已确认和待核实项。[媒体工具](../../packages/agent-product/src/media/media.ts)写入前为同批文件分配互不冲突的名称，等待全部写入结束，再按请求顺序返回已发布文件。仅部分图片成功时返回不可自动重试的 `partial`，全部失败或取消时不构造成功批次。当轮已发布的内容没有变化时直接引用。后续 Turn 需要再次交付云端文件时，通过 `upload_artifacts` 发布当轮引用。[正文引用与预览](chat-ui-protocol.md#91-文件身份与正文引用)由 Chat 处理，文件定位不依赖模型编写 ID、流标记或临时下载地址。
 
 宿主通过同一个 `ExecutionEnvironment.guidance` 注入当前环境的交付说明和按需审批提示。内核只解释通用能力和权限，宿主身份用于隔离授权范围。工具提交时，宿主决定写入是否同时发布文件。投影、恢复和分支只读提交结果，无需重建原宿主的路径规则。
 
-[本轮文件投影](../../packages/runtime-core/src/hosts/runtime/transcript.ts)按提交顺序读取已发布文件和已消费的子任务交付。同一身份保留首次位置，内容取最新版本。本地删除和移动成功后撤下原路径，同路径再次写入恢复引用。[模型请求](../../packages/runtime-core/src/execution/model-port/call/run.ts)在正常采样时按历史估算与实际 SDK 请求估算中的较大值计算到自动压缩阈值的剩余空间。[文件提示](../../packages/runtime-core/src/context/environment.ts)只选能完整放下的 Markdown 链接，从列表末尾优先选择，按原顺序放入 `published_files`。模型从中选择交付文件和支持结论的证据，省略中间截图清单。放不下时省略提示，界面仍按完整的文件记录交付。路径按不可信数据编码，省略文件内容和内部身份。该上下文从本轮事实重建，压缩与恢复后仍有效。它不产生用户消息、额外采样或第二条文件记录。
+[本轮文件投影](../../packages/runtime-core/src/hosts/runtime/transcript.ts)按提交顺序读取已发布文件和已消费的子任务交付。同一身份保留首次位置，内容取最新版本。本地删除和移动成功后撤下原路径，同路径再次写入恢复引用。[模型请求](../../packages/runtime-core/src/execution/model-port/call/run.ts)在正常采样时按历史估算与实际 SDK 请求估算中的较大值计算到自动压缩阈值的剩余空间。[文件提示](../../packages/runtime-core/src/context/environment.ts)只选能完整放下的 Markdown 链接，从列表末尾优先选择，按原顺序放入 `published_files`。[产品交付策略](../../packages/agent-product/src/instructions/communication-policy.ts)决定如何引用文件，具体报告格式由所选 Skill 提供。放不下时省略提示，界面仍按完整的文件记录交付。路径按不可信数据编码，省略文件内容和内部身份。该上下文从本轮事实重建，压缩与恢复后仍有效。它不产生用户消息、额外采样或第二条文件记录。
 
 Bash 保持一个模型工具，支持启动、轮询和 stdin；完整 stdout/stderr 由 host 从进程开始持续保留，模型只看有界窗口。只有实际截断时才返回可读取的完整日志引用。terminal/process service 严格属于创建它的 logical Turn 和当前 live physical owner。等待子任务或已绑定工作区的交互时，原 owner 保持进程与 journal 订阅。未绑定工作区的交互可挂起当前 attempt。详见[会话等待与恢复](session-runtime.md#sandbox-边界)。Turn 结束、取消、失败、显式 Stop 或 owner 丢失时关闭全部句柄并 fence 旧 authority；replacement physical attempt 只能从 journal 与完整 boundary 重建语义状态，不能继承或重新绑定旧 PID、PTY、stream、输出 handle 或内存 registry。后续 Turn 同样不能续接旧 `session_id`。并发 poll/stdin 由 cancellation-safe 的串行 gate 管理，排队 waiter 取消不能毒化后续请求。生命周期、取消和句柄回收由 shared command session contract 管理，宿主不能暴露第二个进程协议。
 

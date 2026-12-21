@@ -1353,14 +1353,43 @@
   },
   "components": {
     "schemas": {
+      "ResourceGrants": {
+        "type": "object",
+        "description": "Short-lived product-issued grants keyed by resource audience",
+        "additionalProperties": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "token",
+            "expiresAt"
+          ],
+          "properties": {
+            "token": {
+              "type": "string",
+              "minLength": 1
+            },
+            "expiresAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "bindings": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
       "MCPAppCallInput": {
         "type": "object",
         "additionalProperties": false,
         "required": [
           "tool_call_id",
+          "plugin_id",
           "name",
           "arguments",
-          "plugins"
+          "resourceGrants"
         ],
         "properties": {
           "tool_call_id": {
@@ -1375,9 +1404,12 @@
             "type": "object",
             "additionalProperties": true
           },
-          "plugins": {
-            "type": "object",
-            "additionalProperties": true
+          "plugin_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "resourceGrants": {
+            "$ref": "#/components/schemas/ResourceGrants"
           }
         }
       },
@@ -1861,7 +1893,7 @@
         "required": [
           "provider",
           "toolGrant",
-          "plugins",
+          "resourceGrants",
           "skills",
           "memory"
         ],
@@ -1873,10 +1905,8 @@
             "type": "string",
             "minLength": 1
           },
-          "plugins": {
-            "type": "object",
-            "description": "Validated immutable plugin snapshot with ephemeral opaque connection grants",
-            "additionalProperties": true
+          "resourceGrants": {
+            "$ref": "#/components/schemas/ResourceGrants"
           },
           "skills": {
             "type": "array",

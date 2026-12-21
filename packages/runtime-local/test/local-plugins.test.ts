@@ -1,4 +1,4 @@
-import { PluginManager, toPersistedTurnPluginSnapshot, validateResolvedSnapshot } from "@repo/runtime-core";
+import { PluginManager, toPersistedTurnPluginSnapshot, validateResolvedSnapshot } from "@repo/agent-plugins";
 import { expect, it, vi } from "vitest";
 
 import { LocalBrowserSandbox } from "../src/runtime/browser";
@@ -26,7 +26,7 @@ it("registers browser tools and the inspection skill offline, without reading us
       extensions: [browser.mount(sandbox), desktop.mount({ start, publishScreenshot: vi.fn() })],
     });
     try {
-      expect(set.manifests).toHaveLength(89);
+      expect(set.manifests).toHaveLength(90);
       const program = set.manifests.find((tool) => tool.name === "browser__code_mode");
       expect(program?.policy).toMatchObject({ effect: "unknown", pluginApprovalKey: { session: false } });
       expect(program?.exposure).toBe("direct");
@@ -46,7 +46,15 @@ it("registers browser tools and the inspection skill offline, without reading us
         ]),
       );
       expect(set.instructions?.join(" ")).toContain("browser__open");
-      const skill = await set.skills[0]?.loadBody?.();
+      expect(set.skills[0]?.name).toBe("browser@builtin:i18n-inspect");
+      const load = set.manifests.find((item) => item.name === "load_skill")!.tool!;
+      const skill = JSON.stringify(
+        await load.execute!({ name: set.skills[0]!.name } as never, {
+          toolCallId: "read",
+          messages: [],
+          context: undefined,
+        }),
+      );
       expect(skill).toContain("ask_user");
       expect(skill).toContain("browser__snapshot");
       expect(skill).toContain("browser__code_mode");

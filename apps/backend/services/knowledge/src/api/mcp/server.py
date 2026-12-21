@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import base64
-import hashlib
 import hmac
 import json
 from typing import Annotated, Any, Literal, Protocol, cast
@@ -19,39 +18,6 @@ from starlette.datastructures import Headers
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
-
-_REQUIRED_IDENTITY_HEADERS = (
-    "x-auth-user-id",
-    "x-auth-tenant-id",
-    "x-auth-workspace-id",
-    "x-auth-workspace-role",
-)
-
-
-def _valid_scope_credential(headers: Headers) -> bool:
-    parts = (headers.get("x-runtime-scope-credential") or "").split(".")
-    if len(parts) != 2 or parts[0] != "v1":
-        return False
-    turn_id = (headers.get("x-runtime-turn-id") or "").strip()
-    attempt_epoch = (headers.get("x-runtime-attempt-epoch") or "").strip()
-    try:
-        parsed_epoch = int(attempt_epoch)
-        provided = base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4))
-    except ValueError, TypeError:
-        return False
-    if not turn_id or len(turn_id) > 512 or parsed_epoch < 1 or str(parsed_epoch) != attempt_epoch:
-        return False
-    values = [
-        "v1",
-        "knowledge",
-        turn_id,
-        attempt_epoch,
-        *((headers.get(name) or "").strip() for name in _REQUIRED_IDENTITY_HEADERS),
-        "",
-        "",
-    ]
-    expected = hmac.new(settings.runtime_caller_token.encode(), "\n".join(values).encode(), hashlib.sha256).digest()
-    return hmac.compare_digest(provided, expected)
 
 
 def _identity(headers: Headers) -> tuple[str, str, str, str] | None:
@@ -76,7 +42,9 @@ def _identity(headers: Headers) -> tuple[str, str, str, str] | None:
             headers.get("x-runtime-scope-credential", ""), "v2." + base64.urlsafe_b64encode(proof).decode().rstrip("=")
         ):
             return None
-        key = hmac.digest(settings.internal_api_token.encode(), b"platform/mcp/resource-grant/v1/knowledge", "sha256")
+        key = hmac.digest(
+            settings.knowledge_mcp_grant_key.encode(), b"platform/mcp/resource-grant/v1/knowledge", "sha256"
+        )
         try:
             claims = json.loads(Fernet(base64.urlsafe_b64encode(key)).decrypt(token, ttl=1800))
         except InvalidToken, ValueError:
@@ -85,9 +53,7 @@ def _identity(headers: Headers) -> tuple[str, str, str, str] | None:
             return None
         user, tenant, workspace, role = (claims.get(name) for name in ("user", "tenant", "workspace", "role"))
     else:
-        if not _valid_scope_credential(headers):
-            return None
-        user, tenant, workspace, role = ((headers.get(name) or "").strip() for name in _REQUIRED_IDENTITY_HEADERS)
+        return None
     if all(isinstance(v, str) and v for v in (user, tenant, workspace, role)):
         return cast(tuple[str, str, str, str], (user, tenant, workspace, role))
     return None

@@ -49,7 +49,7 @@ func TestRenewAssistantRechecksActorBeforeProjectAccess(t *testing.T) {
 		if !errors.Is(err, tc.want) {
 			t.Fatalf("%s: %v, want %v", tc.user, err, tc.want)
 		}
-		if err == nil && (scope.WorkspaceRole != "workspace_admin" || b.Selections[0].Bindings["canvas_id"] != "canvas") {
+		if err == nil && (scope.WorkspaceRole != "workspace_admin" || b.Resources["canvas"]["canvas_id"] != "canvas") {
 			t.Fatalf("missing authority or binding: %+v %+v", scope, b)
 		}
 	}

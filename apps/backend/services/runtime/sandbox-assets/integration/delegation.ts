@@ -61,9 +61,8 @@ test("delegated Cloud attempts share and publish one workspace", async (t) => {
         const snapshot = {
           execution: {
             operation: "delivery",
-            pluginActivations: [],
             contextSourceDigest: canonicalDigest({ client: null, media: [], memories: [], plugins: [], skills: [] }),
-            activeSkillName: null,
+            contextSelection: null,
             instructions: null,
             providerBinding: { id: "test", model: "test", supportsImageInput: false },
           },

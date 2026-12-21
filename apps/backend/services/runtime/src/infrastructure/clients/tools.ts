@@ -1,3 +1,4 @@
+import { type WebSearchInput, webSearchOutputSchema } from "@repo/platform-client/contracts";
 import {
   submitMedia,
   requestSearch,
@@ -9,7 +10,6 @@ import {
   type RemoteMediaResult,
   type RemoteMediaRequest,
 } from "@repo/platform-client/tools";
-import { type WebSearchInput, webSearchOutputSchema } from "@repo/runtime-core";
 
 import type { ToolGrant } from "../../application/capability.js";
 import { getServerSettings } from "../../config/server.js";

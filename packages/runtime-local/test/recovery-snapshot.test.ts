@@ -1,4 +1,4 @@
-import type { PersistedTurnPluginSnapshot } from "@repo/runtime-core";
+import type { PersistedTurnPluginSnapshot } from "@repo/agent-plugins";
 import { describe, expect, it } from "vitest";
 
 import { localRecoverySnapshot, validateLocalRecoverySnapshot } from "../src/runtime/recovery-snapshot";
@@ -20,9 +20,6 @@ const plugins: PersistedTurnPluginSnapshot = {
         source: "bundled",
         trust: "system",
         mcpServers: [],
-        skills: [
-          { id: "skill", name: "skill", description: "Skill", assetId: "asset", revisionId: "one", sha256: "one" },
-        ],
       },
     },
   ],
@@ -50,9 +47,14 @@ describe("Local provisional recovery snapshot", () => {
     expect(JSON.stringify(snapshot)).not.toContain("private text");
     expect(() => validateLocalRecoverySnapshot(snapshot, capabilities)).toThrow("context capabilities changed");
   });
-  it("records the admitted plugin activations", () => {
+  it("binds activation changes to the context digest without copying the host plugin snapshot", () => {
     const snapshot = localRecoverySnapshot("delivery", capabilities);
-    expect(snapshot.execution.pluginActivations).toEqual([{ pluginId: "plugin", bindings: { project: "one" } }]);
+    expect(snapshot.execution).not.toHaveProperty("pluginActivations");
+    const changed = structuredClone(plugins);
+    changed.plugins[0]!.activation.bindings = { project: "two" };
+    expect(() => validateLocalRecoverySnapshot(snapshot, { ...capabilities, plugins: changed })).toThrow(
+      "context capabilities changed",
+    );
   });
 
   it("fails closed when the gateway binding changes even for the same model", () => {

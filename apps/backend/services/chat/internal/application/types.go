@@ -72,7 +72,8 @@ type CreateConversationInput struct {
 	AuthorizationMode *string `json:"authorization_mode,omitempty"`
 }
 
-type ConversationPluginSelection = sessionhost.ConversationPluginSelection
+type ResourceBindings = sessionhost.ResourceBindings
+type ResourceGrants = sessionhost.ResourceGrants
 type ConversationIntent struct {
 	Operation            ConversationOperation
 	Input                CreateConversationInput

@@ -38,8 +38,7 @@ type identity struct {
 
 type identityKey struct{}
 
-// NewHandler exposes one stateless MCP execution endpoint. Admin only governs the
-// immutable resource and connection grant; Canvas remains the capability owner.
+// NewHandler verifies the product grant and Runtime attempt before dispatching any MCP method.
 func NewHandler(graph graphReader, access applicationprojectaccess.Checker, runtimeCallerToken, resourceKey string) http.Handler {
 	transport := officialmcp.NewStreamableHTTPHandler(func(request *http.Request) *officialmcp.Server {
 		resolved, ok := request.Context().Value(identityKey{}).(identity)
@@ -123,22 +122,12 @@ func identityFromHeaders(headers http.Header, runtimeCallerToken, resourceKey st
 		subtle.ConstantTimeCompare([]byte(providedToken), []byte(runtimeCallerToken)) != 1 {
 		return identity{}, false
 	}
-	values := []string{
-		headers.Get("X-Auth-User-ID"),
-		headers.Get("X-Auth-Tenant-ID"),
-		headers.Get("X-Auth-Workspace-ID"),
-		headers.Get("X-Auth-Workspace-Role"),
-		headers.Get("X-Project-ID"),
-		headers.Get("X-Canvas-ID"),
-	}
 	token := headers.Get(resourcegrant.Header)
-	if token != "" {
-		var claims map[string]string
-		if resourcegrant.Open("canvas", resourceKey, token, &claims) != nil {
-			return identity{}, false
-		}
-		values = []string{claims["user"], claims["tenant"], claims["workspace"], claims["role"], claims["project"], claims["canvas"]}
+	var claims map[string]string
+	if token == "" || headers.Get("X-MCP-App-Call-ID") != "" || resourcegrant.Open("canvas", resourceKey, token, &claims) != nil {
+		return identity{}, false
 	}
+	values := []string{claims["user"], claims["tenant"], claims["workspace"], claims["role"], claims["project_id"], claims["canvas_id"]}
 	for index, value := range values {
 		values[index] = strings.TrimSpace(value)
 		if values[index] == "" || len(values[index]) > 512 || strings.IndexFunc(values[index], unicode.IsControl) >= 0 {
@@ -152,13 +141,8 @@ func identityFromHeaders(headers http.Header, runtimeCallerToken, resourceKey st
 		err != nil || parsedEpoch == 0 || strconv.FormatUint(parsedEpoch, 10) != attemptEpoch {
 		return identity{}, false
 	}
-	scopeValues := append([]string{turnID, attemptEpoch}, values...)
-	version := "v1"
-	if token != "" {
-		version = "v2"
-		scopeValues = []string{"turn", turnID, attemptEpoch, token}
-	}
-	if !validScopeCredential(headers.Get("X-Runtime-Scope-Credential"), runtimeCallerToken, version, "canvas", scopeValues) {
+	scopeValues := []string{"turn", turnID, attemptEpoch, token}
+	if !validScopeCredential(headers.Get("X-Runtime-Scope-Credential"), runtimeCallerToken, "v2", "canvas", scopeValues) {
 		return identity{}, false
 	}
 	return identity{

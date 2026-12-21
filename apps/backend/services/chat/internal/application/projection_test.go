@@ -40,7 +40,7 @@ func TestProjectRuntimeValue(t *testing.T) {
 
 func TestRuntimeRunBodyRejectsMismatchedConversationAndIgnoresForgedCapabilities(t *testing.T) {
 	product := testConversation()
-	capabilities := TurnCapabilities{Provider: RuntimeProviderCapability{ID: "provider"}, Plugins: map[string]any{"snapshotId": "snapshot"}, Skills: []map[string]any{}}
+	capabilities := TurnCapabilities{Provider: RuntimeProviderCapability{ID: "provider"}, ResourceGrants: ResourceGrants{}, Skills: []map[string]any{}}
 	if _, err := sessionhost.RuntimeRunBody(product.binding(), map[string]any{"id": "another"}, capabilities); err == nil {
 		t.Fatal("mismatched conversation id was accepted")
 	}

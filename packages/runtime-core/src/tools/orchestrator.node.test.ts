@@ -27,12 +27,14 @@ import {
   type RuntimeSessionStore,
   type RuntimeTurnAttemptRecord,
   type RuntimeTurnAttemptSettlement,
+  type RuntimeHostOperationRecord,
+  type RuntimeHostOperationStore,
 } from "../hosts/fenced/storage.js";
-import { defineExtension } from "../plugins/extension.js";
 import { canonicalDigest } from "../protocol/canonical.js";
 import type { JsonObject } from "../protocol/session-events/envelope.js";
 import { emptySessionView, foldLine } from "../protocol/session-projection/index.js";
 import type { SessionView } from "../protocol/session-projection/tables.js";
+import type { RuntimeToolExecutionOptions } from "./core/types.js";
 import { OperationRegistry } from "./executed-tool-calls.js";
 import type { ApprovalReviewDecision } from "./guardian/assessment.js";
 import type { ApprovalReviewer } from "./guardian/reviewer.js";
@@ -1387,7 +1389,6 @@ test("a response cannot introduce an execution rule without a frozen proposal", 
   }
 });
 
-import type { RuntimeHostOperationRecord, RuntimeHostOperationStore } from "../hosts/fenced/storage.js";
 class MemoryOperationStore implements RuntimeHostOperationStore {
   readonly records = new Map<string, RuntimeHostOperationRecord>();
   async dispatchHostOperation(_sessionId: string, operation: RuntimeHostOperationRecord) {
@@ -1451,28 +1452,27 @@ async function probe(names: string[], freeze?: string, cancel = false) {
   await using resources = new AsyncDisposableStack();
   const manifests = [...new Set(names)].map((name) => {
     if (name === "program__steps") {
-      return defineExtension({
-        namespace: "program",
-        version: "1.0.0",
-        displayName: "Program",
-        description: "Program",
-        instructions: "Run steps.",
-        activate: () => {},
-        tools: [
-          {
-            name: "steps",
-            description: "Steps",
-            effect: "read",
-            inputSchema: { type: "object" },
-            async execute(_args, _ctx, _signal, { reportProgress: report }) {
-              report?.({ progress: 0, message: "checking" });
-              return "done";
-            },
+      return defineAgentTool(
+        name,
+        {
+          description: "Steps",
+          inputSchema: z.object({}),
+          async execute(_input, options: RuntimeToolExecutionOptions) {
+            options.reportProgress?.({ progress: 0, message: "checking" });
+            return "done";
           },
-        ],
-      })
-        .mount(undefined)
-        .bind(resources, abort.signal)[0]!;
+        },
+        {
+          source: "extension",
+          capability: "external",
+          effect: "read",
+          execution: "inline",
+          trust: "open-world",
+          pluginId: "program@builtin",
+          pluginApprovalKey: { digest: "program", session: true },
+        },
+        { summary: "Steps" },
+      );
     }
     return defineAgentTool(
       name,
@@ -1512,7 +1512,7 @@ async function probe(names: string[], freeze?: string, cancel = false) {
       { summary: name, parallelizable: name === "test_read" },
     );
   });
-  const catalog = buildAgentToolRouter(manifests, []);
+  const catalog = buildAgentToolRouter(manifests);
   const loadout = new ModelCatalog(catalog);
   const digest = (await loadout.project((await session.load()).view)).digest;
   const exec = new HostTransitions(

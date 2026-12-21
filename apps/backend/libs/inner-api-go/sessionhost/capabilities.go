@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
+	"strings"
 	"time"
 
 	"google.golang.org/grpc"
@@ -15,72 +15,24 @@ import (
 	aigatewayv1 "github.com/example/monorepo/inner-api-go/gen/ai_gateway/v1"
 	commonv1 "github.com/example/monorepo/inner-api-go/gen/common/v1"
 	iamv1 "github.com/example/monorepo/inner-api-go/gen/iam/v1"
+	"github.com/example/monorepo/inner-api-go/resourcegrant"
 	innerruntime "github.com/example/monorepo/inner-api-go/runtime"
 )
 
 type CapabilityResolver struct {
-	membership                     iamv1.MembershipServiceClient
-	product                        string
-	providers                      aigatewayv1.CapabilityServiceClient
-	settings                       adminv1.ConfigurationServiceClient
-	plugins                        adminv1.AgentPluginServiceClient
-	pluginConfiguration            workspacePluginConfigurationCache
-	pluginConfigurationClock       func() time.Time
-	pluginConfigurationTTL         time.Duration
-	pluginConfigurationMaxEntries  int
-	pluginConfigurationLoadTimeout time.Duration
+	membership   iamv1.MembershipServiceClient
+	product      string
+	providers    aigatewayv1.CapabilityServiceClient
+	settings     adminv1.ConfigurationServiceClient
+	resourceKeys map[string]string
 }
 
-const (
-	defaultPluginConfigurationTTL         = 5 * time.Minute
-	defaultPluginConfigurationMaxEntries  = 1024
-	defaultPluginConfigurationLoadTimeout = 5 * time.Second
-)
-
-type workspacePluginConfigurationKey struct {
-	tenantID    string
-	workspaceID string
-}
-
-type workspacePluginOption struct {
-	pluginID         string
-	requiresBindings bool
-}
-
-type workspacePluginConfiguration struct {
-	workspaceRevision int64
-	catalogGeneration int64
-	plugins           []workspacePluginOption
-}
-
-type workspacePluginConfigurationCacheEntry struct {
-	configuration workspacePluginConfiguration
-	expiresAt     time.Time
-	lastUsed      uint64
-}
-
-type workspacePluginConfigurationLoad struct {
-	done          chan struct{}
-	configuration workspacePluginConfiguration
-	err           error
-}
-
-// The cache contains only installed plugin IDs, binding requirements and the
-// Admin workspace revision and catalog generation. Manifests and grants remain
-// short-lived resolve output.
-type workspacePluginConfigurationCache struct {
-	mu       sync.Mutex
-	entries  map[workspacePluginConfigurationKey]workspacePluginConfigurationCacheEntry
-	loads    map[workspacePluginConfigurationKey]*workspacePluginConfigurationLoad
-	sequence uint64
-}
-
-func NewCapabilityResolver(product string, adminConnection, aiGatewayConnection, iamConnection grpc.ClientConnInterface) *CapabilityResolver {
+func NewCapabilityResolver(product string, adminConnection, aiGatewayConnection, iamConnection grpc.ClientConnInterface, resourceKeys map[string]string) *CapabilityResolver {
 	return &CapabilityResolver{product: product,
-		membership: iamv1.NewMembershipServiceClient(iamConnection),
-		providers:  aigatewayv1.NewCapabilityServiceClient(aiGatewayConnection),
-		settings:   adminv1.NewConfigurationServiceClient(adminConnection),
-		plugins:    adminv1.NewAgentPluginServiceClient(adminConnection),
+		membership:   iamv1.NewMembershipServiceClient(iamConnection),
+		providers:    aigatewayv1.NewCapabilityServiceClient(aiGatewayConnection),
+		settings:     adminv1.NewConfigurationServiceClient(adminConnection),
+		resourceKeys: resourceKeys,
 	}
 }
 
@@ -99,13 +51,13 @@ func (resolver *CapabilityResolver) ResolveTurn(
 	ctx context.Context,
 	scope AuthContext,
 	providerID *string,
-	selections []ConversationPluginSelection,
+	bindings ResourceBindings,
 ) (TurnCapabilities, error) {
 	provider, err := resolver.ResolveProvider(ctx, scope, providerID)
 	if err != nil {
 		return TurnCapabilities{}, err
 	}
-	plugins, err := resolver.resolveTurnPlugins(ctx, scope, selections)
+	grants, err := resolver.IssueResources(scope, bindings)
 	if err != nil {
 		return TurnCapabilities{}, err
 	}
@@ -114,7 +66,7 @@ func (resolver *CapabilityResolver) ResolveTurn(
 		return TurnCapabilities{}, err
 	}
 	return TurnCapabilities{
-		Provider: provider, ToolGrant: provider.ToolGrant, Plugins: plugins, Skills: skills,
+		Provider: provider, ToolGrant: provider.ToolGrant, ResourceGrants: grants, Skills: skills,
 	}, nil
 }
 
@@ -221,303 +173,36 @@ func skillFileCapability(file *adminv1.SkillFile) (map[string]any, error) {
 	}
 }
 
-func (resolver *CapabilityResolver) ResolvePlugins(
-	ctx context.Context,
-	scope AuthContext,
-	selections []ConversationPluginSelection,
-) (map[string]any, error) {
-	return resolver.resolveConfiguredPlugins(ctx, scope, func(configuration workspacePluginConfiguration) ([]ConversationPluginSelection, error) {
-		enabled := make(map[string]workspacePluginOption, len(configuration.plugins))
-		for _, plugin := range configuration.plugins {
-			enabled[plugin.pluginID] = plugin
+// IssueResources attests the verified product scope. The execution host alone
+// decides which packages, tools and endpoints may consume these grants.
+func (resolver *CapabilityResolver) IssueResources(scope AuthContext, bindings ResourceBindings) (ResourceGrants, error) {
+	for _, value := range []string{scope.UserID, scope.TenantID, scope.WorkspaceID, scope.WorkspaceRole} {
+		if strings.TrimSpace(value) == "" {
+			return nil, &Error{Status: 403, Code: "capability_forbidden", Message: "missing product scope"}
 		}
-		result := make([]ConversationPluginSelection, 0, len(selections))
-		for _, selection := range selections {
-			plugin, ok := enabled[selection.PluginID]
-			if !ok {
-				return nil, &Error{Status: 403, Code: "capability_forbidden", Message: "plugin is not enabled in this workspace"}
-			}
-			if plugin.requiresBindings && len(selection.Bindings) == 0 {
-				return nil, &Error{Status: 400, Code: "request_error", Message: "plugin requires a product resource binding"}
-			}
-			result = append(result, selection)
-		}
-		return result, nil
-	})
-}
-
-func (resolver *CapabilityResolver) resolveTurnPlugins(
-	ctx context.Context,
-	scope AuthContext,
-	hostBindings []ConversationPluginSelection,
-) (map[string]any, error) {
-	return resolver.resolveConfiguredPlugins(ctx, scope, func(configuration workspacePluginConfiguration) ([]ConversationPluginSelection, error) {
-		bindings := make(map[string]map[string]string, len(hostBindings))
-		for _, selection := range hostBindings {
-			bindings[selection.PluginID] = selection.Bindings
-		}
-		result := make([]ConversationPluginSelection, 0, len(configuration.plugins))
-		for _, plugin := range configuration.plugins {
-			values := bindings[plugin.pluginID]
-			if plugin.requiresBindings && len(values) == 0 {
-				continue
-			}
-			result = append(result, ConversationPluginSelection{PluginID: plugin.pluginID, Bindings: values})
-		}
-		return result, nil
-	})
-}
-
-func (resolver *CapabilityResolver) resolveConfiguredPlugins(
-	ctx context.Context,
-	scope AuthContext,
-	selectPlugins func(workspacePluginConfiguration) ([]ConversationPluginSelection, error),
-) (map[string]any, error) {
-	configuration, err := resolver.loadPluginConfiguration(ctx, scope, false)
-	if err != nil {
-		return nil, err
 	}
-	for attempt := 0; attempt < 2; attempt++ {
-		selections, selectErr := selectPlugins(configuration)
-		if selectErr != nil {
-			return nil, selectErr
+	for audience := range bindings {
+		if resolver.resourceKeys[audience] == "" {
+			return nil, errors.New("unexpected resource binding")
 		}
-		response, resolveErr := resolver.resolvePluginsAtRevision(ctx, scope, selections, configuration.workspaceRevision, configuration.catalogGeneration)
-		if status.Code(resolveErr) != codes.Aborted {
-			if resolveErr != nil {
-				return nil, capabilityRPCError("resolve Runtime plugins", resolveErr)
+	}
+	now := time.Now()
+	grants := make(ResourceGrants, len(resolver.resourceKeys))
+	for audience, key := range resolver.resourceKeys {
+		claims := map[string]string{"user": scope.UserID, "tenant": scope.TenantID, "workspace": scope.WorkspaceID, "role": scope.WorkspaceRole}
+		for name, value := range bindings[audience] {
+			if _, reserved := claims[name]; reserved || strings.TrimSpace(value) == "" {
+				return nil, errors.New("invalid product resource binding")
 			}
-			return projectPluginSnapshot(response, scope, configuration)
+			claims[name] = value
 		}
-		if attempt == 1 {
-			resolver.invalidatePluginConfiguration(scope, configuration)
-			return nil, capabilityRPCError("resolve Runtime plugins", resolveErr)
-		}
-		configuration, err = resolver.loadPluginConfiguration(ctx, scope, true)
+		token, err := resourcegrant.Seal(audience, key, claims, now)
 		if err != nil {
 			return nil, err
 		}
+		grants[audience] = ResourceGrant{Token: token, ExpiresAt: now.Add(resourcegrant.Lifetime), Bindings: bindings[audience]}
 	}
-	return nil, errors.New("unreachable plugin configuration retry")
-}
-
-func (resolver *CapabilityResolver) invalidatePluginConfiguration(
-	scope AuthContext,
-	stale workspacePluginConfiguration,
-) {
-	key := workspacePluginConfigurationKey{tenantID: scope.TenantID, workspaceID: scope.WorkspaceID}
-	cache := &resolver.pluginConfiguration
-	cache.mu.Lock()
-	defer cache.mu.Unlock()
-	entry, ok := cache.entries[key]
-	if ok && entry.configuration.workspaceRevision == stale.workspaceRevision &&
-		entry.configuration.catalogGeneration == stale.catalogGeneration {
-		delete(cache.entries, key)
-	}
-}
-
-func (resolver *CapabilityResolver) resolvePluginsAtRevision(
-	ctx context.Context,
-	scope AuthContext,
-	selections []ConversationPluginSelection,
-	workspaceRevision int64,
-	catalogGeneration int64,
-) (*adminv1.ResolveAgentPluginsResponse, error) {
-	activations := make([]*adminv1.AgentPluginActivation, 0, len(selections))
-	for _, selection := range selections {
-		activations = append(activations, &adminv1.AgentPluginActivation{PluginId: selection.PluginID, Bindings: selection.Bindings})
-	}
-	return resolver.plugins.ResolveAgentPlugins(ctx, &adminv1.ResolveAgentPluginsRequest{
-		Actor: actor(scope), WorkspaceRole: scope.WorkspaceRole, Activations: activations,
-		ExpectedWorkspaceRevision: workspaceRevision, ExpectedCatalogGeneration: catalogGeneration,
-	})
-}
-
-func projectPluginSnapshot(response *adminv1.ResolveAgentPluginsResponse, scope AuthContext, configuration workspacePluginConfiguration) (map[string]any, error) {
-	snapshot := response.GetSnapshot()
-	if snapshot == nil || snapshot.GetTenantId() != scope.TenantID || snapshot.GetWorkspaceId() != scope.WorkspaceID {
-		return nil, errors.New("admin returned a Runtime plugin snapshot for another business scope")
-	}
-	if snapshot.GetWorkspaceRevision() != configuration.workspaceRevision || snapshot.GetCatalogGeneration() != configuration.catalogGeneration {
-		return nil, errors.New("admin returned a Runtime plugin snapshot for another configuration generation")
-	}
-	plugins := make([]any, 0, len(snapshot.GetPlugins()))
-	for _, plugin := range snapshot.GetPlugins() {
-		manifest, err := pluginManifestCapability(plugin.GetManifest())
-		if err != nil {
-			return nil, err
-		}
-		activation := plugin.GetActivation()
-		if activation == nil {
-			return nil, errors.New("admin returned a Runtime plugin without activation")
-		}
-		activationValue := map[string]any{"pluginId": activation.GetPluginId()}
-		if len(activation.GetBindings()) > 0 {
-			activationValue["bindings"] = activation.GetBindings()
-		}
-		plugins = append(plugins, map[string]any{"manifest": manifest, "activation": activationValue})
-	}
-	grants := make([]any, 0, len(snapshot.GetConnectionGrants()))
-	for _, grant := range snapshot.GetConnectionGrants() {
-		value := map[string]any{
-			"pluginId": grant.GetPluginId(), "serverName": grant.GetServerName(), "headers": grant.GetHeaders(),
-		}
-		if grant.GetExpiresAt() != nil {
-			value["expiresAt"] = grant.GetExpiresAt().AsTime().Format("2006-01-02T15:04:05.999999999Z07:00")
-		}
-		grants = append(grants, value)
-	}
-	return map[string]any{
-		"schemaVersion": int(snapshot.GetSchemaVersion()), "snapshotId": snapshot.GetSnapshotId(),
-		"snapshotDigest": snapshot.GetSnapshotDigest(), "plugins": plugins, "connectionGrants": grants,
-	}, nil
-}
-
-func (resolver *CapabilityResolver) loadPluginConfiguration(
-	ctx context.Context,
-	scope AuthContext,
-	refresh bool,
-) (workspacePluginConfiguration, error) {
-	if err := ctx.Err(); err != nil {
-		return workspacePluginConfiguration{}, err
-	}
-	key := workspacePluginConfigurationKey{tenantID: scope.TenantID, workspaceID: scope.WorkspaceID}
-	cache := &resolver.pluginConfiguration
-	now := resolver.pluginConfigurationNow()
-	cache.mu.Lock()
-	if cache.entries != nil {
-		if entry, ok := cache.entries[key]; ok && !refresh && now.Before(entry.expiresAt) {
-			cache.sequence++
-			entry.lastUsed = cache.sequence
-			cache.entries[key] = entry
-			cache.mu.Unlock()
-			return entry.configuration, nil
-		}
-		delete(cache.entries, key)
-	}
-	if cache.loads != nil {
-		if load := cache.loads[key]; load != nil {
-			cache.mu.Unlock()
-			select {
-			case <-ctx.Done():
-				return workspacePluginConfiguration{}, ctx.Err()
-			case <-load.done:
-				return load.configuration, load.err
-			}
-		}
-	}
-	if cache.loads == nil {
-		cache.loads = make(map[workspacePluginConfigurationKey]*workspacePluginConfigurationLoad)
-	}
-	load := &workspacePluginConfigurationLoad{done: make(chan struct{})}
-	cache.loads[key] = load
-	cache.mu.Unlock()
-
-	loadContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), resolver.pluginConfigurationTimeout())
-	go func() {
-		defer cancel()
-		resolver.fetchPluginConfiguration(loadContext, scope, key, load)
-	}()
-	select {
-	case <-ctx.Done():
-		return workspacePluginConfiguration{}, ctx.Err()
-	case <-load.done:
-		return load.configuration, load.err
-	}
-}
-
-func (resolver *CapabilityResolver) fetchPluginConfiguration(
-	ctx context.Context,
-	scope AuthContext,
-	key workspacePluginConfigurationKey,
-	load *workspacePluginConfigurationLoad,
-) {
-	response, err := resolver.plugins.GetAgentPluginRuntimeConfiguration(ctx, &adminv1.GetAgentPluginRuntimeConfigurationRequest{Actor: actor(scope)})
-	if err != nil {
-		err = capabilityRPCError("load workspace plugin configuration", err)
-	} else if response.GetWorkspaceRevision() < 1 || response.GetCatalogGeneration() < 1 {
-		err = errors.New("admin returned invalid workspace plugin configuration generations")
-	} else {
-		seen := make(map[string]bool, len(response.GetPlugins()))
-		configuration := workspacePluginConfiguration{
-			workspaceRevision: response.GetWorkspaceRevision(), catalogGeneration: response.GetCatalogGeneration(),
-			plugins: make([]workspacePluginOption, 0, len(response.GetPlugins())),
-		}
-		for _, plugin := range response.GetPlugins() {
-			if plugin.GetPluginId() == "" || seen[plugin.GetPluginId()] {
-				err = errors.New("admin returned an invalid workspace plugin configuration")
-				break
-			}
-			seen[plugin.GetPluginId()] = true
-			configuration.plugins = append(configuration.plugins, workspacePluginOption{
-				pluginID: plugin.GetPluginId(), requiresBindings: plugin.GetRequiresBindings(),
-			})
-		}
-		if err == nil {
-			load.configuration = configuration
-		}
-	}
-	load.err = err
-
-	cache := &resolver.pluginConfiguration
-	cache.mu.Lock()
-	if err == nil {
-		if cache.entries == nil {
-			cache.entries = make(map[workspacePluginConfigurationKey]workspacePluginConfigurationCacheEntry)
-		}
-		resolver.evictPluginConfigurationLocked(cache)
-		cache.sequence++
-		cache.entries[key] = workspacePluginConfigurationCacheEntry{
-			configuration: load.configuration,
-			expiresAt:     resolver.pluginConfigurationNow().Add(resolver.pluginConfigurationLifetime()),
-			lastUsed:      cache.sequence,
-		}
-	}
-	delete(cache.loads, key)
-	close(load.done)
-	cache.mu.Unlock()
-}
-
-func (resolver *CapabilityResolver) pluginConfigurationNow() time.Time {
-	if resolver.pluginConfigurationClock != nil {
-		return resolver.pluginConfigurationClock()
-	}
-	return time.Now()
-}
-
-func (resolver *CapabilityResolver) pluginConfigurationLifetime() time.Duration {
-	if resolver.pluginConfigurationTTL > 0 {
-		return resolver.pluginConfigurationTTL
-	}
-	return defaultPluginConfigurationTTL
-}
-
-func (resolver *CapabilityResolver) pluginConfigurationLimit() int {
-	if resolver.pluginConfigurationMaxEntries > 0 {
-		return resolver.pluginConfigurationMaxEntries
-	}
-	return defaultPluginConfigurationMaxEntries
-}
-
-func (resolver *CapabilityResolver) pluginConfigurationTimeout() time.Duration {
-	if resolver.pluginConfigurationLoadTimeout > 0 {
-		return resolver.pluginConfigurationLoadTimeout
-	}
-	return defaultPluginConfigurationLoadTimeout
-}
-
-func (resolver *CapabilityResolver) evictPluginConfigurationLocked(cache *workspacePluginConfigurationCache) {
-	for len(cache.entries) >= resolver.pluginConfigurationLimit() {
-		var oldestKey workspacePluginConfigurationKey
-		var oldest uint64
-		first := true
-		for key, entry := range cache.entries {
-			if first || entry.lastUsed < oldest {
-				oldestKey, oldest, first = key, entry.lastUsed, false
-			}
-		}
-		delete(cache.entries, oldestKey)
-	}
+	return grants, nil
 }
 
 func capabilityRPCError(operation string, err error) error {
@@ -556,68 +241,4 @@ func capabilityRPCError(operation string, err error) error {
 	default:
 		return fmt.Errorf("%s: %w", operation, err)
 	}
-}
-
-func pluginManifestCapability(manifest *adminv1.AgentPluginManifest) (map[string]any, error) {
-	if manifest == nil {
-		return nil, errors.New("admin returned a Runtime plugin without manifest")
-	}
-	servers := make([]any, 0, len(manifest.GetMcpServers()))
-	for _, server := range manifest.GetMcpServers() {
-		tools := make([]any, 0, len(server.GetTools()))
-		for _, tool := range server.GetTools() {
-			policy, planning := tool.GetPolicy(), tool.GetPlanning()
-			if tool.GetInputSchema() == nil || policy == nil || planning == nil {
-				return nil, fmt.Errorf("admin returned incomplete Runtime plugin tool %s", tool.GetName())
-			}
-			policyValue := map[string]any{
-				"capability": policy.GetCapability(), "callableByCodeMode": policy.GetCallableByCodeMode(),
-				"effect": policy.GetEffect(), "trust": policy.GetTrust(), "execution": policy.GetExecution(),
-				"streaming": policy.GetStreaming(),
-			}
-			if policy.GetSourceProjection() != nil {
-				policyValue["sourceProjection"] = policy.GetSourceProjection().AsMap()
-			}
-			if policy.UiKind != nil {
-				policyValue["uiKind"] = policy.GetUiKind()
-			}
-			planningValue := map[string]any{
-				"summary": planning.GetSummary(), "parallelizable": planning.GetParallelizable(),
-			}
-			if len(planning.GetConstraints()) > 0 {
-				planningValue["constraints"] = planning.GetConstraints()
-			}
-			if len(planning.GetPrerequisites()) > 0 {
-				planningValue["prerequisites"] = planning.GetPrerequisites()
-			}
-			toolValue := map[string]any{
-				"name": tool.GetName(), "description": tool.GetDescription(), "inputSchema": tool.GetInputSchema().AsMap(),
-				"policy": policyValue, "planning": planningValue,
-			}
-			if tool.GetOutputSchema() != nil {
-				toolValue["outputSchema"] = tool.GetOutputSchema().AsMap()
-			}
-			tools = append(tools, toolValue)
-		}
-		serverValue := map[string]any{"name": server.GetName(), "url": server.GetUrl(), "tools": tools}
-		if len(server.GetRequiredBindings()) > 0 {
-			serverValue["requiredBindings"] = server.GetRequiredBindings()
-		}
-		if len(server.GetOptionalBindings()) > 0 {
-			serverValue["optionalBindings"] = server.GetOptionalBindings()
-		}
-		servers = append(servers, serverValue)
-	}
-	skills := make([]any, 0, len(manifest.GetSkills()))
-	for _, skill := range manifest.GetSkills() {
-		skills = append(skills, map[string]any{
-			"id": skill.GetId(), "name": skill.GetName(), "description": skill.GetDescription(),
-			"assetId": skill.GetAssetId(), "revisionId": skill.GetRevisionId(), "sha256": skill.GetSha256(),
-		})
-	}
-	return map[string]any{
-		"schemaVersion": int(manifest.GetSchemaVersion()), "id": manifest.GetPluginId(), "version": manifest.GetVersion(),
-		"digest": manifest.GetDigest(), "displayName": manifest.GetDisplayName(), "description": manifest.GetDescription(),
-		"source": manifest.GetSource(), "trust": manifest.GetTrust(), "mcpServers": servers, "skills": skills,
-	}, nil
 }

@@ -150,7 +150,7 @@ func (capabilityResolverStub) ResolveWorkspaceRole(context.Context, application.
 	return "member", nil
 }
 
-func (capabilityResolverStub) ResolveTurn(context.Context, application.AuthContext, *string, []application.ConversationPluginSelection) (application.TurnCapabilities, error) {
+func (capabilityResolverStub) ResolveTurn(context.Context, application.AuthContext, *string, application.ResourceBindings) (application.TurnCapabilities, error) {
 	return application.TurnCapabilities{}, nil
 }
 
@@ -158,8 +158,8 @@ func (capabilityResolverStub) ResolveProvider(context.Context, application.AuthC
 	return application.RuntimeProviderCapability{ID: "provider-1", Model: "model-1"}, nil
 }
 
-func (capabilityResolverStub) ResolvePlugins(context.Context, application.AuthContext, []application.ConversationPluginSelection) (map[string]any, error) {
-	return map[string]any{"snapshotId": "snapshot-1", "plugins": []any{}}, nil
+func (capabilityResolverStub) IssueResources(application.AuthContext, application.ResourceBindings) (application.ResourceGrants, error) {
+	return application.ResourceGrants{}, nil
 }
 
 func newTestHandler(repository application.Repository, runtime sessionhost.RuntimeClient) http.Handler {
@@ -734,7 +734,7 @@ func (r *recoveryResolver) ResolveWorkspaceRole(_ context.Context, scope applica
 	return r.role, nil
 }
 
-func (r *recoveryResolver) ResolveTurn(_ context.Context, scope application.AuthContext, _ *string, _ []application.ConversationPluginSelection) (application.TurnCapabilities, error) {
+func (r *recoveryResolver) ResolveTurn(_ context.Context, scope application.AuthContext, _ *string, _ application.ResourceBindings) (application.TurnCapabilities, error) {
 	r.calls++
 	if scope.WorkspaceRole == "" || scope.WorkspaceRole != r.role {
 		return application.TurnCapabilities{}, errors.New("workspace role is required")

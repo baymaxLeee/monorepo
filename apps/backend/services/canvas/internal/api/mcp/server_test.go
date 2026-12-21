@@ -26,26 +26,20 @@ import (
 var trustedHeaders = map[string]string{
 	"X-Caller-Service":        "runtime",
 	"X-Internal-Token":        "test-runtime-internal-token",
-	"X-Auth-User-ID":          "user",
-	"X-Auth-Tenant-ID":        "tenant",
-	"X-Auth-Workspace-ID":     "workspace",
-	"X-Auth-Workspace-Role":   "member",
-	"X-Project-ID":            "project",
-	"X-Canvas-ID":             "canvas",
 	"X-Runtime-Turn-ID":       "run",
 	"X-Runtime-Attempt-Epoch": "1",
 }
 
 func init() {
-	values := []string{
-		"v1", "canvas", trustedHeaders["X-Runtime-Turn-ID"], trustedHeaders["X-Runtime-Attempt-Epoch"],
-		trustedHeaders["X-Auth-User-ID"], trustedHeaders["X-Auth-Tenant-ID"],
-		trustedHeaders["X-Auth-Workspace-ID"], trustedHeaders["X-Auth-Workspace-Role"],
-		trustedHeaders["X-Project-ID"], trustedHeaders["X-Canvas-ID"],
+	token, err := resourcegrant.Seal("canvas", "canvas-key", map[string]string{"user": "user", "tenant": "tenant", "workspace": "workspace", "role": "member", "project_id": "project", "canvas_id": "canvas"}, time.Now())
+	if err != nil {
+		panic(err)
 	}
+	trustedHeaders[resourcegrant.Header] = token
+	values := []string{"v2", "canvas", "turn", trustedHeaders["X-Runtime-Turn-ID"], trustedHeaders["X-Runtime-Attempt-Epoch"], token}
 	mac := hmac.New(sha256.New, []byte(trustedHeaders["X-Internal-Token"]))
 	_, _ = mac.Write([]byte(strings.Join(values, "\n")))
-	trustedHeaders["X-Runtime-Scope-Credential"] = "v1." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	trustedHeaders["X-Runtime-Scope-Credential"] = "v2." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
 type headerTransport struct {
@@ -138,25 +132,19 @@ func TestCanvasMCPInitializeListAndCall(t *testing.T) {
 		InputSchema  map[string]any
 		OutputSchema map[string]any
 	}
-	var releases []struct {
-		ID         string
-		MCPServers []struct{ Tools []toolContract }
+	var pkg struct {
+		Extensions map[string]struct {
+			MCPContracts map[string]struct{ Tools []toolContract }
+		}
 	}
-	catalog, err := os.ReadFile("../../../../../../../schemas/mcp/system-plugins.json")
+	catalog, err := os.ReadFile("../../../../../../../packages/agent-product/plugins/canvas/plugin.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(catalog, &releases); err != nil {
+	if err = json.Unmarshal(catalog, &pkg); err != nil {
 		t.Fatal(err)
 	}
-	var published []toolContract
-	for _, release := range releases {
-		if release.ID == "canvas@platform" {
-			for _, server := range release.MCPServers {
-				published = append(published, server.Tools...)
-			}
-		}
-	}
+	published := pkg.Extensions["com.comer"].MCPContracts["canvas"].Tools
 	raw, err := json.Marshal(inventory.Tools)
 	if err != nil {
 		t.Fatal(err)
@@ -204,7 +192,7 @@ func TestCanvasMCPRejectsUntrustedRequestsBeforeDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	for key, value := range trustedHeaders {
-		if key != "X-Canvas-ID" {
+		if key != resourcegrant.Header {
 			request.Header.Set(key, value)
 		}
 	}
@@ -240,7 +228,7 @@ func TestCanvasMCPRejectsForgedRuntimeIdentityWithoutWorkloadCredential(t *testi
 		}
 	}
 	for header, substituted := range map[string]string{
-		"X-Auth-User-ID":          "victim",
+		resourcegrant.Header:      "forged",
 		"X-Runtime-Attempt-Epoch": "2",
 	} {
 		request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, httpServer.URL, http.NoBody)
@@ -295,7 +283,7 @@ func TestCanvasMCPPropagatesRequestCancellation(t *testing.T) {
 }
 
 func TestSealedCanvasGrantBindsRealTurnAndCurrentResource(t *testing.T) {
-	claims := map[string]string{"user": "user", "tenant": "tenant", "workspace": "workspace", "role": "member", "project": "project", "canvas": "canvas"}
+	claims := map[string]string{"user": "user", "tenant": "tenant", "workspace": "workspace", "role": "member", "project_id": "project", "canvas_id": "canvas"}
 	token, err := resourcegrant.Seal("canvas", "canvas-key", claims, time.Now())
 	if err != nil {
 		t.Fatal(err)

@@ -22,6 +22,8 @@
   },
   "dependencies": {
     "@ai-sdk/provider": "catalog:",
+    "@repo/agent-plugins": "workspace:*",
+    "@repo/agent-product": "workspace:*",
     "@repo/browser": "workspace:*",
     "@repo/desktop": "workspace:*",
     "@repo/platform-client": "workspace:*",

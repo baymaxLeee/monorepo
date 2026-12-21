@@ -1,3 +1,4 @@
+import type { ResolvedTurnPluginSnapshot } from "@repo/agent-plugins";
 import type {
   TurnInstructionSnapshot,
   InstructionRecoveryBoundary,
@@ -7,7 +8,6 @@ import type {
   ModelRetryEvent,
   SessionRuntimeHost,
   ProcessManager,
-  ResolvedTurnPluginSnapshot,
   AgentToolPort,
 } from "@repo/runtime-core";
 
@@ -55,8 +55,16 @@ export interface TurnHost {
     userId?: string,
   ): Promise<RuntimeProviderCapability>;
   renew(sessionId: string, providerId: string, signal?: AbortSignal, userId?: string): Promise<TurnCapabilities>;
-  authorizeTurn(plugins: ResolvedTurnPluginSnapshot, token: RunLeaseToken): ResolvedTurnPluginSnapshot;
-  authorizeApp(plugins: ResolvedTurnPluginSnapshot, requestId: string): ResolvedTurnPluginSnapshot;
+  authorizeTurn(
+    resources: TurnCapabilities["resourceGrants"],
+    token: RunLeaseToken,
+    rootSessionId: string,
+  ): ResolvedTurnPluginSnapshot;
+  authorizeApp(
+    resources: TurnCapabilities["resourceGrants"],
+    sessionId: string,
+    requestId: string,
+  ): ResolvedTurnPluginSnapshot;
   logger: {
     info(fields: Record<string, unknown>, message: string): void;
     warn(fields: Record<string, unknown>, message: string): void;

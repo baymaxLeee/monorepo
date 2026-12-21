@@ -330,22 +330,6 @@ services:
       POSTGRES_SSLMODE: disable
     <<: *restart_policy
 
-  admin-bootstrap:
-    image: ${IMAGE_REGISTRY:?IMAGE_REGISTRY is required}/admin:${IMAGE_TAG:-main}
-    depends_on:
-      db-init: { condition: service_completed_successfully }
-      iam-bootstrap: { condition: service_completed_successfully }
-    entrypoint: ["/admin-seed"]
-    environment:
-      PGHOST: postgres
-      PGPORT: "5432"
-      PGDATABASE: admin
-      PGUSER: admin
-      PGPASSWORD: ${ADMIN_POSTGRES_PASSWORD:?ADMIN_POSTGRES_PASSWORD is required}
-      KNOWLEDGE_SERVICE_URL: http://knowledge:8010
-      CANVAS_SERVICE_URL: http://canvas:8012
-    restart: "no"
-
   admin:
     image: ${IMAGE_REGISTRY:?IMAGE_REGISTRY is required}/admin:${IMAGE_TAG:-main}
     container_name: monorepo-admin
@@ -353,7 +337,6 @@ services:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
       db-init: { condition: service_completed_successfully }
-      admin-bootstrap: { condition: service_completed_successfully }
     environment:
       ENVIRONMENT: single-vps
       OTEL_SERVICE_NAME: admin
@@ -364,7 +347,6 @@ services:
       STORAGE_RPC_TARGET: storage:9013
       AI_GATEWAY_RPC_TARGET: ai-gateway:9017
       INTERNAL_API_TOKEN: ${ADMIN_INTERNAL_API_TOKEN:?ADMIN_INTERNAL_API_TOKEN is required}
-      KNOWLEDGE_INTERNAL_API_TOKEN: ${KNOWLEDGE_INTERNAL_API_TOKEN:?KNOWLEDGE_INTERNAL_API_TOKEN is required}
       INTERNAL_SERVICE_TOKENS: '{"canvas":"${CANVAS_INTERNAL_API_TOKEN:?CANVAS_INTERNAL_API_TOKEN is required}","chat":"${CHAT_INTERNAL_API_TOKEN:?CHAT_INTERNAL_API_TOKEN is required}"}'
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
@@ -374,7 +356,7 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       REDIS_DB: "0"
-      # URL-safe base64 AES-256-GCM key for Admin-owned plugin and benefit secrets.
+      # URL-safe base64 AES-256-GCM key for Admin-owned benefit secrets.
       ADMIN_SECRET_KEY: ${ADMIN_SECRET_KEY:?ADMIN_SECRET_KEY is required}
     <<: *restart_policy
 
@@ -390,6 +372,8 @@ services:
     environment:
       ENVIRONMENT: single-vps
       OTEL_SERVICE_NAME: canvas
+      CANVAS_MCP_GRANT_KEY: ${CANVAS_MCP_GRANT_KEY:?CANVAS_MCP_GRANT_KEY is required}
+      KNOWLEDGE_MCP_GRANT_KEY: ${KNOWLEDGE_MCP_GRANT_KEY:?KNOWLEDGE_MCP_GRANT_KEY is required}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
       IAM_RPC_TARGET: iam:9002
@@ -451,6 +435,7 @@ services:
     environment:
       ENVIRONMENT: single-vps
       OTEL_SERVICE_NAME: chat
+      KNOWLEDGE_MCP_GRANT_KEY: ${KNOWLEDGE_MCP_GRANT_KEY:?KNOWLEDGE_MCP_GRANT_KEY is required}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       CLICKHOUSE_HTTP_URL: http://clickhouse:8123
       CHAT_FEEDBACK_CLICKHOUSE_PASSWORD: ${CHAT_FEEDBACK_CLICKHOUSE_PASSWORD:?CHAT_FEEDBACK_CLICKHOUSE_PASSWORD is required}
@@ -595,6 +580,7 @@ services:
     environment:
       ENVIRONMENT: single-vps
       OTEL_SERVICE_NAME: knowledge
+      KNOWLEDGE_MCP_GRANT_KEY: ${KNOWLEDGE_MCP_GRANT_KEY:?KNOWLEDGE_MCP_GRANT_KEY is required}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       PORT: "8010"
       POSTGRES_HOST: postgres

@@ -52,6 +52,8 @@ export function parseCheckpointState(value: unknown) {
 export interface ContextHistoryItem extends Pick<SessionHistoryItem, "id" | "role" | "source"> {
   protected?: boolean;
   joinsPrevious?: boolean;
+  /** Successful page reads, identified by their frozen call metadata. */
+  pageReads?: ReadonlySet<string>;
   project(hydrate: boolean): Promise<ModelMessage[]>;
 }
 
@@ -69,30 +71,25 @@ function pruneSteps(steps: ModelMessage[][], keepLastReasoning = true) {
 
 /** Keep the first complete page in each active window. The compactor always reads the original evidence. */
 function projectRecent(items: readonly ContextHistoryItem[], steps: ModelMessage[][]) {
-  const pages = new Map<string, string>();
+  const pages = new Map<string, Map<string, string>>();
   let shared = false;
   const projected = steps.map((step, index) => {
-    if (
-      !items[index]!.id.startsWith("model:") ||
-      !step.some(
-        (message) =>
-          message.role === "tool" &&
-          message.content.some((part) => part.type === "tool-result" && part.toolName === "web_fetch"),
-      )
-    )
-      return step;
+    const { id, pageReads } = items[index]!;
+    if (!pageReads?.size || !id.startsWith("model:")) return step;
     return mapToolResults(step, ({ toolName, toolCallId, output, messageIndex, partIndex }) => {
-      if (toolName !== "web_fetch" || output.type !== "text" || output.providerOptions) return;
+      if (!pageReads.has(toolCallId) || output.type !== "text" || output.providerOptions) return;
       const message = step[messageIndex]!;
       if (message.role !== "tool" || message.providerOptions) return;
       const part = message.content[partIndex];
       if (part?.type !== "tool-result" || part.providerOptions) return;
-      const first = pages.get(output.value);
+      const seen = pages.get(toolName) ?? new Map<string, string>();
+      const first = seen.get(output.value);
       if (first === undefined) {
-        pages.set(output.value, toolCallId);
+        seen.set(output.value, toolCallId);
+        pages.set(toolName, seen);
         return;
       }
-      const value = `[Identical to web_fetch result from call ${JSON.stringify(first)} above.]`;
+      const value = `[Identical to ${toolName} result from call ${JSON.stringify(first)} above.]`;
       if (value.length >= output.value.length) return;
       if (estimateTextTokens(JSON.stringify(value)) >= estimateTextTokens(JSON.stringify(output.value))) return;
       shared = true;

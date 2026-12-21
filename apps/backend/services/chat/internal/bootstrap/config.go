@@ -12,6 +12,7 @@ import (
 )
 
 type Config struct {
+	KnowledgeGrantKey             string
 	RPCPort                       int
 	FeedbackURL, FeedbackPassword string
 	Environment                   string
@@ -28,6 +29,7 @@ type Config struct {
 
 func LoadConfig() (Config, error) {
 	raw, err := envconfig.ParseAs[struct {
+		KnowledgeGrantKey     string        `env:"KNOWLEDGE_MCP_GRANT_KEY" envDefault:"dev-knowledge-grant-key"`
 		RPCPort               int           `env:"RPC_PORT" envDefault:"9009"`
 		FeedbackURL           string        `env:"CLICKHOUSE_HTTP_URL"`
 		FeedbackPassword      string        `env:"CHAT_FEEDBACK_CLICKHOUSE_PASSWORD"`
@@ -66,8 +68,12 @@ func LoadConfig() (Config, error) {
 	if err := json.Unmarshal([]byte(raw.InternalServiceTokens), &callers); err != nil || len(callers) != 1 || callers["runtime"] == "" || (environment != "development" && (len(callers["runtime"]) < 32 || strings.HasPrefix(callers["runtime"], "dev-"))) {
 		return Config{}, fmt.Errorf("INTERNAL_SERVICE_TOKENS must configure the Runtime caller")
 	}
+	if strings.TrimSpace(raw.KnowledgeGrantKey) == "" || raw.KnowledgeGrantKey == raw.InternalAPIToken || raw.KnowledgeGrantKey == callers["runtime"] || (environment != "development" && (len(raw.KnowledgeGrantKey) < 32 || strings.HasPrefix(raw.KnowledgeGrantKey, "dev-"))) {
+		return Config{}, fmt.Errorf("KNOWLEDGE_MCP_GRANT_KEY must be a distinct resource credential")
+	}
 	return Config{
-		FeedbackURL: raw.FeedbackURL, FeedbackPassword: raw.FeedbackPassword,
+		KnowledgeGrantKey: raw.KnowledgeGrantKey,
+		FeedbackURL:       raw.FeedbackURL, FeedbackPassword: raw.FeedbackPassword,
 		Environment: environment, Port: raw.Port, RPCPort: raw.RPCPort,
 		DatabaseURL: fmt.Sprintf("postgres://%s:%s@%s:%d/%s",
 			url.QueryEscape(raw.PostgresUser), url.QueryEscape(raw.PostgresPassword), raw.PostgresHost,

@@ -33,15 +33,15 @@ func ProjectContract(runtimeDocument []byte) (map[string]any, error) {
 	components := object(contract["components"])
 	schemas := object(components["schemas"])
 	appCall := object(schemas["MCPAppCallInput"])
-	delete(object(appCall["properties"]), "plugins")
-	object(appCall["properties"])["plugin_id"] = map[string]any{"type": "string", "minLength": 1}
-	appCall["required"] = []any{"tool_call_id", "plugin_id", "name", "arguments"}
+	delete(object(appCall["properties"]), "resourceGrants")
+	appCall["required"] = slices.DeleteFunc(array(appCall["required"]), func(value any) bool { return value == "resourceGrants" })
 	// These are internal product -> Runtime orchestration fields. The browser-facing
-	// contract cannot override conversation-owned plugin selection or host policy.
+	// contract cannot override product resource grants or host policy.
 	run := object(schemas["AgentRunRequest"])
 	delete(object(run["properties"]), "capabilities")
 	run["required"] = slices.DeleteFunc(array(run["required"]), func(value any) bool { return value == "capabilities" })
 	delete(schemas, "TurnCapabilities")
+	delete(schemas, "ResourceGrants")
 	delete(schemas, "CreateConversationInput")
 
 	schemas["UpdateConversationModelInput"] = map[string]any{

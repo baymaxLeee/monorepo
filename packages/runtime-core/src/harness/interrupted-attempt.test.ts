@@ -15,9 +15,8 @@ const attempt = {
   admission: {
     execution: {
       operation: "delivery",
-      pluginActivations: [],
       contextSourceDigest: "digest",
-      activeSkillName: null,
+      contextSelection: null,
       instructions: null,
       providerBinding: { id: "provider", model: "model", supportsImageInput: false },
     },

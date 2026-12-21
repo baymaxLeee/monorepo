@@ -64,9 +64,9 @@ func buildServer(
 		access,
 	)
 	serverMux := http.NewServeMux()
-	host := sessionhost.Host{Runtime: sessionhost.NewClient("canvas", cfg.RuntimeServiceURL, cfg.InternalAPIToken), Capabilities: sessionhost.NewCapabilityResolver("canvas", conns.admin, conns.gateway, conns.iam)}
+	host := sessionhost.Host{Runtime: sessionhost.NewClient("canvas", cfg.RuntimeServiceURL, cfg.InternalAPIToken), Capabilities: sessionhost.NewCapabilityResolver("canvas", conns.admin, conns.gateway, conns.iam, map[string]string{"knowledge": cfg.KnowledgeGrantKey, "canvas": cfg.CanvasGrantKey})}
 	openapi.RegisterAssistant(serverMux, assistant.Service{Store: graph.canvasRepository, Access: access, Sessions: host, Capabilities: host.Capabilities}, host, cfg.RuntimeCallerToken)
-	serverMux.Handle("/mcp", mcpapi.NewHandler(nodeHandler, access, cfg.RuntimeCallerToken, cfg.InternalAPIToken))
+	serverMux.Handle("/mcp", mcpapi.NewHandler(nodeHandler, access, cfg.RuntimeCallerToken, cfg.CanvasGrantKey))
 	serverMux.Handle("/", handler)
 	return serverMux
 }

@@ -14,7 +14,7 @@ Chat 个人根会话在受理时接收偏好和主题目录。[Runtime 客户端
 
 [会话组装](../../apps/backend/services/runtime/src/bootstrap/sessions.ts)注入 journal、文件与存储适配器。
 [运行组装](../../apps/backend/services/runtime/src/bootstrap/runs.ts)将执行领取、租约控制和委派查询交给云端适配器。
-[浏览器扩展](../ADR/agent-plugins.md#随包扩展与浏览器)由运行宿主注册，浏览器在[沙箱](sandbox.md)内执行。发布时一起更新 Runtime 和沙箱镜像。
+[产品组装层](../../packages/agent-product/src/catalog.ts)与本机共用工具、指令和[插件包](../ADR/agent-plugins.md#插件作者入口)。[浏览器扩展](../ADR/agent-plugins.md#随包扩展与浏览器)由运行宿主注册，浏览器在[沙箱](sandbox.md)内执行。发布时一起更新 Runtime 和沙箱镜像。
 
 HTTP 路由接收已装配的用例。宿主提供模型、工具、沙箱和能力续期，Turn 决策由共享内核负责。
 删除会话树先通过内核结算，再锁定并复核成员、租约与沙箱状态，文件 Claim 释放意图与删除一同提交。
@@ -50,6 +50,6 @@ Bash 继续只暴露一个工具和有界读取窗口；实际截断时附带 ho
 
 云端通过自身工作负载身份和短期工具授权请求 [Tools](tools.md)。宿主保留 Call，接收媒体字节后在沙箱发布普通会话文件。
 
-Runtime 持有等待媒体结果的工具调用。产品 Memory 由 Chat 等上层宿主授权并投影为冻结 context。上层宿主按 tenant/workspace/user 从 Admin 解析 installation、Skill 与 plugin，并从 AI Gateway 取得短期 opaque provider capability；它只向 Runtime 传递 tenant-neutral 的 capability/snapshot。Runtime 不调用 Admin 或 AI Gateway 恢复业务 scope，只按冻结 snapshot 懒连接 Knowledge、Canvas 与外部 MCP，并在结束、失败或取消时释放资源。当前 `knowledge@platform` 只有 `knowledge_search`，`canvas@platform` 只有只读 `get_canvas_context`，不提供节点更新、生成或故事板提交。完整边界见 [Agent plugin ADR](../ADR/agent-plugins.md)。
+Runtime 持有等待媒体结果的工具调用。产品 Memory 由 Chat 等上层宿主授权并投影为冻结 context。Chat 和 Canvas 读取工作区 Skill、向 AI Gateway 申请模型能力并签发短期资源授权。Runtime 从随包清单组装已授权插件。首次执行冻结清单和绑定，恢复时核对版本并更换内存凭据。Knowledge 和 Canvas 使用共享 MCP 客户端按需连接。完整边界见 [Agent plugin ADR](../ADR/agent-plugins.md)。
 
 开发入口为 `pnpm --dir apps/backend/services/runtime dev:server` 和同目录的 `dev:sandbox`。验证用 `just test backend/runtime`、`just build runtime` 和 `just check-repo`。

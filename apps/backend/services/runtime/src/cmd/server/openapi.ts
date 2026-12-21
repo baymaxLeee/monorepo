@@ -509,15 +509,30 @@ const openapi = {
   },
   components: {
     schemas: {
+      ResourceGrants: {
+        type: "object",
+        description: "Short-lived product-issued grants keyed by resource audience",
+        additionalProperties: {
+          type: "object",
+          additionalProperties: false,
+          required: ["token", "expiresAt"],
+          properties: {
+            token: { type: "string", minLength: 1 },
+            expiresAt: { type: "string", format: "date-time" },
+            bindings: { type: "object", additionalProperties: { type: "string" } },
+          },
+        },
+      },
       MCPAppCallInput: {
         type: "object",
         additionalProperties: false,
-        required: ["tool_call_id", "name", "arguments", "plugins"],
+        required: ["tool_call_id", "plugin_id", "name", "arguments", "resourceGrants"],
         properties: {
           tool_call_id: { type: "string", minLength: 1 },
           name: { type: "string", minLength: 1 },
           arguments: { type: "object", additionalProperties: true },
-          plugins: { type: "object", additionalProperties: true },
+          plugin_id: { type: "string", minLength: 1 },
+          resourceGrants: ref("ResourceGrants"),
         },
       },
 
@@ -722,15 +737,11 @@ const openapi = {
       TurnCapabilities: {
         type: "object",
         additionalProperties: false,
-        required: ["provider", "toolGrant", "plugins", "skills", "memory"],
+        required: ["provider", "toolGrant", "resourceGrants", "skills", "memory"],
         properties: {
           provider: ref("RuntimeProviderCapability"),
           toolGrant: { type: "string", minLength: 1 },
-          plugins: {
-            type: "object",
-            description: "Validated immutable plugin snapshot with ephemeral opaque connection grants",
-            additionalProperties: true,
-          },
+          resourceGrants: ref("ResourceGrants"),
           skills: { type: "array", maxItems: 64, items: ref("FrozenSkillSnapshot") },
           memory: {
             type: "object",

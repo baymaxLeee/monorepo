@@ -3,200 +3,14 @@ import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import test from "node:test";
 
-import { AGENT_BROWSER_SANDBOX_VERSION } from "@agent-browser/sandbox";
 import catalog from "@agent-browser/sandbox/mcp-tools.json" with { type: "json" };
 
-import { browserExtension, type BrowserSandbox } from "./index.js";
-import { inspection, instructions } from "./instructions.js";
+import { instructions } from "./instructions.js";
 import { screenshotImage } from "./lib/screenshot.js";
+import { fixture } from "./testing.js";
 
 const boundary = { nonce: "0123456789abcdef0123456789abcdef", origin: "https://example.com" };
 const target = { url: "https://example.com/" };
-// Drive the official process client. One fixture is one isolated guest.
-async function fixture(version = AGENT_BROWSER_SANDBOX_VERSION, headed = false, cdpEndpoint?: string) {
-  const calls: { name: string; arguments: Record<string, unknown> }[] = [];
-  const statusTexts: string[] = [];
-  const languages: (string | null)[] = [];
-  const snapshots: unknown[] = [];
-  let stops = 0;
-  const waiting = Promise.withResolvers<void>();
-  const lifetime = new AbortController();
-  const reply = (name: string, args: Record<string, unknown>): unknown => {
-    if (cdpEndpoint && name === "agent_browser_tab_list")
-      return { isError: true, content: [{ type: "text", text: "Connection refused " + cdpEndpoint }] };
-    if (name === "agent_browser_batch") {
-      const commands = args.commands as string[][];
-      if (commands.some((args) => args[2] === "#blocked")) waiting.resolve();
-      const response = commands.map(([, field, selector], index) => {
-        const success = selector !== "@e404";
-        const value = {
-          count: selector === ".duplicate" ? 2 : 1,
-          box: { x: 1, y: 2, width: 10, height: 14 },
-          styles: { "text-overflow": "ellipsis", width: "10px", "background-image": "private" },
-          attr: { value: selector === "#styled" ? "outline:solid" : null },
-          enabled: selector !== "#blocked",
-          visible: true,
-          value: "example draft",
-          checked: false,
-          text: field === "text" && selector === "#status" ? statusTexts.shift() : "Example",
-        }[field];
-        const result = field === "box" || field === "attr" ? value : { [field]: value };
-        return {
-          index,
-          success,
-          result: success ? { ...(result as object), lifecycle: { endpoint: "private" } } : null,
-        };
-      });
-      return { structuredContent: { response } };
-    }
-    if (name === "agent_browser_click" && args.selector === "#unknown")
-      return { isError: true, content: [{ type: "text", text: "unknown delivery" }] };
-    if (name === "agent_browser_open" && args.url === target.url + "settings" && args.observe) {
-      const snapshot = { tree: 'button "Settings" [ref=e12]', refs: { e12: { role: "button", name: "Settings" } } };
-      return {
-        structuredContent: { response: { data: { title: "Example", observation: { snapshot } }, _boundary: boundary } },
-      };
-    }
-    if (name === "agent_browser_get_attr" && args.name === "lang") {
-      const value = languages.length ? languages.shift() : "en";
-      return { structuredContent: { response: { data: { value }, _boundary: boundary } } };
-    }
-    if (name === "agent_browser_snapshot" && args.selector === "#many") {
-      const refs = Object.fromEntries(
-        Array.from({ length: 43 }, (_, i) => ["e" + i, { role: "button", name: "Save" }]),
-      );
-      return { structuredContent: { response: { data: { snapshot: "Static labels", refs }, _boundary: boundary } } };
-    }
-    if (name === "agent_browser_dialog_status") {
-      const data = { hasDialog: true, type: "confirm", message: "Remove QA?", defaultPrompt: "private" };
-      return { structuredContent: { response: { data, _boundary: boundary } } };
-    }
-    if (name === "agent_browser_dialog_accept" || name === "agent_browser_dialog_dismiss") {
-      const data = { handled: true, accepted: name === "agent_browser_dialog_accept" };
-      return { structuredContent: { response: { data, _boundary: boundary } } };
-    }
-    if (name === "agent_browser_snapshot" && args.selector === "#changing") {
-      const first = calls.filter((c) => c.name === name).length === 1;
-      return {
-        structuredContent: {
-          response: {
-            data: {
-              origin: first ? target.url : target.url + "other",
-              snapshot: "Page",
-              refs: { [first ? "e404" : "e1"]: { role: "button", name: "Save" } },
-            },
-            _boundary: boundary,
-          },
-        },
-      };
-    }
-    if (name === "agent_browser_snapshot" && snapshots.length) {
-      const snapshot = snapshots.shift() as { refs?: unknown };
-      return {
-        structuredContent: { response: { data: { snapshot, refs: snapshot.refs ?? {} }, _boundary: boundary } },
-      };
-    }
-    if (name === "agent_browser_snapshot")
-      return {
-        structuredContent: {
-          response: {
-            data: { title: "Example", snapshot: "Example", refs: { e1: { name: "Save", role: "button" } } },
-            _boundary: boundary,
-          },
-        },
-      };
-    if (name === "agent_browser_get_box" && args.selector === "[role=dialog]")
-      return { isError: true, content: [{ type: "text", text: "Untrusted page error" }] };
-    if (name === "agent_browser_wait_ms" || args.selector === "#loading") {
-      waiting.resolve();
-      return;
-    }
-    const data = name === "agent_browser_screenshot" ? { path: "/tmp/capture.png" } : { title: "Example" };
-    return {
-      structuredContent: { response: { data, _boundary: name === "agent_browser_get_title" ? undefined : boundary } },
-      content: [{ type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" }],
-    };
-  };
-  let starts = 0;
-  let releases = 0;
-  const published: string[] = [];
-  const sandbox: BrowserSandbox = {
-    async publishScreenshot({ filename, bytes, toolCallId }, signal) {
-      signal.throwIfAborted();
-      assert.equal(toolCallId, "fixture-call");
-      assert.equal(Buffer.from(bytes).toString("base64"), "iVBORw0KGgo=");
-      published.push(filename);
-      return { workspace_path: filename };
-    },
-    headed,
-    async start(_signal, options) {
-      starts++;
-      const stopped = Promise.withResolvers<{ exitCode: number }>();
-      let out!: ReadableStreamDefaultController<Uint8Array>;
-      const stdout = new ReadableStream<Uint8Array>({
-        start(controller) {
-          out = controller;
-        },
-      });
-      let closed = false;
-      const end = () => {
-        if (closed) return;
-        closed = true;
-        stops++;
-        out.close();
-        stopped.resolve({ exitCode: 0 });
-      };
-      return {
-        cdpEndpoint: options?.isolated ? undefined : cdpEndpoint,
-        stdout,
-        wait: () => stopped.promise,
-        kill: async () => end(),
-        stdin: new WritableStream<Uint8Array>({
-          write(chunk) {
-            const request = JSON.parse(new TextDecoder().decode(chunk));
-            if (request.method === "notifications/initialized") return;
-            if (request.method === "tools/call") calls.push(request.params);
-            const result =
-              request.method === "initialize"
-                ? { serverInfo: { name: "agent-browser", version } }
-                : reply(request.params.name, request.params.arguments);
-            if (result)
-              out.enqueue(new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }) + "\n"));
-          },
-          close: end,
-        }),
-      };
-    },
-    async uploadFiles() {
-      throw new Error("unavailable");
-    },
-    async dispose() {
-      releases++;
-    },
-  };
-  const resources = new AsyncDisposableStack();
-  const session = browserExtension.activate(sandbox, resources, lifetime.signal);
-  const tools = Object.fromEntries(browserExtension.tools.map((tool) => [tool.name, tool]));
-  const call = async (name: string, input: Record<string, unknown> = {}, reportProgress?: (value: unknown) => void) =>
-    tools[name]!.execute(input, session, lifetime.signal, { toolCallId: "fixture-call", reportProgress });
-  return {
-    resources,
-    sandbox,
-    published,
-    statusTexts,
-    languages,
-    snapshots,
-    calls,
-    tools,
-    call,
-    waiting,
-    lifetime,
-    starts: () => starts,
-    stops: () => stops,
-    releases: () => releases,
-  };
-}
-
 test("offers one program for page interactions and keeps individual actions discoverable", async () => {
   const f = await fixture();
   const files = readdirSync(new URL("./tools", import.meta.url)).map((file) => file.replace(/\.ts$/u, ""));
@@ -236,20 +50,11 @@ test("offers one program for page interactions and keeps individual actions disc
       assert.ok(!(hidden in schema.properties!), name + " leaked " + hidden);
     }
   }
-  for (const prompt of [instructions, inspection]) {
-    assert.match(prompt, /browser__code_mode/u);
-    for (const [, name] of prompt.matchAll(/`browser__([a-z_]+)`/gu)) assert.ok(name! in f.tools);
-  }
+  assert.match(instructions, /browser__code_mode/u);
+  for (const [, name] of instructions.matchAll(/`browser__([a-z_]+)`/gu)) assert.ok(name! in f.tools);
   assert.equal(f.starts(), 0);
   await f.resources.disposeAsync();
   assert.equal(f.releases(), 1);
-});
-
-test("inspection reports group evidence by finding and identify the view and locale", () => {
-  assert.match(inspection, /each confirmed issue a short heading/iu);
-  assert.match(inspection, /each issue with the relevant screenshot links.*workspace_path/iu);
-  assert.match(inspection, /label each view and locale/iu);
-  assert.match(instructions, /descriptive link \[[^\]]+\]\(workspace_path\) with the corresponding result/iu);
 });
 
 test("the program advertises callable signatures and only exposes browser methods from the same catalog", async () => {
@@ -607,32 +412,28 @@ test("review delivers only the published path to the UI and the same capture as 
   }
 });
 
-test("both openers give the model a fixed example outside page data, without changing the receipt", async () => {
+test("openers return only the page observation inside its trust boundary", async () => {
   const f = await fixture();
   await using resources = f.resources;
   const receipt = { _boundary: boundary, observation: { snapshot: { tree: "Untrusted", refs: {} } } };
   for (const name of ["open", "open_isolated"]) {
     const model = f.tools[name]!.toModelOutput(receipt);
     assert.equal(model.type, "text");
-    const [page, example] = model.value.split("END_AGENT_BROWSER_PAGE_CONTENT nonce=" + boundary.nonce + " ---");
-    assert.match(page!, /Untrusted/u);
-    assert.ok(example?.includes("browser__code_mode"));
-    assert.doesNotMatch(example, /Untrusted/u);
-    const other = f.tools[name]!.toModelOutput({ ...receipt, observation: { snapshot: { tree: "Different" } } });
-    assert.equal(other.type, "text");
-    assert.ok(other.value.endsWith(example));
+    assert.match(model.value, /Untrusted/u);
+    assert.ok(model.value.endsWith("END_AGENT_BROWSER_PAGE_CONTENT nonce=" + boundary.nonce + " ---"));
+    assert.deepEqual(model, f.tools.snapshot!.toModelOutput(receipt));
   }
-  assert.doesNotMatch(JSON.stringify(receipt), /browser__code_mode/u);
-  assert.doesNotMatch(JSON.stringify(f.tools.snapshot!.toModelOutput(receipt)), /browser__code_mode/u);
 });
 
-test("the opening menu example uses new refs at each step in a single program", async () => {
+const menuProgram = `const path = [["button","Menu"],["menuitem","Reports"],["tab","Recent"]];
+for (const [role,name] of path) await tools.click(await tools.locate({role,name}));
+const view = await tools.inspect_view();
+return {headings:view.elements.filter(e => e.role === "heading"),text:view.snapshot};`;
+
+test("a menu traversal uses new refs at each step in a single program", async () => {
   const f = await fixture();
   await using resources = f.resources;
-  const model = f.tools.open!.toModelOutput(await f.call("open", { url: target.url + "settings" }));
-  assert.equal(model.type, "text");
-  const line = model.value.split("\n").find((l) => l.startsWith('{"js":'));
-  assert.ok(line);
+  await f.call("open", target);
   for (const [i, role, name] of [
     [7, "button", "Menu"],
     [19, "menuitem", "Reports"],
@@ -641,7 +442,7 @@ test("the opening menu example uses new refs at each step in a single program", 
   ] as const) {
     f.snapshots.push({ kind: "full", revision: i, tree: name, refs: { ["e" + i]: { role, name } } });
   }
-  const output = await f.call("code_mode", JSON.parse(line));
+  const output = await f.call("code_mode", { js: menuProgram });
   assert.partialDeepStrictEqual(output, {
     steps: ["locate", "click", "locate", "click", "locate", "click", "inspect_view"],
     result: { headings: [{ name: "Last week" }] },
@@ -668,51 +469,20 @@ test("a pattern passed to locate stops before dispatch and suggests a guarded lo
 test("a reused menu route stops at a newly ambiguous step without replaying earlier clicks", async () => {
   const f = await fixture();
   await using resources = f.resources;
-  const model = f.tools.open!.toModelOutput(await f.call("open", { url: target.url + "settings" }));
-  assert.equal(model.type, "text");
-  const line = model.value.split("\n").find((l) => l.startsWith('{"js":'));
-  assert.ok(line);
+  await f.call("open", target);
   const reports = { role: "menuitem", name: "Reports" };
   f.snapshots.push(
     { kind: "full", revision: 1, tree: "Menu", refs: { e7: { role: "button", name: "Menu" } } },
     { kind: "full", revision: 2, tree: "Reports", refs: { e8: reports, e9: reports } },
   );
-  await assert.rejects(f.call("code_mode", JSON.parse(line)), /Completed 2 actions: locate, click.*Multiple elements/u);
+  await assert.rejects(
+    f.call("code_mode", { js: menuProgram }),
+    /Completed 2 actions: locate, click.*Multiple elements/u,
+  );
   assert.deepEqual(
     f.calls.filter((c) => c.name === "agent_browser_click").map((c) => c.arguments.selector),
     ["@e7"],
   );
-});
-
-test("the opening example runs through a re-render and waits for the locale before measuring", async () => {
-  const f = await fixture();
-  await using resources = f.resources;
-  const model = f.tools.open!.toModelOutput(await f.call("open", { url: target.url + "settings" }));
-  assert.equal(model.type, "text");
-  const input = model.value.split("\n").findLast((line) => line.startsWith('{"js":'));
-  assert.ok(input, "the opening result needs an executable walkthrough");
-  const { js } = JSON.parse(input) as { js: string };
-  f.languages.push("zh", "zh", null, "english", "en-CA");
-  f.snapshots.push(
-    { kind: "full", revision: 1, tree: "设置", refs: { e8: { role: "combobox", name: "语言" } } },
-    { kind: "full", revision: 2, tree: "Settings", refs: { e23: { role: "button", name: "Close" } } },
-  );
-  const output = await f.call("code_mode", { js });
-  assert.partialDeepStrictEqual(output, {
-    steps: ["click", "inspect_view", "select", "inspect_view"],
-    result: { lang: "en-CA", buttons: [{ selector: "@e23", name: "Close", box: { width: 10 } }] },
-  });
-  const actions = f.calls.filter((c) => ["agent_browser_click", "agent_browser_select"].includes(c.name));
-  assert.equal(actions.length, 2);
-  assert.partialDeepStrictEqual(actions[1]!.arguments, { selector: "@e8", by: "label", values: ["English"] });
-  assert.equal(f.calls.filter((c) => c.name === "agent_browser_snapshot").length, 2);
-  assert.equal(f.languages.length, 0);
-
-  for (const refs of [{}, { e8: { role: "combobox", name: "Language" }, e9: { role: "combobox", name: "Language" } }]) {
-    f.snapshots.push({ kind: "full", revision: 3, tree: "Settings", refs });
-    assert.partialDeepStrictEqual(await f.call("code_mode", { js }), { steps: ["click", "inspect_view"] });
-  }
-  assert.equal(f.calls.filter((c) => c.name === "agent_browser_select").length, 1);
 });
 
 test("a locale mismatch stops before reading layout or repeating a selection", async () => {

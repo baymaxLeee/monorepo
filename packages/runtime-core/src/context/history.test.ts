@@ -81,7 +81,13 @@ function fetchStep(id: string, value: string, toolName = "web_fetch"): ContextPr
     { role: "assistant", content: [{ type: "tool-call", ...call, input: { url: "https://example.org/" } }] },
     { role: "tool", content: [{ type: "tool-result", ...call, output: { type: "text", value } }] },
   ];
-  return { id: "model:" + id, role: "assistant", source: "model", project: async () => messages };
+  return {
+    id: "model:" + id,
+    role: "assistant",
+    source: "model",
+    pageReads: toolName === "web_fetch" ? new Set([id]) : undefined,
+    project: async () => messages,
+  };
 }
 
 test("identical page reads share one full result in the active window and its measured tail", async () => {

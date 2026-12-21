@@ -1,39 +1,17 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-
-import type { AgentPluginManifest } from "@repo/runtime-core";
 
 import { runs } from "../../../bootstrap/runs.js";
 import { sessionAttachments } from "../../../bootstrap/server-app.js";
 import { sessions } from "../../../bootstrap/sessions.js";
 import { createTurnHost } from "../../../bootstrap/turn-host.js";
-import { getServerSettings } from "../../../config/server.js";
 import { closeSql, getSql } from "../../../infrastructure/persistence/index.js";
 import { createAgentsRoutes } from "./agents.js";
 import { createSessionsRoutes } from "./sessions.js";
 
-function knowledgeSnapshot() {
-  const catalog = new URL("../../../../../../../../schemas/mcp/system-plugins.json", import.meta.url);
-  const releases: AgentPluginManifest[] = JSON.parse(readFileSync(catalog, "utf8"));
-  const release = releases.find(({ id }) => id === "knowledge@platform")!;
-  const server = release.mcpServers.find(({ name }) => name === "knowledge")!;
-  const url = new URL("/mcp", getServerSettings().knowledgeServiceUrl).href;
-  const manifest = {
-    ...release,
-    digest: "sha256:" + "a".repeat(64),
-    mcpServers: [{ ...server, url }],
-  };
-  return {
-    schemaVersion: 1,
-    snapshotId: randomUUID(),
-    snapshotDigest: "sha256:" + "b".repeat(64),
-    plugins: [{ manifest, activation: { pluginId: release.id } }],
-    connectionGrants: [
-      { pluginId: release.id, serverName: server.name, headers: { "X-MCP-Resource-Grant": randomUUID() } },
-    ],
-  };
+function resourceGrants() {
+  return { knowledge: { token: randomUUID(), expiresAt: new Date(Date.now() + 1800000).toISOString() } };
 }
 
 for (const timing of ["while sampling", "after parking"] as const) {
@@ -53,7 +31,7 @@ for (const timing of ["while sampling", "after parking"] as const) {
         maxOutputTokens: 256,
         supportsImageInput: false,
       };
-      const capabilities = { provider, skills: [], memory: null, toolGrant: "test", plugins: knowledgeSnapshot() };
+      const capabilities = { provider, skills: [], memory: null, toolGrant: "test", resourceGrants: resourceGrants() };
       const { id } = await sessions.createSession({
         request_id: randomUUID(),
         provider_id: provider.id,
@@ -82,7 +60,7 @@ for (const timing of ["while sampling", "after parking"] as const) {
         const url = new URL(input instanceof Request ? input.url : input.toString());
         if (url.pathname === "/internal/sessions/" + id + "/capabilities") {
           renewals++;
-          return Response.json({ ...capabilities, plugins: knowledgeSnapshot() });
+          return Response.json({ ...capabilities, resourceGrants: resourceGrants() });
         }
         assert.equal(url.pathname, "/v1/responses");
         samples.push(String(init?.body));

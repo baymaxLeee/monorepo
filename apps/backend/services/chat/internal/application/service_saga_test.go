@@ -108,11 +108,11 @@ func (sagaCapabilityResolver) ResolveWorkspaceRole(context.Context, AuthContext)
 	panic("unexpected role resolution")
 }
 
-func (sagaCapabilityResolver) ResolveTurn(context.Context, AuthContext, *string, []ConversationPluginSelection) (TurnCapabilities, error) {
+func (sagaCapabilityResolver) ResolveTurn(context.Context, AuthContext, *string, ResourceBindings) (TurnCapabilities, error) {
 	panic("unexpected Turn capability resolution")
 }
 
-func (sagaCapabilityResolver) ResolvePlugins(context.Context, AuthContext, []ConversationPluginSelection) (map[string]any, error) {
+func (sagaCapabilityResolver) IssueResources(AuthContext, ResourceBindings) (ResourceGrants, error) {
 	panic("unexpected plugin capability resolution")
 }
 

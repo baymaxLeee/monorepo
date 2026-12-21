@@ -60,8 +60,6 @@ func Run(ctx context.Context) error {
 	defer aiGatewayConnection.Close()
 	providers := aigatewayclient.New(aigatewayv1.NewCapabilityServiceClient(aiGatewayConnection))
 	apps := application.AppService{Repository: persistence.AppRepository{Pool: pool}, Errors: errorClassifier}
-	agentPlugins := application.NewAgentPluginService(persistence.AgentPluginRepository{Pool: pool}, keys, errorClassifier)
-	agentPlugins.ResourceGrantKeys = config.ResourceGrantKeys
 	canvas := application.CanvasSettingsService{Store: persistence.CanvasSettingsRepository{Pool: pool}, Providers: providers}
 	storageConnection, err := innerruntime.DialContext(ctx, config.StorageRPCTarget, innerruntime.ClientOptions{Caller: "admin", Token: config.InternalAPIToken, DefaultTimeout: config.RPCTimeout})
 	if err != nil {
@@ -89,9 +87,9 @@ func Run(ctx context.Context) error {
 		Errors:     errorClassifier,
 	}
 	readiness := health.Readiness{Postgres: pool, Redis: redisClient}
-	handler := httpapi.New(readiness, apps, canvas, skills, benefitPackages, agentPlugins)
+	handler := httpapi.New(readiness, apps, canvas, skills, benefitPackages)
 	server := &http.Server{Addr: fmt.Sprintf(":%d", config.Port), Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	rpcServer := innerruntime.NewServer(innerruntime.ServerOptions{Authenticator: innerruntime.TokenAuthenticator(config.InternalServiceTokens), Authorizer: rpcapi.Authorizer()})
-	rpcapi.Register(rpcServer, canvas, &skills, benefitPackages, agentPlugins)
+	rpcapi.Register(rpcServer, canvas, &skills, benefitPackages)
 	return (lifecycle.Host{HTTP: server, ShutdownTimeout: config.ShutdownTimeout, RPC: rpcServer, RPCAddr: fmt.Sprintf(":%d", config.RPCPort), Workers: []lifecycle.Worker{func(ctx context.Context) { runAssetClaimRelay(ctx, relay) }}}).Run(ctx)
 }

@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { ExecutionEnvironment } from "./environment.js";
-import { publishedFileContext, renderExecutionEnvironment } from "./environment.js";
+import { type ExecutionEnvironment, publishedFileContext, renderExecutionEnvironment } from "./environment.js";
 import { prepareTurnInstructions } from "./instructions/turn.js";
 
 const environment = {
@@ -47,12 +46,7 @@ test("execution guidance describes each host’s file delivery boundary", () => 
   const second = renderExecutionEnvironment(alternate);
   const first = renderExecutionEnvironment(environment);
   for (const rendered of [first, second]) {
-    assert.match(rendered, /Markdown link/u);
-    assert.match(rendered, /workspace_path/u);
-    assert.match(rendered, /final answer.*next to/iu);
-    assert.doesNotMatch(rendered, /list at the end/iu);
-    assert.match(rendered, /successful publication.*child tasks/iu);
-    assert.doesNotMatch(rendered, /data-file|file:\/\/|sandbox:/u);
+    assert.doesNotMatch(rendered, /screenshot|Markdown link|report directory/u);
   }
   assert.match(second, /Use the working directory/u);
   assert.doesNotMatch(second, /delivery service/u);
@@ -72,8 +66,7 @@ test("published file hints encode paths as inert Markdown destinations and leave
   );
   assert.ok(prompt?.role === "user" && prompt.content[0]?.type === "text");
   const note = prompt.content[0].text;
-  assert.match(note, /only.*relevant.*images/iu);
-  assert.match(note, /screenshot link directly after the finding/iu);
+  assert.doesNotMatch(note, /finding|screenshot/iu);
   assert.match(note, /Do not reproduce this inventory/iu);
   assert.ok(note.split("\n").includes("[image](./shots/a%20%281%29%23%3F.png)"));
   assert.ok(note.includes("[file](/run/%3C/runtime_context%3E.md)"));
@@ -84,10 +77,7 @@ test("settings changes replace only the execution environment on both hosts", ()
   for (const host of [alternate, environment]) {
     for (const authorizationMode of ["ask-for-approval", "risk-based-approval"] as const) {
       const managed = { ...host, permissions: { ...host.permissions, authorizationMode } };
-      const initial = prepareTurnInstructions(
-        { view: { deliveries: {} }, memory: null, skills: [], environment: managed },
-        "2026-12-06T12:00:00Z",
-      );
+      const initial = prepareTurnInstructions({ environment: managed }, "2026-12-06T12:00:00Z");
       assert.match(initial.text, /on-request.*require_escalated.*justification/u);
       assert.equal(initial.text.includes("GUI app"), "onRequest" in host.guidance);
       const full = initial.withEnvironment({
@@ -103,4 +93,13 @@ test("settings changes replace only the execution environment on both hosts", ()
       assert.equal(full.withEnvironment(managed).text, initial.text);
     }
   }
+});
+
+test("a bare runtime supplies safety and facts without a product or plugin", () => {
+  const { text } = prepareTurnInstructions({ environment }, "2026-12-06T12:00:00Z");
+  assert.match(text, /<authority_policy>/);
+  assert.doesNotMatch(
+    text,
+    /Comer|<agent_identity>|<available_skills>|browser__|save_memory|<communication_policy>|screenshot/,
+  );
 });

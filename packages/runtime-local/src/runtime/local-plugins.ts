@@ -1,31 +1,21 @@
-import { browserExtension } from "@repo/browser";
-import { desktopExtension } from "@repo/desktop";
 import {
-  canonicalDigest,
-  defineExtension,
+  definePlugin,
   resolveTurnPluginSnapshot,
-  withExtensions,
+  createPluginSnapshot,
   type PersistedTurnPluginSnapshot,
   type ResolvedTurnPluginSnapshot,
-} from "@repo/runtime-core";
+} from "@repo/agent-plugins";
+import { browser } from "@repo/agent-product";
+import resources from "@repo/agent-product/resources";
+import { desktopExtension } from "@repo/desktop";
 
-export const browser = defineExtension(browserExtension);
-export const desktop = defineExtension(desktopExtension);
+export { browser };
+export const desktop = definePlugin(resources.bundled.desktop, desktopExtension);
 const bundled = [browser, desktop];
-const snapshotId = "sha256:" + canonicalDigest(bundled.map((extension) => extension.manifest.digest));
 
 export async function defaultLocalPlugins(signal: AbortSignal): Promise<ResolvedTurnPluginSnapshot> {
   signal.throwIfAborted();
-  return withExtensions(
-    {
-      schemaVersion: 1,
-      snapshotId,
-      snapshotDigest: "sha256:" + canonicalDigest([]),
-      plugins: [],
-      connectionGrants: [],
-    },
-    bundled,
-  );
+  return createPluginSnapshot(bundled);
 }
 
 export function resolveLocalPlugins(
@@ -33,5 +23,5 @@ export function resolveLocalPlugins(
   resolve: typeof defaultLocalPlugins,
   signal: AbortSignal,
 ) {
-  return resolveTurnPluginSnapshot(frozen, [], () => resolve(signal));
+  return resolveTurnPluginSnapshot(frozen, () => resolve(signal));
 }

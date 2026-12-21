@@ -6,3 +6,4 @@ resources:
   - service.yaml
   - configmap.yaml
   - secret.yaml
+  - grant-secret.yaml

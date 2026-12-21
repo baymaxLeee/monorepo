@@ -20,7 +20,6 @@ func TestGeneratedGinRouterPreservesActionRouteColon(t *testing.T) {
 		application.CanvasSettingsService{},
 		application.SkillService{},
 		application.BenefitPackageService{},
-		application.AgentPluginService{},
 	)
 	request := httptest.NewRequest(http.MethodPost, "/skills/skill-1/uploads:prepare", nil)
 	response := httptest.NewRecorder()

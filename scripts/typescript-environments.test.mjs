@@ -38,6 +38,8 @@ function project(t, profile) {
 const nodeProfiles = [
   ...globSync("apps/backend/{services,libs}/*/tsconfig.json", { cwd: root }),
   "packages/runtime-core/tsconfig.json",
+  "packages/agent-plugins/tsconfig.json",
+  "packages/agent-product/tsconfig.json",
   "apps/desktop/tsconfig.json",
   "apps/cli/tsconfig.json",
   "packages/runtime-local/tsconfig.json",

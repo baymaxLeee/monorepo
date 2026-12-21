@@ -14,7 +14,7 @@ func RunServer(ctx context.Context) error { return run(ctx, roleServer) }
 func RunWorker(ctx context.Context) error { return run(ctx, roleWorker) }
 
 func run(ctx context.Context, role processRole) error {
-	cfg, err := Load()
+	cfg, err := loadConfig(role)
 	if err != nil {
 		return err
 	}

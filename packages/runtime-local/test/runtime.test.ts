@@ -10,16 +10,11 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
-import {
-  type AgentPluginManifest,
-  type ResolvedTurnPluginSnapshot,
-  estimateTextTokens,
-  modelTransportFailure,
-} from "@repo/runtime-core";
-import { estimateModelContextTokens, defineAgentTool } from "@repo/runtime-core/testing";
-import { isToolUIPart, readUIMessageStream, tool, type UIMessage, type UIMessageChunk } from "ai";
+import { PluginManager, type AgentPluginManifest, type ResolvedTurnPluginSnapshot } from "@repo/agent-plugins";
+import { estimateTextTokens, modelTransportFailure } from "@repo/runtime-core";
+import { estimateModelContextTokens } from "@repo/runtime-core/testing";
+import { isToolUIPart, readUIMessageStream, type UIMessage, type UIMessageChunk } from "ai";
 import { afterEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from "vitest";
-import { z } from "zod";
 
 import type { LocalEvent, LocalContextUsage } from "../contracts/bridge.generated";
 import { LocalBrowserSandbox } from "../src/runtime/browser";
@@ -1491,7 +1486,6 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const requests: ModelCallInput[] = [];
     const dispose = vi.fn(async () => {});
     const snapshot = docsSnapshot();
-    const manifest = snapshot.plugins[0].manifest;
     const f = await fixture(
       async (request) => {
         requests.push(request);
@@ -1511,32 +1505,16 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       {
         resolvePlugins: async () => snapshot,
         pluginLoader: {
-          load: async () => ({
-            snapshotId: snapshot.snapshotId,
-            snapshotDigest: snapshot.snapshotDigest,
-            activePlugins: [manifest],
-            skills: [],
-            manifests: [
-              defineAgentTool(
-                "mcp__docs__search",
-                tool({
-                  description: "Search knowledge",
-                  inputSchema: z.object({}),
-                  execute: async () => ({ results: [] }),
-                }),
-                {
-                  capability: "external",
-                  effect: "read",
-                  trust: "open-world",
-                  execution: "inline",
-                  source: "mcp",
-                  pluginId: manifest.id,
-                },
-                { summary: "Search knowledge" },
-              ),
-            ],
-            dispose,
-          }),
+          async load(snapshot, context) {
+            const loaded = await new PluginManager().load(snapshot, context);
+            return {
+              ...loaded,
+              async dispose() {
+                await loaded.dispose();
+                await dispose();
+              },
+            };
+          },
         },
       },
     );
@@ -2342,6 +2320,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
               const context = request.options.prompt.find(
                 (message) => message.role === "user" && JSON.stringify(message.content).includes("published_files"),
               );
+              expect(prompt).toContain("Link each requested deliverable");
               finalContext = context ? JSON.stringify(context.content) : "";
               const links = finalContext.match(/!?\[(?:file|image)\]\(\.\/[^)]+\)/gu);
               return reply(text(links?.join("、")));
@@ -2379,7 +2358,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
         { workspace_path: "report.html" },
       ]);
       expect(parts.filter((part) => part.type === "data-file")).toEqual(live);
-      expect(finalContext).toContain("final answer");
+      expect(finalContext).toContain("already published");
       expect(finalContext).not.toMatch(/iVBORw|imageDataUrl|file_id|etag/u);
       const answer = parts.filter((part) => part.type === "text").at(-1)?.text;
       expect(answer).toContain("(./" + path + ")");
@@ -3421,7 +3400,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const load = vi.fn(async (snapshot: ResolvedTurnPluginSnapshot) => ({
       snapshotId: snapshot.snapshotId,
       snapshotDigest: snapshot.snapshotDigest,
-      activePlugins: [],
+      packages: [],
       skills: [],
       manifests: [],
       dispose: async () => {},

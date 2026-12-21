@@ -1,13 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, realpathSync } from "node:fs";
 
+import { webSearchOutputSchema } from "@repo/platform-client/contracts";
 import { remoteMediaResultSchema } from "@repo/platform-client/tools";
-import {
-  classifyModelNetworkFailure,
-  modelTransportFailure,
-  TurnPreparationRejectedError,
-  webSearchOutputSchema,
-} from "@repo/runtime-core";
+import { classifyModelNetworkFailure, modelTransportFailure, TurnPreparationRejectedError } from "@repo/runtime-core";
 
 import { modelConfigSchema } from "../contracts/inference.generated";
 import { holdRuntimeDirectory } from "./runtime-home";

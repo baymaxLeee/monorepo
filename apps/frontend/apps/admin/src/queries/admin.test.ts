@@ -5,13 +5,11 @@ import { adminQueries, adminQueryKeys } from "./admin";
 
 const api = vi.hoisted(() => ({
   listApps: vi.fn(async () => [{ id: "admin" }]),
-  listPlugins: vi.fn(async () => [{ pluginId: "builtin" }]),
   listProviders: vi.fn(async () => [{ id: "provider" }]),
   listSkills: vi.fn(async () => [{ id: "skill" }]),
 }));
 
 vi.mock("@repo/api/admin", () => ({
-  listAgentPlugins: api.listPlugins,
   listApps: api.listApps,
   listSkills: api.listSkills,
 }));
@@ -44,16 +42,10 @@ test("admin query options share one request and forward TanStack cancellation", 
 test("each admin resource has an isolated canonical cache key", async () => {
   const client = createClient();
 
-  await Promise.all([
-    client.query(adminQueries.plugins()),
-    client.query(adminQueries.providers()),
-    client.query(adminQueries.skills()),
-  ]);
+  await Promise.all([client.query(adminQueries.providers()), client.query(adminQueries.skills())]);
 
-  expect(api.listPlugins).toHaveBeenCalledOnce();
   expect(api.listProviders).toHaveBeenCalledOnce();
   expect(api.listSkills).toHaveBeenCalledOnce();
-  expect(client.getQueryData(adminQueryKeys.plugins)).toEqual([{ pluginId: "builtin" }]);
   expect(client.getQueryData(adminQueryKeys.providers)).toEqual([{ id: "provider" }]);
   expect(client.getQueryData(adminQueryKeys.skills)).toEqual([{ id: "skill" }]);
 });

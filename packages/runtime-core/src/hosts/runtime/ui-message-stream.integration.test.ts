@@ -24,7 +24,6 @@ import { fact, toRuntimeSessionCommit, transition } from "../../harness/session-
 import { completeTaskAssignment } from "../../harness/session-machine/tasks.js";
 import { chatDataPartSchemas } from "../../protocol/generated/chat-ui.js";
 import { emptySessionView, foldLine } from "../../protocol/session-projection/index.js";
-import { createPlanningToolManifests } from "../../tools/interaction/plan.js";
 import { createUploadArtifactsTool } from "../../tools/publication/artifacts.js";
 import { ActiveStreamProjection } from "./active-stream.js";
 import { reconcileDataParts } from "./data-parts.js";
@@ -553,9 +552,8 @@ test("partial publication keeps the failed Call and the usable SDK output throug
 test("fork and child imports keep frozen receipts, model boundaries and consumed steering without replaying a call", async () => {
   const f = journal();
   const input = { plan: [{ step: "save", status: "in_progress" as const, deliverable: "artifact" as const }] };
-  const plan = createPlanningToolManifests()[0]!.tool!;
-  const output = await plan.execute!(input, { toolCallId: "plan", messages: [], context: {} });
-  const modelOutput = freezeToolResultOutput(await plan.toModelOutput!({ toolCallId: "plan", input, output }));
+  const output = { ok: true, status: "completed", data: input } as const;
+  const modelOutput = freezeToolResultOutput({ type: "text", value: "Plan updated" });
   const request = (callId: string, name: string, run: string) =>
     fact("call.requested", {
       callId,

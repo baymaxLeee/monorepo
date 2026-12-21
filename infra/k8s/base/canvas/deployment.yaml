@@ -29,6 +29,13 @@ spec:
           command: ["/canvas-server"]
           ports:
             - { name: http, containerPort: 8012 }
+          env:
+            - name: CANVAS_MCP_GRANT_KEY
+              valueFrom:
+                secretKeyRef: { name: canvas-mcp-secrets, key: CANVAS_MCP_GRANT_KEY }
+            - name: KNOWLEDGE_MCP_GRANT_KEY
+              valueFrom:
+                secretKeyRef: { name: knowledge-secrets, key: KNOWLEDGE_MCP_GRANT_KEY }
           envFrom:
             - configMapRef: { name: canvas-config }
             - secretRef: { name: canvas-secrets }

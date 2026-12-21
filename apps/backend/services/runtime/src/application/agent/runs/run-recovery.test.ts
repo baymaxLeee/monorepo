@@ -25,13 +25,7 @@ const providerBinding = {
 
 const capabilities: TurnCapabilities = {
   provider: { ...providerBinding, accessToken: "secret" },
-  plugins: {
-    schemaVersion: 1,
-    snapshotId: "snapshot",
-    snapshotDigest: "0".repeat(64),
-    plugins: [],
-    connectionGrants: [],
-  },
+  resourceGrants: {},
   skills: [],
   toolGrant: "test-grant",
   memory: null,
@@ -53,9 +47,8 @@ const boundary: TurnRecoveryBoundary = {
   snapshot: {
     execution: {
       operation: "delivery",
-      pluginActivations: [],
       contextSourceDigest: cloudContextSourceDigest(capabilities),
-      activeSkillName: null,
+      contextSelection: null,
       instructions: null,
       providerBinding,
     },
@@ -124,69 +117,19 @@ test("claimed recovery reacquires authority and transfers the selected boundary 
   });
 });
 
-test("claimed recovery ignores a renewed plugin resolver identity when the frozen projection is unchanged", async () => {
-  const renewed = {
-    ...capabilities,
-    plugins: {
-      ...capabilities.plugins,
-      snapshotId: "renewed-snapshot",
-      snapshotDigest: "9".repeat(64),
-    },
+test("recovery renews grants while pinning the resource audience and bindings", async () => {
+  const grant = { token: "first", expiresAt: "2031-01-01T00:00:00Z", bindings: { id: "a" } };
+  const initial = { ...capabilities, resourceGrants: { docs: grant } };
+  const fresh = {
+    ...initial,
+    resourceGrants: { docs: { ...grant, token: "second", expiresAt: "2031-01-02T00:00:00Z" } },
   };
-  const { deps, state } = dependencies({ renewCapabilities: async () => renewed });
-
-  await resumeClaimedAgentRun(recovery(), createTurnHost(), deps);
-
-  assert.equal(state().failed, 0);
-  assert.equal(state().released, 0);
-  assert.equal(state().executed, 1);
-  assert.equal(state().executionCapabilities?.plugins.snapshotId, "renewed-snapshot");
-});
-
-test("context source digest tracks plugin semantics without adopting resolver identity", () => {
-  const withPlugin: TurnCapabilities = {
-    ...capabilities,
-    plugins: {
-      ...capabilities.plugins,
-      plugins: [
-        {
-          manifest: {
-            schemaVersion: 1,
-            id: "docs@marketplace",
-            version: "1.0.0",
-            digest: `sha256:${"a".repeat(64)}`,
-            displayName: "Docs",
-            description: "Read documents.",
-            source: "system",
-            trust: "system",
-            mcpServers: [],
-          },
-          activation: { pluginId: "docs@marketplace" },
-        },
-      ],
-    },
-  };
-  const renewedIdentity: TurnCapabilities = {
-    ...withPlugin,
-    plugins: {
-      ...withPlugin.plugins,
-      snapshotId: "renewed-snapshot",
-      snapshotDigest: "8".repeat(64),
-    },
-  };
-  const changedProjection: TurnCapabilities = {
-    ...renewedIdentity,
-    plugins: {
-      ...renewedIdentity.plugins,
-      plugins: renewedIdentity.plugins.plugins.map((plugin) => ({
-        ...plugin,
-        manifest: { ...plugin.manifest, digest: `sha256:${"b".repeat(64)}` },
-      })),
-    },
-  };
-
-  assert.equal(cloudContextSourceDigest(renewedIdentity), cloudContextSourceDigest(withPlugin));
-  assert.notEqual(cloudContextSourceDigest(changedProjection), cloudContextSourceDigest(withPlugin));
+  assert.equal(cloudContextSourceDigest(initial), cloudContextSourceDigest(fresh));
+  assert.notEqual(
+    cloudContextSourceDigest(initial),
+    cloudContextSourceDigest({ ...initial, resourceGrants: { docs: { ...grant, bindings: { id: "b" } } } }),
+  );
+  assert.notEqual(cloudContextSourceDigest(initial), cloudContextSourceDigest(capabilities));
 });
 
 test("a recovery snapshot cannot rebind a different model to the selected settings revision", async () => {
@@ -207,13 +150,7 @@ test("provider generation drift fails before SDK re-entry and releases the claim
   const { deps, state } = dependencies({
     renewCapabilities: async () => ({
       provider: { ...providerBinding, accessToken: "secret", baseUrl: "https://changed.example/v1" },
-      plugins: {
-        schemaVersion: 1,
-        snapshotId: "snapshot",
-        snapshotDigest: "0".repeat(64),
-        plugins: [],
-        connectionGrants: [],
-      },
+      resourceGrants: {},
       skills: [],
       toolGrant: "test-grant",
       memory: null,

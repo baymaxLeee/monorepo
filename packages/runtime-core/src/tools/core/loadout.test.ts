@@ -1,17 +1,29 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { tool } from "ai";
+import { z } from "zod";
+
 import { emptySessionView } from "../../protocol/session-projection/fold.js";
-import { createMediaToolManifests } from "../media/media.js";
 import { buildAgentToolRouter } from "./catalog.js";
 import { ModelCatalog } from "./loadout.js";
+import { defineAgentTool } from "./manifest.js";
+
+function deferredTools() {
+  return ["first_tool", "second_tool"].map((name) =>
+    defineAgentTool(
+      name,
+      tool({ description: name, inputSchema: z.object({}) }),
+      { capability: "external", effect: "read", trust: "closed", execution: "inline" },
+      { summary: name },
+      { exposure: "deferred" },
+    ),
+  );
+}
 
 test("a recovery prefix freezes exposure before a later committed discovery", async () => {
   const view = emptySessionView();
-  const router = buildAgentToolRouter(
-    createMediaToolManifests({ generateImages: assert.fail, generateVideo: assert.fail }),
-    [],
-  );
+  const router = buildAgentToolRouter(deferredTools());
   const turn = {
     turnId: "turn",
     status: "running",
@@ -27,7 +39,7 @@ test("a recovery prefix freezes exposure before a later committed discovery", as
     outcome: "completed",
     closedAt: 5,
     closedIndex: 0,
-    output: { tools: [{ name: "generate_video" }, { name: "generate_images" }, { name: "generate_video" }] },
+    output: { tools: [{ name: "second_tool" }, { name: "first_tool" }, { name: "second_tool" }] },
   } as const;
   const state = {
     ...view,
@@ -39,17 +51,14 @@ test("a recovery prefix freezes exposure before a later committed discovery", as
   const catalog = new ModelCatalog(router);
   const frozen = await catalog.project(state, 5);
   const next = await catalog.project(state);
-  assert.ok(!frozen.tools.generate_video);
-  assert.deepEqual(next.toolOrder.slice(-2), ["generate_video", "generate_images"]);
+  assert.ok(!frozen.tools.second_tool);
+  assert.deepEqual(next.toolOrder.slice(-2), ["second_tool", "first_tool"]);
   assert.notEqual(next.digest, frozen.digest);
   assert.equal((await catalog.project(state, 5)).digest, frozen.digest);
 });
 
 test("one frozen catalog projects each schema once across parallel requests and unchanged steps", async () => {
-  const router = buildAgentToolRouter(
-    createMediaToolManifests({ generateImages: assert.fail, generateVideo: assert.fail }),
-    [],
-  );
+  const router = buildAgentToolRouter(deferredTools());
   let reads = 0;
   const manifests = router.manifests.map((manifest) => ({
     ...manifest,
@@ -71,7 +80,7 @@ test("one frozen catalog projects each schema once across parallel requests and 
   const imported = {
     id: "history",
     role: "assistant",
-    parts: [{ type: "tool", name: "tool_search", output: { tools: [{ name: "generate_images" }] } }],
+    parts: [{ type: "tool", name: "tool_search", output: { tools: [{ name: "first_tool" }] } }],
   };
   const state = {
     ...view,
@@ -81,8 +90,8 @@ test("one frozen catalog projects each schema once across parallel requests and 
     deliveries: { d: { introducedAt: 1, introducedIndex: 0, history: [imported] } },
   } as unknown as typeof view;
   const [latest, earlier] = await Promise.all([catalog.project(state), catalog.project(state, 1)]);
-  assert.ok(latest.tools.generate_images);
-  assert.ok(!earlier.tools.generate_images);
+  assert.ok(latest.tools.first_tool);
+  assert.ok(!earlier.tools.first_tool);
   assert.equal(earlier.digest, first[0]!.digest);
   assert.notEqual(latest.digest, earlier.digest);
   assert.equal(reads, manifests.filter((m) => m.tool).length);

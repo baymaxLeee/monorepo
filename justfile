@@ -171,7 +171,6 @@ gen-proto:
 
 # ─── Cross-stack ────────────────────────────────────────────
 sync:
-    cp schemas/mcp/system-plugins.json apps/backend/services/admin/seed/system-plugins.generated.json
     node schemas/codegen/generate-chat-ui.mjs
     node schemas/codegen/generate-desktop.mjs
     cd apps/backend && just gen-openapi-all

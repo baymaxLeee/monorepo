@@ -66,12 +66,15 @@ Production deployment of the full backend stack. **Do not** `kubectl apply -k` t
    | `admin-secrets` | `INTERNAL_API_TOKEN=$ADMIN_TOKEN`; `INTERNAL_SERVICE_TOKENS={"canvas":"$CANVAS_TOKEN","chat":"$CHAT_TOKEN"}` |
    | `canvas-secrets` | `INTERNAL_API_TOKEN=$CANVAS_TOKEN`; `INTERNAL_SERVICE_TOKENS={"runtime":"$RUNTIME_TOKEN"}` |
    | `chat-secrets` | `INTERNAL_API_TOKEN=$CHAT_TOKEN`, `INTERNAL_SERVICE_TOKENS={"runtime":"$RUNTIME_TOKEN"}` |
-   | `knowledge-secrets` | `INTERNAL_API_TOKEN=$KNOWLEDGE_TOKEN`; `INTERNAL_SERVICE_TOKENS={"runtime":"$RUNTIME_TOKEN"}` |
+   | `knowledge-secrets` | `INTERNAL_API_TOKEN=$KNOWLEDGE_TOKEN`, `INTERNAL_SERVICE_TOKENS={"runtime":"$RUNTIME_TOKEN"}` and `KNOWLEDGE_MCP_GRANT_KEY` shared with Chat and the Canvas server |
+   | `canvas-mcp-secrets` | `CANVAS_MCP_GRANT_KEY` for the Canvas server only |
    | `runtime-server-secrets` | `INTERNAL_API_TOKEN=$RUNTIME_TOKEN`; `INTERNAL_SERVICE_TOKENS={"chat":"$CHAT_TOKEN","canvas":"$CANVAS_TOKEN"}` |
    | `tools-secrets` | `INTERNAL_API_TOKEN=$TOOLS_TOKEN` and `INTERNAL_SERVICE_TOKENS={"gateway":"$GATEWAY_TOKEN","runtime":"$RUNTIME_TOKEN"}` |
    | `runtime-sandbox-secrets` | `INTERNAL_SERVICE_TOKENS={"runtime":"$RUNTIME_TOKEN"}`; `SANDBOX_EGRESS_AUTH_SECRET=$SANDBOX_EGRESS_AUTH_SECRET` |
    | `sandbox-egress-secrets` | `SANDBOX_EGRESS_AUTH_SECRET=$SANDBOX_EGRESS_AUTH_SECRET` (same value as Runtime Sandbox) |
    | `storage-secrets` | `INTERNAL_SERVICE_TOKENS={"admin":"$ADMIN_TOKEN","canvas":"$CANVAS_TOKEN","knowledge":"$KNOWLEDGE_TOKEN","runtime":"$RUNTIME_TOKEN","tools":"$TOOLS_TOKEN"}` |
+
+   Provision two independent random MCP grant keys of at least 32 characters each. Keep both separate from all service tokens. Coordinate rotation with the issuing hosts and the resource servers. Runtime receives only short-lived grants. Drain active sessions before the coordinated protocol change. Admin migration `v1.0.0.2` removes the obsolete catalog and workspace installation data, so back up the database before applying it.
 
    Keep every Secret's existing database, signing, Redis and application keys;
    this is an in-place credential migration, not a Secret replacement. Each
@@ -117,7 +120,7 @@ GitHub Actions deploy job:
 2. Validate the live out-of-band service-identity keys and token relationships without printing token values.
 3. Run the checked-in `db-init` migration image as a one-shot Job. Stop before IAM bootstrap and rollout on any migration failure. Stop the old Chat writers and feedback publisher and drain all paid tasks before the Chat and Runtime archive migrations and run the official Workflow World schema setup before Tools rollout.
 4. Pin the application images, including `storage`, in the prod overlay.
-5. Apply release ConfigMaps, then run IAM identity bootstrap, Admin plugin seed, and AI Gateway provider seed Jobs; wait for all three before rollout.
+5. Apply release ConfigMaps, then run the IAM identity and AI Gateway provider seed Jobs. Wait for both before rollout.
 6. Render/apply the prod overlay; placeholder Secrets are removed by the overlay.
 7. Wait for every application Deployment rollout, including `storage`.
 

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "browser",
+  "version": "3.3.2",
+  "description": "Operate authorized browser tabs, inspect web applications and capture screenshots.",
+  "extensions": {
+    "com.comer": {
+      "displayName": "Browser",
+      "clis": [
+        {
+          "registryType": "npm",
+          "identifier": "agent-browser",
+          "version": "0.45.1",
+          "bin": "agent-browser"
+        }
+      ]
+    }
+  }
+}

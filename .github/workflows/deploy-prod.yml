@@ -17,7 +17,7 @@ name: deploy-prod
 #     - Secrets: gateway-secrets, iam-secrets, admin-secrets, ai-gateway-secrets,
 #       ai-gateway-provider-seed-secrets, knowledge-secrets,
 #       telemetry-secrets, chat-secrets, runtime-server-secrets,
-#       tools-secrets, runtime-sandbox-secrets, canvas-secrets, storage-secrets, and
+#       tools-secrets, runtime-sandbox-secrets, canvas-secrets, canvas-mcp-secrets, storage-secrets, and
 #       postgres-admin-secrets (migration-only managed Postgres credentials)
 #     - TLS Secret: api-tls
 #     - Nginx Ingress Controller installed
@@ -235,43 +235,6 @@ jobs:
             --timeout=5m job/${JOB_NAME}; then
             kubectl -n monorepo-prod describe job/${JOB_NAME}
             kubectl -n monorepo-prod logs job/${JOB_NAME} --all-containers=true || true
-            exit 1
-          fi
-
-      - name: Publish built-in Admin plugin releases
-        run: |
-          REG="${{ steps.vars.outputs.registry }}"
-          TAG="${{ steps.vars.outputs.tag }}"
-          JOB_NAME="admin-plugin-seed-$(date +%s)"
-          cat <<EOF | kubectl apply -n monorepo-prod -f -
-          apiVersion: batch/v1
-          kind: Job
-          metadata: { name: ${JOB_NAME} }
-          spec:
-            backoffLimit: 0
-            ttlSecondsAfterFinished: 86400
-            template:
-              spec:
-                restartPolicy: Never
-                containers:
-                  - name: seed
-                    image: ${REG}/admin:${TAG}
-                    command: ["/admin-seed"]
-                    resources:
-                      requests: { cpu: 50m, memory: 32Mi }
-                      limits: { cpu: 500m, memory: 128Mi }
-                    env:
-                      - { name: PGHOST, valueFrom: { secretKeyRef: { name: admin-secrets, key: POSTGRES_HOST } } }
-                      - { name: PGUSER, valueFrom: { secretKeyRef: { name: admin-secrets, key: POSTGRES_USER } } }
-                      - { name: PGPASSWORD, valueFrom: { secretKeyRef: { name: admin-secrets, key: POSTGRES_PASSWORD } } }
-                      - { name: PGPORT, valueFrom: { configMapKeyRef: { name: admin-config, key: POSTGRES_PORT } } }
-                      - { name: PGDATABASE, valueFrom: { configMapKeyRef: { name: admin-config, key: POSTGRES_DATABASE } } }
-                      - { name: KNOWLEDGE_SERVICE_URL, valueFrom: { configMapKeyRef: { name: runtime-server-config, key: KNOWLEDGE_SERVICE_URL } } }
-                      - { name: CANVAS_SERVICE_URL, valueFrom: { configMapKeyRef: { name: runtime-server-config, key: CANVAS_SERVICE_URL } } }
-          EOF
-          if ! kubectl -n monorepo-prod wait --for=condition=complete --timeout=5m "job/${JOB_NAME}"; then
-            kubectl -n monorepo-prod describe "job/${JOB_NAME}"
-            kubectl -n monorepo-prod logs "job/${JOB_NAME}" --all-containers=true || true
             exit 1
           fi
 

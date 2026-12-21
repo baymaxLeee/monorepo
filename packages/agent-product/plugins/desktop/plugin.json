@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "desktop",
+  "version": "1.0.0",
+  "description": "Read and operate installed applications on this Mac. Actions can affect real windows, the keyboard and the clipboard.",
+  "extensions": {
+    "com.comer": {
+      "displayName": "Desktop",
+      "clis": [
+        {
+          "registryType": "npm",
+          "identifier": "agent-desktop",
+          "version": "1.4.0",
+          "bin": "agent-desktop"
+        }
+      ]
+    }
+  }
+}

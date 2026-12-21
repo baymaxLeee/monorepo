@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import resources from "@repo/agent-product/resources";
 import { rspack } from "@rspack/core";
 
 import config from "../typescript-config.json" with { type: "json" };
@@ -29,7 +30,12 @@ export async function buildLocalApp(output, entries = {}) {
     },
     output: { path: output, filename: "[name].cjs", library: { type: "commonjs2" } },
     resolve: { extensions: [".ts", ".js", ".json"], extensionAlias: { ".js": [".ts", ".js"] } },
-    externals: { electron: "commonjs electron", "node:sqlite": "commonjs node:sqlite" },
+    externals: {
+      // Capture the approved plugin resources in the worker. No runtime disk discovery.
+      "@repo/agent-product/resources": "var " + JSON.stringify({ bundled: resources.bundled }),
+      electron: "commonjs electron",
+      "node:sqlite": "commonjs node:sqlite",
+    },
     module: {
       rules: [
         { test: /\.(?:sbpl|md)$/, resourceQuery: /raw/, type: "asset/source" },
@@ -83,7 +89,7 @@ export async function buildLocalApp(output, entries = {}) {
         path.resolve(path.dirname(manifest), file),
         path.join(output, "agent-browser-" + path.basename(file)),
       );
-    for (const extension of ["browser", "desktop"])
+    for (const extension of ["agent-product", "browser", "desktop"])
       for (const file of ["LICENSE", "NOTICE"])
         await copyFile(path.resolve(root, "..", extension, file), path.join(output, extension + "-" + file));
     await copyFile(path.join(root, "LICENSE.local"), path.join(output, "LICENSE.local"));

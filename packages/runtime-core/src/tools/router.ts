@@ -1,11 +1,23 @@
+import type { LanguageModelV4Prompt } from "@ai-sdk/provider";
 import { experimental_getToolCaller as getToolCaller } from "@ai-sdk/provider-utils";
 import type { ToolSet } from "ai";
 
+import type { SessionView } from "../protocol/session-projection/tables.js";
 import { manifestsToTools, transformToolPreservingCaller } from "./core/manifest.js";
 import type { AgentToolManifest, ToolExposure } from "./core/types.js";
 import { createToolSearchManifest } from "./discovery/tool-search.js";
 import { createInteractionToolManifests } from "./interaction/ask-user.js";
 
+/** Pure derivation from committed history at the current sampling boundary. */
+export type ContextHint = (
+  view: SessionView,
+  turnId: string,
+  before: number,
+) => LanguageModelV4Prompt[number] | undefined;
+export interface ToolRoutingOptions {
+  mode?: ToolRoutingMode;
+  contextHints?: readonly ContextHint[];
+}
 export type ToolRoutingMode = "direct" | "code-mode" | "code-mode-only";
 
 const DIRECT_EXPOSURES = new Set<ToolExposure>(["direct", "direct-model-only"]);
@@ -43,7 +55,7 @@ export class AgentToolRegistry {
     for (const manifest of manifests) this.register(manifest);
   }
 
-  finalize(options: { mode?: ToolRoutingMode } = {}): AgentToolRouter {
+  finalize(options: ToolRoutingOptions = {}): AgentToolRouter {
     return new AgentToolRouter([...this.#entries.values()], options);
   }
 }
@@ -60,11 +72,13 @@ function exposureForMode(manifest: AgentToolManifest, mode: ToolRoutingMode): To
 export class AgentToolRouter {
   readonly manifests: AgentToolManifest[];
   readonly tools: ToolSet;
+  readonly contextHints?: readonly ContextHint[];
   readonly activeTools: string[];
   readonly toolOrder: string[];
   readonly toolSources: Map<string, AgentToolManifest["policy"]["source"]>;
 
-  constructor(input: readonly AgentToolManifest[], options: { mode?: ToolRoutingMode } = {}) {
+  constructor(input: readonly AgentToolManifest[], options: ToolRoutingOptions = {}) {
+    this.contextHints = options.contextHints;
     const mode = options.mode ?? "code-mode";
     const available = input
       .filter((manifest) => manifest.tool && manifest.availability === "available")
@@ -86,10 +100,11 @@ export class AgentToolRouter {
       }
       if (policy.callableByCodeMode && CODE_MODE_EXPOSURES.has(exposure)) eligible[name] = this.tools[name]!;
     }
-    const codeMode = this.tools.code_mode;
-    const caller = codeMode && getToolCaller(codeMode);
-    if (caller?.type === "local") {
-      this.tools.code_mode = caller.bind(eligible);
+    for (const { name, policy } of this.manifests) {
+      if (policy.source !== "builtin" || !policy.codeModeCaller) continue;
+      const caller = getToolCaller(this.tools[name]!);
+      if (caller?.type !== "local") throw new Error("Missing local Code Mode caller: " + name);
+      this.tools[name] = caller.bind(eligible);
     }
   }
 }

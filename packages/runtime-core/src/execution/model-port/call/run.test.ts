@@ -179,7 +179,7 @@ test("published destinations fit the remaining budget and leave room for output"
         },
         messages: [{ role: "user", content: "Report" }],
         publishedFiles: inputTokens === 1 ? [] : files,
-        memoryHint: { role: "user", content: [{ type: "text", text: "memory_review" }] },
+        contextHints: [{ role: "user", content: [{ type: "text", text: "request_hint" }] }],
         signal,
         publishChunk() {},
         onOutput() {},
@@ -188,10 +188,10 @@ test("published destinations fit the remaining budget and leave room for output"
     );
     if (inputTokens === 28000) assert.ok(maxOutputTokens && maxOutputTokens < 32768 - inputTokens);
     if (inputTokens === 1) {
-      assert.match(prompt, /memory_review/);
+      assert.match(prompt, /request_hint/);
       continue;
     }
-    if (inputTokens === 29490) assert.doesNotMatch(prompt, /published_files|memory_review/);
+    if (inputTokens === 29490) assert.doesNotMatch(prompt, /published_files|request_hint/);
     else {
       assert.match(prompt, /published_files/);
       const links = prompt.match(/\[file\]\([^)]*\.md\)/gu) ?? [];

@@ -13,349 +13,36 @@ import (
 	"net/url"
 	"path"
 	"strings"
-	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/gin-gonic/gin"
 	"github.com/oapi-codegen/runtime"
 )
 
-// Defines values for AgentPluginListItemInstallPolicy.
-const (
-	AgentPluginListItemInstallPolicyAvailable          AgentPluginListItemInstallPolicy = "available"
-	AgentPluginListItemInstallPolicyInstalledByDefault AgentPluginListItemInstallPolicy = "installed-by-default"
-	AgentPluginListItemInstallPolicyNotAvailable       AgentPluginListItemInstallPolicy = "not-available"
-)
-
-// Valid indicates whether the value is a known member of the AgentPluginListItemInstallPolicy enum.
-func (e AgentPluginListItemInstallPolicy) Valid() bool {
-	switch e {
-	case AgentPluginListItemInstallPolicyAvailable:
-		return true
-	case AgentPluginListItemInstallPolicyInstalledByDefault:
-		return true
-	case AgentPluginListItemInstallPolicyNotAvailable:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for AgentPluginListItemSource.
-const (
-	AgentPluginListItemSourceExternalMcp AgentPluginListItemSource = "external-mcp"
-	AgentPluginListItemSourceSystem      AgentPluginListItemSource = "system"
-)
-
-// Valid indicates whether the value is a known member of the AgentPluginListItemSource enum.
-func (e AgentPluginListItemSource) Valid() bool {
-	switch e {
-	case AgentPluginListItemSourceExternalMcp:
-		return true
-	case AgentPluginListItemSourceSystem:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for AgentPluginListItemTrust.
-const (
-	AgentPluginListItemTrustSystem     AgentPluginListItemTrust = "system"
-	AgentPluginListItemTrustUnverified AgentPluginListItemTrust = "unverified"
-	AgentPluginListItemTrustVerified   AgentPluginListItemTrust = "verified"
-)
-
-// Valid indicates whether the value is a known member of the AgentPluginListItemTrust enum.
-func (e AgentPluginListItemTrust) Valid() bool {
-	switch e {
-	case AgentPluginListItemTrustSystem:
-		return true
-	case AgentPluginListItemTrustUnverified:
-		return true
-	case AgentPluginListItemTrustVerified:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for AgentPluginManifestSchemaVersion.
-const (
-	AgentPluginManifestSchemaVersionN1 AgentPluginManifestSchemaVersion = 1
-)
-
-// Valid indicates whether the value is a known member of the AgentPluginManifestSchemaVersion enum.
-func (e AgentPluginManifestSchemaVersion) Valid() bool {
-	switch e {
-	case AgentPluginManifestSchemaVersionN1:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for AgentPluginManifestSource.
-const (
-	AgentPluginManifestSourceExternalMcp AgentPluginManifestSource = "external-mcp"
-	AgentPluginManifestSourceSystem      AgentPluginManifestSource = "system"
-)
-
-// Valid indicates whether the value is a known member of the AgentPluginManifestSource enum.
-func (e AgentPluginManifestSource) Valid() bool {
-	switch e {
-	case AgentPluginManifestSourceExternalMcp:
-		return true
-	case AgentPluginManifestSourceSystem:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for AgentPluginManifestTrust.
-const (
-	AgentPluginManifestTrustSystem     AgentPluginManifestTrust = "system"
-	AgentPluginManifestTrustUnverified AgentPluginManifestTrust = "unverified"
-	AgentPluginManifestTrustVerified   AgentPluginManifestTrust = "verified"
-)
-
-// Valid indicates whether the value is a known member of the AgentPluginManifestTrust enum.
-func (e AgentPluginManifestTrust) Valid() bool {
-	switch e {
-	case AgentPluginManifestTrustSystem:
-		return true
-	case AgentPluginManifestTrustUnverified:
-		return true
-	case AgentPluginManifestTrustVerified:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for AgentPluginManifestInputSchemaVersion.
-const (
-	AgentPluginManifestInputSchemaVersionN1 AgentPluginManifestInputSchemaVersion = 1
-)
-
-// Valid indicates whether the value is a known member of the AgentPluginManifestInputSchemaVersion enum.
-func (e AgentPluginManifestInputSchemaVersion) Valid() bool {
-	switch e {
-	case AgentPluginManifestInputSchemaVersionN1:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for AgentPluginManifestInputSource.
-const (
-	AgentPluginManifestInputSourceExternalMcp AgentPluginManifestInputSource = "external-mcp"
-	AgentPluginManifestInputSourceSystem      AgentPluginManifestInputSource = "system"
-)
-
-// Valid indicates whether the value is a known member of the AgentPluginManifestInputSource enum.
-func (e AgentPluginManifestInputSource) Valid() bool {
-	switch e {
-	case AgentPluginManifestInputSourceExternalMcp:
-		return true
-	case AgentPluginManifestInputSourceSystem:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for AgentPluginManifestInputTrust.
-const (
-	AgentPluginManifestInputTrustSystem     AgentPluginManifestInputTrust = "system"
-	AgentPluginManifestInputTrustUnverified AgentPluginManifestInputTrust = "unverified"
-	AgentPluginManifestInputTrustVerified   AgentPluginManifestInputTrust = "verified"
-)
-
-// Valid indicates whether the value is a known member of the AgentPluginManifestInputTrust enum.
-func (e AgentPluginManifestInputTrust) Valid() bool {
-	switch e {
-	case AgentPluginManifestInputTrustSystem:
-		return true
-	case AgentPluginManifestInputTrustUnverified:
-		return true
-	case AgentPluginManifestInputTrustVerified:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for AgentPluginToolPolicyCapability.
-const (
-	External    AgentPluginToolPolicyCapability = "external"
-	Files       AgentPluginToolPolicyCapability = "files"
-	Interaction AgentPluginToolPolicyCapability = "interaction"
-	Media       AgentPluginToolPolicyCapability = "media"
-	Memory      AgentPluginToolPolicyCapability = "memory"
-	Planning    AgentPluginToolPolicyCapability = "planning"
-	Search      AgentPluginToolPolicyCapability = "search"
-)
-
-// Valid indicates whether the value is a known member of the AgentPluginToolPolicyCapability enum.
-func (e AgentPluginToolPolicyCapability) Valid() bool {
-	switch e {
-	case External:
-		return true
-	case Files:
-		return true
-	case Interaction:
-		return true
-	case Media:
-		return true
-	case Memory:
-		return true
-	case Planning:
-		return true
-	case Search:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for AgentPluginToolPolicyEffect.
-const (
-	AgentPluginToolPolicyEffectAdd         AgentPluginToolPolicyEffect = "add"
-	AgentPluginToolPolicyEffectDestructive AgentPluginToolPolicyEffect = "destructive"
-	AgentPluginToolPolicyEffectNone        AgentPluginToolPolicyEffect = "none"
-	AgentPluginToolPolicyEffectRead        AgentPluginToolPolicyEffect = "read"
-	AgentPluginToolPolicyEffectUnknown     AgentPluginToolPolicyEffect = "unknown"
-	AgentPluginToolPolicyEffectUpdate      AgentPluginToolPolicyEffect = "update"
-	AgentPluginToolPolicyEffectWrite       AgentPluginToolPolicyEffect = "write"
-)
-
-// Valid indicates whether the value is a known member of the AgentPluginToolPolicyEffect enum.
-func (e AgentPluginToolPolicyEffect) Valid() bool {
-	switch e {
-	case AgentPluginToolPolicyEffectAdd:
-		return true
-	case AgentPluginToolPolicyEffectDestructive:
-		return true
-	case AgentPluginToolPolicyEffectNone:
-		return true
-	case AgentPluginToolPolicyEffectRead:
-		return true
-	case AgentPluginToolPolicyEffectUnknown:
-		return true
-	case AgentPluginToolPolicyEffectUpdate:
-		return true
-	case AgentPluginToolPolicyEffectWrite:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for AgentPluginToolPolicyExecution.
-const (
-	AgentPluginToolPolicyExecutionClient  AgentPluginToolPolicyExecution = "client"
-	AgentPluginToolPolicyExecutionDurable AgentPluginToolPolicyExecution = "durable"
-	AgentPluginToolPolicyExecutionInline  AgentPluginToolPolicyExecution = "inline"
-)
-
-// Valid indicates whether the value is a known member of the AgentPluginToolPolicyExecution enum.
-func (e AgentPluginToolPolicyExecution) Valid() bool {
-	switch e {
-	case AgentPluginToolPolicyExecutionClient:
-		return true
-	case AgentPluginToolPolicyExecutionDurable:
-		return true
-	case AgentPluginToolPolicyExecutionInline:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for AgentPluginToolPolicyTrust.
-const (
-	AgentPluginToolPolicyTrustClosed           AgentPluginToolPolicyTrust = "closed"
-	AgentPluginToolPolicyTrustOpenWorld        AgentPluginToolPolicyTrust = "open-world"
-	AgentPluginToolPolicyTrustPrivateUntrusted AgentPluginToolPolicyTrust = "private-untrusted"
-	AgentPluginToolPolicyTrustUnknown          AgentPluginToolPolicyTrust = "unknown"
-)
-
-// Valid indicates whether the value is a known member of the AgentPluginToolPolicyTrust enum.
-func (e AgentPluginToolPolicyTrust) Valid() bool {
-	switch e {
-	case AgentPluginToolPolicyTrustClosed:
-		return true
-	case AgentPluginToolPolicyTrustOpenWorld:
-		return true
-	case AgentPluginToolPolicyTrustPrivateUntrusted:
-		return true
-	case AgentPluginToolPolicyTrustUnknown:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for AgentPluginToolPolicyUiKind.
-const (
-	Artifact     AgentPluginToolPolicyUiKind = "artifact"
-	AskUser      AgentPluginToolPolicyUiKind = "ask-user"
-	ImageGallery AgentPluginToolPolicyUiKind = "image-gallery"
-	Subagent     AgentPluginToolPolicyUiKind = "subagent"
-	Terminal     AgentPluginToolPolicyUiKind = "terminal"
-	TodoList     AgentPluginToolPolicyUiKind = "todo-list"
-	Video        AgentPluginToolPolicyUiKind = "video"
-)
-
-// Valid indicates whether the value is a known member of the AgentPluginToolPolicyUiKind enum.
-func (e AgentPluginToolPolicyUiKind) Valid() bool {
-	switch e {
-	case Artifact:
-		return true
-	case AskUser:
-		return true
-	case ImageGallery:
-		return true
-	case Subagent:
-		return true
-	case Terminal:
-		return true
-	case TodoList:
-		return true
-	case Video:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for CanvasModelParametersReasoningEffort.
 const (
-	CanvasModelParametersReasoningEffortHigh    CanvasModelParametersReasoningEffort = "high"
-	CanvasModelParametersReasoningEffortLow     CanvasModelParametersReasoningEffort = "low"
-	CanvasModelParametersReasoningEffortMedium  CanvasModelParametersReasoningEffort = "medium"
-	CanvasModelParametersReasoningEffortMinimal CanvasModelParametersReasoningEffort = "minimal"
-	CanvasModelParametersReasoningEffortNone    CanvasModelParametersReasoningEffort = "none"
-	CanvasModelParametersReasoningEffortXhigh   CanvasModelParametersReasoningEffort = "xhigh"
+	High    CanvasModelParametersReasoningEffort = "high"
+	Low     CanvasModelParametersReasoningEffort = "low"
+	Medium  CanvasModelParametersReasoningEffort = "medium"
+	Minimal CanvasModelParametersReasoningEffort = "minimal"
+	None    CanvasModelParametersReasoningEffort = "none"
+	Xhigh   CanvasModelParametersReasoningEffort = "xhigh"
 )
 
 // Valid indicates whether the value is a known member of the CanvasModelParametersReasoningEffort enum.
 func (e CanvasModelParametersReasoningEffort) Valid() bool {
 	switch e {
-	case CanvasModelParametersReasoningEffortHigh:
+	case High:
 		return true
-	case CanvasModelParametersReasoningEffortLow:
+	case Low:
 		return true
-	case CanvasModelParametersReasoningEffortMedium:
+	case Medium:
 		return true
-	case CanvasModelParametersReasoningEffortMinimal:
+	case Minimal:
 		return true
-	case CanvasModelParametersReasoningEffortNone:
+	case None:
 		return true
-	case CanvasModelParametersReasoningEffortXhigh:
+	case Xhigh:
 		return true
 	default:
 		return false
@@ -392,27 +79,6 @@ func (e PrepareSkillUploadInputPurpose) Valid() bool {
 	case SkillArchive:
 		return true
 	case SkillAttachment:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for PublishAgentPluginInputInstallPolicy.
-const (
-	PublishAgentPluginInputInstallPolicyAvailable          PublishAgentPluginInputInstallPolicy = "available"
-	PublishAgentPluginInputInstallPolicyInstalledByDefault PublishAgentPluginInputInstallPolicy = "installed-by-default"
-	PublishAgentPluginInputInstallPolicyNotAvailable       PublishAgentPluginInputInstallPolicy = "not-available"
-)
-
-// Valid indicates whether the value is a known member of the PublishAgentPluginInputInstallPolicy enum.
-func (e PublishAgentPluginInputInstallPolicy) Valid() bool {
-	switch e {
-	case PublishAgentPluginInputInstallPolicyAvailable:
-		return true
-	case PublishAgentPluginInputInstallPolicyInstalledByDefault:
-		return true
-	case PublishAgentPluginInputInstallPolicyNotAvailable:
 		return true
 	default:
 		return false
@@ -559,154 +225,6 @@ func (e UpdateSkillInputStatus) Valid() bool {
 		return false
 	}
 }
-
-// AgentPluginInstallation defines model for AgentPluginInstallation.
-type AgentPluginInstallation struct {
-	Config        map[string]string `json:"config"`
-	Enabled       bool              `json:"enabled"`
-	PluginId      string            `json:"pluginId"`
-	ReleaseDigest string            `json:"releaseDigest"`
-	Revision      int64             `json:"revision"`
-	UpdatedAt     time.Time         `json:"updatedAt"`
-}
-
-// AgentPluginListItem defines model for AgentPluginListItem.
-type AgentPluginListItem struct {
-	Availability        string                           `json:"availability"`
-	Description         string                           `json:"description"`
-	DisplayName         string                           `json:"displayName"`
-	Enabled             bool                             `json:"enabled"`
-	InstallPolicy       AgentPluginListItemInstallPolicy `json:"installPolicy"`
-	Installed           bool                             `json:"installed"`
-	LatestReleaseDigest string                           `json:"latestReleaseDigest"`
-	Listed              bool                             `json:"listed"`
-	Manifest            AgentPluginManifest              `json:"manifest"`
-	PluginId            string                           `json:"pluginId"`
-	Source              AgentPluginListItemSource        `json:"source"`
-	StateRevision       int64                            `json:"stateRevision"`
-	Trust               AgentPluginListItemTrust         `json:"trust"`
-}
-
-// AgentPluginListItemInstallPolicy defines model for AgentPluginListItem.InstallPolicy.
-type AgentPluginListItemInstallPolicy string
-
-// AgentPluginListItemSource defines model for AgentPluginListItem.Source.
-type AgentPluginListItemSource string
-
-// AgentPluginListItemTrust defines model for AgentPluginListItem.Trust.
-type AgentPluginListItemTrust string
-
-// AgentPluginMCPServer defines model for AgentPluginMCPServer.
-type AgentPluginMCPServer struct {
-	BindingHeaders   *map[string]string   `json:"bindingHeaders,omitempty"`
-	ConfigHeaders    *map[string]string   `json:"configHeaders,omitempty"`
-	Name             string               `json:"name"`
-	OptionalBindings *[]string            `json:"optionalBindings,omitempty"`
-	RequiredBindings *[]string            `json:"requiredBindings,omitempty"`
-	SecretHeaders    *map[string]string   `json:"secretHeaders,omitempty"`
-	Tools            []AgentPluginMCPTool `json:"tools"`
-	Url              string               `json:"url"`
-}
-
-// AgentPluginMCPTool defines model for AgentPluginMCPTool.
-type AgentPluginMCPTool struct {
-	Description  string                  `json:"description"`
-	InputSchema  map[string]interface{}  `json:"inputSchema"`
-	Name         string                  `json:"name"`
-	OutputSchema *map[string]interface{} `json:"outputSchema,omitempty"`
-	Planning     AgentPluginToolPlanning `json:"planning"`
-	Policy       AgentPluginToolPolicy   `json:"policy"`
-}
-
-// AgentPluginManifest defines model for AgentPluginManifest.
-type AgentPluginManifest struct {
-	Description   string                           `json:"description"`
-	Digest        string                           `json:"digest"`
-	DisplayName   string                           `json:"displayName"`
-	Id            string                           `json:"id"`
-	McpServers    []AgentPluginMCPServer           `json:"mcpServers"`
-	SchemaVersion AgentPluginManifestSchemaVersion `json:"schemaVersion"`
-	Skills        *[]AgentPluginSkill              `json:"skills,omitempty"`
-	Source        AgentPluginManifestSource        `json:"source"`
-	Trust         AgentPluginManifestTrust         `json:"trust"`
-	Version       string                           `json:"version"`
-}
-
-// AgentPluginManifestSchemaVersion defines model for AgentPluginManifest.SchemaVersion.
-type AgentPluginManifestSchemaVersion int
-
-// AgentPluginManifestSource defines model for AgentPluginManifest.Source.
-type AgentPluginManifestSource string
-
-// AgentPluginManifestTrust defines model for AgentPluginManifest.Trust.
-type AgentPluginManifestTrust string
-
-// AgentPluginManifestInput defines model for AgentPluginManifestInput.
-type AgentPluginManifestInput struct {
-	Description   string                                `json:"description"`
-	DisplayName   string                                `json:"displayName"`
-	Id            string                                `json:"id"`
-	McpServers    []AgentPluginMCPServer                `json:"mcpServers"`
-	SchemaVersion AgentPluginManifestInputSchemaVersion `json:"schemaVersion"`
-	Skills        *[]AgentPluginSkill                   `json:"skills,omitempty"`
-	Source        AgentPluginManifestInputSource        `json:"source"`
-	Trust         AgentPluginManifestInputTrust         `json:"trust"`
-	Version       string                                `json:"version"`
-}
-
-// AgentPluginManifestInputSchemaVersion defines model for AgentPluginManifestInput.SchemaVersion.
-type AgentPluginManifestInputSchemaVersion int
-
-// AgentPluginManifestInputSource defines model for AgentPluginManifestInput.Source.
-type AgentPluginManifestInputSource string
-
-// AgentPluginManifestInputTrust defines model for AgentPluginManifestInput.Trust.
-type AgentPluginManifestInputTrust string
-
-// AgentPluginSkill defines model for AgentPluginSkill.
-type AgentPluginSkill struct {
-	AssetId     string `json:"assetId"`
-	Description string `json:"description"`
-	Id          string `json:"id"`
-	Name        string `json:"name"`
-	RevisionId  string `json:"revisionId"`
-	Sha256      string `json:"sha256"`
-}
-
-// AgentPluginToolPlanning defines model for AgentPluginToolPlanning.
-type AgentPluginToolPlanning struct {
-	Constraints    *[]string `json:"constraints,omitempty"`
-	Parallelizable *bool     `json:"parallelizable,omitempty"`
-	Prerequisites  *[]string `json:"prerequisites,omitempty"`
-	Summary        string    `json:"summary"`
-}
-
-// AgentPluginToolPolicy defines model for AgentPluginToolPolicy.
-type AgentPluginToolPolicy struct {
-	CallableByCodeMode *bool                           `json:"callableByCodeMode,omitempty"`
-	Capability         AgentPluginToolPolicyCapability `json:"capability"`
-	Effect             AgentPluginToolPolicyEffect     `json:"effect"`
-	Execution          AgentPluginToolPolicyExecution  `json:"execution"`
-	SourceProjection   *map[string]interface{}         `json:"sourceProjection,omitempty"`
-	Streaming          *bool                           `json:"streaming,omitempty"`
-	Trust              AgentPluginToolPolicyTrust      `json:"trust"`
-	UiKind             *AgentPluginToolPolicyUiKind    `json:"uiKind,omitempty"`
-}
-
-// AgentPluginToolPolicyCapability defines model for AgentPluginToolPolicy.Capability.
-type AgentPluginToolPolicyCapability string
-
-// AgentPluginToolPolicyEffect defines model for AgentPluginToolPolicy.Effect.
-type AgentPluginToolPolicyEffect string
-
-// AgentPluginToolPolicyExecution defines model for AgentPluginToolPolicy.Execution.
-type AgentPluginToolPolicyExecution string
-
-// AgentPluginToolPolicyTrust defines model for AgentPluginToolPolicy.Trust.
-type AgentPluginToolPolicyTrust string
-
-// AgentPluginToolPolicyUiKind defines model for AgentPluginToolPolicy.UiKind.
-type AgentPluginToolPolicyUiKind string
 
 // App defines model for App.
 type App struct {
@@ -868,14 +386,6 @@ type ImportSkillArchiveResponse struct {
 	Workspace          SkillWorkspace `json:"workspace"`
 }
 
-// InstallAgentPluginInput defines model for InstallAgentPluginInput.
-type InstallAgentPluginInput struct {
-	Config        *map[string]string `json:"config,omitempty"`
-	Enabled       bool               `json:"enabled"`
-	ReleaseDigest string             `json:"releaseDigest"`
-	Secrets       *map[string]string `json:"secrets,omitempty"`
-}
-
 // MoveSkillNodeInput defines model for MoveSkillNodeInput.
 type MoveSkillNodeInput struct {
 	BaseEtag string  `json:"base_etag"`
@@ -894,17 +404,6 @@ type PrepareSkillUploadInput struct {
 // PrepareSkillUploadInputPurpose defines model for PrepareSkillUploadInput.Purpose.
 type PrepareSkillUploadInputPurpose string
 
-// PublishAgentPluginInput defines model for PublishAgentPluginInput.
-type PublishAgentPluginInput struct {
-	Availability  string                               `json:"availability"`
-	InstallPolicy PublishAgentPluginInputInstallPolicy `json:"installPolicy"`
-	Listed        bool                                 `json:"listed"`
-	Manifest      AgentPluginManifestInput             `json:"manifest"`
-}
-
-// PublishAgentPluginInputInstallPolicy defines model for PublishAgentPluginInput.InstallPolicy.
-type PublishAgentPluginInputInstallPolicy string
-
 // PublishSkillInput defines model for PublishSkillInput.
 type PublishSkillInput struct {
 	BaseWorkspaceSeq int `json:"base_workspace_seq"`
@@ -920,11 +419,6 @@ type PublishSkillResponse struct {
 type RenameSkillNodeInput struct {
 	BaseEtag string `json:"base_etag"`
 	Name     string `json:"name"`
-}
-
-// SetAgentPluginEnabledInput defines model for SetAgentPluginEnabledInput.
-type SetAgentPluginEnabledInput struct {
-	Enabled bool `json:"enabled"`
 }
 
 // Skill defines model for Skill.
@@ -1457,15 +951,6 @@ type ImportSkillArchiveParams struct {
 	XAuthRoles         *string `json:"X-Auth-Roles,omitempty"`
 }
 
-// PublishAgentPluginJSONRequestBody defines body for PublishAgentPlugin for application/json ContentType.
-type PublishAgentPluginJSONRequestBody = PublishAgentPluginInput
-
-// SetAgentPluginEnabledJSONRequestBody defines body for SetAgentPluginEnabled for application/json ContentType.
-type SetAgentPluginEnabledJSONRequestBody = SetAgentPluginEnabledInput
-
-// InstallAgentPluginJSONRequestBody defines body for InstallAgentPlugin for application/json ContentType.
-type InstallAgentPluginJSONRequestBody = InstallAgentPluginInput
-
 // CreateAppJSONRequestBody defines body for CreateApp for application/json ContentType.
 type CreateAppJSONRequestBody = CreateAppInput
 
@@ -1578,21 +1063,6 @@ func (t *ValidationError_Loc_Item) UnmarshalJSON(b []byte) error {
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
-	// ListAgentPlugins List Agent Plugins
-	// (GET /agent-plugins)
-	ListAgentPlugins(c *gin.Context)
-	// PublishAgentPlugin Publish Agent Plugin Release
-	// (POST /agent-plugins)
-	PublishAgentPlugin(c *gin.Context)
-	// UninstallAgentPlugin Uninstall Agent Plugin
-	// (DELETE /agent-plugins/{plugin_id}/installation)
-	UninstallAgentPlugin(c *gin.Context, pluginId string)
-	// SetAgentPluginEnabled Set Agent Plugin Enabled
-	// (PATCH /agent-plugins/{plugin_id}/installation)
-	SetAgentPluginEnabled(c *gin.Context, pluginId string)
-	// InstallAgentPlugin Install Agent Plugin
-	// (PUT /agent-plugins/{plugin_id}/installation)
-	InstallAgentPlugin(c *gin.Context, pluginId string)
 	// ListApps List Apps
 	// (GET /apps)
 	ListApps(c *gin.Context, params ListAppsParams)
@@ -1705,107 +1175,6 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(c *gin.Context)
-
-// ListAgentPlugins operation middleware
-func (siw *ServerInterfaceWrapper) ListAgentPlugins(c *gin.Context) {
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		middleware(c)
-		if c.IsAborted() {
-			return
-		}
-	}
-
-	siw.Handler.ListAgentPlugins(c)
-}
-
-// PublishAgentPlugin operation middleware
-func (siw *ServerInterfaceWrapper) PublishAgentPlugin(c *gin.Context) {
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		middleware(c)
-		if c.IsAborted() {
-			return
-		}
-	}
-
-	siw.Handler.PublishAgentPlugin(c)
-}
-
-// UninstallAgentPlugin operation middleware
-func (siw *ServerInterfaceWrapper) UninstallAgentPlugin(c *gin.Context) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "plugin_id" -------------
-	var pluginId string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "plugin_id", c.Param("plugin_id"), &pluginId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter plugin_id: %w", err), http.StatusBadRequest)
-		return
-	}
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		middleware(c)
-		if c.IsAborted() {
-			return
-		}
-	}
-
-	siw.Handler.UninstallAgentPlugin(c, pluginId)
-}
-
-// SetAgentPluginEnabled operation middleware
-func (siw *ServerInterfaceWrapper) SetAgentPluginEnabled(c *gin.Context) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "plugin_id" -------------
-	var pluginId string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "plugin_id", c.Param("plugin_id"), &pluginId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter plugin_id: %w", err), http.StatusBadRequest)
-		return
-	}
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		middleware(c)
-		if c.IsAborted() {
-			return
-		}
-	}
-
-	siw.Handler.SetAgentPluginEnabled(c, pluginId)
-}
-
-// InstallAgentPlugin operation middleware
-func (siw *ServerInterfaceWrapper) InstallAgentPlugin(c *gin.Context) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "plugin_id" -------------
-	var pluginId string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "plugin_id", c.Param("plugin_id"), &pluginId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter plugin_id: %w", err), http.StatusBadRequest)
-		return
-	}
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		middleware(c)
-		if c.IsAborted() {
-			return
-		}
-	}
-
-	siw.Handler.InstallAgentPlugin(c, pluginId)
-}
 
 // ListApps operation middleware
 func (siw *ServerInterfaceWrapper) ListApps(c *gin.Context) {
@@ -6905,11 +6274,6 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 		ErrorHandler:       errorHandler,
 	}
 
-	router.GET(options.BaseURL+"/agent-plugins", wrapper.ListAgentPlugins)
-	router.POST(options.BaseURL+"/agent-plugins", wrapper.PublishAgentPlugin)
-	router.DELETE(options.BaseURL+"/agent-plugins/:plugin_id/installation", wrapper.UninstallAgentPlugin)
-	router.PATCH(options.BaseURL+"/agent-plugins/:plugin_id/installation", wrapper.SetAgentPluginEnabled)
-	router.PUT(options.BaseURL+"/agent-plugins/:plugin_id/installation", wrapper.InstallAgentPlugin)
 	router.GET(options.BaseURL+"/apps", wrapper.ListApps)
 	router.POST(options.BaseURL+"/apps", wrapper.CreateApp)
 	router.DELETE(options.BaseURL+"/apps/:app_id", wrapper.DeleteApp)
@@ -6951,105 +6315,85 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
-	"RXj//wMA",
+	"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",
+	"vn6zH8HDo7dTGI/H8HUUHcbR24O30zeH4cP/DQA=",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

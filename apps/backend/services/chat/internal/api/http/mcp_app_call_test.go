@@ -15,19 +15,19 @@ import (
 
 type appCallResolver struct {
 	capabilityResolverStub
-	selected []application.ConversationPluginSelection
-	revoked  bool
+	issued  bool
+	revoked bool
 }
 
-func (r *appCallResolver) ResolvePlugins(_ context.Context, scope application.AuthContext, selections []application.ConversationPluginSelection) (map[string]any, error) {
+func (r *appCallResolver) IssueResources(scope application.AuthContext, _ application.ResourceBindings) (application.ResourceGrants, error) {
 	if scope.UserID != "user" || scope.WorkspaceID != "workspace" {
 		return nil, errors.New("wrong scope")
 	}
-	r.selected = selections
+	r.issued = true
 	if r.revoked {
 		return nil, errors.New("revoked")
 	}
-	return map[string]any{"snapshotId": "current"}, nil
+	return application.ResourceGrants{"knowledge": {Token: "current"}}, nil
 }
 
 type appCallRuntime struct {
@@ -58,8 +58,8 @@ func TestMCPAppCallUsesCurrentProductScopeAndPreservesNativeResult(t *testing.T)
 	}
 	data, _ := io.ReadAll(response.Body)
 	response.Body.Close()
-	plugins, _ := runtime.body["plugins"].(map[string]any)
-	if !strings.Contains(string(data), "session_id") || len(resolver.selected) != 1 || resolver.selected[0].PluginID != "docs@market" || plugins["snapshotId"] != "current" {
+	grants, _ := runtime.body["resourceGrants"].(map[string]any)
+	if !strings.Contains(string(data), "session_id") || !resolver.issued || runtime.body["plugin_id"] != "docs@market" || grants["knowledge"] == nil {
 		t.Fatal("incorrect capability or result projection")
 	}
 	resolver.revoked = true

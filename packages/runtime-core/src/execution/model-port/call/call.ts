@@ -79,7 +79,7 @@ export function prepareModelContext(input: ModelContextInput): SessionModelConte
 
 export function prepareModelCall(
   input: ModelContextInput & {
-    readonly memoryHint?: LanguageModelV4Prompt[number];
+    readonly contextHints?: LanguageModelV4Prompt;
     readonly publishedFiles: readonly PublishedFileReference[];
     readonly sessionId: string;
     readonly turnId: string;
@@ -109,7 +109,7 @@ export function prepareModelCall(
         pendingProviderCallIds: input.pendingProviderCallIds,
         messages: paths?.length ? appendWorkspaceChangeEvent(messages, paths, input.pendingProviderCallIds) : messages,
         publishedFiles: input.publishedFiles,
-        memoryHint: input.memoryHint,
+        contextHints: input.contextHints,
         signal,
         publishChunk: input.publishChunk,
         onOutput,

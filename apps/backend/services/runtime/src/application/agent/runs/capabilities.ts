@@ -1,4 +1,7 @@
-import { type MemoryContext, type ResolvedTurnPluginSnapshot, type SkillFileResource } from "@repo/runtime-core";
+import type { SkillFileResource } from "@repo/agent-plugins";
+import type { MemoryContext } from "@repo/agent-product";
+
+import type { ResourceGrants, ToolGrant } from "../../capability.js";
 
 export interface LanguageProviderSnapshot {
   id: string;
@@ -8,8 +11,6 @@ export interface LanguageProviderSnapshot {
   contextWindow: number;
   maxOutputTokens: number;
 }
-
-import type { ToolGrant } from "../../capability.js";
 
 export interface RuntimeProviderCapability extends LanguageProviderSnapshot {
   supportsImageInput: boolean;
@@ -27,7 +28,7 @@ export interface FrozenSkillSnapshot {
 export interface TurnCapabilities {
   provider: RuntimeProviderCapability;
   toolGrant: ToolGrant;
-  plugins: ResolvedTurnPluginSnapshot;
+  resourceGrants: ResourceGrants;
   skills: readonly FrozenSkillSnapshot[];
   memory: MemoryContext | null;
 }

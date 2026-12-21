@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     admin_rpc_target: str = "localhost:9001"
     ai_gateway_rpc_target: str = "localhost:9017"
     storage_rpc_target: str = "localhost:9013"
+    knowledge_mcp_grant_key: str = "dev-knowledge-grant-key"
     internal_api_token: str = "dev-knowledge-internal-token"
     internal_service_tokens: dict[str, str] = Field(default_factory=lambda: {"runtime": "dev-runtime-internal-token"})
     mcp_allowed_hosts: list[str] = Field(
@@ -88,7 +89,14 @@ class Settings(BaseSettings):
         runtime_token = self.internal_service_tokens.get("runtime")
         if set(self.internal_service_tokens) != {"runtime"} or not runtime_token:
             raise ValueError("INTERNAL_SERVICE_TOKENS must define exactly runtime")
+        if not self.knowledge_mcp_grant_key.strip() or self.knowledge_mcp_grant_key in (
+            runtime_token,
+            self.internal_api_token,
+        ):
+            raise ValueError("KNOWLEDGE_MCP_GRANT_KEY must be a distinct resource credential")
         if self.environment != "development":
+            if len(self.knowledge_mcp_grant_key) < 32 or self.knowledge_mcp_grant_key.startswith("dev-"):
+                missing.append("KNOWLEDGE_MCP_GRANT_KEY")
             if self.postgres_password.strip().lower() in _INSECURE_PASSWORDS:
                 missing.append("POSTGRES_PASSWORD")
             if self.postgres_host in {"localhost", "127.0.0.1"}:

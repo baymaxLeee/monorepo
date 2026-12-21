@@ -46,7 +46,7 @@ RECEIVER_MAPS = {
         "runtime": "runtime",
     },
 }
-REQUIRED_SECRETS = set(OUTBOUND_SECRETS.values()) | set(RECEIVER_MAPS)
+REQUIRED_SECRETS = set(OUTBOUND_SECRETS.values()) | set(RECEIVER_MAPS) | {"canvas-mcp-secrets"}
 
 
 def decode_value(secret_name: str, key: str, data: dict[str, Any]) -> str:
@@ -87,6 +87,15 @@ def validate(document: Any) -> None:
     }
     if len(set(outbound.values())) != len(outbound):
         raise IdentityError("outbound service identity tokens must be unique per caller")
+    used = set(outbound.values())
+    for owner, key in (
+        ("knowledge-secrets", "KNOWLEDGE_MCP_GRANT_KEY"),
+        ("canvas-mcp-secrets", "CANVAS_MCP_GRANT_KEY"),
+    ):
+        value = decode_value(owner, key, secrets[owner])
+        if len(value.strip()) < 32 or value.startswith("dev-") or value in used:
+            raise IdentityError(f"{key} must be independent of other credentials and at least 32 characters")
+        used.add(value)
     for secret_name, expected_callers in RECEIVER_MAPS.items():
         raw = decode_value(secret_name, "INTERNAL_SERVICE_TOKENS", secrets[secret_name])
         try:

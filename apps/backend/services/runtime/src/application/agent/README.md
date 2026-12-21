@@ -21,9 +21,9 @@ src/
 - `runs/run.ts` 只调度 physical attempt、live stream 与 capability lifetime；`../../infrastructure/host/runs/cloud-kernel-host.ts` 只提供 model transport、effect executor、sandbox 和 observation ports。两者都不得决定下一个语义步骤。
 - `runSessionLoop` 处理跨 Turn 唤醒，`createSessionRuntime` 的 `run()` 驱动唯一的 `SessionExecution`，`driveKernel` 从已发布的前缀决定下一动作。AI SDK adapter 每次只执行一个已由 Kernel 开始并 claim 的 ModelRun；不得在 Backend 恢复私有 loop、context compactor、input queue 或 semantic fact authoring。
 - [Tools](../../../../../../../docs/ADR/durable-execution.md) 负责图片、视频任务的跨进程执行。普通 Bash、文件修改、artifact 发布和工具结算留在交互 Turn。
-- Runtime 与 Desktop 使用 shared portable registry，再追加各自真实 host/领域 manifests。重名能力拒绝启动，不通过 profile 裁剪或替换公共工具。
+- 云端与本机使用 `@repo/agent-product` 组装默认工具，在同一个目录中注册宿主执行能力与插件贡献。重名能力拒绝启动，不通过 profile 裁剪或替换公共工具。
 - 云端与本地宿主在冻结快照前合并随包扩展。浏览器由扩展按需申请沙箱进程，宿主在工作区结算前先释放插件资源。
-- Knowledge、Canvas 与外部 MCP 都从 Admin 的 workspace installation 解析为 Turn snapshot；Runtime 不固定绑定 platform plugins，也不 import 它们的业务 client。MCP connection 只由 shared `PluginManager` 在执行宿主内创建。
+- Knowledge 和 Canvas 随产品发布。产品宿主只签发短期资源授权，云端执行宿主将固定地址与授权绑定到包。`@repo/agent-plugins` 的 `PluginManager` 组合工具和技能，首次使用时连接远端服务。
 
 ## Context and tools
 
@@ -31,9 +31,9 @@ src/
 - [model-context.ts](../../infrastructure/host/context/model-context.ts)计算工作区摘要并读取检查点。[CloudKernelHost](../../infrastructure/host/runs/cloud-kernel-host.ts) 通过 `fileOptions` 注入受权文件读取。[PostgreSQL journal](../../infrastructure/persistence/session-journal.ts) 用 `appendWithContextCheckpoint` 提交检查点及对应事实。预算、裁剪和压缩由共享 ContextEngine 决定。
 - 每次 ModelRun 从 shared journal projection 构造一次 provider request；provider stored continuation 只是可丢弃优化，不得恢复跨 ModelRun 的 SDK loop。
 - 需要执行上下文的工具通过自己的 `contextSchema` 获取最小权限数据。参数、描述和规划策略归工具契约。MCP 连接由共享 `PluginManager` 管理。
-- `runs/run.ts` 在任何模型调用或 MCP 连接前，读取上层宿主已解析的本轮插件 capability，写入去除 connection grants 的 immutable `session_turn_plugin_snapshots`，再把 shared plugin manifests 合入 `ToolCatalog`。grant 只在进程内存；加载失败、取消或 Turn 结束必须释放已取得资源。
-- 插件 tools 默认由 共享目录的 `tool_search` 渐进披露，并以 `mcp__<server>__<tool>` 命名。当前 `knowledge@platform` 只有 `knowledge_search`， `canvas@platform` 只有只读 `get_canvas_context`；不存在 Runtime 固定 client、旧写 Canvas tools 或 alias。
-- Skills 渐进披露：初始 instructions 只有 name/description，命中后由 `load_skill` 读取已发布 asset revision 并校验 digest。MCP inventory/schema 必须与 immutable release 一致，漂移 fail closed。
+- `runs/run.ts` 在任何模型调用或 MCP 连接前，按本轮授权和随包清单生成快照，写入去除 connection grants 的 immutable `session_turn_plugin_snapshots`，再把 shared plugin manifests 合入 `ToolCatalog`。grant 只在进程内存；加载失败、取消或 Turn 结束必须释放已取得资源。
+- 插件 tools 默认由共享目录的 `tool_search` 渐进披露，并以 `mcp__<server>__<tool>` 命名。当前 `knowledge@builtin` 只有 `knowledge_search`， `canvas@builtin` 只有只读 `get_canvas_context`；不存在 Runtime 固定 client、旧写 Canvas tools 或 alias。
+- Skills 渐进披露：初始 instructions 只有 name/description，命中后由 `load_skill` 从已核验的插件包或工作区快照读取正文。MCP inventory/schema 必须与 immutable release 一致，漂移 fail closed。
 
 ## Persistence boundaries
 

@@ -1,4 +1,5 @@
-import type { PersistedTurnPluginSnapshot, PersistedTurnRecoverySnapshot } from "@repo/runtime-core";
+import type { PersistedTurnPluginSnapshot } from "@repo/agent-plugins";
+import type { PersistedTurnRecoverySnapshot } from "@repo/runtime-core";
 import { sql } from "drizzle-orm";
 import {
   bigint,

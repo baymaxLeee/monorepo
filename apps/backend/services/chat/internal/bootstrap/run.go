@@ -61,7 +61,7 @@ func Run(ctx context.Context) error {
 	defer iamConnection.Close()
 	host := sessionhost.Host{
 		Runtime:      sessionhost.NewClient("chat", config.RuntimeURL, config.InternalAPIToken),
-		Capabilities: sessionhost.NewCapabilityResolver("chat", adminConnection, aiGatewayConnection, iamConnection),
+		Capabilities: sessionhost.NewCapabilityResolver("chat", adminConnection, aiGatewayConnection, iamConnection, map[string]string{"knowledge": config.KnowledgeGrantKey}),
 	}
 	service := application.NewService(repository, host, host.Capabilities)
 	defer service.Close()

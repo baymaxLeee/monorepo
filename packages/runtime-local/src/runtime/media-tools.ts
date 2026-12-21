@@ -3,14 +3,14 @@ import { constants } from "node:fs";
 import { lstat, mkdir, open, realpath, rename, rm } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve } from "node:path";
 
-import { downloadMedia } from "@repo/platform-client/media-download";
-import type { RemoteMediaResult, RemoteMediaReference, remoteFileSchema } from "@repo/platform-client/tools";
 import {
   publishMediaBatch,
   type GenerateImagesInput,
   type GenerateVideoInput,
   type GeneratedMediaOutput,
-} from "@repo/runtime-core";
+} from "@repo/agent-product";
+import { downloadMedia } from "@repo/platform-client/media-download";
+import type { RemoteMediaResult, RemoteMediaReference, remoteFileSchema } from "@repo/platform-client/tools";
 import type { z } from "zod";
 
 import type { LocalSessionSnapshot } from "../../contracts/bridge.generated";

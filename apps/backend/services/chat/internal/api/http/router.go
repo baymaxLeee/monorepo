@@ -308,7 +308,6 @@ func (router *Router) deleteMemory(c *gin.Context) {
 }
 
 func decodeCreateInput(request *http.Request) (application.CreateConversationInput, error) {
-	// Ordinary cloud conversations inherit the workspace plugin configuration.
 	var body struct {
 		RequestID         string  `json:"request_id"`
 		Title             *string `json:"title,omitempty"`

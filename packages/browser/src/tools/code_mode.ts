@@ -138,10 +138,9 @@ export function codeMode(actions: readonly [Action, string?][]) {
     approval: "once" as const,
     description: [
       "Use one js body through verification. If the next control is hidden until a click, include the click, lookup and guarded action together. Return early on ambiguity, unexpected state, a new permission or a required screenshot.",
-      'For known paths from a previous visit or memory, use this loop with ALL authorized steps in one call. const path=[["button","Account"],["menuitem","Settings"]]; for(const [role,name] of path) await tools.click(await tools.locate({role,name})); return (await tools.inspect_view()).snapshot;',
-      'For an authorized form: await tools.fill({selector:"@e1",text:"example"}); await tools.check({selector:"@e2"}); await tools.click({selector:"@e3"}); return (await tools.wait_for_view({pending:["Saving"]})).snapshot;',
+      "Locate each target using its observed role and name. Resolve fresh selectors after state changes. Verify the result before returning.",
       "Await in order. One JSON return. Failures stop the program even in try/catch. No Promise.all, DOM, eval, fetch, timers, imports or filesystem.",
-      "inspect_view includes static text and fresh elements. On large pages scope with selector or filter inside js. measure:true already reads boxes and layout CSS (hyphenated keys) for ALL refs in scope. When html.lang tracks the locale, waitForLang waits for that tag or a subtag (fr matches fr-CA). Verify visible copy too.",
+      "inspect_view includes static text and fresh elements. On large pages scope with selector or filter inside js. measure:true already reads boxes and layout CSS (hyphenated keys) for ALL refs in scope. waitForLang waits for an html.lang tag or its subtag.",
       "wait_for_view returns static text and fresh refs as soon as pending phrases are absent, even on the first read. For a known status selector wait_for_change compares exact texts. Verify outcomes, including failures. Never repeat a submission. Default condition timeoutMs is " +
         DEFAULT_CONDITION_MS +
         ".",

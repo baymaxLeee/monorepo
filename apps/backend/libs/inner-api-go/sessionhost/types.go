@@ -3,16 +3,16 @@ package sessionhost
 
 import (
 	"context"
-
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 )
 
 type Binding struct {
 	ID, RuntimeSessionID string
 	Product              string
-	Selections           []ConversationPluginSelection
+	Resources            ResourceBindings
 }
 
 type AuthContext struct {
@@ -22,9 +22,13 @@ type AuthContext struct {
 	WorkspaceRole string
 }
 
-type ConversationPluginSelection struct {
-	PluginID string            `json:"plugin_id"`
-	Bindings map[string]string `json:"bindings,omitempty"`
+// Only product-owned resource identifiers cross this boundary. Never accept them from the public request.
+type ResourceBindings map[string]map[string]string
+type ResourceGrants map[string]ResourceGrant
+type ResourceGrant struct {
+	Token     string            `json:"token"`
+	ExpiresAt time.Time         `json:"expiresAt"`
+	Bindings  map[string]string `json:"bindings,omitempty"`
 }
 
 type RuntimeRequest struct {
@@ -58,18 +62,18 @@ type MemoryContext struct {
 }
 
 type TurnCapabilities struct {
-	Provider  RuntimeProviderCapability `json:"provider"`
-	ToolGrant string                    `json:"toolGrant"`
-	Plugins   map[string]any            `json:"plugins"`
-	Skills    []map[string]any          `json:"skills"`
-	Memory    *MemoryContext            `json:"memory"`
+	Provider       RuntimeProviderCapability `json:"provider"`
+	ToolGrant      string                    `json:"toolGrant"`
+	ResourceGrants ResourceGrants            `json:"resourceGrants"`
+	Skills         []map[string]any          `json:"skills"`
+	Memory         *MemoryContext            `json:"memory"`
 }
 
 type TurnCapabilityResolver interface {
 	ResolveWorkspaceRole(context.Context, AuthContext) (string, error)
-	ResolveTurn(context.Context, AuthContext, *string, []ConversationPluginSelection) (TurnCapabilities, error)
+	ResolveTurn(context.Context, AuthContext, *string, ResourceBindings) (TurnCapabilities, error)
 	ResolveProvider(context.Context, AuthContext, *string) (RuntimeProviderCapability, error)
-	ResolvePlugins(context.Context, AuthContext, []ConversationPluginSelection) (map[string]any, error)
+	IssueResources(AuthContext, ResourceBindings) (ResourceGrants, error)
 }
 
 type Error struct {

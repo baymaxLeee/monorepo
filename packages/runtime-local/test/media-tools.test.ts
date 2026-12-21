@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readdir, readFile, realpath, rm, writeFile } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { createMediaToolManifests } from "@repo/runtime-core";
+import { createMediaToolManifests } from "@repo/agent-product";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { LocalSessionSnapshot } from "../contracts/bridge.generated";

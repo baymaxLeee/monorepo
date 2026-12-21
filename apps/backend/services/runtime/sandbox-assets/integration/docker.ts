@@ -4,7 +4,8 @@ import test from "node:test";
 import { setTimeout } from "node:timers/promises";
 
 import { serve } from "@hono/node-server";
-import { PluginManager, withExtensions } from "@repo/runtime-core";
+import { PluginManager, createPluginSnapshot } from "@repo/agent-plugins";
+import { browser } from "@repo/agent-product";
 import { TurnServices } from "@repo/runtime-core/testing";
 
 import { RuntimeSandboxClient, type SandboxProcess, type SandboxScope } from "#runtime/transport";
@@ -13,7 +14,6 @@ import { createApp } from "../../src/bootstrap/sandbox-app.js";
 import { getSandboxSettings } from "../../src/config/sandbox.js";
 import { RuntimeSandboxAdapter } from "../../src/infrastructure/clients/sandbox.js";
 import { RunSandbox, type SandboxDependencies } from "../../src/infrastructure/host/adapters/cloud-sandbox.js";
-import { browser } from "../../src/infrastructure/host/tools/catalog.js";
 import { command, Engine } from "../../src/sandbox/engine.js";
 
 // This suite is separate from unit tests: missing Docker/proxy/runtime is a
@@ -624,16 +624,7 @@ test(
         undefined,
         services.processes,
       );
-      const snapshot = withExtensions(
-        {
-          schemaVersion: 1,
-          snapshotId: "test",
-          snapshotDigest: "sha256:" + "a".repeat(64),
-          plugins: [],
-          connectionGrants: [],
-        },
-        [browser],
-      );
+      const snapshot = createPluginSnapshot([browser]);
       const pluginSet = await new PluginManager().load(snapshot, {
         signal: lifetime.signal,
         extensions: [

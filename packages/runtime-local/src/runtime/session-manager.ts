@@ -4,6 +4,14 @@ import { cp, rm, stat } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  PluginManager,
+  type AgentPluginContext,
+  type ResolvedPluginSet,
+  type ResolvedTurnPluginSnapshot,
+  toPersistedTurnPluginSnapshot,
+} from "@repo/agent-plugins";
+import type { WebSearchInput, WebSearchOutput } from "@repo/platform-client/contracts";
 import type { RemoteMediaRequest, RemoteMediaResult } from "@repo/platform-client/tools";
 import {
   runSessionLoop,
@@ -20,18 +28,11 @@ import {
   turnAbortKind,
   finalizeSessionTree,
   settleOwnedTurn,
-  PluginManager,
-  type AgentPluginContext,
-  type ResolvedPluginSet,
-  type ResolvedTurnPluginSnapshot,
   AgentTreeController,
   type AgentToolPort,
   finalizeInterruptedMessages,
-  type WebSearchInput,
-  type WebSearchOutput,
   compilePermissionProfile,
   permissionProfileIdForAuthorizationMode,
-  toPersistedTurnPluginSnapshot,
   StoredRuntimeSession,
   RuntimeTurnAttemptOwnershipConflictError,
   type InteractionResponseCommand,

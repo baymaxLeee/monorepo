@@ -43,7 +43,7 @@ export async function executeSessionModelRun(input: {
   readonly modelRun: Omit<ModelRequest, "middleware" | "instructions"> & { readonly instructions?: string };
   readonly trailingUserNote?: string;
   readonly messages: ModelMessage[];
-  readonly memoryHint?: LanguageModelV4Prompt[number];
+  readonly contextHints?: LanguageModelV4Prompt;
   readonly publishedFiles: readonly PublishedFileReference[];
   readonly signal: AbortSignal;
   publishChunk(chunk: UIMessageChunk): void;
@@ -68,9 +68,13 @@ export async function executeSessionModelRun(input: {
           const used = Math.max(input.inputTokens, wireTokens);
           const note = publishedFileContext(input.publishedFiles, compactAt - used);
           const hints = note ? [note] : [];
-          const available = compactAt - used - estimateModelContextTokens(hints);
-          if (input.memoryHint && estimateModelContextTokens([input.memoryHint]) <= available)
-            hints.push(input.memoryHint);
+          let available = compactAt - used - estimateModelContextTokens(hints);
+          for (const hint of input.contextHints ?? []) {
+            const cost = estimateModelContextTokens([hint]);
+            if (cost > available) continue;
+            hints.push(hint);
+            available -= cost;
+          }
           const framed = hints.length
             ? prompt.toSpliced(clientContextIndex(prompt, input.pendingProviderCallIds), 0, ...hints)
             : prompt;

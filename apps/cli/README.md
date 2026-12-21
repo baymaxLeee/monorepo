@@ -147,7 +147,7 @@ Ctrl+V 依次尝试粘贴文件、位图和文本。全屏右键粘贴文本。m
 
 > 帮我走查 https://qa.example.test 的英文设置页。只读检查漏翻、按钮截断、重叠和异常换行。用页面尺寸和截图核实，按页面给出复现步骤。不要提交表单。
 
-CLI、Desktop 和云端使用同一个[浏览器扩展](../../packages/browser/src/extension.ts)和[巡检 Skill](../../packages/browser/src/instructions.ts)。在本机复用登录状态时，无需另外安装浏览器插件。
+CLI、Desktop 和云端使用同一个[浏览器扩展](../../packages/browser/src/extension.ts)和[巡检 Skill](../../packages/agent-product/plugins/browser/skills/i18n-inspect/SKILL.md)。在本机复用登录状态时，无需另外安装浏览器插件。
 
 1. 在 Mac 上运行安装于“应用程序”目录的 Google Chrome 144 或更高版本，打开 `chrome://inspect/#remote-debugging`，开启远程调试。保持 Chrome 运行。
 2. 把需要走查的完整网址发到会话，Chrome 询问时允许连接。[远程调试授权](https://developer.chrome.com/docs/devtools/agents/use-cases/auto-connect)覆盖整个浏览器，只对可信任务开启。一次只允许一个任务连接。同意连接与网站登录是两件事，新连接可能需要再次确认。

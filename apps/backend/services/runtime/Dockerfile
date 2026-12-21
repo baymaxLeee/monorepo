@@ -11,6 +11,8 @@ COPY package.json ./package.json
 COPY pnpm-workspace.yaml pnpm-lock.yaml .pnpmfile.mjs ./
 COPY apps/backend/package.json ./apps/backend/package.json
 COPY apps/backend/libs/inner-api-ts/package.json ./apps/backend/libs/inner-api-ts/package.json
+COPY packages/agent-plugins/package.json ./packages/agent-plugins/package.json
+COPY packages/agent-product/package.json ./packages/agent-product/package.json
 COPY packages/browser/package.json ./packages/browser/package.json
 COPY packages/runtime-core/package.json ./packages/runtime-core/package.json
 COPY apps/backend/libs/platform-node/package.json ./apps/backend/libs/platform-node/package.json
@@ -18,6 +20,8 @@ COPY packages/platform-client/package.json ./packages/platform-client/package.js
 COPY apps/backend/services/runtime/package.json ./apps/backend/services/runtime/package.json
 RUN pnpm install --filter @backend/runtime... --frozen-lockfile --config.registry=${NPM_CONFIG_REGISTRY}
 COPY apps/backend/libs/inner-api-ts ./apps/backend/libs/inner-api-ts
+COPY packages/agent-plugins ./packages/agent-plugins
+COPY packages/agent-product ./packages/agent-product
 COPY packages/browser ./packages/browser
 COPY packages/runtime-core ./packages/runtime-core
 COPY apps/backend/libs/platform-node ./apps/backend/libs/platform-node
@@ -39,6 +43,8 @@ COPY package.json ./package.json
 COPY pnpm-workspace.yaml pnpm-lock.yaml .pnpmfile.mjs ./
 COPY apps/backend/package.json ./apps/backend/package.json
 COPY apps/backend/libs/inner-api-ts/package.json ./apps/backend/libs/inner-api-ts/package.json
+COPY packages/agent-plugins/package.json ./packages/agent-plugins/package.json
+COPY packages/agent-product/package.json ./packages/agent-product/package.json
 COPY packages/browser/package.json ./packages/browser/package.json
 COPY packages/runtime-core/package.json ./packages/runtime-core/package.json
 COPY apps/backend/libs/platform-node/package.json ./apps/backend/libs/platform-node/package.json
@@ -46,6 +52,8 @@ COPY packages/platform-client/package.json ./packages/platform-client/package.js
 COPY apps/backend/services/runtime/package.json ./apps/backend/services/runtime/package.json
 RUN pnpm install --filter @backend/runtime... --prod --frozen-lockfile --config.registry=${NPM_CONFIG_REGISTRY}
 COPY apps/backend/libs/inner-api-ts ./apps/backend/libs/inner-api-ts
+COPY packages/agent-plugins ./packages/agent-plugins
+COPY packages/agent-product ./packages/agent-product
 COPY packages/browser ./packages/browser
 COPY packages/runtime-core ./packages/runtime-core
 COPY apps/backend/libs/platform-node ./apps/backend/libs/platform-node

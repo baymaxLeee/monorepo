@@ -15,3 +15,8 @@ export { admitAndReceive, cancelTurn, completeTurn, failTurn } from "./harness/s
 export { applyAdditionalPermissions } from "./execution/policy/permissions.js";
 export { TurnServices } from "./unified-exec/turn-services.js";
 export { turnRequester } from "./protocol/session-projection/selectors.js";
+
+export { ModelCatalog } from "./tools/core/loadout.js";
+export { AgentToolRegistry } from "./tools/router.js";
+export { fileDataParts } from "./tools/publication/artifacts.js";
+export { toolPolicyFromMetadata, manifestsToTools } from "./tools/core/manifest.js";

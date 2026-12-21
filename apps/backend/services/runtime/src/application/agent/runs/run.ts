@@ -1,3 +1,4 @@
+import { resolveTurnPluginSnapshot } from "@repo/agent-plugins";
 import {
   chatDataPartSchemas,
   chatMessageMetadataSchema,
@@ -6,7 +7,6 @@ import {
   AgentTreeController,
   createSessionRuntime,
   resolveContextWindow,
-  resolveTurnPluginSnapshot,
   type Principal,
   type ResponseValue,
 } from "@repo/runtime-core";
@@ -28,8 +28,7 @@ import {
   releaseActiveRunStream,
 } from "../streams/live.js";
 import type { DelegationToolContext } from "../tools/context.js";
-import { matchesModel } from "./capabilities.js";
-import type { TurnCapabilities } from "./capabilities.js";
+import { matchesModel, type TurnCapabilities } from "./capabilities.js";
 import type { Delegations, RunControllers, AttemptStore, AgentRunOperation, ClaimedSessionTurn } from "./ports.js";
 import { createRunQueries } from "./queries.js";
 import {
@@ -121,7 +120,7 @@ export function createRuns(
     return result;
   }
 
-  async function wakeCloudSession(sessionId: string, turnHost: TurnHost, inherited?: TurnCapabilities) {
+  async function wakeCloudSession(sessionId: string, turnHost: TurnHost) {
     if (draining.has(turnHost)) return;
     const boot = await bootCloudTurn(
       sessionId,
@@ -139,7 +138,6 @@ export function createRuns(
     if (boot) await launchAdmittedTurn(boot.claim, boot.prepared.capabilities, turnHost);
 
     async function authorize(selected: Parameters<typeof matchesModel>[1]) {
-      if (inherited && matchesModel(inherited.provider, selected)) return inherited;
       const parent = await delegatedParent(sessionId);
       const source = parent?.sessionId ?? sessionId;
       const turnId = (await runtimeSession(source).load()).view.session.latestTurnId;
@@ -149,7 +147,7 @@ export function createRuns(
         root,
         selected.providerId,
         undefined,
-        await canvasTurnActor(root, source, turnId),
+        await canvasTurnActor(root, sessionId, turnId),
       );
       if (!matchesModel(renewed.provider, selected))
         throw new TurnPreparationRejectedError("Queued provider differs from Session settings");
@@ -380,7 +378,7 @@ export function createRuns(
     const kernelSession = runtimeSession(session.id);
     const owner = { turnId: runId, attemptEpoch: Number(leaseToken.attemptEpoch) };
     const { recoverySnapshot } = claim;
-    const { activeSkillName } = recoverySnapshot.execution;
+    const activeSkillName = recoverySnapshot.execution.contextSelection;
     const uiStream = createUIMessageStream<AnyUIMessage>({
       generateId: () => runId,
       execute: async ({ writer }) => {
@@ -405,16 +403,18 @@ export function createRuns(
               writer.write(SessionUIStream.settingsChunk(settings, "next-step")),
             );
             const frozenPlugins = await readAgentRunPluginSnapshot(leaseToken);
-            const pluginSnapshot = await resolveTurnPluginSnapshot(
-              frozenPlugins,
-              capabilities.plugins.plugins.map(({ activation }) => activation),
-              async () => turnHost.authorizeTurn(capabilities.plugins, leaseToken),
+            const pluginSnapshot = await resolveTurnPluginSnapshot(frozenPlugins, async () =>
+              turnHost.authorizeTurn(
+                capabilities.resourceGrants,
+                leaseToken,
+                await delegationRootSessionId(session.id),
+              ),
             );
             if (!frozenPlugins) await persistAgentRunPluginSnapshot(leaseToken, pluginSnapshot);
             const delegation = cloudAgentTree(turnHost).tools(
               { sessionId: session.id, turnId: runId, attemptEpoch: Number(leaseToken.attemptEpoch) },
               kernelSession,
-              (id) => wakeCloudSession(id, turnHost, capabilities),
+              (id) => wakeCloudSession(id, turnHost),
             );
             publishModelRunSettings(await currentModelRunSettings(leaseToken));
             return turnHost.open({
@@ -478,7 +478,7 @@ export function createRuns(
               ? { status: "failed", error: result.error.message }
               : { status: "completed" },
         );
-        await wakeCloudSession(session.id, turnHost, capabilities).catch((error) =>
+        await wakeCloudSession(session.id, turnHost).catch((error) =>
           turnHost.logger.error({ err: error, sessionId: session.id, runId }, "queued Session Turn dispatch failed"),
         );
       },

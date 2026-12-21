@@ -2,27 +2,31 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import {
+  toPersistedTurnPluginSnapshot,
+  type AgentPluginContext,
+  type ResolvedPluginSet,
+  type ResolvedTurnPluginSnapshot,
+  type PersistedTurnPluginSnapshot,
+} from "@repo/agent-plugins";
+import {
+  prepareProductInstructions,
+  createMediaToolManifests,
+  createProductTools,
+  type MemoryContext,
+} from "@repo/agent-product";
 import type { RemoteMediaRequest, RemoteMediaResult } from "@repo/platform-client/tools";
 import {
-  buildAgentToolRouter,
-  prepareTurnInstructions,
+  type buildAgentToolRouter,
   TurnPreparationRejectedError,
   canonicalDigest,
   compilePermissionProfile,
-  createMediaToolManifests,
-  createPortableToolRegistry,
   permissionProfileForAuthorizationMode,
   permissionProfileIdForAuthorizationMode,
   modelAttachmentProjection,
   resolveContextWindow,
-  toPersistedTurnPluginSnapshot,
-  type MemoryContext,
-  type AgentPluginContext,
   type AgentToolPort,
   type ContextCompactionEvent,
-  type ResolvedPluginSet,
-  type ResolvedTurnPluginSnapshot,
-  type PersistedTurnPluginSnapshot,
   type PersistedTurnRecoverySnapshot,
   type SessionRuntimeHost,
   type SessionView,
@@ -31,7 +35,7 @@ import {
   type ContextProjectionBinding,
   type SessionRuntimeFrozenSettings,
 } from "@repo/runtime-core";
-import { type UIMessage, type UIMessageChunk } from "ai";
+import type { UIMessage, UIMessageChunk } from "ai";
 
 import type { LocalContextUsage, LocalSessionSnapshot } from "../../contracts/bridge.generated";
 import type { InferenceConfig, ReasoningEffort } from "../../contracts/inference.generated";
@@ -70,7 +74,7 @@ export interface LocalKernelHostInput {
   readonly delegation: AgentToolPort<Record<string, never>>;
   config(providerId: string, reasoningEffort: ReasoningEffort, signal: AbortSignal): Promise<InferenceConfig>;
   readonly resolvePlugins: Parameters<typeof resolveLocalPlugins>[1];
-  readonly webSearch: Parameters<typeof createPortableToolRegistry>[0]["webSearch"];
+  readonly webSearch: Parameters<typeof createProductTools>[0]["webSearch"];
   media(input: RemoteMediaRequest, signal?: AbortSignal): Promise<RemoteMediaResult>;
   readonly call: ModelCall;
   readonly signal: AbortSignal;
@@ -138,7 +142,7 @@ export class LocalKernelHost implements SessionRuntimeHost {
   #model: ReturnType<typeof localModel>;
   readonly #memory: MemoryContext | null;
   readonly #persistedPlugins: PersistedTurnPluginSnapshot;
-  #instructions: ReturnType<typeof prepareTurnInstructions>;
+  #instructions: ReturnType<typeof prepareProductInstructions>;
   readonly #workspaceGeneration: string;
   #config: InferenceConfig;
   #settings: ReturnType<LocalJournal["settings"]>;
@@ -149,7 +153,7 @@ export class LocalKernelHost implements SessionRuntimeHost {
     frozenSettings: SessionRuntimeFrozenSettings,
     config: InferenceConfig,
     settings: ReturnType<LocalJournal["settings"]>,
-    instructions: ReturnType<typeof prepareTurnInstructions>,
+    instructions: ReturnType<typeof prepareProductInstructions>,
     recoveryCapabilities: LocalRecoveryCapabilities,
   ) {
     this.#input = input;
@@ -195,20 +199,17 @@ export class LocalKernelHost implements SessionRuntimeHost {
         snapshot,
       });
     await using acquired = new AsyncDisposableStack();
-    const pluginSet = await input.plugins.load(snapshot, { signal: input.signal } satisfies AgentPluginContext);
+    const pluginSet = await input.plugins.load(snapshot, {
+      signal: input.signal,
+      skillSource: { skills: [], history: { view: input.initial, turnId } },
+    } satisfies AgentPluginContext);
     acquired.defer(() => pluginSet.dispose());
-    const portable = createPortableToolRegistry({
+    const product = createProductTools({
       memory: input.memoryBackend ? { backend: input.memoryBackend, topics: memory?.topics ?? [] } : undefined,
       resources: acquired,
       delegation: input.delegation,
       webSearch: input.webSearch,
-      skillSource: {
-        skills: pluginSet.skills.map(({ pluginId, name, description, loadBody }) => {
-          if (!loadBody) throw new Error("Missing local skill body: " + name);
-          const id = pluginId + ":" + name;
-          return { id, name: id, description, loadBody };
-        }),
-      },
+      plugins: pluginSet,
     });
     const attachmentRoot = attachmentDirectory(input.directory, input.sessionSnapshot.id);
     const mediaOwnerRef = (callId: string) =>
@@ -264,15 +265,14 @@ export class LocalKernelHost implements SessionRuntimeHost {
       { id: permissionProfileIdForAuthorizationMode(settings.authorizationMode), profile: permission },
       attachmentRoot,
     );
-    const staticManifests = [...portable.manifests, ...media];
-    const catalog = buildAgentToolRouter([...staticManifests, ...executionManifests], pluginSet.manifests);
+    const catalog = product.buildRouter([...media, ...executionManifests]);
     const initialView = input.initial;
-    const instructions = prepareTurnInstructions(
+    const instructions = prepareProductInstructions(
       {
         view: initialView,
         memory,
-        skills: portable.skills,
-        extensionInstructions: pluginSet.instructions,
+        skills: product.skills,
+        extensionInstructions: product.extensionInstructions,
         environment,
       },
       initialView.turns[turnId]!.startedAt,

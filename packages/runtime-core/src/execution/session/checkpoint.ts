@@ -1,14 +1,12 @@
 import type { TurnInstructionSnapshot } from "../../context/instructions/types.js";
-import type { PluginActivation } from "../../plugins/types.js";
-
 /** Durable inputs needed to re-enter the same Kernel after ownership changes. */
 export interface PersistedTurnRecoverySnapshot {
   readonly execution: {
     readonly operation: "delivery" | "regenerate";
-    readonly pluginActivations: readonly PluginActivation[];
     /** Digest of the non-secret capability inputs used to rebuild instructions and the tool catalog. */
     readonly contextSourceDigest: string;
-    readonly activeSkillName: string | null;
+    /** Stable request identity for an explicit host context selection, independent of availability. */
+    readonly contextSelection: string | null;
     readonly instructions: TurnInstructionSnapshot | null;
     readonly providerBinding: {
       readonly id: string;
@@ -22,7 +20,7 @@ export interface PersistedTurnRecoverySnapshot {
   };
 }
 
-export const RUNTIME_CONTEXT_PROJECTION_VERSION = "runtime-context-projection-v8";
+export const RUNTIME_CONTEXT_PROJECTION_VERSION = "runtime-context-projection-v9";
 
 export interface ContextProjectionBinding {
   readonly historyRevision: number;

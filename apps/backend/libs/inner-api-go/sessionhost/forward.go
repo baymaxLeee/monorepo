@@ -33,12 +33,11 @@ func (service Host) Forward(ctx context.Context, scope AuthContext, product Bind
 		if service.Capabilities == nil {
 			return nil, errors.New("Runtime Turn capability resolver is not configured")
 		}
-		hostBindings := product.Selections
 		providerID, err := service.runtimeProviderID(ctx, headers, product)
 		if err != nil {
 			return nil, err
 		}
-		capabilities, err := service.Capabilities.ResolveTurn(ctx, scope, providerID, hostBindings)
+		capabilities, err := service.Capabilities.ResolveTurn(ctx, scope, providerID, product.Resources)
 		if err != nil {
 			return nil, err
 		}
@@ -75,25 +74,17 @@ func (service Host) Forward(ctx context.Context, scope AuthContext, product Bind
 		}
 		decoder := json.NewDecoder(body)
 		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&input); err != nil || input.CallID == "" || input.Name == "" || input.Arguments == nil {
+		if err := decoder.Decode(&input); err != nil || input.PluginID == "" || input.CallID == "" || input.Name == "" || input.Arguments == nil {
 			return nil, BadRequest("invalid MCP App tool call")
 		}
 		if service.Capabilities == nil {
 			return nil, errors.New("plugin capability resolver is not configured")
 		}
-		hostBindings := product.Selections
-		selected := ConversationPluginSelection{PluginID: input.PluginID}
-		for _, selection := range hostBindings {
-			if selection.PluginID == input.PluginID {
-				selected = selection
-				break
-			}
-		}
-		plugins, err := service.Capabilities.ResolvePlugins(ctx, scope, []ConversationPluginSelection{selected})
+		grants, err := service.Capabilities.IssueResources(scope, product.Resources)
 		if err != nil {
 			return nil, err
 		}
-		encoded, err := json.Marshal(map[string]any{"tool_call_id": input.CallID, "name": input.Name, "arguments": input.Arguments, "plugins": plugins})
+		encoded, err := json.Marshal(map[string]any{"tool_call_id": input.CallID, "name": input.Name, "arguments": input.Arguments, "plugin_id": input.PluginID, "resourceGrants": grants})
 		if err != nil {
 			return nil, err
 		}

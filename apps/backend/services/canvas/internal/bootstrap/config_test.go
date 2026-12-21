@@ -18,6 +18,8 @@ var deployedEnvironment = map[string]string{
 	"ADMIN_RPC_TARGET":        "admin:9001",
 	"AI_GATEWAY_RPC_TARGET":   "ai-gateway:9017",
 	"STORAGE_RPC_TARGET":      "asset:9013",
+	"CANVAS_MCP_GRANT_KEY":    "separate-canvas-grant-test-value-123",
+	"KNOWLEDGE_MCP_GRANT_KEY": "separate-knowledge-grant-test-value",
 	"INTERNAL_API_TOKEN":      "strong-canvas-internal-token-value",
 	"INTERNAL_SERVICE_TOKENS": `{"runtime":"strong-runtime-internal-token-value"}`,
 }
@@ -37,7 +39,7 @@ func TestLoadDevelopmentDefaults(t *testing.T) {
 		}
 	}
 
-	cfg, err := Load()
+	cfg, err := loadConfig(roleServer)
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
@@ -54,7 +56,7 @@ func TestLoadDeployedEnvironmentRequiresExplicitConfiguration(t *testing.T) {
 		t.Run(key, func(t *testing.T) {
 			setDeployedEnvironment(t)
 			t.Setenv(key, "")
-			_, err := Load()
+			_, err := loadConfig(roleServer)
 			if err == nil || !strings.Contains(err.Error(), key) {
 				t.Fatalf("Load() error = %v, want error naming %s", err, key)
 			}
@@ -66,7 +68,7 @@ func TestLoadProductionRequiresHTTPSPublicGateway(t *testing.T) {
 	setDeployedEnvironment(t)
 	t.Setenv("ENVIRONMENT", "production")
 
-	_, err := Load()
+	_, err := loadConfig(roleServer)
 	if err == nil || !strings.Contains(err.Error(), "must use https") {
 		t.Fatalf("Load() error = %v, want HTTPS requirement", err)
 	}
@@ -79,7 +81,7 @@ func TestLoadDeployedEnvironmentRejectsDevelopmentCredentials(t *testing.T) {
 		t.Run(key, func(t *testing.T) {
 			setDeployedEnvironment(t)
 			t.Setenv(key, value)
-			_, err := Load()
+			_, err := loadConfig(roleServer)
 			if err == nil || !strings.Contains(err.Error(), "non-development") {
 				t.Fatalf("Load() error = %v, want development credential rejection", err)
 			}
@@ -90,8 +92,29 @@ func TestLoadDeployedEnvironmentRejectsDevelopmentCredentials(t *testing.T) {
 func TestLoadRejectsUnknownEnvironment(t *testing.T) {
 	t.Setenv("ENVIRONMENT", "prod")
 
-	_, err := Load()
+	_, err := loadConfig(roleServer)
 	if err == nil || !strings.Contains(err.Error(), "unsupported ENVIRONMENT") {
 		t.Fatalf("Load() error = %v, want unsupported environment", err)
+	}
+}
+
+func TestWorkerDoesNotRequireOrRetainSigningKey(t *testing.T) {
+	setDeployedEnvironment(t)
+	for _, value := range []string{"", deployedEnvironment["KNOWLEDGE_MCP_GRANT_KEY"]} {
+		t.Setenv("KNOWLEDGE_MCP_GRANT_KEY", value)
+		cfg, err := loadConfig(roleWorker)
+		if err != nil || cfg.KnowledgeGrantKey != "" || cfg.CanvasGrantKey != "" {
+			t.Fatal("worker must start without grant authority", err)
+		}
+	}
+}
+
+func TestRejectSharedCanvasGrantKeys(t *testing.T) {
+	setDeployedEnvironment(t)
+	for _, key := range []string{"KNOWLEDGE_MCP_GRANT_KEY", "INTERNAL_API_TOKEN"} {
+		t.Setenv("CANVAS_MCP_GRANT_KEY", deployedEnvironment[key])
+		if _, err := loadConfig(roleServer); err == nil {
+			t.Fatal("unexpected shared authority", key)
+		}
 	}
 }

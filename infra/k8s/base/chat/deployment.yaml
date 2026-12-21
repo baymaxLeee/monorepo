@@ -29,6 +29,10 @@ spec:
           ports:
             - { name: http, containerPort: 8009 }
             - { name: rpc, containerPort: 9009 }
+          env:
+            - name: KNOWLEDGE_MCP_GRANT_KEY
+              valueFrom:
+                secretKeyRef: { name: knowledge-secrets, key: KNOWLEDGE_MCP_GRANT_KEY }
           envFrom:
             - configMapRef: { name: chat-config }
             - secretRef: { name: chat-secrets }

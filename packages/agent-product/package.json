@@ -1,0 +1,32 @@
+{
+  "name": "@repo/agent-product",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./resources": "./resources.cjs"
+  },
+  "scripts": {
+    "test": "node --import tsx --test \"src/**/*.test.ts\"",
+    "typecheck": "node node_modules/@typescript/native/bin/tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@ai-sdk/code-mode": "catalog:",
+    "@ai-sdk/provider": "catalog:",
+    "@ai-sdk/provider-utils": "catalog:",
+    "@ai-sdk/tool-web-fetch": "catalog:",
+    "@repo/agent-plugins": "workspace:*",
+    "@repo/browser": "workspace:*",
+    "@repo/platform-client": "workspace:*",
+    "@repo/runtime-core": "workspace:*",
+    "ai": "catalog:",
+    "guarded-fetch": "catalog:",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@typescript/native": "catalog:",
+    "tsx": "^4.19.0"
+  }
+}

@@ -48,11 +48,7 @@ import toolUncheck from "./tools/uncheck.js";
 import toolWait from "./tools/wait.js";
 
 export const desktopExtension = {
-  namespace: "desktop",
-  displayName: "Desktop",
-  description:
-    "Read and operate installed applications on this Mac. Actions can affect real windows, the keyboard and the clipboard.",
-  version: "1.0.0+cli." + DESKTOP_VERSION,
+  servers: [{ args: ["--headed", "mcp"], name: "desktop", command: "agent-desktop", version: DESKTOP_VERSION }],
   instructions,
   activate(host: DesktopHost, resources: AsyncDisposableStack, signal: AbortSignal) {
     const session = new DesktopSession(host, signal);

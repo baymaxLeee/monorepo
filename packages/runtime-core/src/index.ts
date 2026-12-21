@@ -31,32 +31,14 @@ export type { SessionContextSnapshot } from "./context/usage.js";
 export { isContextWindowExceeded, requestTooLarge } from "./context/overflow.js";
 export { estimateTextTokens } from "./context/token-estimate.js";
 export type { ExecutionEnvironment } from "./context/environment.js";
-export { MemoryDocumentConflictError, type MemoryDocument, type MemoryDocumentBackend } from "./memory/backend.js";
-export type { MemoryContext } from "./memory/provider.js";
-export { resolveAgentInstructionRole } from "./context/instructions/multi-agent.js";
-export type { SkillListing, TurnInstructionSnapshot } from "./context/instructions/types.js";
+export { resolveAgentInstructionRole, type AgentInstructionRole } from "./context/instructions/multi-agent.js";
+export type { TurnInstructionSnapshot } from "./context/instructions/types.js";
 export { prepareTurnInstructions, type InstructionRecoveryBoundary } from "./context/instructions/turn.js";
-export { buildAgentToolRouter, createPortableToolRegistry } from "./tools/core/catalog.js";
+export { buildAgentToolRouter } from "./tools/core/catalog.js";
 export type { AgentToolManifest } from "./tools/core/types.js";
 export { ToolBlockedError, isToolOutcome, toolOutcomeData } from "./tools/core/outcome.js";
 export { createUploadArtifactsTool, workspaceMediaType } from "./tools/publication/artifacts.js";
-export type { SkillFileResource, SkillSource, SkillSourceEntry } from "./tools/skills/loader.js";
 export type { AgentToolPort } from "./tools/delegation/agent-tools.js";
-export {
-  webSearchInputSchema,
-  webSearchOutputSchema,
-  type WebSearchInput,
-  type WebSearchOutput,
-} from "./tools/research/web.js";
-export {
-  publishMediaBatch,
-  createMediaToolManifests,
-  generateImagesInputSchema,
-  generateVideoInputSchema,
-  type GenerateImagesInput,
-  type GenerateVideoInput,
-  type GeneratedMediaOutput,
-} from "./tools/media/media.js";
 export { canonicalDigest } from "./protocol/canonical.js";
 export { chatDataPartSchemas, chatMessageMetadataSchema } from "./protocol/generated/chat-ui.js";
 export type {
@@ -149,27 +131,32 @@ export type { CommandOutputMetadata, SandboxAttempt, SandboxAttemptResult } from
 export { createToolManifests } from "./tools/handlers/shell.js";
 export { ProcessManager } from "./unified-exec/process-manager.js";
 export { ProcessTerminationError, type ProcessIO } from "./unified-exec/command-sessions.js";
-export { findAppCallback, callMcpAppTool } from "./plugins/app-call.js";
-export { PluginManager } from "./plugins/manager.js";
-export { defineExtension, withExtensions, type ExtensionTool, type MountedExtension } from "./plugins/extension.js";
-export {
-  normalizePersistedTurnPluginSnapshot,
-  resolveTurnPluginSnapshot,
-  toPersistedTurnPluginSnapshot,
-} from "./plugins/snapshot.js";
-export { assertPluginId, validateResolvedSnapshot } from "./plugins/validation.js";
-export type {
-  PluginActivation,
-  AgentPluginContext,
-  ResolvedPluginSkillContribution,
-  AgentPluginManifest,
-  McpConnectionGrant,
-  ResolvedTurnPluginSnapshot,
-  PersistedTurnPluginSnapshot,
-  ResolvedPluginSet,
-} from "./plugins/types.js";
-export { escapeXmlText } from "./context/instructions/xml.js";
+export { escapeXmlText, xmlSection } from "./context/instructions/xml.js";
 export { finalizeSessionTree, settleOwnedTurn } from "./execution/session/finalization.js";
 export { errorInfo as runtimeErrorInfo } from "./harness/facts.js";
-export { isSessionForkImport, turnInputs } from "./protocol/session-projection/selectors.js";
+export { isSessionForkImport, turnInputs, callTurn } from "./protocol/session-projection/selectors.js";
 export { SessionProjectionContext, replaySessionCommits, subscribeSessionLines } from "./hosts/fenced/session-lines.js";
+
+export { defineAgentTool, transformToolPreservingCaller, withToolExposure } from "./tools/core/manifest.js";
+export {
+  toolCompleted,
+  toolFailed,
+  toolPartial,
+  shouldRethrowToolError,
+  type ToolIssue,
+  type ToolEmission,
+} from "./tools/core/outcome.js";
+export { createAgentToolManifests } from "./tools/delegation/agent-tools.js";
+export { MAX_CONCURRENT_THREADS_PER_SESSION } from "./agent/capacity.js";
+export { INSTRUCTION_SECTION_TAGS } from "./context/instructions/section-tags.js";
+export { publishedWorkspaceFileSchema, updatePlanArgs, planSnapshotSchema } from "./protocol/generated/chat-ui.js";
+
+export type {
+  AgentToolPolicy,
+  AgentToolPlanning,
+  ToolSourceProjection,
+  ToolEffect,
+  RuntimeToolExecutionOptions,
+} from "./tools/core/types.js";
+export { normalizeToolIssue } from "./tools/core/outcome.js";
+export type { ContextHint } from "./tools/router.js";

@@ -24,7 +24,7 @@ test("an exact qualified name loads only that tool, while keywords still discove
       "deferred",
     ),
   );
-  const router = buildAgentToolRouter(manifests, []);
+  const router = buildAgentToolRouter(manifests);
   const search = router.tools.tool_search as Tool<{ query: string }, { tools: { name: string }[] }>;
   const find = async (query: string) => {
     const result = await search.execute!({ query }, { toolCallId: "c", messages: [], context: {} });
@@ -52,7 +52,7 @@ test("only a committed discovery exposes a deferred schema in a fresh ModelRun",
     ),
     "deferred",
   );
-  const router = buildAgentToolRouter([optional], []);
+  const router = buildAgentToolRouter([optional]);
   const view = emptySessionView();
   const catalog = new ModelCatalog(router);
   const initial = await catalog.project(view);
