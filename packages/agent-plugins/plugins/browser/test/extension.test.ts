@@ -3,13 +3,149 @@ import { readdirSync } from "node:fs";
 import test from "node:test";
 
 import catalog from "@agent-browser/sandbox/mcp-tools.json" with { type: "json" };
+import { safeValidateTypes } from "@ai-sdk/provider-utils";
+import { PluginUnavailableError } from "@repo/runtime-core";
 
 import { instructions } from "../instructions.js";
 import { screenshotImage } from "../lib/screenshot.js";
-import { fixture } from "./testing.js";
+import { browserCalls, browserFixture, fixture } from "./testing.js";
 
 const boundary = { nonce: "0123456789abcdef0123456789abcdef", origin: "https://example.com" };
 const target = { url: "https://example.com/" };
+const find = { locator: "role", name: "Save", action: "click", observe: true };
+
+test("the model rejects a missing role value before dispatch, without changing valid arguments", async () => {
+  const f = browserFixture();
+  await using resources = new AsyncDisposableStack();
+  const { manifests } = browserCalls(f.sandbox, resources, f.lifetime.signal);
+  const schema = manifests.find((m) => m.name === "browser__find")!.tool!.inputSchema;
+  assert.equal((await safeValidateTypes({ value: find, schema })).success, false);
+  const value = { ...find, value: "button" };
+  const result = await safeValidateTypes({ value, schema });
+  assert.ok(result.success);
+  assert.deepEqual(result.value, value);
+  assert.equal(f.starts(), 0);
+});
+
+test("MCP request errors leave the current browser usable and never repeat an action", async () => {
+  const f = await fixture();
+  await using resources = f.resources;
+  await f.call("open", target);
+  f.faults.push({ code: -32602, message: "value must be a string" }, { code: -32603, message: "request failed" });
+  await assert.rejects(f.call("find", find), /value must be a string/);
+  await assert.rejects(f.call("snapshot"), /request failed/);
+  await f.call("find", { ...find, value: "button" });
+  assert.equal(f.starts(), 1);
+  assert.equal(f.stops(), 0);
+  assert.deepEqual(
+    f.calls.map((c) => c.name),
+    ["agent_browser_open", "agent_browser_find", "agent_browser_snapshot", "agent_browser_find"],
+  );
+});
+
+test("EOF after dispatch requires an explicit reopen in the same context, with one recovery per turn", async () => {
+  const f = await fixture();
+  await using resources = f.resources;
+  await f.call("open_isolated", target);
+  f.faults.push("eof");
+  await assert.rejects(f.call("find", { ...find, value: "button" }), /browser__open_isolated/);
+  await assert.rejects(f.call("snapshot"), /browser__open_isolated/);
+  await assert.rejects(f.call("open", target), /browser__open_isolated/);
+  assert.equal(f.starts(), 1);
+  await f.call("open_isolated", target);
+  await f.call("snapshot");
+  f.faults.push("eof");
+  await assert.rejects(f.call("snapshot"), (error) => {
+    assert.ok(error instanceof PluginUnavailableError);
+    assert.equal(error.issue.retryable, false);
+    return true;
+  });
+  await assert.rejects(f.call("open_isolated", target), /ended/);
+  assert.deepEqual(f.isolated, [true, true]);
+  assert.equal(f.calls.filter((c) => c.name === "agent_browser_find").length, 1);
+  assert.equal(f.stops(), 2);
+});
+
+test("only an interrupted initialization can reconnect before sending the first command", async () => {
+  const f = await fixture();
+  await using resources = f.resources;
+  f.faults.push("initialize-eof");
+  await f.call("open", target);
+  assert.equal(f.starts(), 2);
+  assert.equal(f.stops(), 1);
+  assert.deepEqual(
+    f.calls.map((c) => c.name),
+    ["agent_browser_open"],
+  );
+});
+
+test("a failed recovery cannot start more controllers or fall back to another context", async () => {
+  const f = await fixture();
+  await using resources = f.resources;
+  await f.call("open", target);
+  f.faults.push("eof");
+  await assert.rejects(f.call("snapshot"), /browser__open/);
+  let attempts = 0;
+  f.sandbox.start = async () => {
+    attempts++;
+    throw new Error("host unavailable");
+  };
+  await assert.rejects(f.call("open", target), PluginUnavailableError);
+  await assert.rejects(f.call("open_isolated", target), PluginUnavailableError);
+  assert.equal(attempts, 1);
+});
+
+test("a transport error inside a workflow preserves recovery guidance without replaying the child", async () => {
+  const f = browserFixture();
+  await using resources = new AsyncDisposableStack();
+  const { call } = browserCalls(f.sandbox, resources, f.lifetime.signal);
+  await call("open", target);
+  f.faults.push("eof");
+  await assert.rejects(call("workflow", { js: "return await tools.browser__snapshot()" }), /browser__open/);
+  await call("open", target);
+  assert.equal(f.starts(), 2);
+  assert.equal(f.calls.filter((c) => c.name === "agent_browser_snapshot").length, 1);
+});
+
+test("a Chrome inventory failure inside a workflow withdraws the browser without exposing its endpoint", async () => {
+  const f = browserFixture(undefined, true, "ws://127.0.0.1:1234/private");
+  await using resources = new AsyncDisposableStack();
+  const { call } = browserCalls(f.sandbox, resources, f.lifetime.signal);
+  f.chrome.denied = false;
+  await call("open", target);
+  f.chrome.denied = true;
+  await assert.rejects(call("workflow", { js: "return await tools.browser__tab_list()" }), (error: Error) => {
+    assert.match(error.message, /ended/);
+    assert.doesNotMatch(error.message, /private|127\.0\.0\.1/);
+    return true;
+  });
+  await assert.rejects(call("open", target), /ended/);
+  assert.equal(f.starts(), 1);
+  assert.equal(f.stops(), 1);
+});
+
+test("a Chrome request error preserves the connection and a closed bridge cannot switch profiles", async () => {
+  const endpoint = "ws://127.0.0.1:1234/private";
+  const f = await fixture(undefined, true, endpoint);
+  await using resources = f.resources;
+  f.chrome.denied = false;
+  f.faults.push({ code: -32602, message: "Invalid target " + endpoint });
+  await assert.rejects(f.call("open", target), (error: Error) => {
+    assert.doesNotMatch(error.message, /private|127\.0\.0\.1/);
+    return true;
+  });
+  await f.call("open", target);
+  assert.equal(f.starts(), 1);
+  f.chrome.disconnected = true;
+  const commands = f.calls.length;
+  await assert.rejects(f.call("snapshot"), /browser__open/);
+  const start = f.sandbox.start;
+  f.sandbox.start = (signal) => start(signal, { isolated: true });
+  await assert.rejects(f.call("open", target), PluginUnavailableError);
+  assert.equal(f.calls.length, commands);
+  assert.equal(f.stops(), 2);
+});
+
 test("exposes individual actions and points to the shared program runner", async () => {
   const f = await fixture();
   const files = readdirSync(new URL("../tools", import.meta.url)).map((file) => file.replace(/\.ts$/u, ""));

@@ -5,7 +5,7 @@ import { INSTRUCTION_SECTION_TAGS } from "../../context/instructions/section-tag
 import { escapeXmlText, xmlSection } from "../../context/instructions/xml.js";
 import { callTurn } from "../../protocol/session-projection/selectors.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
-import { defineAgentTool } from "../core/manifest.js";
+import { defineAgentTool, toolPolicyFromMetadata } from "../core/manifest.js";
 import { toolOutcomeData, ToolBlockedError } from "../core/outcome.js";
 import type { SkillListing } from "./load-skill.js";
 
@@ -20,6 +20,14 @@ export interface PluginListing {
 }
 
 const activation = z.object({ id: z.string().min(1), digest: z.string().min(1) });
+
+/** A host extension has lost its execution capability for the rest of the Turn. */
+export class PluginUnavailableError extends ToolBlockedError {
+  static readonly code = "PLUGIN_UNAVAILABLE_FOR_TURN";
+  constructor(source: string, message: string) {
+    super({ code: PluginUnavailableError.code, source, message, retryable: false });
+  }
+}
 
 export function createPluginDiscovery(plugins: readonly PluginListing[], signal: AbortSignal) {
   const entries = new Map(plugins.map((item) => [item.id, item]));
@@ -73,25 +81,32 @@ export function createPluginDiscovery(plugins: readonly PluginListing[], signal:
       }
       return xmlSection(INSTRUCTION_SECTION_TAGS.availablePlugins, lines.join("\n"));
     },
-    /** A later activation cannot enlarge an earlier Call's issuing catalog. */
-    selected(view: SessionView, before: number) {
-      const turnId = view.selection === undefined ? view.session.latestTurnId : view.selection?.turnId;
+    /** Reconstruct the issuing catalog, including terminal failures of nested calls. */
+    project(view?: SessionView, before = 0) {
       const selected = new Set<string>();
-      if (!turnId) return selected;
+      const unavailable = new Set<string>();
+      const turnId = view?.selection === undefined ? view?.session.latestTurnId : view.selection?.turnId;
+      if (!view || !turnId) return { selected, unavailable };
       for (const call of Object.values(view.calls)) {
-        if (
-          call.capability.name !== manifest.name ||
-          call.outcome !== "completed" ||
-          call.closedAt === undefined ||
-          call.closedAt >= before ||
-          callTurn(view, call) !== turnId
-        )
-          continue;
-        const { id, digest } = activation.parse(toolOutcomeData(call.output));
-        if (entries.get(id)?.digest !== digest) throw new Error("Mismatched plugin activation receipt");
-        selected.add(id);
+        if (call.closedAt === undefined || call.closedAt >= before) continue;
+        if (call.capability.name === manifest.name && call.outcome === "completed") {
+          if (callTurn(view, call) !== turnId) continue;
+          const { id, digest } = activation.parse(toolOutcomeData(call.output));
+          if (entries.get(id)?.digest !== digest) throw new Error("Mismatched plugin activation receipt");
+          selected.add(id);
+        } else if (call.outcome === "failed" && call.error?.code === PluginUnavailableError.code) {
+          // Trust the issued policy, never an ID supplied in a tool's response.
+          const policy = toolPolicyFromMetadata(call.capability.metadata);
+          if (
+            policy?.source === "extension" &&
+            policy.pluginId &&
+            entries.has(policy.pluginId) &&
+            callTurn(view, call) === turnId
+          )
+            unavailable.add(policy.pluginId);
+        }
       }
-      return selected;
+      return { selected, unavailable };
     },
   };
 }

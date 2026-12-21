@@ -97,7 +97,7 @@ export function browserAction(action: Action, codeMode?: "shared" | "only") {
             return value;
           } catch (error) {
             ctx.abortSignal.throwIfAborted();
-            if (!parent) throw error;
+            if (!parent || error instanceof ToolBlockedError) throw error;
             if (error instanceof ConditionError)
               throw new ToolBlockedError({
                 code: "BROWSER_CONDITION",

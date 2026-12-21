@@ -95,6 +95,7 @@ flowchart TD
   G --> H[内核按签发时的目录校验和审批]
   H --> I[首次使用时连接 MCP、取得设备端口或运行受管命令]
   I --> J[执行尝试结束后逆序释放句柄]
+  I -->|扩展确认本轮不可用并提交失败回执| L[从后续模型请求和程序中撤下该包工具]
 ```
 
 [PluginManager](../../packages/agent-product/src/plugin-manager.ts)为每次执行尝试建立一个作用域。[插件发现](../../packages/runtime-core/src/tools/discovery/load-plugin.ts)从同一份授权目录生成 `load_plugin` 和系统指令中的 `<available_plugins>`。模型首次选择工具前就能看到每个插件的准确调用方式。插件简介只放在工具声明里，避免把外部描述当作系统指令。显式选择技能时，系统指令标明所属包在本轮开始时已激活，省略该包的加载示例。没有候选包时省略整个段落和加载工具。见[云端目录测试](../../apps/backend/services/runtime/src/infrastructure/host/tools/catalog.test.ts)和[本机请求测试](../../apps/cli/test/clients.test.ts)。
@@ -103,7 +104,7 @@ flowchart TD
 
 浏览器和桌面插件在激活时提供授权边界、通用安全规则、常用入口和完整工具名目录。具体操作说明随工具声明按需提供，例如浏览器的标签页切换、截图发布和桌面的窗口定位、失效引用处理。按完整工具名搜索只加载该工具。见[浏览器指引](../../packages/agent-plugins/plugins/browser/instructions.ts)和[桌面指引](../../packages/agent-plugins/plugins/desktop/instructions.ts)。
 
-恢复时按日志位置和本轮成功回执重建目录。插件工具不继承上轮的搜索结果。新一轮重新选择插件，连接和程序句柄不跨执行尝试复用。见[两端共用的浏览器契约测试](../../packages/agent-product/src/test/plugins.ts)与[冻结边界测试](../../packages/agent-product/src/plugins.test.ts)。
+恢复时按调用签发前的日志和当前 Turn 重建目录。只有随包扩展提交 `PLUGIN_UNAVAILABLE_FOR_TURN` 失败回执时，才按签发策略里的插件 ID 撤下该包的加载入口和执行工具，包括程序子调用。后续请求提示模型停止重试并报告缺口。重复加载、显式选择技能或恢复执行都不能重新启用。已选技能的资料和其他插件仍可用。插件工具不继承上轮的搜索结果。新一轮重新选择插件，连接和程序句柄不跨执行尝试复用。见[两端共用的浏览器契约测试](../../packages/agent-product/src/test/plugins.ts)与[冻结边界测试](../../packages/agent-product/src/plugins.test.ts)。
 
 ## 共享 Code Mode
 
@@ -114,7 +115,7 @@ flowchart TD
 - 顶层 `tool_search` 检索供模型直接调用的延迟工具。结果提交后，下一步才加载相应声明。
 - 程序内 `await tools.tool_search({query, limit})` 只查当前程序可调用的方法，`limit` 可省略。说明中含调用签名。查询不产生子调用，也不改变模型下一步的工具列表。已知完整名称可直接调用，并发只用于独立读取。见[搜索与签发测试](../../packages/runtime-core/src/tools/workflow/manifest.test.ts)。
 
-[随包扩展](../../packages/agent-plugins/src/extension.ts)每项工具只声明一次。默认供模型单步使用，`codeMode: "shared"` 允许在程序中复用，`codeMode: "only"` 只供程序使用。程序复用同一份输入定义、执行函数和权限，不能直接调用产物工具、私有数据工具或任意命令。每个子调用都在原模型请求签发的目录内单独核验和审批，拒绝或结果不明时停止。
+[随包扩展](../../packages/agent-plugins/src/extension.ts)每项工具只声明一次。默认供模型单步使用，`codeMode: "shared"` 允许在程序中复用，`codeMode: "only"` 只供程序使用。模型直接调用和程序子调用共用从冻结 JSON Schema 编译的校验器。校验在审批和执行前完成，保留原始参数，默认值由获准操作填充。程序复用同一份执行函数和权限，不能直接调用产物工具、私有数据工具或任意命令。每个子调用都在原模型请求签发的目录内单独核验和审批，拒绝或结果不明时停止。
 
 ## 随包扩展与浏览器
 
@@ -186,6 +187,10 @@ flowchart LR
     HostFiles -->|云端校验报告版本和相对配图归属| Report
     Browser -->|请求视觉复核| Review[按模型能力投影图片]
     Browser -->|当前步骤和等待原因| Progress[临时工具进度]
+    Browser -->|参数错误或请求被拒| Current[保留健康连接，核对输入和页面]
+    Browser -->|已发出命令后断线| Lost[释放旧控制器，禁止重发动作]
+    Lost -->|尚可恢复| Reopen[同一浏览器模式显式重新打开并核对现场]
+    Lost -->|恢复机会已用完| Unavailable[本轮撤下浏览器工具]
     Browser --> Local[本机 supervisor]
     Local -->|本人 Chrome 允许连接| Tabs[严格绑定本次任务标签]
     Tabs -->|同一连接报告新页与来源 ID| Browser
@@ -210,7 +215,11 @@ flowchart LR
 
 [浏览器扩展](../../packages/agent-plugins/plugins/browser/index.ts)按单项操作占用队列，等待审批期间释放队列。浏览器程序不能启动浏览器、执行页面脚本、上传或截图。程序报错时只描述可信进度和纠正方法，避免将页面内容当成系统指令。中断后先核对页面状态，避免重复提交。参见[取消和失败测试](../../packages/agent-plugins/plugins/browser/test/program.test.ts)和[实际浏览器测试](../../packages/runtime-local/test/browser.test.ts)。
 
-每次执行尝试独占一条控制连接，等待输入时保留。结束时释放连接，销毁临时浏览器。连接个人 Chrome 时保留标签和页面上已发生的操作。Cookie 和存储由 Chrome 按站点管理，宿主不导出、复制或回放登录凭据。
+每次执行尝试串行使用一条控制连接。等待输入或审批时保留连接，守护进程不另设空闲退出时间。宿主负责回收，云端仍受执行期限和沙箱寿命约束。正常结束释放控制连接并销毁临时浏览器。连接个人 Chrome 时保留标签和页面上已发生的操作。Cookie 和存储由 Chrome 按站点管理，宿主不导出、复制或回放登录凭据。
+
+已连接的 MCP 服务返回 JSON-RPC 请求错误时，只结束该次调用。页面操作失败也保留健康连接。工具参数有误时先纠正参数。无法判断投递结果时先核对现场，禁止重放动作。
+
+[控制连接](../../packages/agent-plugins/plugins/browser/lib/browser.ts)每次执行尝试最多恢复一次。初始化断流且尚未发送命令、未连接个人 Chrome 时，可重新握手一次。发出命令后断流或已授权的本机通道断开，先回收旧控制器和标签引用，再由模型用原入口、获准网址重新打开并检查页面。禁止切换个人与临时环境。授权被拒、版本不符或恢复再次失败时，本轮停止使用浏览器。等待、重复加载插件或另派任务都不应作为恢复手段。见[断线回归](../../packages/agent-plugins/plugins/browser/test/extension.test.ts)和[真实执行循环测试](../../packages/runtime-local/test/runtime.test.ts)。
 
 [本机宿主](../../packages/runtime-local/src/runtime/browser.ts)在获准启动时[从系统监听信息定位 Chrome](../../packages/runtime-local/src/runtime/chrome.ts)。macOS 可能限制其他应用读取 Chrome 资料目录。宿主只查询当前用户在本机回环地址监听的标准安装版 Google Chrome，核实进程路径并排除无头、独立资料目录和命令行调试实例。只有唯一候选时才向 `/devtools/browser` 发起[由 Chrome 确认的连接](https://developer.chrome.com/docs/devtools/agents/use-cases/auto-connect)。不读取浏览器资料文件，不探测常用端口。授权覆盖浏览器实例，权限较大，仅用于可信任务。宿主在自己的临时目录持有 Darwin 独占锁，同一个用户的 Chrome 同时只允许一个任务控制。
 

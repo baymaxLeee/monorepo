@@ -1,13 +1,16 @@
 import {
   AGENT_BROWSER_SANDBOX_VERSION,
+  AgentBrowserMcpError,
   connectAgentBrowserMcp,
   type AgentBrowserMcpClient,
   type AgentBrowserMcpProcess,
 } from "@agent-browser/sandbox";
+import { PluginUnavailableError } from "@repo/runtime-core";
 import { z } from "zod";
 
+import { BrowserUnavailableError, lostConnection } from "./errors.js";
 import { screenshotImage, type ScreenshotPublication } from "./screenshot.js";
-import { AmbiguousTabsError, openSessionPage, SharedTabs, webPage } from "./tabs.js";
+import { openSessionPage, SharedTabs, webPage } from "./tabs.js";
 
 export interface BrowserTabEvents {
   opened(opener: string, target: string): void;
@@ -18,6 +21,7 @@ export interface BrowserTabEvents {
 export interface BrowserProcess extends AgentBrowserMcpProcess {
   /** Supplied only by a host already configured to attach to this browser. */
   readonly cdpEndpoint?: string;
+  readonly disconnected?: boolean;
   /** Closing the control stream releases this turn's lease on the sandbox-owned browser. */
   readonly sessionBrowser?: boolean;
   observeTabs?(listener: BrowserTabEvents): void;
@@ -64,12 +68,12 @@ export class BrowserSession {
   private client?: AgentBrowserMcpClient;
   private process?: BrowserProcess;
   private tabs?: SharedTabs;
-  private stopping?: Promise<void>;
+  private blocked?: PluginUnavailableError;
+  private recovery?: { personal: boolean } | "used";
   private pending = Promise.resolve();
   private locator?: { parent: string; value: BrowserToolContext["located"] };
   private opened = false;
   private isolated = false;
-  private stopped = false;
 
   constructor(
     readonly sandbox: BrowserSandbox,
@@ -80,7 +84,7 @@ export class BrowserSession {
     const abortSignal = AbortSignal.any([signal, this.lifetime, AbortSignal.timeout(DEADLINE_MS)]);
     const result = this.pending.then(async () => {
       abortSignal.throwIfAborted();
-      if (this.stopped) throw new Error("Browser session ended. Start a new turn.");
+      if (this.blocked) throw this.blocked;
       const previous = this.locator;
       this.locator = undefined;
       const context: BrowserToolContext = {
@@ -91,7 +95,15 @@ export class BrowserSession {
         waitForTab: (deadline, signal) => this.tabs?.waitForTab(deadline, signal),
         call: (tool, args, signal, isolated) => this.call(tool, args, signal, isolated),
       };
-      const value = await execute(context);
+      const value = await execute(context).catch(async (error: unknown) => {
+        if (abortSignal.aborted && !this.process) this.blocked = new BrowserUnavailableError("Browser cancelled.");
+        if (error instanceof PluginUnavailableError) {
+          this.blocked = error;
+          await this.release();
+        }
+        abortSignal.throwIfAborted();
+        throw error;
+      });
       if (parent && context.located && context.located !== previous?.value)
         this.locator = { parent, value: context.located };
       return value;
@@ -103,40 +115,81 @@ export class BrowserSession {
     return result;
   }
 
-  private stop() {
-    this.stopped = true;
-    return (this.stopping ??= this.process?.kill() ?? Promise.resolve());
+  private async release() {
+    const process = this.process;
+    this.client = undefined;
+    this.process = undefined;
+    this.tabs = undefined;
+    this.locator = undefined;
+    this.opened = false;
+    try {
+      await process?.kill();
+    } catch {
+      throw new BrowserUnavailableError("Could not release the previous browser controller.");
+    }
   }
 
-  private async start(signal: AbortSignal, isolated: boolean) {
-    const process = await this.sandbox.start(signal, { isolated });
+  private async start(signal: AbortSignal, isolated: boolean): Promise<AgentBrowserMcpClient> {
+    const recovery = this.recovery;
+    const process = await this.sandbox.start(signal, { isolated }).catch((error: unknown) => {
+      signal.throwIfAborted();
+      if (error instanceof PluginUnavailableError) throw error;
+      if (recovery) throw new BrowserUnavailableError("Could not start the browser controller.");
+      // A lookup failure still permits an explicitly authorized isolated open.
+      this.recovery = "used";
+      throw error;
+    });
     this.isolated = isolated;
     this.process = process;
+    if (recovery && recovery !== "used") {
+      this.recovery = "used";
+      if (recovery.personal !== !!process.cdpEndpoint)
+        throw new BrowserUnavailableError("The previous browser context is unavailable.");
+    }
+    let cancelling: Promise<void> | undefined;
     const abort = () => {
-      void this.stop().catch(() => {});
+      cancelling = this.release();
+      void cancelling.catch(() => {});
     };
     signal.addEventListener("abort", abort, { once: true });
+    let client;
     try {
       signal.throwIfAborted();
-      const client = await connectAgentBrowserMcp(process, { timeout: 15000 });
-      if (client.serverInfo.name !== "agent-browser" || client.serverInfo.version !== AGENT_BROWSER_SANDBOX_VERSION) {
-        throw new Error("Browser executable and tool catalog versions do not match.");
-      }
-      if (process.cdpEndpoint) {
-        const tabs = (this.tabs = new SharedTabs(process.cdpEndpoint));
-        process.observeTabs?.(tabs);
-      }
-      return client;
+      client = await connectAgentBrowserMcp(process, { timeout: 15000 });
+      signal.throwIfAborted();
     } catch (error) {
-      await this.stop();
-      throw error;
+      await (cancelling ?? this.release());
+      signal.throwIfAborted();
+      // No command was sent. Never repeat a Chrome authorization handshake.
+      if (this.recovery || process.cdpEndpoint || error instanceof AgentBrowserMcpError)
+        throw new BrowserUnavailableError("Browser initialization failed.");
+      this.recovery = "used";
+      return this.start(signal, isolated);
     } finally {
       signal.removeEventListener("abort", abort);
     }
+    if (client.serverInfo.name !== "agent-browser" || client.serverInfo.version !== AGENT_BROWSER_SANDBOX_VERSION)
+      throw new BrowserUnavailableError("Browser executable and tool catalog versions do not match.");
+    if (process.cdpEndpoint) {
+      const tabs = (this.tabs = new SharedTabs(process.cdpEndpoint));
+      process.observeTabs?.(tabs);
+    }
+    return client;
+  }
+
+  private async disconnect(signal: AbortSignal): Promise<never> {
+    const personal = !!this.process?.cdpEndpoint;
+    await this.release();
+    signal.throwIfAborted();
+    if (this.recovery) throw new BrowserUnavailableError("Browser connection lost again.");
+    this.recovery = { personal };
+    throw lostConnection(this.isolated);
   }
 
   private async call(tool: string, args: Record<string, unknown>, signal: AbortSignal, isolated = false) {
     signal.throwIfAborted();
+    if (this.recovery && this.recovery !== "used" && (tool !== "agent_browser_open" || isolated !== this.isolated))
+      throw lostConnection(this.isolated);
     const opening =
       tool === "agent_browser_open" ||
       tool === "agent_browser_tab_new" ||
@@ -156,12 +209,20 @@ export class BrowserSession {
     // Calls are serialized by run(). Only cache a successful startup.
     const client = (this.client ??= await this.start(signal, isolated));
     const invoke = async (name: string, input: Record<string, unknown>): Promise<Record<string, unknown>> => {
+      if (this.process?.disconnected) return this.disconnect(signal);
       const result = await client
         .callTool(name, { ...input, session: SESSION }, { signal, timeout: DEADLINE_MS })
-        .catch(async (error: unknown) => {
-          await this.stop();
-          throw error;
+        .catch((error: unknown) => {
+          // A JSON-RPC error settles this request only. Never replay a dispatched command.
+          if (error instanceof AgentBrowserMcpError && !this.process?.disconnected) {
+            const endpoint = this.process?.cdpEndpoint;
+            if (endpoint && error.message.includes(endpoint))
+              throw new AgentBrowserMcpError({ code: error.code, message: "Chrome rejected the request." });
+            throw error;
+          }
+          return this.disconnect(signal);
         });
+      if (result.isError && this.process?.disconnected) return this.disconnect(signal);
       if (name === "agent_browser_batch") return { rows: result.structuredContent?.response };
       if (name === "agent_browser_click" && result.isError && typeof input.selector === "string") {
         const response = clickRefusal.safeParse(result.structuredContent?.response).data;
@@ -188,23 +249,15 @@ export class BrowserSession {
         : data;
     };
     let value: Record<string, unknown>;
-    try {
-      if (this.tabs) value = await this.tabs.route(invoke, tool, args, opening, signal);
-      else if (
-        (this.process?.sessionBrowser || this.opened) &&
-        opening &&
-        typeof args.url === "string" &&
-        tool !== "agent_browser_tab_new"
-      )
-        value = await openSessionPage(invoke, tool, args, args.url);
-      else value = await invoke(tool, args);
-    } catch (error) {
-      // A rejected initial connection must release its lease immediately. The
-      // next model step must not be able to trigger another permission prompt.
-      if (this.tabs && !this.opened && !(error instanceof AmbiguousTabsError)) await this.stop();
-      signal.throwIfAborted();
-      throw error;
-    }
+    if (this.tabs) value = await this.tabs.route(invoke, tool, args, opening, signal);
+    else if (
+      (this.process?.sessionBrowser || this.opened) &&
+      opening &&
+      typeof args.url === "string" &&
+      tool !== "agent_browser_tab_new"
+    )
+      value = await openSessionPage(invoke, tool, args, args.url);
+    else value = await invoke(tool, args);
     if (!this.tabs && opening) value.browserContext = this.sandbox.headed ? "temporary" : "headless";
     if (opening) this.opened = true;
     // Chrome suspends animation frames in minimized windows. The CLI waits for
@@ -215,31 +268,26 @@ export class BrowserSession {
     if (tool === "agent_browser_close") {
       // The guest fences updates to existing files while the browser is running.
       // Release the foreground server too, even if this turn continues.
-      this.opened = false;
       // Explicit close destroys the sandbox browser as well. EOF alone would park it.
-      if (this.process?.sessionBrowser) await this.process.kill();
-      await client.close().catch(() => undefined);
-      if (!this.process?.sessionBrowser) await this.process?.kill();
-      this.client = undefined;
-      this.process = undefined;
-      this.tabs = undefined;
+      if (!this.process?.sessionBrowser) await client.close().catch(() => undefined);
+      await this.release();
     }
     return value;
   }
 
   async dispose() {
-    this.stopped = true;
+    this.blocked = new BrowserUnavailableError("Browser disposed.");
     await this.pending;
     const client = this.client;
     try {
-      if (client && !this.stopping) {
+      if (client) {
         if (this.opened && !this.process?.sessionBrowser)
           await client.callTool("agent_browser_close", { session: SESSION }, { timeout: 5000 }).catch(() => undefined);
         await client.close().catch(() => undefined);
       }
     } finally {
       try {
-        await this.stop();
+        await this.release();
       } finally {
         await this.sandbox.dispose?.();
       }

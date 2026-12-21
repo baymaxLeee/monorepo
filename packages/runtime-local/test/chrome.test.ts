@@ -70,8 +70,10 @@ it("waits for Chrome approval before accepting one controller and observing page
     await removed;
     expect(destroyed.mock.calls).toEqual([["child"]]);
     const closed = once(chrome, "close");
+    expect(connection.closed).toBe(false);
     controller.close();
     await closed;
+    expect(connection.closed).toBe(true);
   } finally {
     connection.close();
     upstream.close();

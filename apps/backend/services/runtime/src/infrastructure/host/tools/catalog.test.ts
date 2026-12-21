@@ -33,7 +33,7 @@ function pluginSet(overrides: Partial<ResolvedPluginSet> = {}): ResolvedPluginSe
   return {
     snapshotId: snapshot.snapshotId,
     snapshotDigest: snapshot.snapshotDigest,
-    project: () => ({ key: "[]", manifests: [], skills: [] }),
+    project: () => ({ key: "[]", manifests: [], skills: [], unavailable: [] }),
     manifests: [],
     packages: [],
     skills: [],

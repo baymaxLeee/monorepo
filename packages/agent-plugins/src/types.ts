@@ -141,7 +141,15 @@ export interface LoadedPluginContribution {
 }
 
 export interface ResolvedPluginSet {
-  project(view: SessionView, before: number): { key: string; manifests: AgentToolManifest[]; skills: SkillListing[] };
+  project(
+    view: SessionView,
+    before: number,
+  ): {
+    key: string;
+    manifests: AgentToolManifest[];
+    skills: SkillListing[];
+    unavailable: readonly string[];
+  };
   instructions?: readonly string[];
   snapshotId: string;
   snapshotDigest: string;

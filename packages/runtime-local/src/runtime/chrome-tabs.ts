@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { IncomingMessage } from "node:http";
 
-import type { BrowserTabEvents } from "@repo/agent-plugins/browser";
+import { BrowserUnavailableError, type BrowserTabEvents } from "@repo/agent-plugins/browser";
 import { WebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
 
@@ -51,12 +51,11 @@ export async function observeChromeTabs(endpoint: string, signal: AbortSignal) {
   // confirmation before handing the controller a socket and starting its probe.
   try {
     await Promise.all([once(server, "listening", { signal }), once(chrome, "open", { signal })]);
-  } catch (error) {
+  } catch {
     close();
     signal.throwIfAborted();
-    throw new Error(
+    throw new BrowserUnavailableError(
       "无法连接现有 Chrome。本轮浏览器已停止。请检查 chrome://inspect/#remote-debugging 并在新一轮中确认连接。",
-      { cause: error },
     );
   }
   server.on("connection", (client) => {
@@ -93,6 +92,9 @@ export async function observeChromeTabs(endpoint: string, signal: AbortSignal) {
   }
   return {
     endpoint: "ws://127.0.0.1:" + address.port + path,
+    get closed() {
+      return closed;
+    },
     observeTabs(listener: BrowserTabEvents) {
       tabs = listener;
     },

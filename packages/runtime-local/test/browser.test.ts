@@ -223,6 +223,17 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
         browserContext: "headless",
         observation: { snapshot: { tree: expect.stringContaining("Open"), refs: expect.any(Object) } },
       });
+      // Bypass model validation to exercise the packaged MCP server's own rejection.
+      const find = plugins.manifests.find((item) => item.name === "browser__find")!.tool!;
+      const invalid = await find.execute!({ locator: "role", name: "Open", action: "click" } as never, {
+        toolCallId: randomUUID(),
+        context: undefined,
+        messages: [],
+      });
+      expect(invalid).toMatchObject({ error: { message: expect.stringContaining("value must be a string") } });
+      expect(await call("find", { locator: "role", value: "button", name: "Open", action: "text" })).toMatchObject({
+        text: "Open",
+      });
       await call("click", { selector: "button" });
       expect((await call("snapshot")).snapshot).toContain("Clicked");
       const persistence = await call("workflow", {

@@ -11,6 +11,7 @@ import { pathToFileURL } from "node:url";
 
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import { createPluginSnapshot, type AgentPluginManifest, type ResolvedTurnPluginSnapshot } from "@repo/agent-plugins";
+import { BrowserUnavailableError } from "@repo/agent-plugins/browser";
 import { PluginManager } from "@repo/agent-product";
 import { estimateTextTokens, modelTransportFailure } from "@repo/runtime-core";
 import { estimateModelContextTokens } from "@repo/runtime-core/testing";
@@ -1420,6 +1421,62 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     );
     expect(tools[3]).not.toContain("browser__click");
     expect(tools[3]).not.toContain("desktop__snapshot");
+  });
+
+  it("rejects malformed browser input before approval and withdraws a failed browser across reloads until the next turn", async () => {
+    const start = vi
+      .spyOn(LocalBrowserSandbox.prototype, "start")
+      .mockRejectedValue(new BrowserUnavailableError("Connection denied."));
+    onTestFinished(() => start.mockRestore());
+    const requests: ModelCallInput[] = [];
+    const f = await fixture(async (request) => {
+      requests.push(request);
+      const call = (toolName: string, input: object) =>
+        reply([{ type: "tool-call", toolName, toolCallId: "test-" + requests.length, input: JSON.stringify(input) }]);
+      switch (requests.length) {
+        case 1:
+        case 5:
+        case 8:
+        case 10:
+          return call("load_plugin", { id: "browser@builtin" });
+        case 2:
+          return pluginRequest("browser@builtin", "browser__find");
+        case 3:
+          return call("browser__find", { locator: "role", name: "Save", action: "click" });
+        case 6:
+        case 11:
+          return call("tool_search", { query: "browser__open" });
+        case 7:
+          return call("browser__open", { url: "https://example.test/" });
+        default:
+          return reply(text());
+      }
+    });
+    const { id } = f.sessionSnapshot;
+    await f.runtime.send(id, user("inspect the page"), randomUUID());
+    expect((await done(f.runtime, id)).status).toBe("idle");
+    const { view } = await f.runtime.journal.load(id);
+    expect(view.calls["test-3"]?.inputError?.code).toBe("INVALID_TOOL_INPUT");
+    expect(start).not.toHaveBeenCalled();
+    await f.runtime.setAuthorizationMode(id, "full-access");
+    await f.runtime.send(id, user("open the page"), randomUUID());
+    expect((await done(f.runtime, id)).status).toBe("idle");
+    const tools = (step: number) => requests[step - 1]!.options.tools!.map((item) => item.name);
+    expect(tools(7)).toContain("browser__open");
+    expect(tools(8)).not.toContain("browser__open");
+    expect(tools(9)).not.toContain("browser__open");
+    expect(tools(9)).toContain("workflow");
+    expect(JSON.stringify(requests[8]!.options.prompt)).toContain(
+      "browser@builtin unavailable for the rest of this turn",
+    );
+    expect((await f.runtime.journal.load(id)).view.calls["test-8"]?.outcome).toBe("failed");
+    expect(start).toHaveBeenCalledOnce();
+    await f.runtime.send(id, user("try again"), randomUUID());
+    expect((await done(f.runtime, id)).status).toBe("idle");
+    expect(tools(12)).toContain("browser__open");
+    expect(JSON.stringify(requests[11]!.options.prompt)).not.toContain(
+      "browser@builtin unavailable for the rest of this turn",
+    );
   });
 
   it.each(["browser__upload", "browser__click", "browser__eval", "desktop__mouse_click"])(
@@ -3534,7 +3591,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const load = vi.fn(async (snapshot: ResolvedTurnPluginSnapshot) => ({
       snapshotId: snapshot.snapshotId,
       snapshotDigest: snapshot.snapshotDigest,
-      project: () => ({ key: "[]", manifests: [], skills: [] }),
+      project: () => ({ key: "[]", manifests: [], skills: [], unavailable: [] }),
       packages: [],
       skills: [],
       manifests: [],

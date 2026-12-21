@@ -171,7 +171,7 @@ canonical journal 与 bounded model projection 分离。每次 ModelRun 从权�
 
 通用工具的协议、执行规则与回执归内核。内核按获准的[插件简介](../../packages/runtime-core/src/tools/discovery/load-plugin.ts)提供 `load_plugin`，通过[技能读取端口](../../packages/runtime-core/src/tools/discovery/load-skill.ts)提供 `load_skill` 和 `read_skill_file`。独立技能无需插件管理器。产品提供策略与资源索引，具体插件负责内容和操作。[规划](../../packages/runtime-core/src/tools/interaction/plan.ts)与 [Code Mode](../../packages/runtime-core/src/tools/workflow/manifest.ts)同样由内核定义。模型调用 `workflow({js})`，从[签发时的目录](agent-plugins.md#共享-code-mode)按名称组合允许的工具。每个子调用复用正常的执行和审批链。网页批处理示例由[工作流挂载模块](../../packages/agent-product/src/tools/workflow.ts)提供。
 
-[产品目录](../../packages/agent-product/src/catalog.ts)合并默认工具、宿主端口与已选插件贡献。`load_plugin` 的成功回执决定本轮可搜索的工具和可加载的技能。内核按签发位置还原调用当时的目录。暴露策略在声明处指定，内核统一查重、冻结和投影。一个工具只有一份共享 name、schema、description、policy、planning metadata、UI metadata 和 terminal outcome。Cloud/Desktop 分别注入 implementation port，不能复制近似 manifest。
+[产品目录](../../packages/agent-product/src/catalog.ts)合并默认工具、宿主端口与已选插件贡献。本轮成功加载的插件提供可搜索的工具和可加载的技能。随包扩展确认本轮不可用时，按[插件发现规则](agent-plugins.md)撤下对应执行工具，保留其他工作所需的能力。内核按签发位置还原调用当时的目录。暴露策略在声明处指定，内核统一查重、冻结和投影。一个工具只有一份共享 name、schema、description、policy、planning metadata、UI metadata 和 terminal outcome。Cloud/Desktop 分别注入 implementation port，不能复制近似 manifest。
 
 小核心是 exposure contract，不是固定工具名单：初始 ModelRun 保留完成读、改、执行、检索、规划、澄清所需的稳定能力；其余通过 `tool_search` 延迟加载。catalog 在 Turn/ModelRun boundary 冻结并持久化 digest，恢复时重建相同 loadout。共享内核从选中分支的已提交 CallResult 和导入历史恢复发现顺序，把允许暴露的定义交给本次单步采样。恢复校验使用边界的历史位置。[ModelCatalog](../../packages/runtime-core/src/tools/core/loadout.ts) 在当前执行者内复用冻结的工具定义和最近一次目录投影。每次仍按指定的日志前缀确定角色和发现顺序，按当前权限筛选定义后计算摘要。接管后重新构造目录。工具搜索由 Runtime executor 执行。
 

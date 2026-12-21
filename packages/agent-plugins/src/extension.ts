@@ -145,10 +145,19 @@ export function definePlugin<Port = void, Context = void>(
     throw new Error("MCP adapter and plugin package disagree: " + id);
   const instructions = adapter?.instructions ?? "";
   const activate = adapter?.activate;
-  const tools = (adapter?.tools ?? []).map((tool) => ({
-    ...tool,
-    inputSchema: freezeDeclaration(structuredClone(tool.inputSchema)),
-  }));
+  const tools = (adapter?.tools ?? []).map((tool) => {
+    const inputSchema = freezeDeclaration(structuredClone(tool.inputSchema));
+    // Both the model parser and workflow use this validator. Keep the issued
+    // arguments intact: defaults belong to the action, after authorization.
+    const validator = z.fromJSONSchema(inputSchema as z.core.JSONSchema.JSONSchema);
+    const schema = jsonSchema(inputSchema, {
+      validate(value) {
+        const result = validator.safeParse(value);
+        return result.success ? { success: true, value } : { success: false, error: result.error };
+      },
+    });
+    return { ...tool, inputSchema, schema };
+  });
   const commands = clis.flatMap((cli) => (cli.tool ? [cli.tool.name] : []));
   if (!tools.length && (stdioServers.length || (!inventory.skills.length && !clis.length && !httpServers.length)))
     throw new Error("Missing plugin contributions");
@@ -238,7 +247,7 @@ export function definePlugin<Port = void, Context = void>(
                 name,
                 dynamicTool({
                   description: tool.description,
-                  inputSchema: jsonSchema(tool.inputSchema),
+                  inputSchema: tool.schema,
                   async execute(input, options: RuntimeToolExecutionOptions) {
                     const callSignal = options.abortSignal ? AbortSignal.any([signal, options.abortSignal]) : signal;
                     callSignal.throwIfAborted();

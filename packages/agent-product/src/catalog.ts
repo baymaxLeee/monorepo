@@ -6,6 +6,8 @@ import {
   type AgentToolManifest,
   createAgentToolManifests,
   createPlanningToolManifests,
+  escapeXmlText,
+  xmlSection,
   type AgentToolPort,
 } from "@repo/runtime-core";
 import type { FlexibleSchema } from "ai";
@@ -60,6 +62,20 @@ export function createProductTools<
       return buildAgentToolRouter([...base, ...(plugins?.manifests ?? [])], {
         memory,
         ...(project && {
+          // A frozen opening instruction can still list a withdrawn plugin after compaction.
+          contextHints: [
+            (view, _turnId, before) => {
+              const { unavailable } = project(view, before);
+              if (!unavailable.length) return;
+              const text = xmlSection(
+                "runtime_context",
+                escapeXmlText(unavailable.join(", ")) +
+                  " unavailable for the rest of this turn. Do not reload, wait, run shell commands or delegate to retry these plugins. Continue independent work and report any gaps.",
+                { type: "plugin_availability" },
+              )!;
+              return { role: "user", content: [{ type: "text", text }] };
+            },
+          ],
           catalogAt(view, before) {
             const selection = project(view, before);
             let router = routers.get(selection.key);

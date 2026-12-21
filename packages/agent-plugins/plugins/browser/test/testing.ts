@@ -14,12 +14,24 @@ export function browserFixture(version = AGENT_BROWSER_SANDBOX_VERSION, headed =
   const statusTexts: string[] = [];
   const languages: (string | null)[] = [];
   const snapshots: unknown[] = [];
+  const faults: ("eof" | "initialize-eof" | { code: number; message: string })[] = [];
+  const isolated: boolean[] = [];
+  const chrome = { denied: true, disconnected: false };
   let stops = 0;
   const waiting = Promise.withResolvers<void>();
   const lifetime = new AbortController();
   const reply = (name: string, args: Record<string, unknown>): unknown => {
-    if (cdpEndpoint && name === "agent_browser_tab_list")
-      return { isError: true, content: [{ type: "text", text: "Connection refused " + cdpEndpoint }] };
+    if (cdpEndpoint) {
+      const tab = { ...target, type: "page", tabId: "t1", targetId: "target", active: true, title: "Example" };
+      if (name === "agent_browser_tab_list" && chrome.denied)
+        return { isError: true, content: [{ type: "text", text: "Connection refused " + cdpEndpoint }] };
+      if (name === "agent_browser_tab_list")
+        return { structuredContent: { response: { data: { tabs: [tab] }, _boundary: boundary } } };
+      if (name === "agent_browser_connect")
+        return { structuredContent: { response: { data: { reused: true }, _boundary: boundary } } };
+      if (name === "agent_browser_tab_switch")
+        return { structuredContent: { response: { data: tab, _boundary: boundary } } };
+    }
     if (name === "agent_browser_batch") {
       const commands = args.commands as string[][];
       if (commands.some((args) => args[2] === "#blocked")) waiting.resolve();
@@ -127,6 +139,7 @@ export function browserFixture(version = AGENT_BROWSER_SANDBOX_VERSION, headed =
     headed,
     async start(_signal, options) {
       starts++;
+      isolated.push(!!options?.isolated);
       const stopped = Promise.withResolvers<{ exitCode: number }>();
       let out!: ReadableStreamDefaultController<Uint8Array>;
       const stdout = new ReadableStream<Uint8Array>({
@@ -144,6 +157,9 @@ export function browserFixture(version = AGENT_BROWSER_SANDBOX_VERSION, headed =
       };
       return {
         cdpEndpoint: options?.isolated ? undefined : cdpEndpoint,
+        get disconnected() {
+          return chrome.disconnected;
+        },
         stdout,
         wait: () => stopped.promise,
         kill: async () => end(),
@@ -152,6 +168,12 @@ export function browserFixture(version = AGENT_BROWSER_SANDBOX_VERSION, headed =
             const request = JSON.parse(new TextDecoder().decode(chunk));
             if (request.method === "notifications/initialized") return;
             if (request.method === "tools/call") calls.push(request.params);
+            if (faults.length && (request.method === "tools/call" || faults[0] === "initialize-eof")) {
+              const error = faults.shift();
+              if (typeof error === "string") return end();
+              out.enqueue(new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", id: request.id, error }) + "\n"));
+              return;
+            }
             const result =
               request.method === "initialize"
                 ? { serverInfo: { name: "agent-browser", version } }
@@ -177,6 +199,9 @@ export function browserFixture(version = AGENT_BROWSER_SANDBOX_VERSION, headed =
     languages,
     snapshots,
     calls,
+    isolated,
+    chrome,
+    faults,
     waiting,
     lifetime,
     starts: () => starts,
@@ -224,5 +249,5 @@ export function browserCalls(sandbox: BrowserSandbox, resources: AsyncDisposable
     if (output.status !== "completed") throw new Error(output.error?.message ?? "Call failed");
     return output.data;
   }
-  return { call, workflow };
+  return { call, workflow, manifests };
 }

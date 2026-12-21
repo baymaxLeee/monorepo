@@ -665,6 +665,14 @@ test(
         script:
           'document.cookie="fixture=yes; SameSite=Strict"; sessionStorage.fixture="login"; window.draft="unsaved"',
       });
+      // Exercise a server-side request rejection while an unsaved page is live.
+      const find = turn.pluginSet.manifests.find((item) => item.name === "browser__find")!.tool!;
+      const invalid = await find.execute!({ locator: "role", name: "Save", action: "click" } as never, {
+        toolCallId: randomUUID(),
+        messages: [],
+        context: undefined,
+      });
+      assert.match(JSON.stringify(invalid), /value must be a string/);
       assert.equal((await turn.call("eval", { script: probe })).result, true);
       const same = await turn.call("open", { url });
       assert.equal(same.reusedTab, true);
@@ -683,7 +691,7 @@ test(
         assert.equal((await turn.run.ensure()).id, id);
       };
       await next("2");
-      await turn.call("open", { url, observe: true });
+      assert.equal((await turn.call("open", { url, observe: true })).reusedTab, true);
       assert.equal((await turn.call("eval", { script: probe })).result, true);
       await next("3");
       await turn.call("open_isolated", { url });

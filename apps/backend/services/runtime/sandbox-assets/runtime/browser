@@ -7,6 +7,8 @@ export AGENT_BROWSER_SOCKET_DIR=/tmp/sockets
 export AGENT_BROWSER_PROFILE=/tmp/profile
 export AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/chromium
 export AGENT_BROWSER_NO_VERSION_CHECK=1 AGENT_BROWSER_NO_WEBMCP=1
+# The guest owns browser expiry, including time parked between turns.
+export AGENT_BROWSER_IDLE_TIMEOUT_MS=0
 export AGENT_BROWSER_CONTENT_BOUNDARIES=1 AGENT_BROWSER_SCREENSHOT_DIR=/tmp
 export AGENT_BROWSER_PROXY="${HTTPS_PROXY:?missing sandbox proxy}"
 export AGENT_BROWSER_PROXY_BYPASS="<-loopback>"

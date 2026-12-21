@@ -1,10 +1,13 @@
 import { setTimeout as delay } from "node:timers/promises";
 
+import { AgentBrowserMcpError } from "@agent-browser/sandbox";
 import type { JSONSchema7 } from "@ai-sdk/provider";
+import { ToolBlockedError } from "@repo/runtime-core";
 import { z } from "zod";
 
 import type { BrowserTabEvents, BrowserToolContext } from "./browser.js";
 import { condition, ConditionError, DEFAULT_CONDITION_MS, timeout } from "./condition.js";
+import { BrowserUnavailableError } from "./errors.js";
 import { pageOperation } from "./operations.js";
 
 type Data = Record<string, unknown>;
@@ -36,11 +39,10 @@ async function observe(call: Call, result: Data) {
   };
 }
 
-export class AmbiguousTabsError extends Error {}
 function matchingTab(candidates: Tab[]) {
   const active = candidates.filter((tab) => tab.active);
   if (candidates.length > 1 && active.length !== 1)
-    throw new AmbiguousTabsError("Multiple Chrome tabs match this URL. Select the intended tab before opening it.");
+    throw new Error("Multiple Chrome tabs match this URL. Select the intended tab before opening it.");
   return active[0] ?? candidates[0];
 }
 
@@ -169,9 +171,12 @@ export class SharedTabs implements BrowserTabEvents {
         openedTabs.push(tab);
       }
       return { tabs, openedTabs, _boundary: list._boundary };
-    } catch {
+    } catch (error) {
+      if (error instanceof ToolBlockedError || error instanceof AgentBrowserMcpError) throw error;
       this.selected = undefined;
-      throw new Error("无法连接现有 Chrome。请检查 chrome://inspect/#remote-debugging，并在 Chrome 中确认本次连接。");
+      throw new BrowserUnavailableError(
+        "无法连接现有 Chrome。请检查 chrome://inspect/#remote-debugging，并在 Chrome 中确认本次连接。",
+      );
     }
   }
 

@@ -1,6 +1,6 @@
 export { createPlanningToolManifests } from "./tools/interaction/plan.js";
 export { createWorkflowManifest } from "./tools/workflow/manifest.js";
-export { createPluginDiscovery, type PluginListing } from "./tools/discovery/load-plugin.js";
+export { createPluginDiscovery, PluginUnavailableError, type PluginListing } from "./tools/discovery/load-plugin.js";
 export {
   createSkillCatalog,
   type SkillListing,

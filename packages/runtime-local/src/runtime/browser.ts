@@ -57,7 +57,6 @@ interface LocalBrowserOptions {
 export class LocalBrowserSandbox implements BrowserSandbox {
   private root?: string;
   private chrome?: Awaited<ReturnType<typeof acquireChrome>>;
-  private connectionFailed = false;
   private connection?: Awaited<ReturnType<typeof observeChromeTabs>>;
 
   constructor(private readonly options: LocalBrowserOptions) {}
@@ -68,7 +67,6 @@ export class LocalBrowserSandbox implements BrowserSandbox {
 
   async start(signal: AbortSignal, { isolated = false } = {}): Promise<BrowserProcess> {
     signal.throwIfAborted();
-    if (this.connectionFailed) throw new Error("Browser session ended. Start a new turn.");
     if (this.root) await this.dispose();
     const root = (this.root = await realpath(await mkdtemp(join(tmpdir(), "browser-"))));
     const config = join(root, "config.json");
@@ -78,7 +76,6 @@ export class LocalBrowserSandbox implements BrowserSandbox {
       try {
         this.connection = await observeChromeTabs(this.chrome.endpoint, signal);
       } catch (error) {
-        this.connectionFailed = true;
         await this.dispose();
         throw error;
       }
@@ -96,7 +93,8 @@ export class LocalBrowserSandbox implements BrowserSandbox {
             ...(this.headed ? { AGENT_BROWSER_HEADED: "1" } : {}),
           }),
       AGENT_BROWSER_NO_VERSION_CHECK: "1",
-      AGENT_BROWSER_IDLE_TIMEOUT_MS: "300000",
+      // The supervisor owns this attempt, including user input and approval waits.
+      AGENT_BROWSER_IDLE_TIMEOUT_MS: "0",
       AGENT_BROWSER_NO_WEBMCP: "1",
       AGENT_BROWSER_CONTENT_BOUNDARIES: "1",
       AGENT_BROWSER_SCREENSHOT_DIR: root,
@@ -115,9 +113,13 @@ export class LocalBrowserSandbox implements BrowserSandbox {
       child.once("close", (code) => resolve({ exitCode: code ?? 1 }));
     });
     void exited.catch(() => {});
+    const connection = this.connection;
     return {
-      cdpEndpoint: this.connection?.endpoint,
-      observeTabs: this.connection?.observeTabs,
+      cdpEndpoint: connection?.endpoint,
+      observeTabs: connection?.observeTabs,
+      get disconnected() {
+        return connection?.closed;
+      },
       stdin: Writable.toWeb(child.stdin),
       stdout: Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>,
       wait: () => exited,

@@ -18,17 +18,15 @@ export class PluginManager {
     const handles = new AsyncDisposableStack();
     acquired.defer(() => handles.disposeAsync());
     const packages = preparePlugins(snapshot, context, handles, signal, this.options);
-    const discovery = createPluginDiscovery(
-      packages.map(({ inventory: { id, description }, digest, instructions, tools, skills }) => ({
-        id,
-        description,
-        digest,
-        instructions,
-        tools,
-        skills: skills.map(({ name, description }) => ({ name, description })),
-      })),
-      signal,
-    );
+    const listings = packages.map(({ inventory: { id, description }, digest, instructions, tools, skills }) => ({
+      id,
+      description,
+      digest,
+      instructions,
+      tools,
+      skills: skills.map(({ name, description }) => ({ name, description })),
+    }));
+    const discovery = createPluginDiscovery(listings, signal);
     const workspace = context.skillSource?.skills ?? [];
     const skills = [...workspace, ...packages.flatMap((item) => item.skills)];
     const resolveSkills = createSkillCatalog({ ...context.skillSource, skills }, signal);
@@ -38,24 +36,31 @@ export class PluginManager {
     const scopes = new Map<string, ReturnType<ResolvedPluginSet["project"]>>();
     // Scope reconstruction also runs at the issuer's original position for retries and approval recovery.
     function project(view?: SessionView, before = 0) {
-      const selected = view ? discovery.selected(view, before) : new Set<string>();
+      const { selected, unavailable } = discovery.project(view, before);
       if (explicit) selected.add(explicit.inventory.id);
       const enabled = packages.filter((entry) => selected.has(entry.inventory.id));
-      const key = JSON.stringify(enabled.map((entry) => entry.inventory.id));
+      const blocked = [...unavailable].sort();
+      const key = JSON.stringify([enabled.map((entry) => entry.inventory.id), blocked]);
       const cached = scopes.get(key);
       if (cached) return cached;
       const catalog = resolveSkills(
         [...workspace, ...enabled.flatMap((entry) => entry.skills)].map((skill) => skill.name),
       );
-      const opened = enabled.map((entry) => entry.open());
+      const available = unavailable.size
+        ? createPluginDiscovery(
+            listings.filter((item) => !unavailable.has(item.id)),
+            signal,
+          )
+        : discovery;
+      const opened = enabled.filter((entry) => !unavailable.has(entry.inventory.id)).map((entry) => entry.open());
       const manifests = [
-        ...discovery.manifests,
+        ...available.manifests,
         ...catalog.manifests,
         ...opened.flatMap((entry) =>
           entry.manifests.map((manifest) => ({ ...manifest, discoveryScope: "turn" as const })),
         ),
       ];
-      const scope = { key, manifests, skills: catalog.skills };
+      const scope = { key, manifests, skills: catalog.skills, unavailable: blocked };
       scopes.set(key, scope);
       return scope;
     }

@@ -129,4 +129,5 @@ export const browserExtension = {
 } as const;
 
 export type { BrowserSandbox, BrowserProcess, BrowserTabEvents } from "./lib/browser.js";
+export { BrowserUnavailableError } from "./lib/errors.js";
 export type { ScreenshotPublication } from "./lib/screenshot.js";

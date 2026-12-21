@@ -18,6 +18,40 @@ import { browser } from "./browser.js";
 import { PluginManager } from "./plugin-manager.js";
 import { createProductCatalog } from "./plugins.js";
 
+test("a terminal browser failure withdraws the plugin from this turn after settlement only", async (t) => {
+  const f = await fixture("0.0.0");
+  t.after(() => f.resources.disposeAsync());
+  const set = await loadTestPlugins(createPluginSnapshot([browser]), {
+    extensions: [browser.mount(() => f.sandbox)],
+  });
+  t.after(set.dispose);
+  const open = set.manifests.find((item) => item.name === "browser__open")!.tool!;
+  const output = await open.execute!({ url: "https://example.com/" } as never, {
+    toolCallId: "open",
+    messages: [],
+    context: undefined,
+  });
+  assert.partialDeepStrictEqual(output, {
+    status: "blocked",
+    error: { code: "PLUGIN_UNAVAILABLE_FOR_TURN", retryable: false },
+  });
+  const failed = {
+    owner: { turnId: "turn" },
+    capability: { name: "browser__open", metadata: open.metadata },
+    outcome: "failed",
+    closedAt: 2,
+    error: (output as { error: unknown }).error,
+    output,
+  };
+  const view = { ...set.issued, calls: { ...set.issued.calls, failed } } as unknown as typeof set.issued;
+  assert.equal(set.project(view, 2).key, set.key);
+  const after = set.project(view, 3);
+  assert.ok(!after.manifests.some((m) => m.name === "load_plugin" || m.name.startsWith("browser__")));
+  assert.deepEqual(after.skills, set.skills);
+  const next = set.project({ ...view, selection: { turnId: "next" } }, 3);
+  assert.ok(next.manifests.some((m) => m.name === "load_plugin"));
+});
+
 test("editing an inspection changes its package revision, never browser tools or approvals", async () => {
   const next = definePlugin(
     {

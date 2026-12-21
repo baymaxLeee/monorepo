@@ -45,12 +45,12 @@ test("only a committed activation on the selected Turn can expand the issuing ca
     session: { ...view.session, latestTurnId: "two" },
     calls: { load: call },
   } as unknown as typeof view;
-  assert.deepEqual([...discovery.selected(state, 3)], []);
+  assert.deepEqual([...discovery.project(state, 3).selected], []);
   const branch = { ...state, selection: { turnId: "one" } };
-  assert.deepEqual([...discovery.selected(branch, 2)], []);
-  assert.deepEqual([...discovery.selected(branch, 3)], [pkg.id]);
+  assert.deepEqual([...discovery.project(branch, 2).selected], []);
+  assert.deepEqual([...discovery.project(branch, 3).selected], [pkg.id]);
   const changed = createPluginDiscovery([{ ...pkg, digest: "v2" }], controller.signal);
-  assert.throws(() => changed.selected(branch, 3), /Mismatched/);
+  assert.throws(() => changed.project(branch, 3), /Mismatched/);
   assert.throws(() => createPluginDiscovery([pkg, pkg], controller.signal), /Duplicate/);
   const empty = createPluginDiscovery([], controller.signal);
   assert.deepEqual(empty.manifests, []);
