@@ -1,11 +1,20 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 
-test("cached Go tools build offline and execute from the caller directory", (t) => {
+test("cached Go tools run once from the caller and clean up on success and failure", (t) => {
   const root = mkdtempSync(join(tmpdir(), "cached-go-tool-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const cache = join(root, "gomodcache");
@@ -32,27 +41,34 @@ func main() {
   if !ok { panic("missing build info") }
   cwd, err := os.Getwd()
   if err != nil { panic(err) }
+  fmt.Println(os.Args[0])
   fmt.Printf("%s|%s|%s\\n", info.Main.Version, cwd, strings.Join(os.Args[1:], " "))
+  if os.Getenv("FAIL_TOOL") == "1" { os.Exit(23) }
 }
 `,
   );
 
-  const result = spawnSync(
-    "bash",
-    [resolve("scripts/run-cached-go-tool.sh"), module, packageName, version, "generate", "--flag"],
-    {
-      cwd: caller,
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        GOMODCACHE: cache,
-        GOPROXY: "off",
-        GOSUMDB: "off",
+  for (const status of [0, 23]) {
+    const result = spawnSync(
+      "bash",
+      [resolve("scripts/run-cached-go-tool.sh"), module, packageName, version, "generate", "--flag"],
+      {
+        cwd: caller,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GOMODCACHE: cache,
+          GOPROXY: "off",
+          GOSUMDB: "off",
+          FAIL_TOOL: status === 0 ? "0" : "1",
+        },
       },
-    },
-  );
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout, `${version}|${realpathSync(caller)}|generate --flag\n`);
+    );
+    assert.equal(result.status, status, result.stderr);
+    const [executable, ...output] = result.stdout.split("\n");
+    assert.equal(output.join("\n"), `${version}|${realpathSync(caller)}|generate --flag\n`);
+    assert.equal(existsSync(dirname(executable)), false, "temporary Go build directory leaked");
+  }
 });
 
 test("uncached Go tools use reachable proxy and checksum mirrors", (t) => {

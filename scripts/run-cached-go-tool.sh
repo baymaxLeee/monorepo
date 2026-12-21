@@ -22,7 +22,6 @@ case "${package}" in
     ;;
 esac
 
-caller_dir="${PWD}"
 go_root="$(go env GOROOT)"
 go_bin="${go_root}/bin/go"
 module_cache="$(go env GOMODCACHE)"
@@ -39,11 +38,10 @@ if [ -d "${cached_module}" ]; then
       "-replace=${module}=${cached_module}"
     GOWORK=off GOTOOLCHAIN=local "${go_bin}" build -mod=mod -o "${tool_dir}/tool" "${package}"
   )
-  cd "${caller_dir}"
-  exec "${tool_dir}/tool" "$@"
+  # Keep the shell alive to run the EXIT trap after the tool finishes.
+  "${tool_dir}/tool" "$@"
+else
+  go_proxy="${GOPROXY:-https://goproxy.cn,https://proxy.golang.org,direct}"
+  go_sumdb="${GOSUMDB:-sum.golang.org https://sum.golang.google.cn}"
+  exec env GOWORK=off GOPROXY="${go_proxy}" GOSUMDB="${go_sumdb}" "${go_bin}" run "${package}@${version}" "$@"
 fi
-
-cd "${caller_dir}"
-go_proxy="${GOPROXY:-https://goproxy.cn,https://proxy.golang.org,direct}"
-go_sumdb="${GOSUMDB:-sum.golang.org https://sum.golang.google.cn}"
-exec env GOWORK=off GOPROXY="${go_proxy}" GOSUMDB="${go_sumdb}" "${go_bin}" run "${package}@${version}" "$@"

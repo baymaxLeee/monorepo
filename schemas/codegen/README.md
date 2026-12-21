@@ -14,6 +14,10 @@ Proto generation is local and version-locked: Buf builds the descriptor request,
 the Go plugins run through `scripts/run-cached-go-tool.sh`, Python/pyi use the
 checksum-verified protoc release from `scripts/run-cached-protoc.sh`, and the
 Python gRPC/mypy plus TypeScript plugins come from the workspace uv/pnpm locks.
+The Go wrapper removes its temporary build directory when the tool exits,
+including on failure. The protoc wrapper stages downloads inside the cache,
+installs the verified binary with an atomic rename, and removes the staging
+directory before invoking the compiler or if installation fails.
 Do not add BSR hosted plugins to `buf.gen.yaml`; repository sync must not depend
 on a remote code-execution service.
 

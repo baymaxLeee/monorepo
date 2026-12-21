@@ -1,8 +1,17 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 
 test("cached protoc executes from the caller directory without downloading", (t) => {
@@ -31,40 +40,67 @@ test("cached protoc executes from the caller directory without downloading", (t)
   assert.equal(readFileSync(log, "utf8"), `${realpathSync(caller)}|--version\n`);
 });
 
-test("uncached protoc downloads, verifies, and caches the pinned archive", (t) => {
+test("uncached protoc cleans up its staging directory on download failure and before execution", (t) => {
   const root = mkdtempSync(join(tmpdir(), "download-protoc-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const cache = join(root, "cache");
   const caller = join(root, "caller");
   const fakeBin = join(root, "bin");
-  const log = join(root, "download.log");
   mkdirSync(caller);
   mkdirSync(fakeBin);
 
   writeFileSync(
     join(fakeBin, "curl"),
-    `#!/usr/bin/env bash\nset -euo pipefail\nwhile [ "$1" != -o ]; do shift; done\noutput="$2"\nprintf archive > "$output"\nprintf '%s\\n' "${"$*"}" > "$DOWNLOAD_LOG"\n`,
+    `#!/usr/bin/env bash
+set -euo pipefail
+while [ "$1" != -o ]; do shift; done
+printf archive > "$2"
+printf '%s\\n' "$2" "$3" > "$DOWNLOAD_LOG"
+if [ "$FAIL_AT" = download ]; then exit 17; fi
+`,
   );
   writeFileSync(join(fakeBin, "shasum"), "#!/usr/bin/env bash\ncat >/dev/null\n");
   writeFileSync(
     join(fakeBin, "unzip"),
-    `#!/usr/bin/env bash\nset -euo pipefail\nwhile [ "$1" != -d ]; do shift; done\ndestination="$2"\nmkdir -p "$destination/bin"\ncat > "$destination/bin/protoc" <<'TOOL'\n#!/usr/bin/env bash\nprintf '%s\\n' "$*" > "$PROTOC_LOG"\nTOOL\nchmod +x "$destination/bin/protoc"\n`,
+    `#!/usr/bin/env bash
+set -euo pipefail
+while [ "$1" != -d ]; do shift; done
+destination="$2"
+mkdir -p "$destination/bin"
+cat > "$destination/bin/protoc" <<'TOOL'
+#!/usr/bin/env bash
+read -r archive < "$DOWNLOAD_LOG"
+if [ -d "$(dirname "$archive")" ]; then exit 99; fi
+printf '%s\\n' "$*"
+if [ "$FAIL_AT" = compiler ]; then exit 23; fi
+TOOL
+chmod +x "$destination/bin/protoc"
+`,
   );
   for (const command of ["curl", "shasum", "unzip"]) chmodSync(join(fakeBin, command), 0o755);
 
-  const result = spawnSync("bash", [resolve("scripts/run-cached-protoc.sh"), "--descriptor_set_in=input.bin"], {
-    cwd: caller,
-    encoding: "utf8",
-    env: {
-      ...process.env,
-      PATH: `${fakeBin}:${process.env.PATH}`,
-      PROTOC_CACHE_DIR: cache,
-      PROTOC_DOWNLOAD_BASE_URL: "https://mirror.example/protoc",
-      PROTOC_LOG: log,
-      DOWNLOAD_LOG: join(root, "curl.log"),
-    },
-  });
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(readFileSync(log, "utf8"), "--descriptor_set_in=input.bin\n");
-  assert.match(readFileSync(join(root, "curl.log"), "utf8"), /https:\/\/mirror\.example\/protoc\/protoc-36\.2-/);
+  for (const [failAt, status] of [
+    ["download", 17],
+    ["compiler", 23],
+    ["none", 0],
+  ]) {
+    const download = join(root, `curl-${failAt}.log`);
+    const result = spawnSync("bash", [resolve("scripts/run-cached-protoc.sh"), "--descriptor_set_in=input.bin"], {
+      cwd: caller,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: `${fakeBin}:${process.env.PATH}`,
+        PROTOC_CACHE_DIR: join(cache, failAt),
+        PROTOC_DOWNLOAD_BASE_URL: "https://mirror.example/protoc",
+        DOWNLOAD_LOG: download,
+        FAIL_AT: failAt,
+      },
+    });
+    const [archive, url] = readFileSync(download, "utf8").split("\n");
+    assert.match(url, /https:\/\/mirror\.example\/protoc\/protoc-36\.2-/);
+    assert.equal(existsSync(dirname(archive)), false, "temporary protoc staging directory leaked");
+    assert.equal(result.status, status, result.stderr);
+    assert.equal(result.stdout, failAt === "download" ? "" : "--descriptor_set_in=input.bin\n");
+  }
 });

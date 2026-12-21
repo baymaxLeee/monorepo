@@ -31,10 +31,13 @@ case "${os}/${arch}" in
 esac
 
 cache_root="${PROTOC_CACHE_DIR:-${XDG_CACHE_HOME:-${HOME}/.cache}/monorepo-tools/protoc}"
-cached_protoc="${cache_root}/${version}/${os}-${arch}/protoc"
+cache_dir="${cache_root}/${version}/${os}-${arch}"
+cached_protoc="${cache_dir}/protoc"
 
-if [ ! -x "${cached_protoc}" ]; then
-  staging_dir="$(mktemp -d)"
+# Install on the cache filesystem and clean up before exec replaces the parent shell.
+install_protoc() (
+  mkdir -p "${cache_dir}"
+  staging_dir="$(mktemp -d "${cache_dir}/.install.XXXXXXXX")"
   trap 'rm -rf "${staging_dir}"' EXIT
   downloaded_archive="${staging_dir}/${archive}"
   download_base="${PROTOC_DOWNLOAD_BASE_URL:-https://github.com/protocolbuffers/protobuf/releases/download/v${version}}"
@@ -50,11 +53,12 @@ if [ ! -x "${cached_protoc}" ]; then
   fi
 
   unzip -q "${downloaded_archive}" bin/protoc -d "${staging_dir}/unpacked"
-  mkdir -p "$(dirname "${cached_protoc}")"
-  staged_protoc="${cached_protoc}.tmp.$$"
-  cp "${staging_dir}/unpacked/bin/protoc" "${staged_protoc}"
-  chmod +x "${staged_protoc}"
-  mv -f "${staged_protoc}" "${cached_protoc}"
+  chmod +x "${staging_dir}/unpacked/bin/protoc"
+  mv -f "${staging_dir}/unpacked/bin/protoc" "${cached_protoc}"
+)
+
+if [ ! -x "${cached_protoc}" ]; then
+  install_protoc
 fi
 
 exec "${cached_protoc}" "$@"
