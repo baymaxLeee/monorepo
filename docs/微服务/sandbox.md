@@ -26,7 +26,7 @@
 
 Runtime 在创建前将执行责任登记为 `restoring`，完成恢复后转为 `active`。每个执行者仅拥有自己的进程。`DELETE /sessions/{id}/processes` 撤销退出者的命令权限并等待其进程回收。还有子任务或成员时，根环境经过 `detaching` 进入 `detached`，继续接受已准入的子任务。最后一个成员释放后，根环境进入 `finalizing`，冻结文件树、提交 Storage、保留可复用的 guest 并记录 `released`。未完成初始化的 guest 和退出的子成员经 `releasing` 释放。单个成员退出不会销毁根环境。控制器重启后按原代际恢复清理，过期实例只保留已经提交的文件。浏览器断流只释放订阅。下一代要等待上一代清理结束。
 
-Code Mode 不进入 Linux guest；它在隔离 QuickJS 中通过 AI SDK caller 仅编排 Runtime 显式授权的公开 `web_search` / `web_fetch`，不获得 Bash、附件、私有 Knowledge、审批或业务写入能力。QuickJS 只提供普通 ECMAScript、Promise、JSON 与正则等本地计算能力； `URL`、`fetch`、`process`、`require`、`Buffer`、宿主文件系统和动态代码生成都不可用，网络访问必须通过已授权工具。每个嵌套工具调用必须直接 `await` 或被已等待的 `Promise.all` 观察，否则整个调用失败并给出恢复提示。外层墙钟预算为 90 秒；它不是 Linux sandbox 的命令 deadline。
+[工作流工具](../ADR/agent-plugins.md#共享-code-mode) `workflow({js})` 在隔离的 QuickJS 中执行。程序可以组合获准的网页工具和已激活的插件操作。每个子调用都由 Runtime 单独校验权限，按需审批。程序本身无法直接读取附件、私有知识库或宿主文件，也无法启动 Bash。网络访问只能通过获准的工具。QuickJS 支持普通 ECMAScript、Promise、JSON 和正则表达式。`URL`、`fetch`、`process`、`require`、`Buffer` 和动态代码生成均不可用。每个工具调用必须等待返回，独立读取可通过 `await Promise.all(...)` 并发执行。程序暂停期间保存恢复点。每次推进的[执行预算](../../packages/runtime-core/src/tools/workflow/program.ts)与 Linux 沙箱命令的截止时间独立。
 
 ## 执行与隔离
 

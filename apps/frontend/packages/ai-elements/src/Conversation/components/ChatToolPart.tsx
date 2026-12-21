@@ -145,7 +145,7 @@ export function ChatToolPart({
   const outcome = parseToolOutcome(output);
   const progress = readMCPProgress(part, outcome);
   const step =
-    (toolName === "code_mode" || toolName === "desktop__sequence") &&
+    (toolName === "workflow" || toolName === "desktop__sequence") &&
     part.state === "output-available" &&
     part.preliminary &&
     outcome?.status === "running"

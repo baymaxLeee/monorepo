@@ -1,9 +1,10 @@
+import { requestedCalls } from "#protocol/session-projection/selectors.js";
 import type { CallRow, SessionView } from "#protocol/session-projection/tables.js";
 
 import type { SessionAction } from "./kernel-host.js";
 
 export function runtimeWork(view: SessionView, turnId: string, calls: readonly CallRow[]): SessionAction {
-  const requested = calls.filter((call) => call.status === "requested");
+  const requested = requestedCalls(calls);
   const invalidQuestion = requested.find(
     (call) =>
       call.executionOwner === "client" &&

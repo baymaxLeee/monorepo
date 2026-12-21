@@ -7,7 +7,7 @@ import type { RuntimeRecordedContent } from "../../../harness/session-machine/co
 import { modelRunOutcome, type RuntimeModelRunResult } from "../../../harness/session-machine/runs.js";
 import { canonicalDigest } from "../../../protocol/canonical.js";
 import { taskToolKind } from "../../../protocol/task-tools.js";
-import { toolPolicyFromMetadata, toolMetadataForInput } from "../../../tools/core/manifest.js";
+import { toolPolicyFromMetadata } from "../../../tools/core/manifest.js";
 import { freezeProviderOptions } from "../../ai-sdk-values.js";
 import type { ModelRunPreview } from "../stream/emission.js";
 
@@ -55,13 +55,9 @@ export function recordModelResult(
   for (const [ordinal, part] of event.content.entries()) {
     if (part.type === "tool-call") {
       const definition = Object.hasOwn(tools, part.toolName) ? tools[part.toolName] : undefined;
-      const toolMetadata = toolMetadataForInput(definition, part.input);
+      const toolMetadata = definition?.metadata;
       const policy = toolPolicyFromMetadata(toolMetadata);
-      const inputError =
-        callInputError(part, finishReason, rootOnlyToolNames) ??
-        (definition?.metadata && !toolMetadata
-          ? { code: "INVALID_TOOL_INPUT", message: "Unavailable program scope" }
-          : undefined);
+      const inputError = callInputError(part, finishReason, rootOnlyToolNames);
       const call: RuntimeRecordedCall = {
         callId: part.toolCallId,
         executionOwner: part.providerExecuted ? "provider" : policy?.execution === "client" ? "client" : "runtime",

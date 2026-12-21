@@ -66,6 +66,7 @@ export class BrowserSession {
   private tabs?: SharedTabs;
   private stopping?: Promise<void>;
   private pending = Promise.resolve();
+  private locator?: { parent: string; value: BrowserToolContext["located"] };
   private opened = false;
   private isolated = false;
   private stopped = false;
@@ -75,18 +76,25 @@ export class BrowserSession {
     readonly lifetime: AbortSignal,
   ) {}
 
-  async run<T>(signal: AbortSignal, execute: (context: BrowserToolContext) => Promise<T>): Promise<T> {
+  async run<T>(signal: AbortSignal, execute: (context: BrowserToolContext) => Promise<T>, parent?: string): Promise<T> {
     const abortSignal = AbortSignal.any([signal, this.lifetime, AbortSignal.timeout(DEADLINE_MS)]);
     const result = this.pending.then(async () => {
       abortSignal.throwIfAborted();
       if (this.stopped) throw new Error("Browser session ended. Start a new turn.");
-      return execute({
+      const previous = this.locator;
+      this.locator = undefined;
+      const context: BrowserToolContext = {
+        located: parent && previous?.parent === parent ? previous.value : undefined,
         sandbox: this.sandbox,
         abortSignal,
         selectedTabId: this.tabs ? () => this.tabs?.selectedTabId : undefined,
         waitForTab: (deadline, signal) => this.tabs?.waitForTab(deadline, signal),
         call: (tool, args, signal, isolated) => this.call(tool, args, signal, isolated),
-      });
+      };
+      const value = await execute(context);
+      if (parent && context.located && context.located !== previous?.value)
+        this.locator = { parent, value: context.located };
+      return value;
     });
     this.pending = result.then(
       () => undefined,

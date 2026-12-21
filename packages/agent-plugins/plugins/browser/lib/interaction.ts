@@ -58,7 +58,7 @@ export async function interact(
           continue observe;
         }
         throw new ConditionError(
-          "Stale ref. Use tools.locate with the known role and exact name or read a fresh snapshot.",
+          "Stale ref. Use tools.browser__locate with the known role and exact name or read a fresh snapshot.",
         );
       }
       if (
@@ -104,7 +104,6 @@ export async function interact(
 
 export const waitForChange = {
   name: "wait_for_change",
-  core: true,
   effect: "read" as const,
   description: "Return the first text on a unique element that differs from the previous and known pending states.",
   inputSchema: {
@@ -136,7 +135,6 @@ export const waitForChange = {
 const refs = z.record(z.string(), z.object({ role: z.string(), name: z.string().optional() }));
 export const locate = {
   name: "locate",
-  core: true,
   effect: "read" as const,
   description:
     "Get a fresh, unique ref by exact role and accessible name. Optionally scope the snapshot to a container.",

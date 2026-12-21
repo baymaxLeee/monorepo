@@ -274,6 +274,18 @@ export const sessionTasks = pgTable(
   ],
 );
 
+export const sessionProgramCursors = pgTable(
+  "session_program_cursors",
+  {
+    sessionId: text("session_id")
+      .notNull()
+      .references(() => sessions.id, { onDelete: "cascade" }),
+    callId: text("call_id").notNull(),
+    stateJson: jsonb("state_json").$type<unknown>().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.sessionId, t.callId] })],
+);
+
 export const sessionHostOperations = pgTable(
   "session_host_operations",
   {

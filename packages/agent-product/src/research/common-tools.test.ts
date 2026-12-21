@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { promises as dns } from "node:dns";
 import test from "node:test";
 
-import { experimental_getToolCaller as getToolCaller } from "@ai-sdk/provider-utils";
-import { createCodeModeManifest, isToolOutcome } from "@repo/runtime-core";
+import { isToolOutcome } from "@repo/runtime-core";
+import { testWorkflow } from "@repo/runtime-core/testing";
 import type { Tool, ToolExecutionOptions } from "ai";
 
-import { CODE_MODE_WEB_BATCH_EXAMPLE, createWebFetchManifest, createWebSearchManifest, webFetchIssue } from "./web.js";
+import workflow from "../tools/workflow.js";
+import { createWebFetchManifest, createWebSearchManifest, webFetchIssue } from "./web.js";
 
 function executable(definition: Tool<unknown, unknown> | undefined) {
   assert.ok(definition?.execute);
@@ -94,38 +95,32 @@ test("Web Fetch preserves HTTP availability semantics in the unified issue", () 
   });
 });
 
-test("Code Mode executes isolated ECMAScript and preserves its SDK caller", async () => {
-  const definition = createCodeModeManifest().tool;
-  const code = executable(definition as Tool<unknown, unknown> | undefined);
-  const result = await code({ js: "return [1, 2, 3].reduce((sum, n) => sum + n, 0)" }, options);
-  assert.ok(isToolOutcome(result) && result.status === "completed");
-  assert.equal(result.data, 6);
-  const caller = getToolCaller(definition);
-  assert.equal(caller?.type, "local");
-  assert.ok(caller?.type === "local" && caller.bind);
-  assert.equal(caller.prepareModelMessage, undefined);
+test("Code Mode is executed by the journal, with no unguarded SDK executor", async () => {
+  assert.equal(workflow.tool!.execute, undefined);
+  const result = await testWorkflow([]).tool.execute({ js: "return [1,2,3].reduce((sum,n)=>sum+n,0)" }, options);
+  assert.deepEqual(result.data, { result: 6, steps: [] });
 });
 
 test("common web tools describe routing and the QuickJS boundary", async () => {
   await using resources = new AsyncDisposableStack();
-  const code = createCodeModeManifest([CODE_MODE_WEB_BATCH_EXAMPLE]).tool;
+  const code = workflow.tool;
   const fetch = createWebFetchManifest(resources).tool;
   const search = createWebSearchManifest(async (input) => ({ query: input.query, untrusted: true, results: [] })).tool;
   assert.match(staticDescription(code), /two or more independent/i);
   assert.match(staticDescription(code), /URL.*not available/i);
   assert.match(staticDescription(code), /await every tool call/i);
   assert.match(staticDescription(fetch), /one known public URL/i);
-  assert.match(staticDescription(fetch), /code_mode/i);
+  assert.match(staticDescription(fetch), /workflow/i);
   assert.match(staticDescription(search), /one focused public-web query/i);
-  assert.match(staticDescription(search), /two or more independent queries.*code_mode/i);
+  assert.match(staticDescription(search), /two or more independent queries.*workflow/i);
   const inputExamples = (code as { inputExamples?: unknown[] } | undefined)?.inputExamples;
   assert.ok(inputExamples && inputExamples.length > 0);
 });
 
 test("Code Mode failures explain how to recover from unavailable globals", async () => {
-  const code = executable(createCodeModeManifest().tool as Tool<unknown, unknown> | undefined);
+  const code = testWorkflow([]).tool.execute;
   const result = await code({ js: "return new URL('https://example.com').hostname" }, options);
   assert.ok(isToolOutcome(result) && result.status === "failed");
-  assert.equal(result.error.code, "CODE_MODE_UNAVAILABLE_GLOBAL");
+  assert.doesNotMatch(result.error.message, /example.com/u);
   assert.match(result.error.message, /string operations or regular expressions/i);
 });

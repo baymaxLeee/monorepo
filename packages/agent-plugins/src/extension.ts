@@ -9,14 +9,12 @@ import {
   type AgentToolManifest,
   type RuntimeToolExecutionOptions,
   type ToolEffect,
-  type CodeModeScope,
 } from "@repo/runtime-core";
 import { dynamicTool, tool as sdkTool, type ToolSet } from "ai";
 import { z } from "zod";
 
 import { freezeDeclaration } from "./immutable.js";
 import { compilePackage, type BundledPlugin, type PluginPackage } from "./package.js";
-import { compileProgram, type ProgramContribution } from "./program.js";
 import type { AgentPluginManifest, PluginActivation } from "./types.js";
 
 const publishedFiles = publishedWorkspaceFileSchema.strict().array().min(1);
@@ -27,13 +25,14 @@ export interface ExtensionTool<Context> {
   readonly description: string;
   readonly inputSchema: JSONSchema7;
   readonly effect: ToolEffect;
+  readonly codeMode?: "shared" | "only";
   readonly approval?: "once";
   readonly uiKind?: "artifact";
   execute(
     input: Record<string, unknown>,
     context: Context,
     signal: AbortSignal,
-    options: Pick<RuntimeToolExecutionOptions, "toolCallId" | "reportProgress">,
+    options: Pick<RuntimeToolExecutionOptions, "toolCallId" | "reportProgress" | "parentCallId">,
   ): Promise<unknown>;
   toModelOutput?(output: unknown): ToolResultOutput;
 }
@@ -51,7 +50,7 @@ export interface MountedExtension {
     resources: AsyncDisposableStack,
     signal: AbortSignal,
     activation?: PluginActivation,
-  ): { manifests: AgentToolManifest[]; program?: CodeModeScope };
+  ): { manifests: AgentToolManifest[] };
 }
 
 /** A trusted host resolves a fixed binary and owns isolation. No shell, cwd or environment is accepted from the model. */
@@ -123,11 +122,11 @@ export function definePlugin<Port = void, Context = void>(
       readonly args: readonly string[];
     }[];
     instructions?: string;
-    program?: ProgramContribution<Context>;
     tools: readonly ExtensionTool<Context>[];
   },
+  mountName = input.namespace,
 ) {
-  const { namespace, inventory, stdioServers, httpServers, loadBody, loadFile } = compilePackage(input);
+  const { namespace, inventory, stdioServers, httpServers, loadBody, loadFile } = compilePackage(input, mountName);
   const { id, version, displayName, description, clis, mcpServers } = inventory;
   const servers = adapter?.servers ?? [];
   if (
@@ -150,11 +149,11 @@ export function definePlugin<Port = void, Context = void>(
     ...tool,
     inputSchema: freezeDeclaration(structuredClone(tool.inputSchema)),
   }));
-  const program = adapter?.program && compileProgram(adapter.program, tools);
   const commands = clis.flatMap((cli) => (cli.tool ? [cli.tool.name] : []));
   if (!tools.length && (stdioServers.length || (!inventory.skills.length && !clis.length && !httpServers.length)))
     throw new Error("Missing plugin contributions");
-  const declarations = tools.map(({ name, description, inputSchema, effect, approval, uiKind }) => {
+  const declarations = tools.map(({ name, description, inputSchema, effect, approval, uiKind, codeMode }) => {
+    if (uiKind && codeMode) throw new Error("Artifact tools require direct execution");
     if (!/^[a-z][a-z0-9_]*$/.test(name) || name.includes("__") || !description.trim())
       throw new Error("Invalid extension tool");
     return {
@@ -163,6 +162,7 @@ export function definePlugin<Port = void, Context = void>(
       inputSchema,
       effect,
       ...(approval && { approval }),
+      ...(codeMode && { codeMode }),
       ...(uiKind && { uiKind }),
     };
   });
@@ -180,6 +180,7 @@ export function definePlugin<Port = void, Context = void>(
   } as const;
   // Recovery pins the whole package, whereas approvals bind only executable capabilities.
   const executionDigest = canonicalDigest({
+    packageName: input.namespace,
     id,
     version,
     clis,
@@ -187,7 +188,6 @@ export function definePlugin<Port = void, Context = void>(
     httpServers,
     servers,
     tools: declarations,
-    ...(program && { program: program.declaration }),
   });
   const digest =
     "sha256:" +
@@ -196,7 +196,6 @@ export function definePlugin<Port = void, Context = void>(
       executionDigest,
       instructions,
       skills: inventory.skills,
-      ...(program && { guide: program.guide }),
     });
   const manifest: AgentPluginManifest = freezeDeclaration({ ...release, digest });
   return {
@@ -213,7 +212,9 @@ export function definePlugin<Port = void, Context = void>(
     ): MountedExtension {
       const bound = bindCommands(inventory, bindings);
       return {
-        toolNames: [...commands, ...declarations.map((tool) => tool.name)].map((name) => namespace + "__" + name),
+        toolNames: [...commands, ...declarations.filter((t) => t.codeMode !== "only").map((tool) => tool.name)].map(
+          (name) => namespace + "__" + name,
+        ),
         manifest,
         instructions,
         executionDigest,
@@ -245,6 +246,7 @@ export function definePlugin<Port = void, Context = void>(
                     try {
                       const result = await tool.execute(input as Record<string, unknown>, context(), callSignal, {
                         toolCallId: options.toolCallId,
+                        parentCallId: options.parentCallId,
                         reportProgress(progress) {
                           if (active && !callSignal.aborted) options.reportProgress?.(progress);
                         },
@@ -275,6 +277,7 @@ export function definePlugin<Port = void, Context = void>(
                   trust: "open-world",
                   execution: "inline",
                   effect: tool.effect,
+                  ...(tool.codeMode && { callableByCodeMode: true }),
                   uiKind: tool.uiKind,
                   pluginApprovalKey: {
                     digest: canonicalDigest({ activation, executionDigest, name }),
@@ -282,14 +285,11 @@ export function definePlugin<Port = void, Context = void>(
                   },
                 },
                 { summary: tool.description },
-                { exposure: "deferred" },
+                { exposure: tool.codeMode === "only" ? "code-mode-only" : "deferred" },
               );
             }),
           ];
-          return {
-            manifests,
-            program: program?.bind({ context, manifests, namespace }, signal, activation, executionDigest),
-          };
+          return { manifests };
         },
       };
     },

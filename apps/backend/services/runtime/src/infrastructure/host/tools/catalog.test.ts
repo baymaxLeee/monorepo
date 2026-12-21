@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { asSchema } from "@ai-sdk/provider-utils";
 import { createPluginSnapshot, type ResolvedPluginSet, type ResolvedTurnPluginSnapshot } from "@repo/agent-plugins";
-import { browser } from "@repo/agent-product";
+import { browser } from "@repo/agent-product/cloud";
 import { pluginReceipt } from "@repo/agent-product/testing";
 import type { AgentToolPort } from "@repo/runtime-core";
 
@@ -32,8 +32,7 @@ function pluginSet(overrides: Partial<ResolvedPluginSet> = {}): ResolvedPluginSe
   return {
     snapshotId: snapshot.snapshotId,
     snapshotDigest: snapshot.snapshotDigest,
-    programs: [],
-    project: () => ({ key: "[]", programs: [], manifests: [], skills: [] }),
+    project: () => ({ key: "[]", manifests: [], skills: [] }),
     manifests: [],
     packages: [],
     skills: [],
@@ -72,18 +71,17 @@ void test("tool catalog exposes durable delegation and the shared sandbox workfl
     assert.equal(resolved.tools.refresh_session_sources?.deferLoading, true);
     assert.equal(resolved.tools.generate_images?.deferLoading, true);
     assert.equal(resolved.tools.generate_video?.deferLoading, true);
-    assert.notEqual(resolved.tools.code_mode?.deferLoading, true);
+    assert.notEqual(resolved.tools.workflow?.deferLoading, true);
     assert.notEqual(resolved.tools.spawn_agent?.deferLoading, true);
     const searchDescription = resolved.tools.tool_search?.description;
     assert.equal(typeof searchDescription, "string");
     if (typeof searchDescription !== "string") throw new Error("tool_search must have a static description");
     assert.match(searchDescription, /generate_images/);
     assert.match(searchDescription, /generate_video/);
-    const bound = resolved.tools.code_mode!;
+    const bound = resolved.tools.workflow!;
     assert.equal(typeof bound.description, "string");
-    if (typeof bound.description !== "string") throw new Error("code_mode must have a static description");
-    assert.match(bound.description, /web_fetch/);
-    assert.match(bound.description, /web_search/);
+    if (typeof bound.description !== "string") throw new Error("workflow must have a static description");
+    assert.match(bound.description, /search\(\{query/);
   } finally {
     await resolved.dispose();
   }
@@ -200,30 +198,26 @@ void test("cloud mounts the same bundled browser tools and reads the inspection 
       catalog.manifests.some((tool) => tool.name.startsWith("desktop__")),
       false,
     );
-    const tools = opened.manifests.filter((tool) => tool.policy.pluginId === "browser@builtin");
+    const tools = opened.manifests.filter(
+      (tool) => tool.policy.pluginId === "browser@builtin" && tool.exposure !== "code-mode-only",
+    );
     assert.equal(tools.length, 43);
     assert.ok(tools.every((tool) => tool.exposure === "deferred"));
     const screenshot = tools.find((tool) => tool.name === "browser__screenshot");
     assert.equal(screenshot?.policy.uiKind, "artifact");
     assert.equal(screenshot?.policy.effect, "add");
-    const program = opened.manifests.find((tool) => tool.name === "code_mode");
-    assert.deepEqual(
-      program?.policy.codeModeScopes?.map((scope) => scope.pluginId),
-      ["browser@builtin"],
-    );
-    assert.ok(program?.discoveredInputSchema);
-    const schema = await asSchema(program.discoveredInputSchema).jsonSchema;
-    const js = schema.properties?.js;
-    assert.ok(js && typeof js === "object" && js.description);
-    assert.match(js.description, /tools\.inspect_view\(input\?: .*waitForLang/u);
-    assert.equal(program?.policy.callableByCodeMode, undefined);
+    const program = opened.manifests.find((tool) => tool.name === "workflow");
+    assert.ok(program?.tool);
+    assert.deepEqual(Object.keys((await asSchema(program.tool.inputSchema).jsonSchema).properties!), ["js"]);
+    assert.ok(opened.manifests.some((m) => m.name === "browser__inspect_view" && m.policy.callableByCodeMode));
+    assert.equal(screenshot?.policy.callableByCodeMode, undefined);
     assert.equal(tools.find((tool) => tool.name === "browser__open")?.policy.effect, "unknown");
     const result = await opened.tools.load_skill.execute?.({ name: "browser@builtin:i18n-inspect" }, {
       toolCallId: "skill",
       messages: [],
     } as never);
     assert.match(JSON.stringify(result), /browser__snapshot/);
-    assert.match(JSON.stringify(result), /code_mode/);
+    assert.match(JSON.stringify(result), /workflow/);
   } finally {
     await catalog.dispose();
   }
@@ -239,7 +233,7 @@ void test("memory tools require an owner backend and stay outside code mode", as
       for (const name of ["save_memory", "read_memory", "remove_memory"]) {
         assert.equal(catalog.activeTools.includes(name), enabled);
         if (enabled) assert.equal(catalog.manifests.find((m) => m.name === name)?.exposure, "direct-model-only");
-        assert.doesNotMatch(String(catalog.tools.code_mode?.description), new RegExp(name));
+        assert.doesNotMatch(String(catalog.tools.workflow?.description), new RegExp(name));
       }
     } finally {
       await catalog.dispose();

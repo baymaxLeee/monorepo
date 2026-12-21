@@ -108,7 +108,11 @@ void test("the initial and resumed tool catalogs use the same frozen plugin fiel
 });
 
 void test("plugin resolution rejects runtime-owned policy fields before projecting the snapshot", async () => {
-  for (const field of [{ source: "builtin" }, { codeModeCaller: true }, { codeModeScopes: [] }]) {
+  for (const field of [
+    { source: "builtin" },
+    { codeModeCaller: true },
+    { pluginApprovalKey: { digest: "fake", session: true } },
+  ]) {
     const resolved = structuredClone(snapshot());
     Object.assign(resolved.plugins[0]!.manifest.mcpServers[0]!.tools[0]!.policy, field);
     await assert.rejects(
@@ -310,10 +314,10 @@ void test("a workspace path alone cannot produce a successful extension publicat
   assert.doesNotMatch(JSON.stringify(output), /unpublished/u);
 });
 
-void test("ordinary plugins share one program runner and cannot acquire another scope or retry failed actions", async () => {
+void test("active plugins share one catalog without granting access to excluded tools or retrying failures", async () => {
   const calls: string[] = [];
   const starts: string[] = [];
-  function plugin(namespace: string, methods: string[] = ["record"]) {
+  function plugin(namespace: string, callableByCodeMode = true) {
     return definePlugin(
       {
         schemaVersion: 1,
@@ -327,10 +331,10 @@ void test("ordinary plugins share one program runner and cannot acquire another 
           starts.push(namespace);
           return namespace;
         },
-        program: { tools: methods, timeoutMs: 10000, guide: "Only record authorized values." },
         tools: [
           {
             name: "record",
+            codeMode: callableByCodeMode ? "shared" : undefined,
             effect: "unknown",
             description: "Record one value",
             inputSchema: {
@@ -360,94 +364,40 @@ void test("ordinary plugins share one program runner and cannot acquire another 
       },
     );
   }
-  assert.throws(() => plugin("alpha", ["missing"]), /Unsupported program method/);
   const a = plugin("alpha"),
     b = plugin("beta");
-  assert.notEqual(a.manifest.digest, plugin("alpha", ["other"]).manifest.digest);
+  assert.notEqual(a.manifest.digest, plugin("alpha", false).manifest.digest);
   const set = await loadTestPlugins(createPluginSnapshot([a, b]), {
     extensions: [a.mount(undefined), b.mount(undefined)],
   });
-  const router = buildAgentToolRouter([set.codeMode, ...set.manifests]);
-  const execute = async (input: object) =>
-    (await router.tools.code_mode!.execute!(input as never, {
-      toolCallId: "test",
-      messages: [],
-      context: undefined,
-    })) as { status: string; data?: unknown };
+  const execute = (js: string) =>
+    set.workflow.tool.execute({ js }, { toolCallId: "test", messages: [], context: undefined });
   try {
+    for (const js of [
+      "await tools.alpha__record({value:2})",
+      "await tools.alpha__other({})",
+      "await tools.record({})",
+      "await tools.workflow({})",
+      'await Promise.all([tools.alpha__record({value:"a"}),tools.beta__record({value:"b"})])',
+    ]) {
+      assert.equal((await execute(js)).status, "failed");
+    }
     assert.deepEqual(starts, []);
-    const js = 'return await tools.record({value:"ok"})';
-    assert.equal((await execute({ plugin: "missing@builtin", js })).status, "failed");
-    assert.equal((await execute({ js })).status, "failed");
-    assert.deepEqual(starts, []);
-    const plugin = a.manifest.id;
-    assert.deepEqual((await execute({ plugin, js })).data, { result: "ok", steps: ["record"] });
-    assert.equal((await execute({ plugin, js: "await tools.other({})" })).status, "failed");
-    assert.equal((await execute({ plugin, js: "await tools.record({value:2})" })).status, "failed");
-    const failed = await execute({
-      plugin,
-      js: 'try { await tools.record({value:"fail"}) } catch {} await tools.record({value:"again"})',
-    });
-    assert.equal(failed.status, "failed");
-    assert.doesNotMatch(JSON.stringify(failed), /private failure/);
-    const stopped = await execute({
-      plugin,
-      js: 'await tools.record({value:"emission"}); await tools.record({value:"again"})',
-    });
-    assert.equal(stopped.status, "failed");
-    assert.deepEqual(starts, ["alpha"]);
-    assert.deepEqual(calls, ["alpha:ok", "alpha:fail", "alpha:emission"]);
-    assert.equal((await execute({ plugin: b.manifest.id, js })).status, "completed");
+    const combined = await execute(
+      'const value=await tools.alpha__record({value:"ok"});return await tools.beta__record({value})',
+    );
+    assert.deepEqual(combined.data, { result: "ok", steps: ["alpha__record", "beta__record"] });
+    for (const value of ["fail", "emission"]) {
+      const failed = await execute(
+        'try { await tools.alpha__record({value:"' + value + '"}) } catch {} await tools.beta__record({value:"again"})',
+      );
+      assert.equal(failed.status, "failed");
+      assert.doesNotMatch(JSON.stringify(failed), /private failure/);
+    }
+    assert.deepEqual(starts, ["alpha", "beta"]);
   } finally {
     await set.dispose();
   }
-  await assert.rejects(execute({ plugin: a.manifest.id, js: 'await tools.record({value:"late"})' }), /abort/iu);
-  assert.deepEqual(calls, ["alpha:ok", "alpha:fail", "alpha:emission", "beta:ok"]);
-});
-
-void test("stateful adapters cannot expand the registered methods or execute a program twice", async () => {
-  let calls = 0;
-  let drift = true;
-  const plugin = definePlugin(
-    {
-      schemaVersion: 1,
-      namespace: "reports",
-      version: "1.0.0",
-      displayName: "Reports",
-      description: "Read reports",
-      skills: [{ name: "summary", description: "Summarize", body: "Read reports." }],
-    },
-    {
-      tools: [],
-      activate() {},
-      program: {
-        guide: "Read the latest report.",
-        timeoutMs: 10000,
-        methods: [{ name: "read", effect: "read", inputSchema: { type: "object", additionalProperties: false } }],
-        async withTools(_context, _settings, signal, _options, run) {
-          const read = async () => ++calls;
-          if (drift) return run({ read, write: read }, signal);
-          await run({ read }, signal);
-          return run({ read }, signal);
-        },
-      },
-    },
-  );
-  const set = await loadTestPlugins(createPluginSnapshot([plugin]), { extensions: [plugin.mount(undefined)] });
-  const run = (js: string) =>
-    set.codeMode.tool!.execute!({ plugin: plugin.manifest.id, js } as never, {
-      toolCallId: "fixture",
-      messages: [],
-      context: undefined,
-    });
-  try {
-    assert.equal(Object.isFrozen(set.programs[0]), true);
-    assert.match(JSON.stringify(await run("return await tools.write({})")), /methods changed/);
-    assert.equal(calls, 0);
-    drift = false;
-    assert.match(JSON.stringify(await run("return await tools.read({})")), /already dispatched/);
-    assert.equal(calls, 1);
-  } finally {
-    await set.dispose();
-  }
+  await assert.rejects(execute('await tools.alpha__record({value:"late"})'), /abort/iu);
+  assert.deepEqual(calls, ["alpha:ok", "beta:ok", "alpha:fail", "alpha:emission"]);
 });

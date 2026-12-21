@@ -6,34 +6,18 @@ import {
   type WebSearchInput,
   type WebSearchOutput,
 } from "@repo/platform-client/contracts";
-import {
-  defineAgentTool,
-  transformToolPreservingCaller,
-  toolCompleted,
-  toolFailed,
-  type ToolIssue,
-} from "@repo/runtime-core";
-import { tool, type ToolSet } from "ai";
+import { defineAgentTool, toolCompleted, toolFailed, type ToolIssue } from "@repo/runtime-core";
+import { tool } from "ai";
 import { createGuardedFetch, GuardedFetchErrorCode, isGuardedFetchError } from "guarded-fetch";
+
+import workflow from "../tools/workflow.js";
+
 export {
   webSearchInputSchema,
   webSearchOutputSchema,
   type WebSearchInput,
   type WebSearchOutput,
 } from "@repo/platform-client/contracts";
-export const CODE_MODE_WEB_BATCH_EXAMPLE = `const searches = await Promise.all([
-  tools.web_search({ query: "first focused query", max_results: 5 }),
-  tools.web_search({ query: "second focused query", max_results: 5 }),
-]);
-const urls = [...new Set(searches.flatMap(result =>
-  result.status === "completed" ? result.data.results.map(item => item.url) : []
-))].slice(0, 8);
-const pages = await Promise.all(urls.map(url => tools.web_fetch({ url })));
-return pages.flatMap(result =>
-  result.status === "completed" && result.data.type === "document"
-    ? [{ url: result.data.finalUrl, title: result.data.title, excerpt: result.data.content.slice(0, 500) }]
-    : []
-);`;
 
 type WebFetchError = { type: "error"; errorCode: string; message: string; statusCode?: number };
 
@@ -70,8 +54,7 @@ export function createWebSearchManifest(
   return defineAgentTool(
     "web_search",
     tool({
-      description:
-        "Run one focused public-web query and return titled sources with URLs. Use directly for one query. For two or more independent queries or programmatic aggregation, use code_mode.",
+      description: `Run one focused public-web query and return titled sources with URLs. Use directly for one query. For two or more independent queries or programmatic aggregation, use ${workflow.name}.`,
       inputSchema: webSearchInputSchema,
       outputSchema: webSearchOutputSchema,
       execute: search,
@@ -99,19 +82,12 @@ export function createWebFetchManifest(resources: AsyncDisposableStack) {
     // Use the SDK's maximum timer delay (~24.9 days) so ordinary requests run until the caller cancels.
     timeout: 2_147_483_647,
   });
-  const described = transformToolPreservingCaller(
-    base,
-    (definition) =>
-      ({
-        ...definition,
-        description:
-          "Read one known public URL and return its main content as Markdown or text. Use web_search to discover sources and code_mode for multi-page aggregation.",
-      }) as ToolSet[string],
-  );
+  if (base.type === "provider") throw new Error("Web Fetch requires a locally executable SDK tool.");
   return defineAgentTool(
     "web_fetch",
     {
-      ...described,
+      ...base,
+      description: `Read one known public URL and return its main content as Markdown or text. Use web_search to discover sources and ${workflow.name} for multi-page aggregation.`,
       execute: async (input, options) => {
         const result = await base.execute(input, options);
         options.abortSignal?.throwIfAborted();

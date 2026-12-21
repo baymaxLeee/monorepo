@@ -8,7 +8,7 @@ import {
   type GenerateImagesInput,
   type GenerateVideoInput,
   type GeneratedMediaOutput,
-} from "@repo/agent-product";
+} from "@repo/agent-plugins/media";
 import { downloadMedia } from "@repo/platform-client/media-download";
 import type { RemoteMediaResult, RemoteMediaReference, remoteFileSchema } from "@repo/platform-client/tools";
 import type { z } from "zod";

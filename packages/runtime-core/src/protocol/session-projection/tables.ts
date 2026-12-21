@@ -125,6 +125,8 @@ export interface ContentPartRow extends Introduced {
 export interface CallRow extends Introduced, Ended {
   readonly callId: string;
   readonly owner: CallOwner;
+  /** The first child binds this batch to its private recovery cursor. */
+  readonly program?: { readonly interruptionId: string; readonly cursorDigest?: string };
   readonly capability: Capability;
   readonly input?: JsonValue;
   readonly inputRef?: ValueReference;

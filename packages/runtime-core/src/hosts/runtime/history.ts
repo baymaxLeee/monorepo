@@ -129,7 +129,8 @@ export function importedSessionHistory(view: SessionView, sourceId: string, opti
       if (append(entry.delivery.deliveryId, "user", parts)) return history;
     } else {
       const parts = entry.parts.flatMap((part): ImportedPart[] => {
-        if (part.type === "call") return part.call.status === "settled" ? [importCall(part.call, options)] : [];
+        if (part.type === "call")
+          return !part.call.program && part.call.status === "settled" ? [importCall(part.call, options)] : [];
         if (part.type === "publication") return options ? [part.file] : [];
         if (part.type === "supplement")
           return [steering(visibleDeliveryId(part.delivery), part.delivery.parts ?? [], options)];

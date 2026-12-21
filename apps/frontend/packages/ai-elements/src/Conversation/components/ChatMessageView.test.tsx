@@ -952,7 +952,7 @@ test("native tool title and preliminary output remain visibly in progress", asyn
   expect(screen.getByRole("button", { name: /读取证据\s*已完成/ })).toBeTruthy();
 });
 
-test.each(["code_mode", "desktop__sequence"])("shows live progress for %s even when collapsed", async (toolName) => {
+test.each(["workflow", "desktop__sequence"])("shows live progress for %s even when collapsed", async (toolName) => {
   const part: DynamicToolUIPart = {
     ...running,
     toolName,

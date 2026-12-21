@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { codeModeRenderers } from "../src/core/tools/renderers/code-mode.ts";
 import { readRenderers } from "../src/core/tools/renderers/read.ts";
+import { workflowRenderers } from "../src/core/tools/renderers/workflow.ts";
 import { writeRenderers } from "../src/core/tools/renderers/write.ts";
 import { ToolExecutionComponent } from "../src/modes/interactive/components/tool-execution.ts";
 import { CodeHighlighter, colorEnabled, highlightCode, setTheme } from "../src/modes/interactive/theme/theme.ts";
@@ -32,7 +32,7 @@ describe("CodeHighlighter", () => {
 
   it("codemode highlights the script once across progress, expanding and completion", () => {
     const highlight = vi.spyOn(syntaxHighlight, "highlight");
-    const row = new ToolExecutionComponent("code_mode", { js: "await tools.read({});" }, codeModeRenderers, tui, "/");
+    const row = new ToolExecutionComponent("workflow", { js: "await tools.read({});" }, workflowRenderers, tui, "/");
     row.setArgsComplete();
 
     row.updateResult({ text: "", isError: false }, true);

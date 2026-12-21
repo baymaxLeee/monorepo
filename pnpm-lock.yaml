@@ -184,9 +184,6 @@ catalogs:
     '@agent-browser/sandbox':
       specifier: 0.45.1
       version: 0.45.1
-    '@ai-sdk/code-mode':
-      specifier: 2.0.4
-      version: 2.0.4
     '@ai-sdk/mcp':
       specifier: 2.0.114
       version: 2.0.114
@@ -403,6 +400,9 @@ catalogs:
     remend:
       specifier: 1.4.0
       version: 1.4.0
+    run:
+      specifier: 2.1.12
+      version: 2.1.12
     shadcn:
       specifier: ^4.23.1
       version: 4.23.1
@@ -1663,6 +1663,9 @@ importers:
       '@ai-sdk/provider-utils':
         specifier: 'catalog:'
         version: 5.0.91(zod@4.6.5)
+      '@repo/platform-client':
+        specifier: workspace:*
+        version: link:../platform-client
       '@repo/runtime-core':
         specifier: workspace:*
         version: link:../runtime-core
@@ -1759,9 +1762,6 @@ importers:
 
   packages/runtime-core:
     dependencies:
-      '@ai-sdk/code-mode':
-        specifier: 'catalog:'
-        version: 2.0.4(ai@7.1.4(zod@4.6.5))(typescript@7.0.2)
       '@ai-sdk/openai':
         specifier: 'catalog:'
         version: 4.0.133(zod@4.6.5)
@@ -1777,6 +1777,9 @@ importers:
       ai:
         specifier: ^7.1.4
         version: 7.1.4(zod@4.6.5)
+      run:
+        specifier: 'catalog:'
+        version: 2.1.12(typescript@7.0.2)
       zod:
         specifier: ^4.6.5
         version: 4.6.5
@@ -1900,12 +1903,6 @@ packages:
     peerDependenciesMeta:
       '@vercel/sandbox':
         optional: true
-
-  '@ai-sdk/code-mode@2.0.4':
-    resolution: {integrity: sha512-IIGKgxfLIZeRRdaDrZlp9PNYufPlO52Ux5ZArFN6q/NVyP9pcBMGgnliJhNUEh9rXHpkas9b3qXegEB+nJ+/Ag==}
-    engines: {node: '>=22.13.0'}
-    peerDependencies:
-      ai: ^7.1.4
 
   '@ai-sdk/gateway@4.0.166':
     resolution: {integrity: sha512-lZ3TjNFGISZNg3EkoV9N3AhL/zFu9nhu0Q+sivjY6HXsFxE6z0tm8nyicr02l20F0WGQDe0w7Dn/UA9Fhl2TrQ==}
@@ -9104,8 +9101,8 @@ packages:
   run-parallel@1.2.0:
     resolution: {integrity: sha512-5l4VyZR86LZ/lDxZTR6jqL8AFE2S0IFLMP26AbjsLVADxHdhB/c0GUsH+y39UfCi3dzz8OlQuPmnaJOMoDHQBA==}
 
-  run@2.1.10:
-    resolution: {integrity: sha512-hNPVUA5r1Baqj4WaGcYlsXZoiD8Ir7O0HjITOdOBBDqf2rHnaPJheUrniPhWIuya/hEL3rmqItXoUnuS6hljPA==}
+  run@2.1.12:
+    resolution: {integrity: sha512-spgGd6SFZszj1MdlF5uwHVcdGnmPwyD2MRL7TaAbZe32wIfTVsqbnc7P9uIF9TMInkTQK6qZF/68sbKMET2jSg==}
     engines: {node: '>=20.19.0'}
     peerDependencies:
       typescript: '>=5.1.6 <7'
@@ -10155,13 +10152,6 @@ snapshots:
     optional: true
 
   '@agent-browser/sandbox@0.45.1': {}
-
-  '@ai-sdk/code-mode@2.0.4(ai@7.1.4(zod@4.6.5))(typescript@7.0.2)':
-    dependencies:
-      ai: 7.1.4(zod@4.6.5)
-      run: 2.1.10(typescript@7.0.2)
-    transitivePeerDependencies:
-      - typescript
 
   '@ai-sdk/gateway@4.0.166(zod@4.6.5)':
     dependencies:
@@ -17837,7 +17827,7 @@ snapshots:
     dependencies:
       queue-microtask: 1.2.3
 
-  run@2.1.10(typescript@7.0.2):
+  run@2.1.12(typescript@7.0.2):
     optionalDependencies:
       typescript: 7.0.2
 

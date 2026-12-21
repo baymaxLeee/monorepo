@@ -5,7 +5,15 @@ import type { CommitLine, ErrorInfo, Fact, StoredLine } from "../../protocol/ses
 /** LISTEN/EventTarget is a latency hint; a bounded rescan recovers its final lost wake without a later commit. */
 export const RUNTIME_SESSION_COMMIT_RESCAN_MS = 15_000;
 
+/** Replaceable, private recovery state. Only its digest enters the event stream. */
+export interface ProgramCursor {
+  readonly callId: string;
+  readonly signingKey: string;
+  readonly continuation: string;
+}
+
 export interface RuntimeSessionCommit {
+  readonly programCursor?: ProgramCursor;
   /** Stable across retries of this logical write. */
   readonly commitId: string;
   /** Canonical digest of `line`. A stale writer recomputes on the latest position. Reusing an id with different content at the current position fails. */
@@ -199,6 +207,7 @@ export interface RuntimeSessionJournal<TView = unknown> {
 export interface RuntimeSessionStore<TView = unknown> extends RuntimeSessionJournal<TView> {
   /** Required by production Cloud/Desktop stores. Minimal in-memory lifecycle
    * stores used outside physical execution may omit this capability. */
+  loadProgramCursor?(sessionId: string, callId: string): Promise<ProgramCursor | undefined>;
   readonly dispatchHostOperation?: RuntimeHostOperationStore["dispatchHostOperation"];
   readonly settleHostOperation?: RuntimeHostOperationStore["settleHostOperation"];
   readonly loadHostOperation?: RuntimeHostOperationStore["loadHostOperation"];

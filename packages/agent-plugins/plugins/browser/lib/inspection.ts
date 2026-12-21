@@ -52,7 +52,6 @@ async function pageLanguage(ctx: BrowserToolContext, input: Record<string, unkno
 /** Keep the full inventory, but project the hundreds of computed properties before crossing the program bridge. */
 export const inspectView = {
   name: "inspect_view",
-  core: true,
   effect: "read" as const,
   description:
     "Inspect language, static text and fresh refs. Set measure:true for boxes and layout CSS across all refs.",

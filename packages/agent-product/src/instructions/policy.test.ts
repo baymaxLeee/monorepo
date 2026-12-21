@@ -73,7 +73,7 @@ test("multi-step turns receive user update instructions", () => {
   assert.match(instructions, /final response self-contained/i);
   assert.match(instructions, /links to the files and evidence.*progress updates/i);
   assert.doesNotMatch(instructions, /For inspections|screenshot link directly after/i);
-  assert.doesNotMatch(instructions, /web_search|code_mode/i);
+  assert.doesNotMatch(instructions, /web_search|workflow/i);
 });
 
 test("root and child roles replace one stable multi-agent section", () => {

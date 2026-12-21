@@ -1,9 +1,10 @@
 import { createPluginSnapshot, toPersistedTurnPluginSnapshot, validateResolvedSnapshot } from "@repo/agent-plugins";
+import { localCatalog } from "@repo/agent-product/local";
 import { assertBrowserContract, loadTestPlugins } from "@repo/agent-product/testing";
 import { expect, it, vi } from "vitest";
 
 import { LocalBrowserSandbox } from "../src/runtime/browser";
-import { localCatalog, defaultLocalPlugins, resolveLocalPlugins } from "../src/runtime/local-plugins";
+import { defaultLocalPlugins, resolveLocalPlugins } from "../src/runtime/local-plugins";
 import { sessionCommand } from "../src/session-commands";
 
 const signal = new AbortController().signal;
@@ -29,27 +30,32 @@ it("registers browser tools and the inspection skill offline, without reading us
     await assertBrowserContract(snapshot, { signal, extensions });
     const set = await loadTestPlugins(snapshot, { signal, extensions });
     try {
-      expect(set.manifests).toHaveLength(90);
-      expect(set.programs.map((p) => p.pluginId)).toEqual(["browser@builtin", "desktop@builtin"]);
-      expect(set.codeMode.policy.codeModeScopes).toHaveLength(2);
+      const visible = set.manifests.filter((m) => m.exposure !== "code-mode-only").map((m) => m.name);
+      const discovery = ["load_plugin", "load_skill"];
+      if (extensions.some(({ inventory }) => inventory.skills.some((skill) => skill.resources.length > 0))) {
+        discovery.push("read_skill_file");
+      }
+      expect(visible.sort()).toEqual([...discovery, ...extensions.flatMap((entry) => entry.toolNames)].sort());
+      expect(set.manifests.filter((m) => m.policy.callableByCodeMode).map((m) => m.name)).toEqual(
+        expect.arrayContaining(["browser__locate", "desktop__status"]),
+      );
       const runProgram = async (input: object) =>
-        set.codeMode.tool!.execute!(input as never, { toolCallId: "desktop", context: undefined, messages: [] });
-      const plugin = "desktop@builtin";
-      await expect(runProgram({ plugin, js: 'return "ready"' })).resolves.toMatchObject({
+        set.workflow.tool!.execute!(input as never, { toolCallId: "desktop", context: undefined, messages: [] });
+      await expect(runProgram({ js: 'return "ready"' })).resolves.toMatchObject({
         status: "completed",
         data: { result: "ready", steps: [] },
       });
-      await expect(runProgram({ plugin, js: "return 1", options: { demonstrate: true } })).resolves.toMatchObject({
+      await expect(runProgram({ js: "return 1", options: { demonstrate: true } })).resolves.toMatchObject({
         status: "failed",
       });
       for (const js of [
-        "await tools.clipboard_get()",
-        "await tools.screenshot()",
-        "await tools.click({})",
-        "await tools.inspect_view()",
-        "await tools.sequence({buttons:[]})",
+        "await tools.desktop__clipboard_get()",
+        "await tools.desktop__screenshot()",
+        "await tools.desktop__click({})",
+        "await tools.desktop__inspect_view()",
+        "await tools.desktop__sequence({buttons:[]})",
       ])
-        await expect(runProgram({ plugin, js })).resolves.toMatchObject({ status: "failed" });
+        await expect(runProgram({ js })).resolves.toMatchObject({ status: "failed" });
       const mac = set.manifests.filter((tool) => tool.name.startsWith("desktop__"));
       expect(mac).toHaveLength(45);
       expect(mac.find((m) => m.name === "desktop__sequence")?.policy.pluginApprovalKey?.session).toBe(false);
@@ -77,7 +83,7 @@ it("registers browser tools and the inspection skill offline, without reading us
       );
       expect(skill).toContain("ask_user");
       expect(skill).toContain("browser__snapshot");
-      expect(skill).toContain("code_mode");
+      expect(skill).toContain("workflow");
       expect(start).not.toHaveBeenCalled();
     } finally {
       await set.dispose();

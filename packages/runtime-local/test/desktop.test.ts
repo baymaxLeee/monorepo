@@ -3,11 +3,12 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { browser, desktop } from "@repo/agent-product/local";
 import { loadTestPlugins } from "@repo/agent-product/testing";
 import { expect, it } from "vitest";
 
 import { MacDesktopHost } from "../src/runtime/desktop";
-import { browser, defaultLocalPlugins, desktop } from "../src/runtime/local-plugins";
+import { defaultLocalPlugins } from "../src/runtime/local-plugins";
 
 it.runIf(process.platform === "darwin")(
   "uses the bundled Mac binary and helper, and checks privacy permissions before any app access",
@@ -73,11 +74,13 @@ it.runIf(process.platform === "darwin")(
         screenRecording: expect.any(String),
       });
       expect(status).not.toHaveProperty("state_root");
-      const program = await plugins.codeMode.tool!.execute!(
-        { plugin: "desktop@builtin", js: "return await tools.status()" } as never,
-        { toolCallId: randomUUID(), messages: [], context: undefined, abortSignal: lifetime.signal },
-      );
-      expect(program).toMatchObject({ status: "completed", data: { steps: ["status"], result: status } });
+      const program = await plugins.workflow.tool!.execute!({ js: "return await tools.desktop__status()" } as never, {
+        toolCallId: randomUUID(),
+        messages: [],
+        context: undefined,
+        abortSignal: lifetime.signal,
+      });
+      expect(program).toMatchObject({ status: "completed", data: { steps: ["desktop__status"], result: status } });
       expect(JSON.stringify(program)).not.toContain("state_root");
       if (status.accessibility !== "granted") {
         await call("snapshot", { app: "Calculator" }, true);

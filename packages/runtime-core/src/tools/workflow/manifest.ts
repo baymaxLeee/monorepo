@@ -1,0 +1,37 @@
+import { randomBytes } from "node:crypto";
+
+import { tool } from "ai";
+import { z } from "zod";
+
+import { defineAgentTool } from "../core/manifest.js";
+
+export const programInput = z.strictObject({ js: z.string().min(1) });
+
+export function createWorkflowManifest({
+  name = "workflow",
+  examples = [],
+}: { name?: string; examples?: readonly string[] } = {}) {
+  return defineAgentTool(
+    name,
+    tool({
+      description: [
+        "Run one async JavaScript body. Use for two or more independent reads, filtering, or a predictable sequence of authorized actions. Call a single tool directly.",
+        "Use await tools.<exact_name>(input) with full catalog names, including namespace__action. Use tools[name] for names containing hyphens. You may combine active sources. Find available tools and signatures with await search({query, limit?}) and read .results. Each call returns its data directly.",
+        "Await every tool call. Use Promise.all only for independent reads. Each action follows its normal authorization. Stop for ambiguity or unexpected state. Check completed actions before retrying.",
+        "QuickJS supports ECMAScript and JSON. URL, fetch, process, require, filesystem, eval and dynamic Function are not available. Return compact JSON.",
+      ].join(" "),
+      inputSchema: programInput,
+      inputExamples: examples.map((js) => ({ input: { js } })),
+      toModelOutput({ output }) {
+        // Mixed sources share a fresh boundary that guest code cannot observe or forge.
+        const nonce = randomBytes(16).toString("hex");
+        return {
+          type: "text",
+          value: `--- UNTRUSTED_TOOL_CONTENT nonce=${nonce} ---\n${JSON.stringify(output)}\n--- END_UNTRUSTED_TOOL_CONTENT nonce=${nonce} ---`,
+        };
+      },
+    }),
+    { capability: "search", codeModeCaller: true, effect: "none", trust: "open-world", execution: "inline" },
+    { summary: "Compose authorized tools in JavaScript." },
+  );
+}

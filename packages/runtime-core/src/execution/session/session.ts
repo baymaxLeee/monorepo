@@ -12,6 +12,7 @@ import {
   RuntimeSessionPositionConflictError,
   type AppendCommitResult,
   type RuntimeSessionCommit,
+  type ProgramCursor,
   type RuntimeSessionJournal,
   type RuntimeSessionRead,
   type RuntimeSessionStore,
@@ -26,6 +27,7 @@ import type { DeliveryAdmittedData } from "../../protocol/session-events/familie
 import type { SessionView } from "../../protocol/session-projection/tables.js";
 
 export interface RuntimeSessionTransitionInput {
+  readonly programCursor?: ProgramCursor;
   /** Stable command identity. Retrying the same command must reuse this id. */
   readonly commitId: string;
   /** Stable event time for this logical command. */
@@ -198,6 +200,11 @@ export class StoredRuntimeSession extends RuntimeSession {
     super(sessionId, store);
   }
 
+  loadProgramCursor(callId: string) {
+    if (!this.store.loadProgramCursor) throw new Error("Missing program checkpoint store");
+    return this.store.loadProgramCursor(this.sessionId, callId);
+  }
+
   get operationStore(): RuntimeHostOperationStore {
     const { dispatchHostOperation, settleHostOperation, loadHostOperation } = this.store;
     if (!dispatchHostOperation || !settleHostOperation || !loadHostOperation) {
@@ -246,7 +253,13 @@ export class StoredRuntimeSession extends RuntimeSession {
   ) {
     return this.serialized(() =>
       this.writeWithAttempt(input, decide, async (position, commit) => {
-        if (!mailbox) return this.store.appendForTurnAttempt(this.sessionId, position, commit, ownership);
+        if (!mailbox)
+          return this.store.appendForTurnAttempt(
+            this.sessionId,
+            position,
+            input.programCursor ? { ...commit, programCursor: input.programCursor } : commit,
+            ownership,
+          );
         if (mailbox.sessionId === this.sessionId) throw new Error("Cannot send upstream mail to self");
         const target = await this.store.load(mailbox.sessionId);
         const delivery = checkedCommit(target.view, mailbox.admit(target.view), input);
@@ -335,6 +348,10 @@ export class RuntimeTurnAttemptSession {
     private readonly session: StoredRuntimeSession,
     readonly ownership: RuntimeTurnAttemptOwnership,
   ) {}
+
+  loadProgramCursor(callId: string) {
+    return this.session.loadProgramCursor(callId);
+  }
 
   commitContextCheckpoint(record: Omit<RuntimeContextCheckpointRecord, "turnId" | "turnAttemptEpoch">) {
     return this.session.commitContextCheckpoint(

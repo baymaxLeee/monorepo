@@ -6,7 +6,7 @@ interface Entry {
   readonly native: boolean;
 }
 declare const resources: {
-  readonly shared: { readonly browser: Entry };
+  readonly shared: Readonly<Record<string, Entry>> & { readonly browser: Entry };
   readonly local: { readonly desktop: Entry };
   readonly cloud: Readonly<Record<string, Entry>>;
 };

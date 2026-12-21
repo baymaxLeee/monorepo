@@ -46,7 +46,9 @@ export interface ToolRuntime {
   invokeJournal?(
     input: unknown,
     signal: AbortSignal | undefined,
-  ): Promise<{ readonly output: unknown; readonly modelOutput: RuntimeCallExecutionSettlement["modelOutput"] }>;
+  ): Promise<
+    { readonly output: unknown; readonly modelOutput: RuntimeCallExecutionSettlement["modelOutput"] } | undefined
+  >;
 }
 
 export interface ToolPlan {

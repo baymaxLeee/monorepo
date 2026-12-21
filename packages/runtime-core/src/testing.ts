@@ -1,3 +1,4 @@
+export { testWorkflow } from "./tools/workflow/testing.js";
 /** Fixtures and low-level operations used only by host conformance tests. */
 export { MODEL_STREAM_RETRIES } from "./execution/model-port/call/retry.js";
 export { estimateModelContextTokens } from "./context/active-context.js";

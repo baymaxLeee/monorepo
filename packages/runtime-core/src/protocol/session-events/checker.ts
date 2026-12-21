@@ -1,6 +1,6 @@
 import { canonicalDigest } from "../canonical.js";
 import { projectionDraft, emptySessionView } from "../session-projection/fold.js";
-import { activeTurn, responderInAudience, waiting } from "../session-projection/selectors.js";
+import { activeTurn, callModelRun, responderInAudience, waiting } from "../session-projection/selectors.js";
 import type { InteractionRow, SessionView } from "../session-projection/tables.js";
 import {
   type Family as TreeFamily,
@@ -537,7 +537,7 @@ export function createStreamChecker(
           fact.data.plan.inputDigest !== call.inputDigest ||
           fact.data.plan.tool.name !== call.capability.name ||
           fact.data.plan.tool.catalogRevision !== call.catalogRevision ||
-          fact.data.plan.modelRunId !== ("modelRunId" in call.owner ? call.owner.modelRunId : null) ||
+          fact.data.plan.modelRunId !== (callModelRun(view, call) ?? null) ||
           fact.data.plan.policyRevision !== fact.data.policyRevision ||
           fact.data.plan.actionDigest !== fact.data.actionDigest ||
           fact.data.plan.authorityDigest !== fact.data.authorityDigest ||

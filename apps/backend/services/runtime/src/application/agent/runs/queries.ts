@@ -1,4 +1,4 @@
-import type { SessionContextSnapshot } from "@repo/runtime-core";
+import { callModelRun, type SessionContextSnapshot } from "@repo/runtime-core";
 
 import { NotFoundError } from "../../errors.js";
 import type { Sessions } from "../../session-runtime.js";
@@ -86,8 +86,8 @@ export function createRunQueries(
       .filter((modelRun) => "turnId" in modelRun.owner && modelRun.owner.turnId === runId)
       .sort((left, right) => (left.ordinal ?? 0) - (right.ordinal ?? 0));
     const modelRunIds = new Set(modelRuns.map((modelRun) => modelRun.modelRunId));
-    const calls = Object.values(projection.view.calls).filter(
-      (call) => "modelRunId" in call.owner && modelRunIds.has(call.owner.modelRunId),
+    const calls = Object.values(projection.view.calls).filter((call) =>
+      modelRunIds.has(callModelRun(projection.view, call) ?? ""),
     );
     const usage = modelRuns.reduce(
       (total, modelRun) => ({
@@ -126,7 +126,7 @@ export function createRunQueries(
         contextSnapshot: null,
       })),
       toolCalls: calls.map((call) => {
-        const modelRun = "modelRunId" in call.owner ? projection.view.modelRuns[call.owner.modelRunId] : undefined;
+        const modelRun = projection.view.modelRuns[callModelRun(projection.view, call) ?? ""];
         return {
           id: call.callId,
           stepIndex: modelRun?.ordinal ?? null,

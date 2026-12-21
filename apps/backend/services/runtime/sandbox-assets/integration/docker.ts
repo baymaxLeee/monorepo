@@ -5,7 +5,7 @@ import { setTimeout } from "node:timers/promises";
 
 import { serve } from "@hono/node-server";
 import { createPluginSnapshot } from "@repo/agent-plugins";
-import { browser } from "@repo/agent-product";
+import { browser } from "@repo/agent-product/cloud";
 import { loadTestPlugins } from "@repo/agent-product/testing";
 import { TurnServices } from "@repo/runtime-core/testing";
 
@@ -638,10 +638,9 @@ test(
       });
       const call = async (name: string, input: Record<string, unknown> = {}) => {
         const tool =
-          name === "code_mode"
-            ? pluginSet.codeMode.tool
+          name === "workflow"
+            ? pluginSet.workflow.tool
             : pluginSet.manifests.find((item) => item.name === "browser__" + name)?.tool;
-        if (name === "code_mode") input = { plugin: "browser@builtin", ...input };
         assert.ok(tool?.execute);
         const result = (await tool.execute(input as never, {
           toolCallId: randomUUID(),
@@ -725,15 +724,20 @@ test(
           button.onclick = () => { button.textContent = "Count " + ++clicks; };
         })()`,
       });
-      const program = await call("code_mode", {
+      const program = await call("workflow", {
         js: `const selector = "button";
-          if ((await tools.get_count({selector})).count !== 1) return null;
-          await tools.click({selector});
-          const {text} = await tools.get_text({selector});
-          const {width} = await tools.get_box({selector});
+          if ((await tools.browser__get_count({selector})).count !== 1) return null;
+          await tools.browser__click({selector});
+          const {text} = await tools.browser__get_text({selector});
+          const {width} = await tools.browser__get_box({selector});
           return {text, visible: width > 0};`,
       });
-      assert.deepEqual(program.steps, ["get_count", "click", "get_text", "get_box"]);
+      assert.deepEqual(program.steps, [
+        "browser__get_count",
+        "browser__click",
+        "browser__get_text",
+        "browser__get_box",
+      ]);
       assert.deepEqual(program.result, { text: "Count 1", visible: true });
       await call("eval", {
         script: `(() => {

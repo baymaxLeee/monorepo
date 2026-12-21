@@ -1,11 +1,11 @@
 import { dirname, join } from "node:path";
 
 import type { ResolvedTurnPluginSnapshot } from "@repo/agent-plugins";
+import { localCatalog } from "@repo/agent-product/local";
 
 import { LocalBrowserSandbox } from "./browser";
 import { findUserChrome } from "./chrome";
 import { MacDesktopHost } from "./desktop";
-import { localCatalog } from "./local-plugins";
 import type { LocalSessionOptions } from "./session-manager";
 
 export function mountLocalPlugins(

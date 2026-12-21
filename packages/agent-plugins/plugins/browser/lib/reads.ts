@@ -80,7 +80,6 @@ export async function inspect(ctx: BrowserToolContext, selectors: string[], requ
 
 export const readElements = {
   name: "read_elements",
-  core: true,
   description: `Measure up to ${READ_BATCH_SIZE} unique elements in one read. Returns one entry per selector, null if absent or ambiguous.`,
   effect: "read" as const,
   inputSchema: {

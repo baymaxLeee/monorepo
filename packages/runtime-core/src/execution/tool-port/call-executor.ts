@@ -108,7 +108,7 @@ async function runJournalCall(
     return;
   }
   const terminal = await plan.invokeJournal!(signal);
-  if ((await options.loadView()).calls[callId]?.status === "settled") return;
+  if (!terminal || (await options.loadView()).calls[callId]?.status === "settled") return;
   const settlement = completedSettlement(callId, toolName, terminal.output, terminal.modelOutput);
   await execution.settleCallWithoutExecution({
     ...settlement,

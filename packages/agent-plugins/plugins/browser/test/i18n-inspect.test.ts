@@ -32,8 +32,8 @@ test("the inspection example preserves different dialog labels at the same URL a
       tree: "Delete scheduled task",
       refs: Object.fromEntries(names.map((name, i) => ["e" + (revision * 2 + i + 1), { role: "button", name }])),
     });
-    assert.partialDeepStrictEqual(await f.call("code_mode", { js }), {
-      steps: ["inspect_view"],
+    assert.partialDeepStrictEqual(await f.call("workflow", { js }), {
+      steps: ["browser__inspect_view"],
       result: { documentLang: "zh", buttons: names },
     });
   }
@@ -48,7 +48,7 @@ test("the language dropdown example runs through a re-render and waits for the l
   await using resources = f.resources;
   await f.call("open", target);
   const js = [...inspection.matchAll(/```js\n([\s\S]*?)\n```/gu)].find(([, body]) =>
-    body?.includes("tools.select("),
+    body?.includes("tools.browser__select("),
   )?.[1];
   assert.ok(js);
   f.languages.push("zh", "zh", null, "english", "en-CA");
@@ -56,9 +56,9 @@ test("the language dropdown example runs through a re-render and waits for the l
     { kind: "full", revision: 1, tree: "设置", refs: { e8: { role: "combobox", name: "语言" } } },
     { kind: "full", revision: 2, tree: "Settings", refs: { e23: { role: "button", name: "Close" } } },
   );
-  const output = await f.call("code_mode", { js });
+  const output = await f.call("workflow", { js });
   assert.partialDeepStrictEqual(output, {
-    steps: ["click", "inspect_view", "select", "inspect_view"],
+    steps: ["browser__click", "browser__inspect_view", "browser__select", "browser__inspect_view"],
     result: { lang: "en-CA", buttons: [{ selector: "@e23", name: "Close", box: { width: 10 } }] },
   });
   const actions = f.calls.filter((c) => ["agent_browser_click", "agent_browser_select"].includes(c.name));
@@ -69,7 +69,9 @@ test("the language dropdown example runs through a re-render and waits for the l
 
   for (const refs of [{}, { e8: { role: "combobox", name: "Language" }, e9: { role: "combobox", name: "Language" } }]) {
     f.snapshots.push({ kind: "full", revision: 3, tree: "Settings", refs });
-    assert.partialDeepStrictEqual(await f.call("code_mode", { js }), { steps: ["click", "inspect_view"] });
+    assert.partialDeepStrictEqual(await f.call("workflow", { js }), {
+      steps: ["browser__click", "browser__inspect_view"],
+    });
   }
   assert.equal(f.calls.filter((c) => c.name === "agent_browser_select").length, 1);
 });

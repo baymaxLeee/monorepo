@@ -6,11 +6,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { browser, desktop } from "@repo/agent-product/local";
 import { loadTestPlugins } from "@repo/agent-product/testing";
 import { expect, it } from "vitest";
 
 import { LocalBrowserSandbox } from "../src/runtime/browser";
-import { browser, desktop, defaultLocalPlugins } from "../src/runtime/local-plugins";
+import { defaultLocalPlugins } from "../src/runtime/local-plugins";
 
 it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrome.app"))(
   "uses the packaged browser and supervisor for an isolated web session",
@@ -194,10 +195,9 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
     const progress: unknown[] = [];
     async function call(name: string, input: Record<string, unknown> = {}, onProgress?: (message: string) => void) {
       const tool =
-        name === "code_mode"
-          ? plugins.codeMode.tool
+        name === "workflow"
+          ? plugins.workflow.tool
           : plugins.manifests.find((item) => item.name === "browser__" + name)?.tool;
-      if (name === "code_mode") input = { plugin: "browser@builtin", ...input };
       if (!tool?.execute) throw new Error(name);
       const options = {
         reportProgress: (value: unknown) => {
@@ -224,10 +224,10 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
       });
       await call("click", { selector: "button" });
       expect((await call("snapshot")).snapshot).toContain("Clicked");
-      const persistence = await call("code_mode", {
-        js: `const before = (await tools.get_html({selector:"button"})).html;
-          await tools.reload();
-          const after = (await tools.find({locator:"role",value:"button",name:"Open",action:"text"})).text;
+      const persistence = await call("workflow", {
+        js: `const before = (await tools.browser__get_html({selector:"button"})).html;
+          await tools.browser__reload();
+          const after = (await tools.browser__find({locator:"role",value:"button",name:"Open",action:"text"})).text;
           return {before, after};`,
       });
       expect(persistence.result).toEqual({ before: "Clicked", after: "Open" });
@@ -242,24 +242,31 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
       await call("upload", { selector: "input", files: ["fixture.txt"] });
       await expect(sandbox.uploadFiles(["/etc/hosts"], lifetime.signal)).rejects.toThrow();
       await call("open", { url: url + "program" });
-      const program = await call("code_mode", {
-        js: `if (!(await tools.snapshot({})).snapshot.includes("Search")) return false;
-          await tools.fill({selector:"#query",text:"Paris"});
-          await tools.select({selector:"#lang",values:["zh"]});
-          await tools.click({selector:"button",observe:true});
-          await tools.wait_for_text({text:"Paris-zh-1",timeoutMs:2000});
-          return (await tools.snapshot({interactive:false})).snapshot;`,
+      const program = await call("workflow", {
+        js: `if (!(await tools.browser__snapshot({})).snapshot.includes("Search")) return false;
+          await tools.browser__fill({selector:"#query",text:"Paris"});
+          await tools.browser__select({selector:"#lang",values:["zh"]});
+          await tools.browser__click({selector:"button",observe:true});
+          await tools.browser__wait_for_text({text:"Paris-zh-1",timeoutMs:2000});
+          return (await tools.browser__snapshot({interactive:false})).snapshot;`,
       });
-      expect(program.steps).toEqual(["snapshot", "fill", "select", "click", "wait_for_text", "snapshot"]);
+      expect(program.steps).toEqual([
+        "browser__snapshot",
+        "browser__fill",
+        "browser__select",
+        "browser__click",
+        "browser__wait_for_text",
+        "browser__snapshot",
+      ]);
       expect(program.result).toContain("Paris-zh-1");
       // A timed-out MCP subprocess used to leave a 25s wait in the browser daemon.
       // The next read must be usable immediately, with the original click still applied once.
       for (const [name, input] of [
         ["wait_for_text", { text: "not on this page", timeoutMs: 150 }],
         [
-          "code_mode",
+          "workflow",
           {
-            js: 'await tools.wait_for_selector({selector:"#missing",timeoutMs:150}); await tools.click({selector:"button"})',
+            js: 'await tools.browser__wait_for_selector({selector:"#missing",timeoutMs:150}); await tools.browser__click({selector:"button"})',
           },
         ],
       ] as const) {
@@ -268,28 +275,35 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
         expect((await call("snapshot", { interactive: false })).snapshot).toContain("Paris-zh-1");
         expect(performance.now() - start).toBeLessThan(2000);
       }
-      const inspection = await call("code_mode", {
-        js: `const {refs} = await tools.snapshot({});
+      const inspection = await call("workflow", {
+        js: `const {refs} = await tools.browser__snapshot({});
           const id = Object.keys(refs).find(id => refs[id].name === "Search");
           if (!id) return null;
           const selector = "@" + id;
-          const {width} = await tools.get_box({selector});
-          const {styles} = await tools.get_styles({selector});
+          const {width} = await tools.browser__get_box({selector});
+          const {styles} = await tools.browser__get_styles({selector});
           return {
             width, display: styles.display,
-            count: (await tools.get_count({selector:"button"})).count,
-            text: (await tools.get_text({selector})).text,
-            id: (await tools.get_attr({selector:"select",name:"id"})).value,
+            count: (await tools.browser__get_count({selector:"button"})).count,
+            text: (await tools.browser__get_text({selector})).text,
+            id: (await tools.browser__get_attr({selector:"select",name:"id"})).value,
           };`,
       });
-      expect(inspection.steps).toEqual(["snapshot", "get_box", "get_styles", "get_count", "get_text", "get_attr"]);
+      expect(inspection.steps).toEqual([
+        "browser__snapshot",
+        "browser__get_box",
+        "browser__get_styles",
+        "browser__get_count",
+        "browser__get_text",
+        "browser__get_attr",
+      ]);
       expect(inspection.result).toMatchObject({ count: 1, text: "Search", id: "lang", display: "inline-block" });
       expect((inspection.result as { width: number }).width).toBeGreaterThan(0);
       const editor = url + "editor";
       await call("open", { url: editor });
-      await call("code_mode", {
-        js: `await tools.fill({selector:"input:first-of-type",text:"draft-42"});
-        await tools.check({selector:"input[type=checkbox]"})`,
+      await call("workflow", {
+        js: `await tools.browser__fill({selector:"input:first-of-type",text:"draft-42"});
+        await tools.browser__check({selector:"input[type=checkbox]"})`,
       });
       await call("open", { url: url + "toggle" });
       const draft = await call("open", { url: editor });
@@ -298,63 +312,65 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
         observation: { snapshot: { tree: expect.stringContaining("draft-42") } },
       });
       const verified = await call(
-        "code_mode",
+        "workflow",
         {
-          js: `const [draft,notify] = await tools.read_elements({selectors:["input:first-of-type","input[type=checkbox]"],fields:["value","checked"]});
+          js: `const [draft,notify] = await tools.browser__read_elements({selectors:["input:first-of-type","input[type=checkbox]"],fields:["value","checked"]});
           if(draft?.value !== "draft-42" || !notify?.checked) return {draft,notify};
-          await tools.click({selector:"button"}); return await tools.wait_for_view({pending:["Saving"]})`,
+          await tools.browser__click({selector:"button"}); return await tools.browser__wait_for_view({pending:["Saving"]})`,
         },
         (message) => {
           if (message === "等待内容更新") saved.resolve();
         },
       );
       expect(verified.result).toMatchObject({ snapshot: expect.stringContaining("Save failed: conflict") });
-      expect(verified.steps).toEqual(["read_elements", "click", "wait_for_view"]);
+      expect(verified.steps).toEqual(["browser__read_elements", "browser__click", "browser__wait_for_view"]);
       expect(submissions).toBe(1);
       expect(await call("open", { url: url + "toggle" })).toMatchObject({ reusedTab: true });
-      const checks = await call("code_mode", {
-        js: `const visible = (await tools.is_visible({selector:"#flag"})).visible;
+      const checks = await call("workflow", {
+        js: `const visible = (await tools.browser__is_visible({selector:"#flag"})).visible;
           const states = [];
           for (let i=0; i<2; i++) {
-            await tools.click({selector:"label[for=flag]"});
-            states.push((await tools.is_checked({selector:"#flag"})).checked);
+            await tools.browser__click({selector:"label[for=flag]"});
+            states.push((await tools.browser__is_checked({selector:"#flag"})).checked);
           }
-          await tools.check({selector:"#flag"});
-          states.push((await tools.is_checked({selector:"#flag"})).checked);
-          await tools.uncheck({selector:"#flag"});
-          states.push((await tools.is_checked({selector:"#flag"})).checked);
+          await tools.browser__check({selector:"#flag"});
+          states.push((await tools.browser__is_checked({selector:"#flag"})).checked);
+          await tools.browser__uncheck({selector:"#flag"});
+          states.push((await tools.browser__is_checked({selector:"#flag"})).checked);
           return {visible, states};`,
       });
       expect(checks.result).toEqual({ visible: false, states: [true, false, true, false] });
       await call("open", { url: url + "diff" });
-      const diff = await call("code_mode", {
-        js: `const first=await tools.snapshot({full:true,interactive:false});
-        await tools.click({selector:"#edit"});
-        const next=await tools.snapshot({delta:true,interactive:false});
+      const diff = await call("workflow", {
+        js: `const first=await tools.browser__snapshot({full:true,interactive:false});
+        await tools.browser__click({selector:"#edit"});
+        const next=await tools.browser__snapshot({delta:true,interactive:false});
         return [first.revision===next.baseRevision,next.kind,next.snapshot,next.refs,next.treeChange.deleteCount];`,
       });
       expect(diff.result).toEqual([true, "delta", expect.stringContaining("Done"), {}, 1]);
       expect(JSON.stringify(diff.result)).not.toContain("Row");
       await call("open", { url: url + "replace" });
       await expect(
-        call("code_mode", { js: 'await tools.click(await tools.locate({role:"button",name:"Save"}))' }),
+        call("workflow", {
+          js: 'await tools.browser__click(await tools.browser__locate({role:"button",name:"Save"}))',
+        }),
       ).rejects.toThrow(/Multiple elements/);
-      const replaced = await call("code_mode", {
-        js: `await tools.click({selector:"#edit"});
-          const target = await tools.locate({role:"button",name:"Save",selector:"#form"});
-          await tools.click(target);
-          return (await tools.get_text({selector:"output"})).text;`,
+      const replaced = await call("workflow", {
+        js: `await tools.browser__click({selector:"#edit"});
+          const target = await tools.browser__locate({role:"button",name:"Save",selector:"#form"});
+          await tools.browser__click(target);
+          return (await tools.browser__get_text({selector:"output"})).text;`,
       });
       expect(replaced.result).toBe("Saved 1");
       await call("open", { url: url + "dialog" });
       progress.length = 0;
       const dialog = await call(
-        "code_mode",
+        "workflow",
         {
-          js: `await tools.click({selector:"#open"});
-          await tools.click({selector:"dialog[open] #confirm"});
-          const {text} = await tools.wait_for_change({selector:"#status",previous:"Idle",pending:["Saving"]});
-          await tools.wait_for_url({url:"**/dialog#done"});
+          js: `await tools.browser__click({selector:"#open"});
+          await tools.browser__click({selector:"dialog[open] #confirm"});
+          const {text} = await tools.browser__wait_for_change({selector:"#status",previous:"Idle",pending:["Saving"]});
+          await tools.browser__wait_for_url({url:"**/dialog#done"});
           return text;`,
         },
         (message) => gates[phases.indexOf(message)]?.resolve(),
@@ -362,18 +378,18 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
       expect(dialog.result).toBe("Saved 1");
       expect(progress).toEqual(
         expect.arrayContaining([
-          { progress: 1, message: "等待控件出现" },
-          { progress: 1, message: "等待控件启用" },
-          { progress: 1, message: "等待遮挡消失" },
-          { progress: 2, message: "等待内容更新" },
+          { message: "等待控件出现" },
+          { message: "等待控件启用" },
+          { message: "等待遮挡消失" },
+          { message: "等待内容更新" },
         ]),
       );
       expect(progress.filter((p) => (p as { message: string }).message === "等待遮挡消失")).toHaveLength(1);
       expect(JSON.stringify(progress)).not.toMatch(/#confirm|Saved|#open/u);
-      const changes = await call("code_mode", {
-        js: `const first = await tools.snapshot({full:true, interactive:false});
-          const next = await tools.snapshot({delta:true, interactive:false});
-          const measurements = await tools.read_elements({selectors:["#open","#status"],fields:["box","text","styles"]});
+      const changes = await call("workflow", {
+        js: `const first = await tools.browser__snapshot({full:true, interactive:false});
+          const next = await tools.browser__snapshot({delta:true, interactive:false});
+          const measurements = await tools.browser__read_elements({selectors:["#open","#status"],fields:["box","text","styles"]});
           return [first.snapshot.includes("Saved 1"),next.kind,next.refs, measurements];`,
       });
       expect(changes.result).toMatchObject([
@@ -386,11 +402,13 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
         ],
       ]);
       await expect(
-        call("code_mode", { js: 'await tools.click({selector:"#missing", timeoutMs:150})' }),
+        call("workflow", { js: 'await tools.browser__click({selector:"#missing", timeoutMs:150})' }),
       ).rejects.toThrow(/failed/i);
-      await expect(
-        call("code_mode", { js: 'await Promise.all([tools.get_title(),tools.get_text({selector:"#status"})])' }),
-      ).rejects.toThrow(/failed/i);
+      expect(
+        await call("workflow", {
+          js: 'return await Promise.all([tools.browser__get_title(),tools.browser__get_text({selector:"#status"})])',
+        }),
+      ).toMatchObject({ result: [expect.any(Object), { text: "Saved 1" }] });
       expect((await call("get_text", { selector: "#status" })).text).toBe("Saved 1");
       await call("open", { url: url + "preferences" });
       const load = plugins.manifests.find((item) => item.name === "load_skill")!.tool!;
@@ -403,19 +421,27 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
       const skill = (result as { data: { instructions: string } }).data.instructions;
       const js = /```js\n([\s\S]*?)\n```/u.exec(skill)?.[1];
       expect(js).toBeTruthy();
-      const switched = await call("code_mode", { js }, (message) => {
+      const switched = await call("workflow", { js }, (message) => {
         if (message === "等待内容更新") language.resolve();
       });
       expect(switches).toBe(1);
-      expect(switched.steps).toEqual(["locate", "click", "locate", "click", "locate", "click", "inspect_view"]);
+      expect(switched.steps).toEqual([
+        "browser__locate",
+        "browser__click",
+        "browser__locate",
+        "browser__click",
+        "browser__locate",
+        "browser__click",
+        "browser__inspect_view",
+      ]);
       expect(switched.result).toMatchObject({ lang: "ja-JP", headings: [{ name: "設定" }] });
       expect(JSON.stringify(switched.result)).not.toContain("Unrelated");
       await call("open", { url: url + "inspection" });
-      const audit = await call("code_mode", {
-        js: `const viewport=await tools.set_viewport({width:390,height:844});
-          const entry=await tools.inspect_view();
-          await tools.click({selector:entry.elements.find(el=>el.name==="English").selector});
-          const view=await tools.inspect_view({measure:true});
+      const audit = await call("workflow", {
+        js: `const viewport=await tools.browser__set_viewport({width:390,height:844});
+          const entry=await tools.browser__inspect_view();
+          await tools.browser__click({selector:entry.elements.find(el=>el.name==="English").selector});
+          const view=await tools.browser__inspect_view({measure:true});
           return {width:viewport.width,before:entry.lang,view};`,
       });
       expect(audit.result).toMatchObject({
@@ -457,14 +483,14 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
         ],
       });
       for (const accept of [false, true]) {
-        const opened = await call("code_mode", {
-          js: `await tools.click(await tools.locate({role:"button",name:"Remove installed plugin"}));
-            return await tools.dialog_status();`,
+        const opened = await call("workflow", {
+          js: `await tools.browser__click(await tools.browser__locate({role:"button",name:"Remove installed plugin"}));
+            return await tools.browser__dialog_status();`,
         });
         expect(opened.result).toEqual({ hasDialog: true, type: "confirm", message: "Remove QA?" });
-        const updated = await call("code_mode", {
-          js: `await tools.respond_dialog({message:"Remove QA?",accept:${accept}});
-            return (await tools.inspect_view()).snapshot;`,
+        const updated = await call("workflow", {
+          js: `await tools.browser__respond_dialog({message:"Remove QA?",accept:${accept}});
+            return (await tools.browser__inspect_view()).snapshot;`,
         });
         expect(updated.result).toContain(accept ? "Removed" : "Installed");
       }

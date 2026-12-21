@@ -1,5 +1,3 @@
-import { isDeepStrictEqual } from "node:util";
-
 import { executeTool, isExecutableTool, type ToolResultOutput } from "@ai-sdk/provider-utils";
 import type { ModelMessage, Tool, ToolExecutionOptions, ToolSet, UIMessageChunk } from "ai";
 
@@ -11,12 +9,12 @@ import type { SessionProgramScope } from "../execution/session/turn-step-types.j
 import type { HostTransitions } from "../harness/session-machine/host-transitions.js";
 import { callModelRun } from "../protocol/session-projection/selectors.js";
 import type { ModelCatalog } from "./core/loadout.js";
-import { toolMetadataForInput, toolPolicyFromMetadata } from "./core/manifest.js";
 import { isToolOutcome, outcomeFromEmission, toolRunning } from "./core/outcome.js";
 import type { AgentToolPolicy, RuntimeToolContext, RuntimeToolExecutionOptions } from "./core/types.js";
 import type { OperationRegistry } from "./executed-tool-calls.js";
 import type { ToolRuntime, ExecutionHost } from "./orchestrator.js";
 import type { ToolInvocation } from "./runtimes/invocation.js";
+import { programCall, programChildVisible } from "./workflow/harness.js";
 
 export interface ToolRegistryHostInput {
   readonly catalog: ModelCatalog;
@@ -70,34 +68,36 @@ export class ToolRegistryHost implements ExecutionHost {
         catalog: this.input.catalog.project(scope.view, scope.view.modelRuns[issuer]!.introducedAt),
       };
     const issued = await this.issued.catalog;
-    if (issued.digest !== call.catalogRevision || !issued.toolOrder.includes(call.capability.name)) {
+    const manifest = issued.manifests.find((item) => item.name === call.capability.name);
+    const parent = "callId" in call.owner ? scope.view.calls[call.owner.callId] : undefined;
+    const visible = call.program
+      ? await programChildVisible(scope.view, execution, call, parent, manifest, issued.manifests)
+      : issued.toolOrder.includes(call.capability.name);
+    if (issued.digest !== call.catalogRevision || !visible) {
       throw new Error("Call is outside its issuing tool catalog");
     }
-    const manifest = issued.manifests.find((item) => item.name === call.capability.name);
-    const definition = issued.tools[call.capability.name] as Tool<unknown, unknown, RuntimeToolContext> | undefined;
+    const definition = (call.program ? manifest?.tool : issued.tools[call.capability.name]) as
+      | Tool<unknown, unknown, RuntimeToolContext>
+      | undefined;
     if (!manifest?.tool || !definition) {
       throw new Error(`Call ${callId} targets unavailable tool ${call.capability.name}`);
     }
-    if (!definition.execute && call.executionOwner !== "client" && call.capability.name !== "request_permissions") {
+    if (
+      !manifest.policy.codeModeCaller &&
+      !definition.execute &&
+      call.executionOwner !== "client" &&
+      call.capability.name !== "request_permissions"
+    ) {
       throw new Error(`Runtime Call ${callId} targets non-executable tool ${call.capability.name}`);
     }
-    const policy = manifest.policy.codeModeCaller
-      ? toolPolicyFromMetadata(toolMetadataForInput(issued.tools[manifest.name], call.input))
-      : manifest.policy;
-    if (
-      !policy ||
-      (manifest.policy.codeModeCaller && !isDeepStrictEqual(policy, toolPolicyFromMetadata(call.capability.metadata)))
-    )
-      throw new Error("The program is outside its approved scope");
-    const messages = await this.input.messages(scope, issuer, issued.tools);
-    const journalNative = policy.source === "builtin" && policy.capability === "delegation";
+    const policy = manifest.policy;
+    const journalNative =
+      policy.source === "builtin" && (policy.capability === "delegation" || policy.codeModeCaller === true);
     const execute = async (
       value: unknown,
       signal?: AbortSignal,
       permit?: Parameters<NonNullable<ToolRuntime["invoke"]>>[1],
     ) => {
-      if (manifest.policy.codeModeCaller && !isDeepStrictEqual(value, call.input))
-        throw new Error("Program input changed");
       if (!isExecutableTool(definition)) throw new Error("Client Call requires an Interaction result");
       const reportProgress = (progress: unknown) => {
         if (signal?.aborted || scope.signal?.aborted) return;
@@ -108,8 +108,10 @@ export class ToolRegistryHost implements ExecutionHost {
           output: outcomeFromEmission(toolRunning(progress)),
         });
       };
+      const messages = call.program ? [] : await this.input.messages(scope, issuer, issued.tools);
       const options: RuntimeToolExecutionOptions<RuntimeToolContext> = {
         ...this.input.executionOptions({ callId, messages: [...messages], signal }),
+        ...(parent && { parentCallId: parent.callId }),
         ...((policy.source === "mcp" || policy.source === "extension") && { reportProgress }),
         ...(permit && { executionPermit: permit, toolInvocation: this.input.invocation }),
       };
@@ -130,6 +132,7 @@ export class ToolRegistryHost implements ExecutionHost {
         toolCallId: callId,
         toolName: manifest.name,
       });
+      if (call.program) return { output: terminal, modelOutput: freezeToolResultOutput({ type: "json", value: null }) };
       try {
         const converted = definition.toModelOutput
           ? await definition.toModelOutput({ toolCallId: callId, input: value, output: terminal })
@@ -153,7 +156,11 @@ export class ToolRegistryHost implements ExecutionHost {
       policyRevision: execution.policyRevision,
       authorizationMode: execution.authorizationMode,
       effectClass: effectClass(policy),
-      invokeJournal: journalNative ? execute : undefined,
+      invokeJournal: policy.codeModeCaller
+        ? programCall(scope.view, execution, call, issued.manifests, definition)
+        : journalNative
+          ? execute
+          : undefined,
       invoke: journalNative
         ? undefined
         : (value, permit, signal, dispatched) =>

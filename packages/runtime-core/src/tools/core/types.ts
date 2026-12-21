@@ -2,6 +2,7 @@ import type { ToolExecutionOptions, ToolSet } from "ai";
 
 /** The registry binds this callback to the admitted Call, never to model input. */
 export type RuntimeToolExecutionOptions<Context = unknown> = ToolExecutionOptions<Context> & {
+  readonly parentCallId?: string;
   reportProgress?(value: unknown): void;
 };
 
@@ -42,7 +43,6 @@ export interface AgentToolPolicy {
   capability: ToolCapability;
   callableByCodeMode?: boolean;
   codeModeCaller?: boolean;
-  codeModeScopes?: { pluginId: string; digest: string }[];
   effect: ToolEffect;
   trust: ToolTrust;
   execution: ToolExecution;
@@ -68,8 +68,6 @@ export interface AgentToolManifest {
   exposure: ToolExposure;
   /** Limit deferred tool discovery to the active Turn instead of the full conversation. */
   discoveryScope?: "turn";
-  /** A direct tool can expand its argument guide after an exact tool_search hit. */
-  discoveredInputSchema?: ToolSet[string]["inputSchema"];
   policy: AgentToolPolicy;
   planning: AgentToolPlanning;
   availability: ToolAvailability;

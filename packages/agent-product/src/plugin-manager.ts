@@ -48,7 +48,6 @@ export class PluginManager {
         [...workspace, ...enabled.flatMap((entry) => entry.skills)].map((skill) => skill.name),
       );
       const opened = enabled.map((entry) => entry.open());
-      const programs = opened.flatMap((entry) => (entry.program ? [entry.program] : []));
       const manifests = [
         ...discovery.manifests,
         ...catalog.manifests,
@@ -56,7 +55,7 @@ export class PluginManager {
           entry.manifests.map((manifest) => ({ ...manifest, discoveryScope: "turn" as const })),
         ),
       ];
-      const scope = { key, manifests, programs, skills: catalog.skills };
+      const scope = { key, manifests, skills: catalog.skills };
       scopes.set(key, scope);
       return scope;
     }
@@ -67,7 +66,6 @@ export class PluginManager {
       snapshotDigest: snapshot.snapshotDigest,
       packages: packages.map((entry) => entry.inventory),
       manifests: initial.manifests,
-      programs: initial.programs,
       skills: initial.skills,
       project,
       instructions: explicit?.instructions ? [explicit.instructions] : [],

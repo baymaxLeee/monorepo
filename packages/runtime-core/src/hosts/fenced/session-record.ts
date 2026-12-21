@@ -4,7 +4,7 @@ import { assertSessionLine } from "../../harness/session-machine/lines.js";
 import { canonicalDigest, freezeJson } from "../../protocol/canonical.js";
 import { emptySessionView } from "../../protocol/session-projection/fold.js";
 import type { SessionView } from "../../protocol/session-projection/index.js";
-import { isAgentMailboxMessage, subjectTurn } from "../../protocol/session-projection/selectors.js";
+import { isAgentMailboxMessage, isProgramCall, subjectTurn } from "../../protocol/session-projection/selectors.js";
 import { type RuntimeSessionCommit, RuntimeTurnAttemptOwnershipConflictError } from "./storage.js";
 
 export type RuntimePersistenceValue =
@@ -33,6 +33,7 @@ export const RUNTIME_SESSION_PERSISTENCE_PRIMARY_KEYS = {
   session_turn_attempts: ["session_id", "turn_id", "attempt_epoch"],
   session_turn_recovery_boundaries: ["session_id", "turn_id"],
   session_context_checkpoints: ["session_id"],
+  session_program_cursors: ["session_id", "call_id"],
   session_turn_plugin_snapshots: ["session_id", "turn_id"],
 } as const;
 
@@ -79,7 +80,19 @@ export function prepareJournalCommit(submitted: RuntimeSessionCommit): RuntimeSe
   const line = JSON.parse(JSON.stringify(submitted.line)) as RuntimeSessionCommit["line"];
   if (line.facts.length === 0) throw new Error("Runtime Session commits must contain at least one fact");
   if (canonicalDigest(line) !== submitted.digest) throw new Error("Runtime Session commit digest is invalid");
-  return { commitId: submitted.commitId, digest: submitted.digest, line };
+  const programCursor = submitted.programCursor;
+  const first = line.facts.find((f) => f.type === "call.requested" && f.data.program?.cursorDigest);
+  if (programCursor || first) {
+    if (
+      !programCursor ||
+      first?.type !== "call.requested" ||
+      !("callId" in first.data.owner) ||
+      first.data.owner.callId !== programCursor.callId ||
+      first.data.program?.cursorDigest !== canonicalDigest(programCursor)
+    )
+      throw new Error("Program checkpoint does not match its child batch");
+  }
+  return { commitId: submitted.commitId, digest: submitted.digest, line, ...(programCursor && { programCursor }) };
 }
 
 // Stop can change the latest attempt without advancing the journal. Both
@@ -189,6 +202,7 @@ export function projectSessionCommit(
     session_turn_attempts: [],
     session_turn_recovery_boundaries: [],
     session_context_checkpoints: [],
+    session_program_cursors: [],
     session_turn_plugin_snapshots: [],
   };
 
@@ -255,6 +269,9 @@ export function projectSessionCommit(
   return {
     view: freezeJson(view),
     tables: tablesChanged,
+    closedPrograms: line.facts.flatMap(({ type, data }) =>
+      type === "call.settled" && isProgramCall(view.calls[data.callId]) ? [data.callId] : [],
+    ),
     // The host reads the committed tree under its writer lock before publishing this delta.
     agentAdmission:
       additionalAgents > 0 ? (running: number) => ensureExecutionCapacity(running, additionalAgents) : undefined,

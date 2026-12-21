@@ -1,6 +1,5 @@
 export { createPlanningToolManifests } from "./tools/interaction/plan.js";
-export type { CodeModeScope, ProgramMethods } from "./tools/code-mode/program.js";
-export { createCodeModeManifest } from "./tools/code-mode/manifest.js";
+export { createWorkflowManifest } from "./tools/workflow/manifest.js";
 export { createPluginDiscovery, type PluginListing } from "./tools/discovery/load-plugin.js";
 export {
   createSkillCatalog,
@@ -64,6 +63,7 @@ export type {
   AppendCommitResult,
   RuntimeSessionStore,
   RuntimeSessionCommit,
+  ProgramCursor,
   RuntimeCommitGuard,
   RuntimeMailboxDelivery,
   RuntimeSessionRead,
@@ -153,10 +153,10 @@ export { ProcessTerminationError, type ProcessIO } from "./unified-exec/command-
 export { escapeXmlText, xmlSection } from "./context/instructions/xml.js";
 export { finalizeSessionTree, settleOwnedTurn } from "./execution/session/finalization.js";
 export { errorInfo as runtimeErrorInfo } from "./harness/facts.js";
-export { isSessionForkImport, turnInputs, callTurn } from "./protocol/session-projection/selectors.js";
+export { isSessionForkImport, turnInputs, callTurn, callModelRun } from "./protocol/session-projection/selectors.js";
 export { SessionProjectionContext, replaySessionCommits, subscribeSessionLines } from "./hosts/fenced/session-lines.js";
 
-export { defineAgentTool, transformToolPreservingCaller, withToolExposure } from "./tools/core/manifest.js";
+export { defineAgentTool, withToolExposure } from "./tools/core/manifest.js";
 export {
   toolCompleted,
   toolFailed,

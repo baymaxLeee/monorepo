@@ -1,9 +1,8 @@
 import type { LanguageModelV4Prompt } from "@ai-sdk/provider";
-import { experimental_getToolCaller as getToolCaller } from "@ai-sdk/provider-utils";
 import type { ToolSet } from "ai";
 
 import type { SessionView } from "../protocol/session-projection/tables.js";
-import { manifestsToTools, transformToolPreservingCaller } from "./core/manifest.js";
+import { manifestsToTools } from "./core/manifest.js";
 import type { AgentToolManifest, ToolExposure } from "./core/types.js";
 import { createToolSearchManifest } from "./discovery/tool-search.js";
 import { createInteractionToolManifests } from "./interaction/ask-user.js";
@@ -17,20 +16,17 @@ export type ContextHint = (
 export interface ToolRoutingOptions {
   /** Host projection of tools from committed history, including historical issuance cutoffs. */
   catalogAt?: (view: SessionView, before: number) => AgentToolRouter;
-  mode?: ToolRoutingMode;
   contextHints?: readonly ContextHint[];
 }
-export type ToolRoutingMode = "direct" | "code-mode" | "code-mode-only";
 
 const DIRECT_EXPOSURES = new Set<ToolExposure>(["direct", "direct-model-only"]);
 const DEFERRED_EXPOSURES = new Set<ToolExposure>(["deferred", "deferred-model-only"]);
-const CODE_MODE_EXPOSURES = new Set<ToolExposure>(["direct", "deferred", "code-mode-only"]);
 
 function exposeDefinition(manifest: AgentToolManifest): AgentToolManifest {
   if (!manifest.tool || !DEFERRED_EXPOSURES.has(manifest.exposure)) return manifest;
   return {
     ...manifest,
-    tool: transformToolPreservingCaller(manifest.tool, (definition) => ({ ...definition, deferLoading: true })),
+    tool: { ...manifest.tool, deferLoading: true },
   };
 }
 
@@ -62,14 +58,6 @@ export class AgentToolRegistry {
   }
 }
 
-function exposureForMode(manifest: AgentToolManifest, mode: ToolRoutingMode): ToolExposure {
-  if (mode !== "code-mode-only") return manifest.exposure;
-  if (manifest.exposure === "direct") {
-    return manifest.policy.callableByCodeMode ? "code-mode-only" : "direct-model-only";
-  }
-  return manifest.exposure;
-}
-
 /** Immutable execution and model-exposure plan for one Turn. */
 export class AgentToolRouter {
   readonly manifests: AgentToolManifest[];
@@ -83,38 +71,27 @@ export class AgentToolRouter {
   constructor(input: readonly AgentToolManifest[], options: ToolRoutingOptions = {}) {
     this.contextHints = options.contextHints;
     this.catalogAt = options.catalogAt;
-    const mode = options.mode ?? "code-mode";
-    const available = input
-      .filter((manifest) => manifest.tool && manifest.availability === "available")
-      .map((manifest) => ({ ...manifest, exposure: exposureForMode(manifest, mode) }));
+    const available = input.filter((manifest) => manifest.tool && manifest.availability === "available");
     const searchable = available.filter((manifest) => DEFERRED_EXPOSURES.has(manifest.exposure));
-    const withSearch = [
-      ...available,
-      createToolSearchManifest(
-        searchable,
-        available.filter((m) => m.discoveredInputSchema),
-      ),
-    ];
-    this.manifests = withSearch.map(exposeDefinition);
+    this.manifests = [...available, createToolSearchManifest(searchable)].map(exposeDefinition);
     this.tools = manifestsToTools(this.manifests);
     this.activeTools = this.manifests.filter(({ exposure }) => directCaller(exposure)).map(({ name }) => name);
     this.toolOrder = this.activeTools;
     this.toolSources = new Map(this.manifests.map(({ name, policy }) => [name, policy.source]));
-    const eligible: ToolSet = {};
-    for (const { name, exposure, policy } of this.manifests) {
+    for (const { name, policy, exposure } of this.manifests) {
+      if (exposure === "code-mode-only" && !policy.callableByCodeMode)
+        throw new Error("Unreachable program tool: " + name);
       if (
         policy.callableByCodeMode &&
-        (policy.effect !== "read" || policy.execution !== "inline" || policy.trust !== "open-world")
+        (policy.uiKind ||
+          policy.streaming ||
+          policy.execution !== "inline" ||
+          policy.trust !== "open-world" ||
+          policy.codeModeCaller ||
+          (policy.source !== "extension" && policy.effect !== "read"))
       ) {
-        throw new Error(`Code Mode tool ${name} must be an inline, open-world read`);
+        throw new Error("Unsafe Code Mode tool: " + name);
       }
-      if (policy.callableByCodeMode && CODE_MODE_EXPOSURES.has(exposure)) eligible[name] = this.tools[name]!;
-    }
-    for (const { name, policy } of this.manifests) {
-      if (policy.source !== "builtin" || !policy.codeModeCaller) continue;
-      const caller = getToolCaller(this.tools[name]!);
-      if (caller?.type !== "local") throw new Error("Missing local Code Mode caller: " + name);
-      this.tools[name] = caller.bind(eligible);
     }
   }
 }

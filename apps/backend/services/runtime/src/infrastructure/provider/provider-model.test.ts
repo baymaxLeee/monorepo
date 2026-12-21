@@ -119,7 +119,7 @@ test("uses Ark stored continuation semantics for every configured chat model", a
         {
           type: "tool-result",
           toolCallId: "call_1",
-          toolName: "code_mode",
+          toolName: "workflow",
           output: { type: "text", value: "result" },
         },
       ],

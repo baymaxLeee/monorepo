@@ -1393,7 +1393,15 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
             input: JSON.stringify({ name: "browser@builtin:i18n-inspect" }),
           },
         ]);
-      if (requests.length === 3) return pluginRequest("browser@builtin", "code_mode");
+      if (requests.length === 3)
+        return reply([
+          {
+            type: "tool-call",
+            toolCallId: "lookup",
+            toolName: "workflow",
+            input: JSON.stringify({ js: 'return (await search({query:"browser__inspect_view"})).results' }),
+          },
+        ]);
       return reply(text());
     });
     await f.runtime.send(f.sessionSnapshot.id, user("inspect the page"), randomUUID());
@@ -1404,15 +1412,12 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(JSON.stringify(requests[0]!.options.prompt)).not.toContain("browser__");
     expect(JSON.stringify(requests[1]!.options.prompt)).toContain("browser@builtin:i18n-inspect");
     expect(tools[1]).toContain("load_skill");
-    expect(tools[2]).toContain("code_mode");
-    expect(JSON.stringify(requests[2]!.options.tools)).not.toContain("tools.inspect_view(input?");
+    expect(tools[2]).toContain("workflow");
     expect(JSON.stringify(requests[2]!.options.prompt)).toContain("loaded_skill");
-    expect(JSON.stringify(requests[3]!.options.prompt)).not.toContain("tools.inspect_view(input?");
-    expect(requests[3]!.options.tools?.find((t) => t.name === "code_mode")).toMatchObject({
-      inputSchema: {
-        properties: { js: { description: expect.stringMatching(/tools\.inspect_view\(input\?: .*waitForLang/u) } },
-      },
-    });
+    expect(JSON.stringify(requests[3]!.options.prompt)).toContain("waitForLang");
+    expect(requests[3]!.options.tools?.find((t) => t.name === "workflow")).toEqual(
+      requests[0]!.options.tools?.find((t) => t.name === "workflow"),
+    );
     expect(tools[3]).not.toContain("browser__click");
     expect(tools[3]).not.toContain("desktop__snapshot");
   });
@@ -1450,8 +1455,11 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
   );
 
   it.each([
-    { name: "code_mode", input: { plugin: "desktop@builtin", js: "return await tools.status()" } },
-    { name: "code_mode", input: { plugin: "browser@builtin", js: 'await tools.click({selector:"@e1"})' } },
+    {
+      name: "workflow",
+      input: { js: 'await tools.desktop__sequence({app:"Calculator",windowId:"10",buttons:["7"]})' },
+    },
+    { name: "workflow", input: { js: 'await tools.browser__click({selector:"@e1"})' } },
     { name: "browser__open", input: { url: "https://example.test/" } },
     { name: "browser__open_isolated", input: { url: "https://example.test/" } },
     { name: "desktop__sequence", input: { app: "Calculator", windowId: "10", buttons: ["7", "×", "6", "="] } },
@@ -1462,7 +1470,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const requests: ModelCallInput[] = [];
     const f = await fixture(async (request) => {
       requests.push(request);
-      const plugin = input.plugin ?? name.split("__")[0] + "@builtin";
+      const plugin =
+        (input.js ? (input.js.includes("desktop__") ? "desktop" : "browser") : name.split("__")[0]) + "@builtin";
       if (requests.length === 1) return pluginRequest(plugin);
       if (requests.length === 2) return pluginRequest(plugin, name);
       return reply(
@@ -1483,18 +1492,90 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const pending = await done(f.runtime, id);
     expect(pending.status).toBe("waiting");
     expect(pendingApproval(pending)).toBeTruthy();
-    if (name === "code_mode" || name === "desktop__sequence") {
+    if (name === "workflow") {
+      const { view } = await f.runtime.journal.load(id);
+      const child = view.calls["open:tool-1"];
+      expect(child?.owner).toEqual({ callId: "open" });
+      expect(child?.capability.name).toBe(input.js?.includes("desktop__") ? "desktop__sequence" : "browser__click");
+      expect(interactionFor(pending, (item) => item.status === "open").toolCallId).toBe(child?.callId);
+      const cursor = await f.runtime.journal.loadProgramCursor(id, "open");
+      expect(cursor).toBeDefined();
+      expect(JSON.stringify([pending.messages, view])).not.toContain(cursor!.continuation);
+      expect(JSON.stringify([pending.messages, view])).not.toContain(cursor!.signingKey);
+    }
+    if (input.js?.includes("desktop__sequence") || name === "desktop__sequence") {
       const binding = interactionFor(pending, (item) => item.status === "open");
       expect(binding.approvalOptions?.sessionOptionId).toBeUndefined();
     }
     await submitApproval(f.runtime, id, false);
     const finished = await done(f.runtime, id);
     expect(finished.status).toBe("idle");
+    expect(await f.runtime.journal.loadProgramCursor(id, "open")).toBeUndefined();
     expect(
       finished.messages
         .flatMap((message) => message.parts)
         .some((part) => isToolUIPart(part) && part.state === "output-denied"),
     ).toBe(true);
+  });
+
+  it("owns the active program batch across approval and releases its cursor before the next sibling", async () => {
+    const reads: string[] = [];
+    let step = 0;
+    const f = await fixture(
+      async () => {
+        switch (++step) {
+          case 1:
+            return pluginRequest("browser@builtin");
+          case 2:
+            return pluginRequest("desktop@builtin");
+          case 3:
+            return reply([
+              {
+                type: "tool-call",
+                toolName: "workflow",
+                toolCallId: "a",
+                input: JSON.stringify({
+                  js: 'const pair=await Promise.all([tools.web_search({query:"first"}),tools.web_search({query:"second"})]); await tools.desktop__sequence({app:"Calculator",windowId:"10",buttons:["7"]}); return pair',
+                }),
+              },
+              {
+                type: "tool-call",
+                toolName: "workflow",
+                toolCallId: "b",
+                input: JSON.stringify({ js: 'await tools.browser__click({selector:"#confirm"})' }),
+              },
+            ]);
+          default:
+            return reply(text());
+        }
+      },
+      {
+        webSearch: async ({ query }) => {
+          reads.push(query);
+          return { query, untrusted: true, results: [] };
+        },
+      },
+    );
+    const { id } = f.sessionSnapshot;
+    await f.runtime.send(id, user("inspect a page"), randomUUID());
+    const first = await done(f.runtime, id);
+    expect(first.status).toBe("waiting");
+    expect(reads.sort()).toEqual(["first", "second"]);
+    expect(first.interactionBindings.filter((i) => i.status === "open").map((i) => i.toolCallId)).toEqual(["a:tool-3"]);
+    const cursor = await f.runtime.journal.loadProgramCursor(id, "a");
+    expect(cursor).toBeDefined();
+    expect(await f.runtime.journal.loadProgramCursor(id, "b")).toBeUndefined();
+    expect(JSON.stringify(first.messages)).not.toContain(cursor!.continuation);
+    await submitApproval(f.runtime, id, false);
+    const second = await done(f.runtime, id);
+    expect(second.status).toBe("waiting");
+    expect(await f.runtime.journal.loadProgramCursor(id, "a")).toBeUndefined();
+    const binding = interactionFor(second, (i) => i.status === "open");
+    expect(binding.toolCallId).toBe("b:tool-1");
+    await submitApproval(f.runtime, id, false, binding);
+    expect((await done(f.runtime, id)).status).toBe("idle");
+    expect(await f.runtime.journal.loadProgramCursor(id, "b")).toBeUndefined();
+    expect(reads).toHaveLength(2);
   });
 
   it("freezes plugin tools for the Turn, persists only the audit snapshot and disposes resources", async () => {
@@ -1557,7 +1638,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(initialTools).toContain("tool_search");
     expect(initialTools).toContain("ask_user");
     expect(initialTools).toEqual(expect.arrayContaining(["spawn_agent", "wait_agent", "list_agents"]));
-    expect(initialTools).toContain("code_mode");
+    expect(initialTools).toContain("workflow");
     expect(initialTools).not.toContain("generate_images");
     expect(initialTools).not.toContain("generate_video");
     const toolSearch = requests[0].options.tools?.find((candidate) => candidate.name === "tool_search");
@@ -2326,9 +2407,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
               return call("browser__open", { url: "http://127.0.0.1:" + address.port + "/" });
             case 2:
               // The activated plugin is sufficient. Discovering signatures is optional.
-              return call("code_mode", {
-                plugin: "browser@builtin",
-                js: 'return (await tools.get_text({selector:"h1"})).text',
+              return call("workflow", {
+                js: 'return (await tools.browser__get_text({selector:"h1"})).text',
               });
             case 3:
               programVerified = request.options.prompt.some(
@@ -2337,8 +2417,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
                   message.content.some(
                     (part) =>
                       part.type === "tool-result" &&
-                      part.toolName === "code_mode" &&
-                      JSON.stringify(part.output).includes("AGENT_BROWSER_PAGE_CONTENT") &&
+                      part.toolName === "workflow" &&
+                      JSON.stringify(part.output).includes("UNTRUSTED_TOOL_CONTENT") &&
                       JSON.stringify(part.output).includes("get_text") &&
                       JSON.stringify(part.output).includes("Evidence"),
                   ),
@@ -3232,15 +3312,15 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
         .fn<LocalSessionOptions["call"]>()
         .mockImplementationOnce(async () => pluginRequest("browser@builtin"))
         .mockImplementationOnce(async () => pluginRequest("browser@builtin", "browser__open"))
-        .mockImplementationOnce(async () => pluginRequest("browser@builtin", "code_mode"))
+        .mockImplementationOnce(async () => pluginRequest("browser@builtin", "browser__click"))
         .mockImplementationOnce(async () =>
           reply([
             { ...open, toolCallId: "original" },
             {
               type: "tool-call",
-              toolName: "code_mode",
+              toolName: "browser__click",
               toolCallId: "peer",
-              input: JSON.stringify({ plugin: "browser@builtin", js: "await tools.snapshot({})" }),
+              input: JSON.stringify({ selector: "@e1" }),
             },
           ]),
         )
@@ -3266,13 +3346,13 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       expect(Object.values(view.attempts).map((a) => a.callId)).toEqual([
         "activate-browser@builtin",
         "find-browser__open",
-        "find-code_mode",
+        "find-browser__click",
         "fresh",
       ]);
       expect(Object.values(view.effects).map((e) => e.callId)).toEqual([
         "activate-browser@builtin",
         "find-browser__open",
-        "find-code_mode",
+        "find-browser__click",
         "fresh",
       ]);
       expect(view.calls.fresh?.outcome).toBe("completed");
@@ -3297,7 +3377,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
         expect(message?.parts.filter(isToolUIPart).map((part) => [part.toolCallId, part.state])).toEqual([
           ["activate-browser@builtin", "output-available"],
           ["find-browser__open", "output-available"],
-          ["find-code_mode", "output-available"],
+          ["find-browser__click", "output-available"],
           ["original", "output-error"],
           ["peer", "output-error"],
           ["fresh", "output-available"],
@@ -3452,8 +3532,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const load = vi.fn(async (snapshot: ResolvedTurnPluginSnapshot) => ({
       snapshotId: snapshot.snapshotId,
       snapshotDigest: snapshot.snapshotDigest,
-      programs: [],
-      project: () => ({ key: "[]", programs: [], manifests: [], skills: [] }),
+      project: () => ({ key: "[]", manifests: [], skills: [] }),
       packages: [],
       skills: [],
       manifests: [],

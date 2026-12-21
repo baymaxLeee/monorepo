@@ -20,10 +20,7 @@ export function openedTarget(messages: UIMessage[], target: URL) {
 
 export function decision(name: string, input: unknown, target: URL, site: boolean, opened: boolean) {
   if (field(input, "path") !== undefined) return "deny";
-  if (name === "code_mode") {
-    if (!opened || field(input, "plugin") !== "browser@builtin") return "deny";
-    return site ? "ask" : "allow";
-  }
+
   if (!name.startsWith(prefix)) return "deny";
   const action = name.slice(prefix.length);
   if (action === "open_isolated") {
@@ -57,12 +54,14 @@ export function collectEvidence(messages: UIMessage[]) {
   const calls = parts.filter(isToolUIPart).map((part) => {
     const name = getToolName(part);
     const status = field(part.output, "status");
-    const browserProgram = name === "code_mode" && field(part.input, "plugin") === "browser@builtin";
     const steps =
-      browserProgram && part.state === "output-available" && status === "completed"
-        ? programSteps.parse(field(field(part.output, "data"), "steps"))
+      name === "workflow" && part.state === "output-available" && status === "completed"
+        ? programSteps
+            .parse(field(field(part.output, "data"), "steps"))
+            .filter((step) => step.startsWith(prefix))
+            .map((step) => step.slice(prefix.length))
         : [];
-    return { name, state: part.state, status, steps, browserProgram };
+    return { name, state: part.state, status, steps, browserProgram: steps.length > 0 };
   });
   const images: string[] = [];
   let report = "";

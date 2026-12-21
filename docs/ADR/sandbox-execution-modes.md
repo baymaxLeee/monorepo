@@ -76,7 +76,7 @@ Cloud 与 Desktop 使用同一套权限、审批和执行协议。权限决策�
 
 上述 execution host 的基础工具还包含 `request_permissions`。它按请求的 turn 或 session scope 申请精确文件或宿主可实施的网络 authority。自动批准和人工批准均通过同一 Call 结算提交持久 grant。它不是产品授权、会话永久批准或 sandbox bypass。
 
-初始 model step 只携带高频且可直接完成工作的热工具。Code Mode 与 subagents 首步可见，支持批量资料处理及独立只读调研。媒体、记忆和来源刷新通过[工具目录投影](../../packages/runtime-core/src/tools/core/loadout.ts)与 `tool_search` 渐进披露。插件先由 `load_plugin` 按任务选取，再按需读取技能或搜索工具。`web_search`/`web_fetch` 和 Todo 保持直接可见，Cloud artifact publication 由 Cloud adapter 直接提供。`ask_user` 只进入 root Agent 目录。child 需要用户判断时通过 mailbox 询问 parent。`tool_search` 是每个 Turn 默认可见的公共工具，即使当前没有 deferred manifest 也保留稳定入口。延迟加载不移出 Turn-frozen catalog，不建立可配置的 per-Agent profile，也不改变 tool approval 或 executor admission。
+初始 model step 只携带高频且可直接完成工作的热工具。[工作流工具](agent-plugins.md#共享-code-mode) `workflow` 与 subagents 首步可见，支持批量资料处理及独立只读调研。媒体、记忆和来源刷新通过[工具目录投影](../../packages/runtime-core/src/tools/core/loadout.ts)与 `tool_search` 渐进披露。插件先由 `load_plugin` 按任务选取，再按需读取技能或搜索工具。`web_search`/`web_fetch` 和 Todo 保持直接可见，Cloud artifact publication 由 Cloud adapter 直接提供。`ask_user` 只进入 root Agent 目录。child 需要用户判断时通过 mailbox 询问 parent。`tool_search` 是每个 Turn 默认可见的公共工具，即使当前没有 deferred manifest 也保留稳定入口。延迟加载不移出 Turn-frozen catalog，不建立可配置的 per-Agent profile，也不改变 tool approval 或 executor admission。
 
 固定提示词组装器共用核心策略和执行协议；工作区路径、网络与文件持久化/发布能力是环境事实。变更提示仅作为一次性临时上下文，不写成新用户请求。普通能力问答直接回答，不因工具存在或目录监听而启动检查循环。
 

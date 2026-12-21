@@ -1,19 +1,13 @@
 import { type AgentPluginContext, type ResolvedPluginSet, type ResolvedTurnPluginSnapshot } from "@repo/agent-plugins";
 import { PluginManager, createProductTools } from "@repo/agent-product";
-import type {
-  SkillSource,
-  MemoryBinding,
-  AgentToolManifest,
-  AuthorizationMode,
-  AgentToolPort,
-} from "@repo/runtime-core";
+import type { SkillSource, MemoryBinding, AuthorizationMode, AgentToolPort } from "@repo/runtime-core";
 
 import { delegationToolContextSchema, type DelegationToolContext } from "../../../application/agent/tools/context.js";
 import type { ToolGrant } from "../../../application/capability.js";
 import { RequestError } from "../../../application/errors.js";
 import { search } from "../../clients/tools.js";
 import { createCloudToolAdapters } from "../adapters/cloud-tools.js";
-import { createMediaToolManifests } from "./builtins/media.js";
+import { media } from "./builtins/media.js";
 
 export interface AgentToolProviders {
   memory?: MemoryBinding;
@@ -29,10 +23,6 @@ export interface HostPluginContext extends AgentPluginContext {
 
 export interface TurnPluginLoader {
   load(snapshot: ResolvedTurnPluginSnapshot, context: AgentPluginContext): Promise<ResolvedPluginSet>;
-}
-
-function domainManifests(): AgentToolManifest[] {
-  return createMediaToolManifests();
 }
 
 /** Runtime-owned assembly of core tools plus an already authorized Turn plugin snapshot. */
@@ -59,6 +49,7 @@ export class ToolCatalog {
     acquired.defer(pluginSet.dispose);
     const activeSkillName = skillSource?.activeSkillName;
     const product = createProductTools({
+      media,
       memory: providers.memory,
       resources: acquired,
       delegation: providers.delegation,
@@ -75,7 +66,7 @@ export class ToolCatalog {
       activatedSkill = { name: activeSkillName, body };
     }
 
-    const catalog = product.buildRouter([...domainManifests(), ...cloudAdapters.manifests]);
+    const catalog = product.buildRouter(cloudAdapters.manifests);
     const resources = acquired.move();
     return {
       ...catalog,

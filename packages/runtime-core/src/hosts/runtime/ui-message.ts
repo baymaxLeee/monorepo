@@ -201,7 +201,7 @@ export function toolPart(view: SessionView, call: CallRow): RuntimeUIMessage["pa
     return {
       ...base,
       state: "output-available",
-      output: call.output,
+      output: call.program ? { status: call.outcome } : call.output,
       ...(call.resultProviderOptions === undefined ? {} : { resultProviderMetadata: call.resultProviderOptions }),
       ...(approval?.outcome !== "accepted"
         ? {}

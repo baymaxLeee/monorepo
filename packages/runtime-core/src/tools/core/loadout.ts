@@ -81,7 +81,6 @@ async function toolContract(manifest: FrozenCatalog["manifests"][number]) {
     planning: manifest.planning,
     policy: manifest.policy,
     description: manifest.tool?.description,
-    ...(manifest.discoveredInputSchema && { detailed: await asSchema(manifest.discoveredInputSchema).jsonSchema }),
     schema: manifest.tool && (await asSchema(manifest.tool.inputSchema).jsonSchema),
   };
 }
@@ -102,16 +101,10 @@ async function project(
     (name) => allowed(name) && catalog.toolOrder.includes(name) && catalog.tools[name]?.deferLoading,
   );
   const toolOrder = [...direct, ...loaded];
-  const details = new Map(
-    catalog.manifests
-      .filter((m) => m.discoveredInputSchema && discovered.includes(m.name))
-      .map((m) => [m.name, m.discoveredInputSchema]),
-  );
   const tools: ToolSet = Object.fromEntries(
     toolOrder.map((name) => {
       const { deferLoading: _deferred, ...definition } = catalog.tools[name]!;
-      const schema = details.get(name);
-      return [name, schema ? { ...definition, inputSchema: schema } : definition];
+      return [name, definition];
     }),
   );
   const contracts = await Promise.all(
@@ -133,7 +126,6 @@ async function project(
     toolOrder,
     digest: canonicalDigest({
       contracts,
-      expanded: [...details.keys()],
       toolOrder,
     }),
     rootCapabilitiesRestricted,

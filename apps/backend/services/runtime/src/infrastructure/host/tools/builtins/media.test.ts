@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { createMediaToolManifests } from "@repo/agent-plugins/media";
 import { asSchema } from "ai";
 
-import { createMediaToolManifests, persistGeneratedMediaFile } from "./media.js";
+import { media, persistGeneratedMediaFile } from "./media.js";
 
 test("generated media downloads into the active sandbox and enters the artifact publisher exactly once", async (t) => {
   t.mock.method(globalThis, "fetch", async () => new Response(new Uint8Array([1, 2, 3])));
@@ -43,7 +44,7 @@ test("generated media downloads into the active sandbox and enters the artifact 
 });
 
 test("media tools expose fixed-model durable generation with explicit user-confirmed parameters", async () => {
-  const manifests = createMediaToolManifests();
+  const manifests = createMediaToolManifests(media.port, media);
   assert.deepEqual(
     manifests.map((manifest) => manifest.name),
     ["generate_images", "generate_video"],

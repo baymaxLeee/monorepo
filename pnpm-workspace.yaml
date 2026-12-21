@@ -15,7 +15,7 @@ catalog:
   diff: 8.0.4
   highlight.js: 10.7.3
   lovely-mermaid: 0.3.3
-  "@ai-sdk/code-mode": 2.0.4
+  run: 2.1.12
   "@ai-sdk/mcp": 2.0.114
   "@ai-sdk/otel": 1.0.195
   "@ai-sdk/openai": ^4.0.133

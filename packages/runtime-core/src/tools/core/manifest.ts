@@ -1,9 +1,5 @@
 import type { JSONObject, JSONValue } from "@ai-sdk/provider";
-import {
-  experimental_getToolCaller as getToolCaller,
-  experimental_toolCaller as toolCaller,
-  type ToolResultOutput,
-} from "@ai-sdk/provider-utils";
+import type { ToolResultOutput } from "@ai-sdk/provider-utils";
 import type { ToolSet } from "ai";
 import { z } from "zod";
 
@@ -31,14 +27,10 @@ export function attachPlanningGuidance(
     ...(planning.constraints?.map((item) => `Constraint: ${item}`) ?? []),
   ];
   if (guidance.length === 0) return definition;
-  return transformToolPreservingCaller(
-    definition,
-    (candidate) =>
-      ({
-        ...candidate,
-        description: [candidate.description, ...guidance].filter(Boolean).join("\n"),
-      }) as unknown as ToolSet[string],
-  );
+  return {
+    ...definition,
+    description: [definition.description, ...guidance].filter(Boolean).join("\n"),
+  } as ToolSet[string];
 }
 
 function caughtErrorOutcome(error: unknown, toolCallId?: string): ToolOutcome {
@@ -88,101 +80,77 @@ async function* wrapAsyncToolResult(
   }
 }
 
-export function transformToolPreservingCaller(
-  definition: ToolSet[string],
-  transform: (tool: ToolSet[string]) => ToolSet[string],
-): ToolSet[string] {
-  const transformed = transform(definition);
-  const caller = getToolCaller(definition);
-  if (!caller) {
-    return transformed;
-  }
-  return toolCaller(
-    transformed,
-    caller.type === "local"
-      ? {
-          ...caller,
-          bind: (tools) => transform(caller.bind(tools)),
-        }
-      : caller,
-  );
-}
-
 function wrapToolDefinition(
   definition: ToolSet[string],
   settings: { strictByDefault: boolean; retryReadNetwork: boolean },
 ): ToolSet[string] {
-  return transformToolPreservingCaller(definition, (current) => {
-    const candidate = current as ToolSet[string] & {
-      outputSchema?: z.ZodType<unknown>;
-      execute?: (input: unknown, options: { abortSignal?: AbortSignal; toolCallId?: string }) => unknown;
-      toModelOutput?: (options: Record<string, unknown> & { output: unknown }) => unknown;
-    };
-    const dataSchema = candidate.outputSchema ?? z.unknown();
-    const execute = candidate.execute;
-    const toModelOutput = candidate.toModelOutput;
-    const modelOutput = (
-      modelOptions: Record<string, unknown> & { output: ToolOutcome },
-    ): ToolResultOutput | PromiseLike<ToolResultOutput> => {
-      const { output } = modelOptions;
-      if (output.status === "completed") {
-        return toModelOutput
-          ? (toModelOutput({ ...modelOptions, output: output.data }) as
-              | ToolResultOutput
-              | PromiseLike<ToolResultOutput>)
-          : { type: "json", value: (output.data ?? null) as JSONValue };
-      }
-      if (output.status === "blocked" || output.status === "failed") {
-        return { type: "error-json", value: output.error as JSONValue };
-      }
-      return { type: "json", value: output as JSONValue };
-    };
+  const candidate = definition as ToolSet[string] & {
+    outputSchema?: z.ZodType<unknown>;
+    execute?: (input: unknown, options: { abortSignal?: AbortSignal; toolCallId?: string }) => unknown;
+    toModelOutput?: (options: Record<string, unknown> & { output: unknown }) => unknown;
+  };
+  const dataSchema = candidate.outputSchema ?? z.unknown();
+  const execute = candidate.execute;
+  const toModelOutput = candidate.toModelOutput;
+  const modelOutput = (
+    modelOptions: Record<string, unknown> & { output: ToolOutcome },
+  ): ToolResultOutput | PromiseLike<ToolResultOutput> => {
+    const { output } = modelOptions;
+    if (output.status === "completed") {
+      return toModelOutput
+        ? (toModelOutput({ ...modelOptions, output: output.data }) as ToolResultOutput | PromiseLike<ToolResultOutput>)
+        : { type: "json", value: (output.data ?? null) as JSONValue };
+    }
+    if (output.status === "blocked" || output.status === "failed") {
+      return { type: "error-json", value: output.error as JSONValue };
+    }
+    return { type: "json", value: output as JSONValue };
+  };
 
-    return {
-      ...candidate,
-      ...(settings.strictByDefault && "inputSchema" in candidate ? { strict: candidate.strict ?? true } : {}),
-      outputSchema: toolOutcomeSchema(dataSchema),
-      ...(execute
-        ? {
-            execute: (input: unknown, options: { abortSignal?: AbortSignal; toolCallId?: string }) => {
-              try {
-                const result = settings.retryReadNetwork
-                  ? retryTransientNetwork(
-                      async () => {
-                        const value = execute(input, options);
-                        if (isAsyncIterable(value)) throw new Error("read tool retry cannot wrap a streaming result");
-                        return await value;
-                      },
-                      { signal: options.abortSignal },
-                    )
-                  : execute(input, options);
-                if (isAsyncIterable(result)) {
-                  return wrapAsyncToolResult(result, options);
-                }
-                return Promise.resolve(result)
-                  .then((data) =>
-                    isToolEmission(data)
-                      ? outcomeFromEmission(data)
-                      : ({ ok: true, status: "completed", data } satisfies ToolOutcome),
+  return {
+    ...candidate,
+    ...(settings.strictByDefault && "inputSchema" in candidate ? { strict: candidate.strict ?? true } : {}),
+    outputSchema: toolOutcomeSchema(dataSchema),
+    ...(execute
+      ? {
+          execute: (input: unknown, options: { abortSignal?: AbortSignal; toolCallId?: string }) => {
+            try {
+              const result = settings.retryReadNetwork
+                ? retryTransientNetwork(
+                    async () => {
+                      const value = execute(input, options);
+                      if (isAsyncIterable(value)) throw new Error("read tool retry cannot wrap a streaming result");
+                      return await value;
+                    },
+                    { signal: options.abortSignal },
                   )
-                  .catch((error: unknown) => {
-                    if (shouldRethrowToolError(error, options.abortSignal)) {
-                      throw error;
-                    }
-                    return caughtErrorOutcome(error, options.toolCallId);
-                  });
-              } catch (error) {
-                if (shouldRethrowToolError(error, options.abortSignal)) {
-                  throw error;
-                }
-                return caughtErrorOutcome(error, options.toolCallId);
+                : execute(input, options);
+              if (isAsyncIterable(result)) {
+                return wrapAsyncToolResult(result, options);
               }
-            },
-          }
-        : {}),
-      toModelOutput: modelOutput,
-    } as unknown as ToolSet[string];
-  });
+              return Promise.resolve(result)
+                .then((data) =>
+                  isToolEmission(data)
+                    ? outcomeFromEmission(data)
+                    : ({ ok: true, status: "completed", data } satisfies ToolOutcome),
+                )
+                .catch((error: unknown) => {
+                  if (shouldRethrowToolError(error, options.abortSignal)) {
+                    throw error;
+                  }
+                  return caughtErrorOutcome(error, options.toolCallId);
+                });
+            } catch (error) {
+              if (shouldRethrowToolError(error, options.abortSignal)) {
+                throw error;
+              }
+              return caughtErrorOutcome(error, options.toolCallId);
+            }
+          },
+        }
+      : {}),
+    toModelOutput: modelOutput,
+  } as unknown as ToolSet[string];
 }
 
 export function defineAgentTool(
@@ -195,8 +163,8 @@ export function defineAgentTool(
   const resolvedPolicy = { source: "builtin" as const, ...policy };
   const agentMetadata = {
     capability: resolvedPolicy.capability,
+    ...(resolvedPolicy.codeModeCaller ? { codeModeCaller: true } : {}),
     ...(resolvedPolicy.callableByCodeMode ? { callableByCodeMode: true } : {}),
-    ...(resolvedPolicy.codeModeScopes && { codeModeScopes: resolvedPolicy.codeModeScopes }),
     effect: resolvedPolicy.effect,
     execution: resolvedPolicy.execution,
     source: resolvedPolicy.source,
@@ -212,19 +180,12 @@ export function defineAgentTool(
   const wrapped = wrapToolDefinition(described, {
     strictByDefault: resolvedPolicy.source === "builtin",
     retryReadNetwork:
-      !resolvedPolicy.codeModeCaller &&
-      resolvedPolicy.source !== "extension" &&
-      resolvedPolicy.effect === "read" &&
-      resolvedPolicy.streaming !== true,
+      resolvedPolicy.source !== "extension" && resolvedPolicy.effect === "read" && resolvedPolicy.streaming !== true,
   });
-  const wrappedWithMetadata = transformToolPreservingCaller(wrapped, (candidate) => ({
-    ...candidate,
-    metadata: {
-      ...candidate.metadata,
-      ...definition.metadata,
-      agent: agentMetadata,
-    },
-  }));
+  const wrappedWithMetadata = {
+    ...wrapped,
+    metadata: { ...definition.metadata, agent: agentMetadata },
+  };
 
   return {
     name,
@@ -287,28 +248,4 @@ export function toolPolicyFromMetadata(metadata: unknown): AgentToolPolicy | nul
     return null;
   }
   return value as AgentToolPolicy;
-}
-
-/** Resolve authority from the issued catalog. Never accept registration data from a program. */
-export function toolMetadataForInput(definition: ToolSet[string] | undefined, input: unknown) {
-  const metadata = definition?.metadata;
-  const policy = toolPolicyFromMetadata(metadata);
-  if (!policy?.codeModeScopes) return metadata;
-  const { codeModeScopes, ...base } = policy;
-  const id = input && typeof input === "object" && "plugin" in input ? input.plugin : undefined;
-  if (id === undefined) return { ...metadata, agent: { ...base } };
-  const scope = codeModeScopes.find((item) => item.pluginId === id);
-  if (!scope) return undefined;
-  return {
-    ...metadata,
-    agent: {
-      capability: "external",
-      execution: "inline",
-      source: "extension",
-      effect: "unknown",
-      trust: "open-world",
-      pluginId: scope.pluginId,
-      pluginApprovalKey: { digest: scope.digest, session: false },
-    },
-  };
 }

@@ -393,7 +393,7 @@ it("uses the session workspace for compact resource paths, skill names and full 
   expect(read()).not.toContain("[skill]");
 });
 
-it.each(["code_mode", "desktop__sequence"])("replaces live step feedback for %s", (toolName) => {
+it.each(["workflow", "desktop__sequence"])("replaces live step feedback for %s", (toolName) => {
   const view = new Transcript(() => {});
   const read = () => view.render(90).map(stripTerminalSequences).join("\n");
   const toolCallId = "program";

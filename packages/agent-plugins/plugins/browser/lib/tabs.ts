@@ -69,7 +69,7 @@ export async function openSessionPage(call: Call, tool: string, args: Data, url:
   return { ...result, reusedTab: true };
 }
 
-const multipleTabs = "Multiple tabs opened. Inspect tools.tab_list() before switching.";
+const multipleTabs = "Multiple tabs opened. Inspect tools.browser__tab_list() before switching.";
 
 /** The controller sees the browser inventory. Only claimed pages may enter a tool result. */
 export class SharedTabs implements BrowserTabEvents {
@@ -131,7 +131,10 @@ export class SharedTabs implements BrowserTabEvents {
         action.notify = undefined;
         if (signal.aborted || !action.children.size) {
           this.activation = undefined;
-          reject(signal.reason ?? new ConditionError("No new tab appeared. Inspect tools.tab_list() before acting."));
+          reject(
+            signal.reason ??
+              new ConditionError("No new tab appeared. Inspect tools.browser__tab_list() before acting."),
+          );
         } else resolve();
       };
       const timer = setTimeout(done, Math.ceil(deadline - performance.now()));
@@ -298,7 +301,7 @@ export class SharedTabs implements BrowserTabEvents {
     const operation = pageOperation(tool, args);
     const arrived = await this.follow(call, operation === "read", signal);
     if (arrived.length && operation !== "read")
-      throw new ConditionError("A tab opened. Inspect tools.tab_list() and a fresh snapshot before acting.");
+      throw new ConditionError("A tab opened. Inspect tools.browser__tab_list() and a fresh snapshot before acting.");
     if (operation !== "act") {
       const result = await call(tool, args);
       return arrived.length ? { ...result, openedTabs: arrived } : result;
@@ -329,7 +332,6 @@ export class SharedTabs implements BrowserTabEvents {
 
 export const waitForNewTab = {
   name: "wait_for_new_tab",
-  core: true,
   effect: "unknown" as const,
   description: "Wait for one new web tab after a single action, using the tab IDs from before that action.",
   inputSchema: {

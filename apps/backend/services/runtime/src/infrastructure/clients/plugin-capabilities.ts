@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 
 import { type McpConnectionGrant } from "@repo/agent-plugins";
-import { browser, createProductCatalog } from "@repo/agent-product";
+import { cloudCatalog as catalog } from "@repo/agent-product/cloud";
 
 import type { ResourceGrants } from "../../application/capability.js";
 import { CapabilityBindingError } from "../../application/errors.js";
@@ -13,10 +13,6 @@ type Settings = Pick<
   "internalApiToken" | "knowledgeServiceUrl" | "canvasServiceUrl"
 >;
 type Execution = { kind: "turn"; id: string; epoch: string } | { kind: "app"; id: string; epoch: "" };
-
-const catalog = createProductCatalog<ReturnType<Parameters<typeof browser.mount>[0]>>("cloud", {
-  browser: { manifest: browser.manifest, mount: (port) => browser.mount(() => port) },
-});
 
 // Only this host can route a package's logical endpoint to a deployed service.
 // The product request supplies no URL, manifest, headers, tool policy or executable.

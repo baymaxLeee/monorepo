@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 
 import type { DesktopHost, DesktopProcess } from "@repo/agent-plugins/desktop";
+import { desktop } from "@repo/agent-product/local";
 
-import { desktop } from "./local-plugins";
 import { publishWorkspaceScreenshot, type ScreenshotWorkspace } from "./screenshots";
 
 /** The worker owns the control process and transient refs. The user owns the Mac and its applications. */

@@ -14,7 +14,6 @@ async function status(ctx: BrowserToolContext) {
 
 export const dialogStatus = {
   name: "dialog_status",
-  core: false,
   effect: "read" as const,
   description: "Check for a pending native JavaScript dialog in a temporary browser.",
   inputSchema: { type: "object", properties: {}, additionalProperties: false } satisfies JSONSchema7,
@@ -23,7 +22,6 @@ export const dialogStatus = {
 
 export const respondDialog = {
   name: "respond_dialog",
-  core: false,
   effect: "unknown" as const,
   description:
     "Respond to a matching native confirmation in an authorized temporary test. Check the exact message first.",
@@ -36,7 +34,9 @@ export const respondDialog = {
   async invoke(input: Record<string, unknown>, ctx: BrowserToolContext) {
     const current = await status(ctx);
     if (!current.hasDialog || current.type !== "confirm" || current.message !== input.message)
-      throw new ConditionError("Expected the exact pending confirmation. Check tools.dialog_status() before acting.");
+      throw new ConditionError(
+        "Expected the exact pending confirmation. Check tools.browser__dialog_status() before acting.",
+      );
     const action = input.accept ? "agent_browser_dialog_accept" : "agent_browser_dialog_dismiss";
     const { handled, accepted } = await ctx.call(action, {}, ctx.abortSignal);
     if (handled !== true || accepted !== input.accept)

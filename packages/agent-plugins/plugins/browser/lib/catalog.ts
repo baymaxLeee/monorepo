@@ -4,7 +4,7 @@ import { AGENT_BROWSER_SANDBOX_VERSION } from "@agent-browser/sandbox";
 import catalog from "@agent-browser/sandbox/mcp-tools.json" with { type: "json" };
 import type { JSONSchema7 } from "@ai-sdk/provider";
 
-import type { BrowserSession, BrowserToolContext, ContentBoundary } from "./browser.js";
+import type { BrowserToolContext, ContentBoundary } from "./browser.js";
 import { DEFAULT_CONDITION_MS, timeout } from "./condition.js";
 import { interact, scroll } from "./interaction.js";
 import { interactions, OBSERVATIONS, PREFIX } from "./operations.js";
@@ -44,7 +44,6 @@ interface JsonObject {
 }
 
 interface CatalogTool {
-  readonly profiles: readonly string[];
   readonly description: string;
   readonly inputSchema: {
     readonly [key: string]: unknown;
@@ -134,12 +133,7 @@ export function catalogTool(name: string, options: CatalogToolOptions = {}) {
     effect: OBSERVATIONS.has(name) ? ("read" as const) : ("unknown" as const),
     description: options.description ?? tool.description,
     inputSchema,
-    core: tool.profiles.includes("core"),
-    async execute(input: Record<string, unknown>, session: BrowserSession, signal: AbortSignal) {
-      return session.run(signal, (ctx) => invoke(input, ctx));
-    },
     invoke,
-    toModelOutput: (output: unknown) => pageContent(output),
   };
 }
 

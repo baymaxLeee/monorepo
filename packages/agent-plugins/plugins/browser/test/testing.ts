@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 
 import { AGENT_BROWSER_SANDBOX_VERSION } from "@agent-browser/sandbox";
 import packages from "@repo/agent-plugins/package";
-import { createCodeModeManifest } from "@repo/runtime-core";
+import { testWorkflow } from "@repo/runtime-core/testing";
 
-import { definePlugin } from "../../src/extension.js";
-import { browserExtension, type BrowserSandbox } from "./index.js";
+import { definePlugin } from "../../../src/extension.js";
+import { browserExtension, type BrowserSandbox } from "../index.js";
 const boundary = { nonce: "0123456789abcdef0123456789abcdef", origin: "https://example.com" };
 const target = { url: "https://example.com/" };
 // Drive the official process client. One fixture is one isolated guest.
@@ -189,7 +189,11 @@ export async function fixture(...args: Parameters<typeof browserFixture>) {
   const f = browserFixture(...args);
   const resources = new AsyncDisposableStack();
   const session = browserExtension.activate(f.sandbox, resources, f.lifetime.signal);
-  const tools = Object.fromEntries(browserExtension.tools.map((tool) => [tool.name, tool]));
+  const tools = Object.fromEntries(
+    browserExtension.tools
+      .filter((tool) => !("codeMode" in tool && tool.codeMode === "only"))
+      .map((tool) => [tool.name, tool]),
+  );
   const call = async (name: string, input: Record<string, unknown> = {}) =>
     tools[name]!.execute(input, session, f.lifetime.signal, { toolCallId: "fixture-call" });
   return { ...f, resources, tools, call };
@@ -199,16 +203,14 @@ export async function fixture(...args: Parameters<typeof browserFixture>) {
 const browser = definePlugin(packages.readBuiltin("browser"), browserExtension);
 
 export function browserCalls(sandbox: BrowserSandbox, resources: AsyncDisposableStack, signal: AbortSignal) {
-  const { manifests, program } = browser.mount(() => sandbox).bind(resources, signal);
-  assert.ok(program);
-  const { pluginId } = program;
-  const codeMode = createCodeModeManifest([], [program]);
+  const { manifests } = browser.mount(() => sandbox).bind(resources, signal);
+  const workflow = testWorkflow(manifests);
   async function call(name: string, args: Record<string, unknown> = {}, reportProgress?: (value: unknown) => void) {
-    const tool = name === "code_mode" ? codeMode.tool : manifests.find((m) => m.name === "browser__" + name)?.tool;
+    const tool = name === workflow.name ? workflow.tool : manifests.find((m) => m.name === "browser__" + name)?.tool;
     assert.ok(tool?.execute);
-    const input = name === "code_mode" ? { plugin: pluginId, ...args } : args;
+    const input = args;
     const options = {
-      toolCallId: "fixture-call",
+      toolCallId: crypto.randomUUID(),
       messages: [],
       context: undefined,
       abortSignal: signal,
@@ -222,5 +224,5 @@ export function browserCalls(sandbox: BrowserSandbox, resources: AsyncDisposable
     if (output.status !== "completed") throw new Error(output.error?.message ?? "Call failed");
     return output.data;
   }
-  return { call, codeMode };
+  return { call, workflow };
 }

@@ -17,12 +17,12 @@
     "typecheck": "node node_modules/@typescript/native/bin/tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@ai-sdk/code-mode": "catalog:",
     "@ai-sdk/openai": "catalog:",
     "@ai-sdk/provider": "catalog:",
     "@ai-sdk/provider-utils": "catalog:",
     "@repo/platform-client": "workspace:*",
     "ai": "catalog:",
+    "run": "catalog:",
     "zod": "^4.6.5"
   },
   "devDependencies": {

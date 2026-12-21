@@ -8,8 +8,8 @@ import {
   defineAgentTool,
   withToolExposure,
 } from "@repo/runtime-core";
-import { AgentToolRegistry, ModelCatalog } from "@repo/runtime-core/testing";
-import { generateText, tool, type Tool } from "ai";
+import { AgentToolRegistry, ModelCatalog, testWorkflow } from "@repo/runtime-core/testing";
+import { generateText, tool } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { z } from "zod";
 
@@ -32,7 +32,6 @@ test("portable manifests do not duplicate shared runtime core tools", async () =
   await using resources = new AsyncDisposableStack();
   const portable = createProductTools({ resources, delegation, webSearch });
   assert.deepEqual(portable.manifests.map((manifest) => manifest.name).sort(), [
-    "code_mode",
     "followup_task",
     "interrupt_agent",
     "list_agents",
@@ -42,11 +41,12 @@ test("portable manifests do not duplicate shared runtime core tools", async () =
     "wait_agent",
     "web_fetch",
     "web_search",
+    "workflow",
   ]);
   const registry = buildAgentToolRouter(portable.manifests);
   assert.doesNotMatch(String(registry.tools.spawn_agent?.description), /directly solvable/);
   for (const name of [
-    "code_mode",
+    "workflow",
     "spawn_agent",
     "send_message",
     "followup_task",
@@ -198,7 +198,6 @@ test("the first model request advertises research strategies and searchable tool
   const first = probe.doGenerateCalls[0].tools ?? [];
   assert.deepEqual(first.map((t) => t.name).sort(), [
     "ask_user",
-    "code_mode",
     "followup_task",
     "interrupt_agent",
     "list_agents",
@@ -209,6 +208,7 @@ test("the first model request advertises research strategies and searchable tool
     "wait_agent",
     "web_fetch",
     "web_search",
+    "workflow",
   ]);
   const search = first.find((t) => t.name === "tool_search");
   assert.ok(search?.type === "function");
@@ -258,7 +258,7 @@ test("Code Mode can call scheduled catalog tools without deadlocking on its own 
   await using resources = new AsyncDisposableStack();
   const registry = createProductTools({ resources, delegation, webSearch });
   const compiled = buildAgentToolRouter(registry.manifests);
-  const execute = (compiled.tools.code_mode as Tool<{ js: string }, unknown>).execute!;
+  const execute = testWorkflow(compiled.manifests).tool.execute;
   const output = await execute(
     { js: 'return await tools.web_search({query:"runtime scheduler"})' },
     { toolCallId: "code", messages: [], context: {} },
@@ -266,11 +266,11 @@ test("Code Mode can call scheduled catalog tools without deadlocking on its own 
   assert.deepEqual(JSON.parse(JSON.stringify(output)), {
     ok: true,
     status: "completed",
-    data: { ok: true, status: "completed", data: { query: "runtime scheduler", untrusted: true, results: [] } },
+    data: { result: { query: "runtime scheduler", untrusted: true, results: [] }, steps: ["web_search"] },
   });
   const denied = await execute(
     { js: "return await tools.write_file({})" },
     { toolCallId: "denied", messages: [], context: {} },
   );
-  assert.match(JSON.stringify(denied), /Unknown tool: write_file/);
+  assert.match(JSON.stringify(denied), /Unavailable tool/);
 });

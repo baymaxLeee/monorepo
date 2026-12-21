@@ -14,8 +14,9 @@ import { loadTestPlugins } from "@repo/agent-product/testing";
 import { buildAgentToolRouter, emptySessionView } from "@repo/runtime-core";
 import { ModelCatalog } from "@repo/runtime-core/testing";
 
+import { browser } from "./browser.js";
 import { PluginManager } from "./plugin-manager.js";
-import { browser } from "./plugins.js";
+import { createProductCatalog } from "./plugins.js";
 
 test("editing an inspection changes its package revision, never browser tools or approvals", async () => {
   const next = definePlugin(
@@ -81,4 +82,34 @@ test("first load pins a private copy of nested schemas and validates the frozen 
     resolveTurnPluginSnapshot(null, async () => invalid),
     /digest/,
   );
+});
+
+test("two mounts of the same package own distinct skills, connections, tools and grants", async (t) => {
+  const entry = resources.cloud.knowledge!;
+  const catalog = createProductCatalog({ work: entry, personal: entry }, {});
+  const snapshot = catalog.select({
+    allows: () => true,
+    bind(manifest) {
+      return {
+        connections: manifest.mcpServers.map((server) => ({
+          pluginId: manifest.id,
+          serverName: server.name,
+          headers: { Authorization: manifest.id },
+        })),
+      };
+    },
+  });
+  const extensions = catalog.mount(snapshot, {});
+  const active = await loadTestPlugins(snapshot, { extensions });
+  t.after(active.dispose);
+  assert.deepEqual(
+    active.skills.map((s) => s.name.split(":")[0]),
+    ["work@builtin", "personal@builtin"],
+  );
+  assert.deepEqual(
+    active.manifests.filter((m) => m.policy.source === "mcp").map((m) => m.name),
+    ["mcp__work__knowledge__knowledge_search", "mcp__personal__knowledge__knowledge_search"],
+  );
+  assert.notEqual(extensions[0]!.executionDigest, extensions[1]!.executionDigest);
+  assert.doesNotMatch(JSON.stringify(toPersistedTurnPluginSnapshot(snapshot)), /Authorization/);
 });

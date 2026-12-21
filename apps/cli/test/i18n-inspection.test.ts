@@ -19,13 +19,8 @@ it("limits browser approvals to the selected page and requests review for site i
   expect(decision(browser + "click", {}, target, false, false)).toBe("deny");
   expect(decision(browser + "click", {}, target, true, true)).toBe("ask");
   expect(decision(browser + "click", {}, target, false, true)).toBe("allow");
-  const program = { plugin: "browser@builtin", js: "return await tools.snapshot({})" };
-  for (const plugin of [undefined, "desktop@builtin", "browser@other"]) {
-    expect(decision("code_mode", { ...program, plugin }, target, false, true)).toBe("deny");
-  }
-  expect(decision("code_mode", program, target, false, false)).toBe("deny");
-  expect(decision("code_mode", program, target, false, true)).toBe("allow");
-  expect(decision("code_mode", program, target, true, true)).toBe("ask");
+  expect(decision("workflow", { js: "return 1" }, target, false, true)).toBe("deny");
+  expect(decision("desktop__sequence", {}, target, false, true)).toBe("deny");
   expect(decision(browser + "eval", {}, target, true, true)).toBe("ask");
   expect(decision(browser + "eval", {}, target, false, true)).toBe("deny");
   expect(decision(browser + "screenshot", { path: "file.png" }, target, false, true)).toBe("deny");
@@ -114,11 +109,14 @@ it("does not present a partial tool result or narration as screenshot evidence",
 it("attributes only completed program actions to the host's step list, never to generated code or page data", () => {
   const calls = ["failed", "completed"].map((status) => ({
     type: "dynamic-tool" as const,
-    toolName: "code_mode",
+    toolName: "workflow",
     toolCallId: status,
     state: "output-available" as const,
-    input: { plugin: "browser@builtin", js: 'await tools.click({selector:"button"})' },
-    output: { status, data: { result: { steps: ["click"] }, steps: ["select", "snapshot"] } },
+    input: { js: 'await tools.browser__click({selector:"button"})' },
+    output: {
+      status,
+      data: { result: { steps: ["click"] }, steps: ["browser__select", "desktop__snapshot", "browser__snapshot"] },
+    },
   }));
   const evidence = collectEvidence([{ id: "program", role: "assistant", parts: calls }]);
   expect(evidence.calls.map((call) => call.steps)).toEqual([[], ["select", "snapshot"]]);
@@ -133,11 +131,11 @@ it("distinguishes opening the panel, switching and checking in one program from 
         role: "assistant",
         parts: programs.map((steps, i) => ({
           type: "dynamic-tool" as const,
-          toolName: "code_mode",
+          toolName: "workflow",
           toolCallId: String(i),
           state: "output-available" as const,
-          input: { plugin: "browser@builtin" },
-          output: { status: "completed", data: { steps } },
+          input: { js: "return 1" },
+          output: { status: "completed", data: { steps: steps.map((step) => "browser__" + step) } },
         })),
       },
     ]);

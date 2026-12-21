@@ -22,6 +22,7 @@ import {
   type AppendCommitResult,
   type RuntimePersistenceRecord,
   type RuntimePersistenceValue,
+  type ProgramCursor,
   type RuntimeSessionCommit,
   type RuntimeCommitGuard,
   type RuntimeMailboxDelivery,
@@ -105,6 +106,19 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
       throw new Error("本地 Runtime 数据版本已失效，请显式重置本地会话数据库");
     }
     if (version === 0) this.installSchema();
+    this.db.exec(`CREATE TABLE IF NOT EXISTS session_program_cursors (
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        call_id TEXT NOT NULL,
+        state_json TEXT NOT NULL,
+        PRIMARY KEY(session_id,call_id)
+      )`);
+  }
+
+  async loadProgramCursor(sessionId: string, callId: string): Promise<ProgramCursor | undefined> {
+    const row = this.db
+      .prepare("SELECT state_json FROM session_program_cursors WHERE session_id=? AND call_id=?")
+      .get(sessionId, callId);
+    return row && JSON.parse(String(row.state_json));
   }
 
   private installSchema(): void {
@@ -902,7 +916,7 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
     const context = SessionProjectionContext.open(this, sessionId);
     const incarnation = String(session.incarnation);
     const previous = this.readView(context, incarnation, position);
-    const { view, tables, admissionOwner, agentAdmission } = projectSessionCommit(
+    const { view, tables, admissionOwner, agentAdmission, closedPrograms } = projectSessionCommit(
       sessionId,
       previous,
       commit.line,
@@ -932,6 +946,15 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
       )
       .run(sessionId, position, commit.commitId, commit.digest, JSON.stringify(commit.line), commit.line.at);
     this.writeProjection(sessionId, tables, commit.line.at);
+    if (commit.programCursor) {
+      const cursor = commit.programCursor;
+      this.db
+        .prepare(`INSERT INTO session_program_cursors(session_id,call_id,state_json) VALUES(?,?,?)
+          ON CONFLICT(session_id,call_id) DO UPDATE SET state_json=excluded.state_json`)
+        .run(sessionId, cursor.callId, JSON.stringify(cursor));
+    }
+    for (const callId of closedPrograms)
+      this.db.prepare("DELETE FROM session_program_cursors WHERE session_id=? AND call_id=?").run(sessionId, callId);
     if (turnAttempt?.type === "start") {
       const attempt = turnAttempt.attempt;
       this.db

@@ -9,7 +9,7 @@ import {
   type ResolvedTurnPluginSnapshot,
   type PersistedTurnPluginSnapshot,
 } from "@repo/agent-plugins";
-import { prepareProductInstructions, createMediaToolManifests, createProductTools } from "@repo/agent-product";
+import { prepareProductInstructions, createProductTools } from "@repo/agent-product";
 import type { RemoteMediaRequest, RemoteMediaResult } from "@repo/platform-client/tools";
 import {
   type buildAgentToolRouter,
@@ -200,46 +200,48 @@ export class LocalKernelHost implements SessionRuntimeHost {
       skillSource: { skills: [], history: { view: input.initial, turnId } },
     } satisfies AgentPluginContext);
     acquired.defer(() => pluginSet.dispose());
+    const attachmentRoot = attachmentDirectory(input.directory, input.sessionSnapshot.id);
+    const mediaOwnerRef = (callId: string) =>
+      createHash("sha256")
+        .update(JSON.stringify([input.sessionSnapshot.id, turnId, callId]))
+        .digest("hex");
     const product = createProductTools({
       memory: input.memoryBackend ? { backend: input.memoryBackend, topics: memory?.topics ?? [] } : undefined,
       resources: acquired,
       delegation: input.delegation,
       webSearch: input.webSearch,
       plugins: pluginSet,
-    });
-    const attachmentRoot = attachmentDirectory(input.directory, input.sessionSnapshot.id);
-    const mediaOwnerRef = (callId: string) =>
-      createHash("sha256")
-        .update(JSON.stringify([input.sessionSnapshot.id, turnId, callId]))
-        .digest("hex");
-    const media = createMediaToolManifests({
-      generateImages: async (request, options) => {
-        const ownerRef = mediaOwnerRef(options.toolCallId);
-        const references = await resolveLocalMediaReferences(
-          input.sessionSnapshot,
-          request.reference_paths,
-          ["image/"],
-          attachmentRoot,
-        );
-        const remote = await input.media(
-          { tool: "generate_images", ownerRef, input: request, references },
-          options.abortSignal,
-        );
-        return persistRemoteMedia(input.sessionSnapshot, ownerRef, remote, request, options.abortSignal);
-      },
-      generateVideo: async (request, options) => {
-        const ownerRef = mediaOwnerRef(options.toolCallId);
-        const references = await resolveLocalMediaReferences(
-          input.sessionSnapshot,
-          request.reference_paths,
-          ["image/", "video/", "audio/"],
-          attachmentRoot,
-        );
-        const remote = await input.media(
-          { tool: "generate_video", ownerRef, input: request, references },
-          options.abortSignal,
-        );
-        return persistRemoteMedia(input.sessionSnapshot, ownerRef, remote, request, options.abortSignal);
+      media: {
+        port: {
+          generateImages: async (request, options) => {
+            const ownerRef = mediaOwnerRef(options.toolCallId);
+            const references = await resolveLocalMediaReferences(
+              input.sessionSnapshot,
+              request.reference_paths,
+              ["image/"],
+              attachmentRoot,
+            );
+            const remote = await input.media(
+              { tool: "generate_images", ownerRef, input: request, references },
+              options.abortSignal,
+            );
+            return persistRemoteMedia(input.sessionSnapshot, ownerRef, remote, request, options.abortSignal);
+          },
+          generateVideo: async (request, options) => {
+            const ownerRef = mediaOwnerRef(options.toolCallId);
+            const references = await resolveLocalMediaReferences(
+              input.sessionSnapshot,
+              request.reference_paths,
+              ["image/", "video/", "audio/"],
+              attachmentRoot,
+            );
+            const remote = await input.media(
+              { tool: "generate_video", ownerRef, input: request, references },
+              options.abortSignal,
+            );
+            return persistRemoteMedia(input.sessionSnapshot, ownerRef, remote, request, options.abortSignal);
+          },
+        },
       },
     });
     const workspacePermission = compilePermissionProfile(":workspace", {
@@ -261,7 +263,7 @@ export class LocalKernelHost implements SessionRuntimeHost {
       { id: permissionProfileIdForAuthorizationMode(settings.authorizationMode), profile: permission },
       attachmentRoot,
     );
-    const catalog = product.buildRouter([...media, ...executionManifests]);
+    const catalog = product.buildRouter(executionManifests);
     const initialView = input.initial;
     const instructions = prepareProductInstructions(
       {

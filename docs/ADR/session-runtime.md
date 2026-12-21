@@ -138,6 +138,8 @@ Runtime PostgreSQL 从空库建立 `v1.0.0.0` 基线。`FrozenExecutionPlan` 冻
 
 云端 PostgreSQL 和桌面 SQLite 使用同一份[持久化契约](../../schemas/runtime/persistence-core.json)。`session_commits` 按 Session 位置追加。正文、Call、Attempt、Effect、Interaction、Response 和授权通过 journal 折叠，不维护独立的可写副本。共享关系表只保存会话与设置、提交、Turn 与 ModelRun、任务和子会话、宿主操作凭据、执行权、恢复边界、上下文检查点和插件快照。UIMessage 与审查记录从相同事实投影。
 
+[程序恢复点](../../packages/runtime-core/src/tools/workflow/harness.ts)由 `session_program_cursors` 按 Session 和父 Call 保存。签名密钥和最新续接状态只在执行端保存，子调用事实记录批次摘要和中断标识。SQLite 与 PostgreSQL 在受 attempt 保护的同一事务内提交子调用和恢复点，后一批覆盖前一批，父调用结算或取消时清理。日志重放、导入历史和模型消息都不携带密钥。
+
 [委派并发](agent-runtime.md)以 `session_child_sessions` 的 task 边确定根和全部后代，以 `session_tasks` 中运行的 agent 任务计数。子会话尚未物化时父端任务已经占位。检查与任务提交在同一事务内完成。[PostgreSQL](../../apps/backend/services/runtime/src/infrastructure/persistence/session-journal.ts) 写事务显式使用 READ COMMITTED，按根取得事务级 advisory lock 后，在下一条语句读取最新已提交的运行任务。外部事务使用其他隔离级别时拒绝新增占位，避免沿用等待锁之前的快照。[SQLite](../../packages/runtime-local/src/runtime/journal.ts) 复用 `BEGIN IMMEDIATE` 写事务。重放已提交命令不重新占位，回滚不遗留名额，恢复无需重建进程内计数。
 
 [SessionProjectionContext](../../packages/runtime-core/src/hosts/fenced/session-lines.ts) 保留已提交视图与下一位置。宿主按游标补读其他 writer 提交的后缀，首次打开或读取较早位置时从头校验连续性与摘要。追加和重放使用同一行校验与 reducer。事务校验执行权和位置，提交 journal 与查询所需的行后公布视图。发布失败单独报告，消费者从已知位置补读。

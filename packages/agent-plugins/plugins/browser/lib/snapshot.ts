@@ -42,7 +42,6 @@ export function snapshotResult(data: Record<string, unknown>) {
 // Observe the same region until known pending text leaves the accessible view.
 export const waitForView = {
   name: "wait_for_view",
-  core: true,
   effect: "read" as const,
   description: "Read a compact view with static text and fresh refs. Wait only while it contains a pending phrase.",
   inputSchema: {

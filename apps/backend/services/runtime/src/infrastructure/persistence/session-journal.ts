@@ -10,6 +10,7 @@ import {
   type AppendCommitResult,
   type RuntimePersistenceRecord,
   type RuntimePersistenceValue,
+  type ProgramCursor,
   type RuntimeSessionCommit,
   type RuntimeCommitGuard,
   type RuntimeMailboxDelivery,
@@ -148,6 +149,13 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
 
   private transact<T>(run: (sql: postgres.TransactionSql) => Promise<T>, options = "isolation level read committed") {
     return this.transaction ? run(this.transaction) : getSql().begin(options, run);
+  }
+
+  async loadProgramCursor(sessionId: string, callId: string) {
+    const sql = this.transaction ?? getSql();
+    const [row] = await sql<{ state_json: ProgramCursor }[]>`SELECT state_json FROM session_program_cursors
+      WHERE session_id=${sessionId} AND call_id=${callId}`;
+    return row?.state_json;
   }
 
   async dispatchHostOperation(sessionId: string, operation: RuntimeHostOperationRecord) {
@@ -578,7 +586,7 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
     }
 
     const previous = await readView(sql, context, session.incarnation, position);
-    const { view, tables, admissionOwner, agentAdmission } = projectSessionCommit(
+    const { view, tables, admissionOwner, agentAdmission, closedPrograms } = projectSessionCommit(
       sessionId,
       previous,
       commit.line,
@@ -611,6 +619,14 @@ export class PostgresRuntimeSessionJournal implements RuntimeSessionStore<Sessio
         VALUES (${sessionId}, ${position}, ${commit.commitId}, ${commit.digest},
           ${jsonParameter(sql, commit.line as unknown as postgres.JSONValue)}::jsonb, ${commit.line.at})
       `;
+    if (commit.programCursor) {
+      const cursor = commit.programCursor;
+      await sql`INSERT INTO session_program_cursors(session_id,call_id,state_json)
+         VALUES (${sessionId},${cursor.callId},${jsonParameter(sql, cursor as unknown as postgres.JSONValue)}::jsonb)
+         ON CONFLICT(session_id,call_id) DO UPDATE SET state_json=EXCLUDED.state_json`;
+    }
+    for (const callId of closedPrograms)
+      await sql`DELETE FROM session_program_cursors WHERE session_id=${sessionId} AND call_id=${callId}`;
     for (const projection of tables) {
       for (const source of projection.records) {
         const record: Record<string, RuntimePersistenceValue> = { ...source };

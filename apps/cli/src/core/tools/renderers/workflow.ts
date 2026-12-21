@@ -7,8 +7,8 @@ import { replaceTabs, str, type ToolRenderers } from "../render-utils.ts";
 const CODE_PREVIEW_LINES = 10;
 const OUTPUT_PREVIEW_LINES = 5;
 
-/** Renderer state of a codemode row. */
-interface CodemodeRenderState {
+/** Renderer state of a workflow row. */
+interface WorkflowRenderState {
   // Progress, timer ticks and expanding redraw the call, so the row keeps the script's highlighting.
   scriptHighlighter?: CodeHighlighter;
 }
@@ -17,11 +17,10 @@ function expandHint(theme: Theme, hidden: number, noun: string): string {
   return `${theme.fg("muted", `... (${hidden} more ${noun},`)} ${keyHint("app.tools.expand", "to expand")}${theme.fg("muted", ")")}`;
 }
 
-export const codeModeRenderers: ToolRenderers = {
+export const workflowRenderers: ToolRenderers = {
   renderCall(args, theme, context) {
     const code = str((args as { js?: unknown } | undefined)?.js);
-    const plugin = str((args as { plugin?: unknown } | undefined)?.plugin);
-    const title = theme.fg("toolTitle", theme.bold(plugin ? "code_mode · " + plugin : "code_mode"));
+    const title = theme.fg("toolTitle", theme.bold("workflow"));
     const component = (context.lastComponent as Container | undefined) ?? new Container();
     component.clear();
     if (code === null) {
@@ -30,7 +29,7 @@ export const codeModeRenderers: ToolRenderers = {
     }
     component.addChild(new Text(title, 0, 0));
     if (code) {
-      const state = context.state as CodemodeRenderState;
+      const state = context.state as WorkflowRenderState;
       state.scriptHighlighter ??= new CodeHighlighter();
       const highlighted = state.scriptHighlighter
         .highlight(replaceTabs(code.replace(/\r/g, "").trimEnd()), "javascript")

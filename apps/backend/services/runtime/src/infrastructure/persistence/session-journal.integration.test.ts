@@ -8,6 +8,7 @@ import { createPluginSnapshot, toPersistedTurnPluginSnapshot } from "@repo/agent
 import {
   AgentTreeController,
   canonicalDigest,
+  createWorkflowManifest,
   RUNTIME_CONTEXT_PROJECTION_VERSION,
   SessionCommands,
   StoredRuntimeSession,
@@ -422,6 +423,104 @@ function submission(session: Awaited<ReturnType<typeof getSessionRecord>>) {
     },
   } as const satisfies Parameters<typeof claimSessionTurn>[0];
 }
+
+test(
+  "program checkpoints replace the prior batch atomically and never enter the session stream",
+  { skip: !enabled },
+  async () => {
+    const sessionId = randomUUID();
+    const journal = new PostgresRuntimeSessionJournal();
+    await journal.createSession({
+      sessionId,
+      settings: { providerId: "provider", model: "model", authorizationMode: "ask-for-approval" },
+    });
+    try {
+      const claim = await claimSessionTurn(submission(await getSessionRecord(sessionId)));
+      assert.ok("token" in claim);
+      const { token } = claim;
+      const turnId = token.runId;
+      const session = new StoredRuntimeSession(sessionId, journal);
+      const epoch = Number(token.attemptEpoch);
+      const execution = new HostTransitions(
+        session.forTurnAttempt(turnId, epoch),
+        turnId,
+        epoch,
+        "catalog",
+        "policy",
+        ":workspace",
+        "1",
+        "ask-for-approval",
+        CLOUD_EXECUTION_ENVIRONMENT,
+      );
+      await execution.beginModelRun({ modelId: "model", stepNumber: 0, settingsRevision: 1 });
+      // The product owns the display name. Recovery must follow the issued tool policy.
+      const program = createWorkflowManifest({ name: "compose_tools" });
+      const call = {
+        callId: "compose",
+        name: program.name,
+        toolMetadata: program.tool!.metadata,
+        input: { js: "return 1" },
+        ordinal: 0,
+      };
+      await execution.recordModelRun({
+        stepNumber: 0,
+        outcome: "completed",
+        finishReason: "tool-calls",
+        parts: [{ type: "call", call }],
+      });
+      const cursor = { callId: call.callId, signingKey: randomUUID(), continuation: randomUUID() };
+      function batch(index: number) {
+        return [
+          {
+            callId: "read-" + index,
+            owner: { callId: call.callId },
+            executionOwner: "runtime" as const,
+            catalogRevision: "catalog",
+            capability: { kind: "tool" as const, name: "web_search" },
+            input: { query: "example" },
+            ordinal: index,
+            program: { interruptionId: "iteration-" + index, cursorDigest: canonicalDigest(cursor) },
+          },
+        ];
+      }
+      await execution.requestProgramCalls(cursor, batch(0));
+      const restarted = new PostgresRuntimeSessionJournal();
+      assert.deepEqual(await restarted.loadProgramCursor(sessionId, call.callId), cursor);
+      await execution.settleCallWithoutExecution({
+        callId: "read-0",
+        outcome: "completed",
+        output: {},
+        modelOutput: { type: "json", value: null },
+        source: "journal-native",
+      });
+      await assert.rejects(execution.requestProgramCalls({ ...cursor, continuation: "bad" }, batch(1)), /checkpoint/);
+      assert.deepEqual(await restarted.loadProgramCursor(sessionId, call.callId), cursor);
+      assert.equal((await restarted.load(sessionId)).view.calls["read-1"], undefined);
+      cursor.continuation = randomUUID();
+      await execution.requestProgramCalls(cursor, batch(1));
+      assert.deepEqual(await restarted.loadProgramCursor(sessionId, call.callId), cursor);
+      const rows = await getSql()`SELECT line_json FROM session_commits WHERE session_id=${sessionId}`;
+      assert.ok(!JSON.stringify(rows).includes(cursor.signingKey));
+      assert.ok(!JSON.stringify(rows).includes(cursor.continuation));
+      await execution.settleCallWithoutExecution({
+        callId: "read-1",
+        outcome: "rejected",
+        source: "policy",
+        reason: "denied",
+      });
+      await execution.settleCallWithoutExecution({
+        callId: call.callId,
+        outcome: "failed",
+        source: "journal-native",
+        modelOutput: { type: "error-text", value: "denied" },
+        reason: "denied",
+      });
+      assert.equal(await restarted.loadProgramCursor(sessionId, call.callId), undefined);
+    } finally {
+      await getSql()`DELETE FROM sessions WHERE id = ${sessionId}`;
+    }
+  },
+);
 
 test("a mode change withdraws a parked approval and admits one recovery", { skip: !enabled }, async () => {
   const sessionId = randomUUID();

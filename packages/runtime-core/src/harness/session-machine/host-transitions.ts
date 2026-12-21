@@ -2,6 +2,7 @@ import type { ExecutionEnvironment } from "../../context/environment.js";
 import { EXECUTION_CONTRACT_REVISION } from "../../execution/contract.js";
 import type { AuthorizationMode } from "../../execution/policy/authorization-mode.js";
 import type { RuntimeTurnAttemptSession } from "../../execution/session/session.js";
+import type { ProgramCursor } from "../../hosts/fenced/storage.js";
 import { canonicalDigest } from "../../protocol/canonical.js";
 import type {
   ErrorInfo,
@@ -18,7 +19,7 @@ import {
   type ExecutionPermit,
   type ExecutionPolicyDecision,
 } from "../../tools/permit.js";
-import { callSettled, toJsonValue } from "../call-facts.js";
+import { callRequested, callSettled, toJsonValue } from "../call-facts.js";
 import { planExecution, resumeApprovedExecution, settleExecutionAttempt } from "./attempts.js";
 import { commitTransitions, transition } from "./commit.js";
 import type { Transition } from "./commit.js";
@@ -93,6 +94,10 @@ export class HostTransitions {
     readonly authorizationMode: AuthorizationMode,
     readonly environment: ExecutionEnvironment,
   ) {}
+
+  get sessionId() {
+    return this.session.sessionId;
+  }
 
   private hostCapabilityDigest() {
     return canonicalDigest({
@@ -453,6 +458,22 @@ export class HostTransitions {
       return transition(
         commitTransitions(effectTransition === undefined ? [attemptTransition] : [effectTransition, attemptTransition]),
       );
+    });
+  }
+
+  loadProgramCursor(callId: string) {
+    return this.session.loadProgramCursor(callId);
+  }
+
+  requestProgramCalls(programCursor: ProgramCursor, requests: readonly Parameters<typeof callRequested>[0][]) {
+    const parentId = programCursor.callId;
+    const commitId = requests[0]!.callId + ":requested";
+    return this.session.transition({ at: isoNow(), commitId, programCursor }, (view) => {
+      const parent = view.calls[parentId];
+      if (parent?.status !== "requested" || requests.some((child) => view.calls[child.callId])) {
+        throw new Error("Program no longer owns this batch");
+      }
+      return transition(requests.map(callRequested));
     });
   }
 

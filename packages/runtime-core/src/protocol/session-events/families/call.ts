@@ -96,6 +96,8 @@ export type ExecutionOwner = "runtime" | "client" | "provider";
 export interface CallRequestedData {
   readonly callId: string;
   readonly owner: CallOwner;
+  /** The first child binds this batch to its private recovery cursor. */
+  readonly program?: { readonly interruptionId: string; readonly cursorDigest?: string };
   readonly capability: Capability;
   readonly input?: JsonValue;
   readonly inputRef?: ValueReference;
@@ -269,6 +271,7 @@ export const callSchemas = {
         ordinal: z.number().int().nonnegative(),
         providerOptions: providerOptions.optional(),
         owner,
+        program: z.strictObject({ interruptionId: id, cursorDigest: z.string().length(64).optional() }).optional(),
       }),
     ),
   ),

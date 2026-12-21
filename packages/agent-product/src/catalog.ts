@@ -1,24 +1,25 @@
 import type { ResolvedPluginSet } from "@repo/agent-plugins";
+import { createMediaToolManifests, type MediaToolPort } from "@repo/agent-plugins/media";
 import {
   buildAgentToolRouter,
   type MemoryBinding,
   type AgentToolManifest,
   createAgentToolManifests,
   createPlanningToolManifests,
-  createCodeModeManifest,
   type AgentToolPort,
 } from "@repo/runtime-core";
 import type { FlexibleSchema } from "ai";
 
 import {
-  CODE_MODE_WEB_BATCH_EXAMPLE,
   createWebFetchManifest,
   createWebSearchManifest,
   type WebSearchInput,
   type WebSearchOutput,
 } from "./research/web.js";
+import workflow from "./tools/workflow.js";
 
-export interface ProductToolBindings<CONTEXT extends Record<string, unknown>> {
+export interface ProductToolBindings<CONTEXT extends Record<string, unknown>, MEDIA extends Record<string, unknown>> {
+  media?: { port: MediaToolPort<MEDIA>; contextSchema?: FlexibleSchema<MEDIA> };
   resources: AsyncDisposableStack;
   delegation: AgentToolPort<CONTEXT>;
   contextSchema?: FlexibleSchema<CONTEXT>;
@@ -31,17 +32,13 @@ export interface ProductToolBindings<CONTEXT extends Record<string, unknown>> {
  * Composes the shared product capabilities. Hosts append
  * only the manifests backed by their own execution environment or domain.
  */
-export function createProductTools<CONTEXT extends Record<string, unknown> = Record<string, never>>({
-  resources,
-  delegation,
-  contextSchema,
-  webSearch,
-  memory,
-  plugins,
-}: ProductToolBindings<CONTEXT>) {
+export function createProductTools<
+  CONTEXT extends Record<string, unknown> = Record<string, never>,
+  MEDIA extends Record<string, unknown> = Record<string, never>,
+>({ media, resources, delegation, contextSchema, webSearch, memory, plugins }: ProductToolBindings<CONTEXT, MEDIA>) {
   const webSearchManifest = createWebSearchManifest(webSearch);
   const webFetchManifest = createWebFetchManifest(resources);
-  const common = [
+  const manifests = [
     webSearchManifest,
     webFetchManifest,
     ...createPlanningToolManifests(),
@@ -49,12 +46,9 @@ export function createProductTools<CONTEXT extends Record<string, unknown> = Rec
       port: delegation,
       ...(contextSchema ? { contextSchema } : {}),
     }),
+    workflow,
+    ...(media ? createMediaToolManifests(media.port, { contextSchema: media.contextSchema }) : []),
   ];
-  const assemble = (selection?: Pick<ResolvedPluginSet, "programs">) => [
-    ...common,
-    createCodeModeManifest([CODE_MODE_WEB_BATCH_EXAMPLE], selection?.programs),
-  ];
-  const manifests = assemble(plugins);
   return {
     manifests,
     skills: plugins?.skills ?? [],
@@ -70,7 +64,7 @@ export function createProductTools<CONTEXT extends Record<string, unknown> = Rec
             const selection = project(view, before);
             let router = routers.get(selection.key);
             if (!router) {
-              router = buildAgentToolRouter([...assemble(selection), ...host, ...selection.manifests], { memory });
+              router = buildAgentToolRouter([...base, ...selection.manifests], { memory });
               routers.set(selection.key, router);
             }
             return router;

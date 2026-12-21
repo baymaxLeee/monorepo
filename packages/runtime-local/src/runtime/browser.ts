@@ -7,11 +7,11 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 
 import type { BrowserProcess, BrowserSandbox, ScreenshotPublication } from "@repo/agent-plugins/browser";
+import { browser } from "@repo/agent-product/local";
 
 import { resolveAttachmentReference } from "./attachments";
 import { acquireChrome, chromeExecutable } from "./chrome";
 import { observeChromeTabs } from "./chrome-tabs";
-import { browser } from "./local-plugins";
 import { publishWorkspaceScreenshot } from "./screenshots";
 
 // Follow agent-browser's dashboard kill_session for an interrupted command.

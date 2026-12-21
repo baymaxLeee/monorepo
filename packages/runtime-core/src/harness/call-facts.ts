@@ -22,6 +22,8 @@ export function unknownEffectOutput(message: string): ModelToolOutput {
 export function callRequested(input: {
   readonly callId: string;
   readonly owner: CallOwner;
+  /** The first child binds this batch to its private recovery cursor. */
+  readonly program?: { readonly interruptionId: string; readonly cursorDigest?: string };
   readonly capability: Capability;
   readonly input: unknown;
   readonly catalogRevision: string;
@@ -42,6 +44,7 @@ export function callRequested(input: {
     inputError: input.inputError,
     ordinal: input.ordinal,
     owner: input.owner,
+    program: input.program,
     providerOptions: toJsonObject(input.providerOptions),
   });
 }

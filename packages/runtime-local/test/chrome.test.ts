@@ -272,7 +272,7 @@ it.runIf(process.platform === "darwin" && existsSync(chrome))(
       await expect(first.call("tab_close")).rejects.toThrow();
       await expect(first.call("eval", { js: "1" })).rejects.toThrow(/personal Chrome/u);
       await expect(first.call("open_isolated", { url })).rejects.toThrow(/Close/u);
-      await first.call("code_mode", { js: 'await tools.fill({selector:"input", text:"unsaved"})' });
+      await first.call("workflow", { js: 'await tools.browser__fill({selector:"input", text:"unsaved"})' });
       await first.call("close");
       await first.resources.disposeAsync();
       expect(await pages()).toHaveLength(initial.length);
@@ -283,8 +283,8 @@ it.runIf(process.platform === "darwin" && existsSync(chrome))(
         observation: { snapshot: { tree: expect.stringContaining("unsaved") } },
       });
       expect(
-        await next.call("code_mode", {
-          js: 'await tools.click({selector:"button:first-of-type"}); return (await tools.get_text({selector:"button:first-of-type"})).text',
+        await next.call("workflow", {
+          js: 'await tools.browser__click({selector:"button:first-of-type"}); return (await tools.browser__get_text({selector:"button:first-of-type"})).text',
         }),
       ).toMatchObject({ result: "Draft unsaved" });
       expect(loads).toBe(1);
@@ -304,44 +304,50 @@ it.runIf(process.platform === "darwin" && existsSync(chrome))(
       expect(JSON.stringify(list)).not.toContain(other);
       await expect(next.call("tab_close")).rejects.toThrow();
       expect(
-        await next.call("code_mode", {
-          js: `const {tabs} = await tools.tab_list();
-            await tools.tab_switch({tab:tabs.find(t=>t.url===${JSON.stringify(url)}).tabId});
-            const draft = (await tools.get_value({selector:"input"})).value;
-            await tools.click({selector:"#later"});
-            await tools.wait_for_new_tab({previous:tabs.map(t=>t.tabId),timeoutMs:5000});
-            const dest = {draft, url:(await tools.get_url()).url, text:(await tools.get_text({selector:"#save"})).text};
-            await tools.tab_switch({tab:tabs.find(t=>t.url===${JSON.stringify(url)}).tabId});
-            return dest`,
+        await next.call("workflow", {
+          js: `const {tabs} = await tools.browser__tab_list();
+            await tools.browser__tab_switch({tab:tabs.find(t=>t.url===${JSON.stringify(url)}).tabId});
+            const draft = (await tools.browser__get_value({selector:"input"})).value;
+            await tools.browser__click({selector:"#later"});
+            const opened=await tools.browser__wait_for_new_tab({previous:tabs.map(t=>t.tabId),timeoutMs:5000});
+            const dest = {draft, url:(await tools.browser__get_url()).url, text:(await tools.browser__get_text({selector:"#save"})).text};
+            await tools.browser__tab_switch({tab:tabs.find(t=>t.url===${JSON.stringify(url)}).tabId});
+            return {...dest,openedTabs:[opened],activeTabId:(await tools.browser__tab_list()).tabs.find(t=>t.active).tabId}`,
         }),
       ).toMatchObject({
-        result: { draft: "unsaved", url: base + "/admin?later", text: "Save product" },
-        openedTabs: [{ url: base + "/admin?later" }],
-        activeTabId: resumed.tabId,
+        result: {
+          draft: "unsaved",
+          url: base + "/admin?later",
+          text: "Save product",
+          openedTabs: [{ url: base + "/admin?later" }],
+          activeTabId: resumed.tabId,
+        },
       });
       expect((await pages()).filter((p) => p.url.startsWith(base + "/admin"))).toHaveLength(2);
       expect(await next.call("get_url")).toMatchObject({ url });
-      const shortcut = await next.call("code_mode", {
-        js: 'await tools.press({key:"F2"}); return (await tools.snapshot()).snapshot',
+      const shortcut = await next.call("workflow", {
+        js: 'const {openedTabs}=await tools.browser__press({key:"F2"}); return {openedTabs,snapshot:(await tools.browser__snapshot()).snapshot}',
       });
       expect(shortcut).toMatchObject({
-        openedTabs: [{ url: base + "/admin?shortcut" }],
-        result: expect.stringContaining("Save product"),
+        result: { openedTabs: [{ url: base + "/admin?shortcut" }], snapshot: expect.stringContaining("Save product") },
       });
       expect(
-        await next.call("code_mode", {
-          js: `await tools.tab_switch({tab:${JSON.stringify(resumed.tabId)}}); return (await tools.get_value({selector:"input"})).value`,
+        await next.call("workflow", {
+          js: `await tools.browser__tab_switch({tab:${JSON.stringify(resumed.tabId)}}); return {value:(await tools.browser__get_value({selector:"input"})).value,activeTabId:(await tools.browser__tab_list()).tabs.find(t=>t.active).tabId}`,
         }),
-      ).toMatchObject({ activeTabId: resumed.tabId, result: "unsaved" });
-      const exported = await next.call("code_mode", {
-        js: `const previous = (await tools.tab_list()).tabs.map(t=>t.tabId);
-          await tools.click({selector:"#export"});
-          const tab = await tools.wait_for_new_tab({previous,timeoutMs:5000});
-          return {id:tab.tabId, url:(await tools.get_url()).url}`,
+      ).toMatchObject({ result: { activeTabId: resumed.tabId, value: "unsaved" } });
+      const exported = await next.call("workflow", {
+        js: `const previous = (await tools.browser__tab_list()).tabs.map(t=>t.tabId);
+          await tools.browser__click({selector:"#export"});
+          const tab = await tools.browser__wait_for_new_tab({previous,timeoutMs:5000});
+          return {id:tab.tabId,active:(await tools.browser__tab_list()).tabs.find(t=>t.active).tabId,openedTabs:[tab], url:(await tools.browser__get_url()).url}`,
       });
       expect(exported).toMatchObject({
-        openedTabs: [{ url: base + "/admin?export" }],
-        result: { id: exported.activeTabId, url: base + "/admin?export" },
+        result: {
+          openedTabs: [{ url: base + "/admin?export" }],
+          id: (exported.result as { active: string }).active,
+          url: base + "/admin?export",
+        },
       });
       await next.call("tab_switch", { tab: resumed.tabId });
       expect((await pages()).filter((p) => p.url.startsWith(base + "/admin"))).toHaveLength(4);
@@ -370,16 +376,14 @@ it.runIf(process.platform === "darwin" && existsSync(chrome))(
         expect(isolated).toMatchObject({ observation: { snapshot: { tree: expect.stringContaining("Guest") } } });
         await temporary.call("open", { url });
         expect(
-          await temporary.call("code_mode", {
-            js: `const previous = (await tools.tab_list()).tabs.map(t=>t.tabId);
-              await tools.click({selector:"#manage"});
-              await tools.wait_for_new_tab({previous});
-              return (await tools.get_url()).url`,
+          await temporary.call("workflow", {
+            js: `const previous = (await tools.browser__tab_list()).tabs.map(t=>t.tabId);
+              await tools.browser__click({selector:"#manage"});
+              const tab=await tools.browser__wait_for_new_tab({previous});
+              return {url:(await tools.browser__get_url()).url,openedTabs:[tab],activeTabId:tab.tabId}`,
           }),
         ).toMatchObject({
-          result: base + "/admin",
-          openedTabs: [{ url: base + "/admin" }],
-          activeTabId: expect.any(String),
+          result: { url: base + "/admin", openedTabs: [{ url: base + "/admin" }], activeTabId: expect.any(String) },
         });
         expect(options.findChrome).not.toHaveBeenCalled();
       } finally {

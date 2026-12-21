@@ -212,6 +212,25 @@ export type Waiting =
   | { readonly on: "interaction"; readonly interactions: readonly InteractionRow[] }
   | { readonly on: "work"; readonly calls: readonly CallRow[]; readonly tasks: readonly TaskRow[] };
 
+/** The issuing catalog owns this marker, independent of the mounted tool name. */
+export function isProgramCall(call: CallRow | undefined) {
+  const agent = call?.capability.metadata?.agent;
+  return typeof agent === "object" && agent !== null && "codeModeCaller" in agent && agent.codeModeCaller === true;
+}
+
+/** Advance one program and its current batch before admitting later siblings.
+ * Child ordinals belong to the parent, not to the issuing model response. */
+export function requestedCalls(calls: readonly CallRow[]) {
+  const requested = calls.filter((call) => call.status === "requested");
+  const roots = requested.filter((call) => !call.program).sort((a, b) => a.ordinal - b.ordinal);
+  const program = roots.findIndex(isProgramCall);
+  if (program < 0) return requested;
+  if (program > 0) return roots.slice(0, program);
+  const parent = roots[0]!;
+  const batch = requested.filter((call) => "callId" in call.owner && call.owner.callId === parent.callId);
+  return batch.length ? batch : [parent];
+}
+
 export function waiting(view: SessionView, turnId: string): Waiting | undefined {
   if (view.session.status === "ended") return undefined;
   const row = view.turns[turnId];
@@ -272,7 +291,7 @@ export function waiting(view: SessionView, turnId: string): Waiting | undefined 
     )
   )
     return { on: "session" };
-  const pending = turnCalls.filter((entry) => entry.status === "requested" && !asked.has(entry.callId));
+  const pending = requestedCalls(turnCalls).filter((entry) => !asked.has(entry.callId));
   if (pending.some((entry) => approved.has(entry.callId))) return { on: "session" };
   if (
     pending.some((entry) => entry.capability.kind === "control" && entry.capability.name === TASK_INTERRUPT_TOOL_NAME)

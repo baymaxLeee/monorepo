@@ -2,11 +2,10 @@ import { createHash } from "node:crypto";
 
 import {
   publishMediaBatch,
-  createMediaToolManifests as createSharedMediaToolManifests,
   type GenerateImagesInput,
   type GenerateVideoInput,
   type GeneratedMediaOutput,
-} from "@repo/agent-product";
+} from "@repo/agent-plugins/media";
 import { downloadMedia } from "@repo/platform-client/media-download";
 import type { ToolExecutionOptions } from "ai";
 
@@ -125,6 +124,4 @@ async function generateVideo(
   }
 }
 
-export function createMediaToolManifests() {
-  return createSharedMediaToolManifests({ generateImages, generateVideo }, { contextSchema: mediaToolContextSchema });
-}
+export const media = { port: { generateImages, generateVideo }, contextSchema: mediaToolContextSchema };

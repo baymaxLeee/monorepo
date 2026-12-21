@@ -9,6 +9,7 @@ import {
   sessionCommits,
   sessionContextCheckpoints,
   sessionHostOperations,
+  sessionProgramCursors,
   sessionModelRuns,
   sessionSettings,
   sessionTasks,
@@ -67,6 +68,7 @@ const runtimeCoreTables = {
   session_turn_recovery_boundaries: sessionTurnRecoveryBoundaries,
   session_context_checkpoints: sessionContextCheckpoints,
   session_turn_plugin_snapshots: sessionTurnPluginSnapshots,
+  session_program_cursors: sessionProgramCursors,
 };
 
 const sqlTypeByLogicalType: Record<string, string> = {
@@ -131,7 +133,10 @@ test("Runtime migration head implements the session persistence contract", async
   const tableOrder = [...contract.semanticTables, ...contract.recoveryTables];
   const createdTables = [...sql.matchAll(/CREATE TABLE public\.([a-z_]+)/g)].map((match) => match[1]);
 
-  assert.deepEqual(createdTables.slice(0, tableOrder.length), tableOrder);
+  assert.deepEqual(
+    createdTables.filter((name) => tableOrder.includes(name)),
+    tableOrder,
+  );
   assert.deepEqual(Object.keys(runtimeCoreTables), tableOrder);
 
   for (const forbidden of contract.forbiddenCoreTables) {

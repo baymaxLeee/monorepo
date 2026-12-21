@@ -5,6 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./cloud": "./src/cloud.ts",
+    "./local": "./src/local.ts",
     "./resources": "./resources.cjs",
     "./testing": "./src/test/plugins.ts"
   },

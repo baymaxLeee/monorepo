@@ -49,9 +49,9 @@ Workflow 只承载 detached durable Job 或工具内部可查询的长任务，�
 | ----------------- | ------------------------------------------- | ------------------------------------------- |
 | Session authority | PostgreSQL journal、lease、attempt fencing  | SQLite journal、local owner claim           |
 | execution         | Cloud execution、workspace、Storage adapter | local execution、selected workspace adapter |
-| model | 产品授权的模型绑定与内部传输 | 配置绑定与受限的用户 Responses 传输 |
-| persistence       | Runtime repository ports                    | Local journal ports                       |
-| observation       | server telemetry、SSE                       | Desktop / CLI event stream                    |
+| model             | 产品授权的模型绑定与内部传输                | 配置绑定与受限的用户 Responses 传输         |
+| persistence       | Runtime repository ports                    | Local journal ports                         |
+| observation       | server telemetry、SSE                       | Desktop / CLI event stream                  |
 
 [模型适配](../../packages/platform-client/src/index.ts)共享 SDK 构造、模型参数、网络错误和配额投影。宿主注入传输，内核只消费模型端口。指令在执行侧组装。主模型、压缩、审核和子任务使用本端授权出口。云端专用的 stored response、远端压缩与续接留在云端。本地使用 `store:false`，凭据仅由 App Server 附加。
 
@@ -169,7 +169,7 @@ canonical journal 与 bounded model projection 分离。每次 ModelRun 从权�
 
 ## 工具 catalog 与暴露
 
-通用工具的协议、执行规则与回执归内核。内核按获准的[插件简介](../../packages/runtime-core/src/tools/discovery/load-plugin.ts)提供 `load_plugin`，通过[技能读取端口](../../packages/runtime-core/src/tools/discovery/load-skill.ts)提供 `load_skill` 和 `read_skill_file`。独立技能无需插件管理器。产品提供策略与资源索引，具体插件负责内容和操作。[规划](../../packages/runtime-core/src/tools/interaction/plan.ts)与 [Code Mode](../../packages/runtime-core/src/tools/code-mode/manifest.ts)同样由内核定义。Code Mode 默认只允许显式标记的只读工具。指定 `plugin` 时只在[选中的程序作用域](agent-plugins.md#共享-code-mode)内串行执行，整段程序按外部副作用单次授权。网页批处理示例由[产品层](../../packages/agent-product/src/research/web.ts)提供。
+通用工具的协议、执行规则与回执归内核。内核按获准的[插件简介](../../packages/runtime-core/src/tools/discovery/load-plugin.ts)提供 `load_plugin`，通过[技能读取端口](../../packages/runtime-core/src/tools/discovery/load-skill.ts)提供 `load_skill` 和 `read_skill_file`。独立技能无需插件管理器。产品提供策略与资源索引，具体插件负责内容和操作。[规划](../../packages/runtime-core/src/tools/interaction/plan.ts)与 [Code Mode](../../packages/runtime-core/src/tools/workflow/manifest.ts)同样由内核定义。模型调用 `workflow({js})`，从[签发时的目录](agent-plugins.md#共享-code-mode)按名称组合允许的工具。每个子调用复用正常的执行和审批链。网页批处理示例由[工作流挂载模块](../../packages/agent-product/src/tools/workflow.ts)提供。
 
 [产品目录](../../packages/agent-product/src/catalog.ts)合并默认工具、宿主端口与已选插件贡献。`load_plugin` 的成功回执决定本轮可搜索的工具和可加载的技能。内核按签发位置还原调用当时的目录。暴露策略在声明处指定，内核统一查重、冻结和投影。一个工具只有一份共享 name、schema、description、policy、planning metadata、UI metadata 和 terminal outcome。Cloud/Desktop 分别注入 implementation port，不能复制近似 manifest。
 
@@ -219,7 +219,7 @@ delegation 是父 Call 创建的 Session-owned Task actor 与 ChildSession，Chi
 
 ## 文件、Artifact 与命令输出
 
-Cloud 在工作区最后一个成员退出后冻结并写回文件。显式发布绑定稳定文件身份和不可变 revision。Desktop 直接使用选定的工作区，生成媒体和原生文件工具在同一路径上共用文件身份。工具在共享 manifest 声明结果用途。[展示投影](../../packages/runtime-core/src/hosts/runtime/tool-presentation.ts)读取已提交结果，校验允许持久化的业务数据，并在分支中绑定目标资源。通用 Delivery 只校验 SDK 数据部件的类型、身份和 JSON 结构。新的展示类型在协议和投影中定义。只有需要改变执行、等待或恢复语义时，才调整相应的状态转换和执行权限。两端从[同一份协议](../../schemas/streaming/chat-ui.ts)校验并投影已提交的 `data-file`。模型用返回的 `workspace_path` 在相关段落写普通 Markdown 链接。巡检按问题组织实际表现、预期和对应的截图证据，区分已确认和待核实项。[媒体工具](../../packages/agent-product/src/media/media.ts)写入前为同批文件分配互不冲突的名称，等待全部写入结束，再按请求顺序返回已发布文件。仅部分图片成功时返回不可自动重试的 `partial`，全部失败或取消时不构造成功批次。当轮已发布的内容没有变化时直接引用。后续 Turn 需要再次交付云端文件时，通过 `upload_artifacts` 发布当轮引用。[正文引用与预览](chat-ui-protocol.md#91-文件身份与正文引用)由 Chat 处理，文件定位不依赖模型编写 ID、流标记或临时下载地址。
+Cloud 在工作区最后一个成员退出后冻结并写回文件。显式发布绑定稳定文件身份和不可变 revision。Desktop 直接使用选定的工作区，生成媒体和原生文件工具在同一路径上共用文件身份。工具在共享 manifest 声明结果用途。[展示投影](../../packages/runtime-core/src/hosts/runtime/tool-presentation.ts)读取已提交结果，校验允许持久化的业务数据，并在分支中绑定目标资源。通用 Delivery 只校验 SDK 数据部件的类型、身份和 JSON 结构。新的展示类型在协议和投影中定义。只有需要改变执行、等待或恢复语义时，才调整相应的状态转换和执行权限。两端从[同一份协议](../../schemas/streaming/chat-ui.ts)校验并投影已提交的 `data-file`。模型用返回的 `workspace_path` 在相关段落写普通 Markdown 链接。巡检按问题组织实际表现、预期和对应的截图证据，区分已确认和待核实项。[媒体工具](../../packages/agent-plugins/plugins/media/index.ts)写入前为同批文件分配互不冲突的名称，等待全部写入结束，再按请求顺序返回已发布文件。仅部分图片成功时返回不可自动重试的 `partial`，全部失败或取消时不构造成功批次。当轮已发布的内容没有变化时直接引用。后续 Turn 需要再次交付云端文件时，通过 `upload_artifacts` 发布当轮引用。[正文引用与预览](chat-ui-protocol.md#91-文件身份与正文引用)由 Chat 处理，文件定位不依赖模型编写 ID、流标记或临时下载地址。
 
 宿主通过同一个 `ExecutionEnvironment.guidance` 注入当前环境的交付说明和按需审批提示。内核只解释通用能力和权限，宿主身份用于隔离授权范围。工具提交时，宿主决定写入是否同时发布文件。投影、恢复和分支只读提交结果，无需重建原宿主的路径规则。
 

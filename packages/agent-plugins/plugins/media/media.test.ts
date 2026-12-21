@@ -10,7 +10,7 @@ import {
   generateImagesInputSchema,
   generateVideoInputSchema,
   publishMediaBatch,
-} from "./media.js";
+} from "./index.js";
 
 const options = { toolCallId: "media-test", messages: [], context: {} } as ToolExecutionOptions<
   Record<string, unknown>

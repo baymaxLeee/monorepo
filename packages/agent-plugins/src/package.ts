@@ -157,9 +157,9 @@ export function hostedPackage(manifest: AgentPluginManifest): PluginPackage {
   };
 }
 
-export function compilePackage(input: BundledPlugin) {
+export function compilePackage(input: BundledPlugin, mountName = input.namespace) {
   const {
-    namespace,
+    namespace: packageName,
     displayName,
     description,
     version,
@@ -167,10 +167,16 @@ export function compilePackage(input: BundledPlugin) {
     mcpServers = [],
     skills = [],
   } = bundledPluginSchema.parse(structuredClone(input));
+  const namespace = bundledPluginSchema.shape.namespace.parse(mountName);
   const id = namespace + "@builtin";
+  const connectionName = (server: string) => (namespace === packageName ? server : namespace + "__" + server);
   const httpServers = mcpServers
     .filter((server) => server.transport === "streamable-http")
-    .map(({ transport: _, ...server }) => server);
+    .map(({ transport: _, ...server }) => ({
+      ...server,
+      // A connection belongs to its mount. Its wire URL and remote tool names are unchanged.
+      name: connectionName(server.name),
+    }));
   const stdioServers = mcpServers.filter((server) => server.transport === "stdio");
   const bodies = new Map<string, string>();
   const references = new Map<string, Map<string, string>>();
@@ -182,7 +188,7 @@ export function compilePackage(input: BundledPlugin) {
     clis: Object.freeze(clis),
     mcpServers: Object.freeze(
       mcpServers.map((server) =>
-        server.transport === "stdio" ? server : { name: server.name, transport: server.transport },
+        server.transport === "stdio" ? server : { name: connectionName(server.name), transport: server.transport },
       ),
     ),
     skills: Object.freeze(

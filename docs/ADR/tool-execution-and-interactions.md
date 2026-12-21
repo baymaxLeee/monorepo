@@ -32,6 +32,8 @@ Call
 
 ### Call 与冻结计划
 
+[Code Mode](agent-plugins.md#共享-code-mode) 的父 Call 推进程序。每个实际操作以父 Call 为 owner，通过同一条执行链取得权限、记录结果。目录和模型设置沿 owner 链追溯到签发的 ModelRun。程序中的独立只读操作可以成批提出，变更动作按顺序执行。程序排在同轮后续调用之前，审批和取消作用于实际操作。
+
 Call 固定 `callId`、owner、tool 名称、canonical input/digest、catalog revision 和 execution owner。输入或工具改变必须产生新 Call。
 
 运行中的设置变更在下一次模型采样生效。新 Call 按签发它的 ModelRun 的设置规划。只切换模型、provider 或推理强度时，已有审批仍然有效。已答复的审批在恢复时重新核对当前执行权限，旧批准不能启动权限已变的工具。

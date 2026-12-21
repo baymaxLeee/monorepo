@@ -9,12 +9,9 @@ import {
   type PluginActivation,
   type ResolvedTurnPluginSnapshot,
 } from "@repo/agent-plugins";
-import { browserExtension } from "@repo/agent-plugins/browser";
 import resources from "@repo/agent-product/resources";
 
-export const browser = definePlugin(resources.shared.browser.source, browserExtension);
-
-type Entry = typeof resources.shared.browser;
+type Entry = (typeof resources.shared)[string];
 interface HostPlugin<Host> {
   readonly manifest: AgentPluginManifest;
   mount(host: Host): MountedExtension;
@@ -30,8 +27,8 @@ interface Authorization {
 
 type CommandResolver<Host> = (host: Host, pkg: PluginPackage) => readonly CliBinding[];
 
-function portable<Host>(source: Entry["source"], commands?: CommandResolver<Host>): HostPlugin<Host> {
-  const plugin = definePlugin(source);
+function portable<Host>(name: string, source: Entry["source"], commands?: CommandResolver<Host>): HostPlugin<Host> {
+  const plugin = definePlugin(source, undefined, name);
   const direct = plugin.inventory.clis.some((cli) => cli.tool);
   return {
     manifest: plugin.manifest,
@@ -55,9 +52,9 @@ export function createProductCatalog<Host>(
   const entries: Readonly<Record<string, Entry>> = typeof target === "string" ? targetEntries(target) : target;
   const catalog = new Map<string, { plugin: HostPlugin<Host>; required: readonly string[] }>();
   for (const [name, entry] of Object.entries(entries)) {
-    if (entry.source.namespace !== name || entry.native !== Object.hasOwn(adapters, name))
+    if (entry.native !== Object.hasOwn(adapters, name))
       throw new Error("Missing or unexpected product adapter: " + name);
-    const plugin: HostPlugin<Host> = entry.native ? adapters[name]! : portable(entry.source, commands);
+    const plugin: HostPlugin<Host> = entry.native ? adapters[name]! : portable(name, entry.source, commands);
     const { manifest } = plugin;
     if (manifest.id !== name + "@builtin" || manifest.version !== entry.source.version || catalog.has(manifest.id))
       throw new Error("Invalid product registration: " + name);

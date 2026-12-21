@@ -6,7 +6,7 @@ import catalog from "@agent-browser/sandbox/mcp-tools.json" with { type: "json" 
 
 import { instructions } from "../instructions.js";
 import { screenshotImage } from "../lib/screenshot.js";
-import { fixture } from "../testing.js";
+import { fixture } from "./testing.js";
 
 const boundary = { nonce: "0123456789abcdef0123456789abcdef", origin: "https://example.com" };
 const target = { url: "https://example.com/" };
@@ -50,7 +50,7 @@ test("exposes individual actions and points to the shared program runner", async
       assert.ok(!(hidden in schema.properties!), name + " leaked " + hidden);
     }
   }
-  assert.match(instructions, /code_mode/u);
+  assert.match(instructions, /workflow/u);
   for (const [, name] of instructions.matchAll(/`browser__([a-z_]+)`/gu)) assert.ok(name! in f.tools);
   assert.equal(f.starts(), 0);
   await f.resources.disposeAsync();
@@ -165,7 +165,7 @@ test("navigation can explicitly skip the initial observation", async () => {
     const f = await fixture();
     await using resources = f.resources;
     const receipt = await f.call(name, { url: target.url + "settings", observe: false });
-    assert.doesNotMatch(JSON.stringify(f.tools[name]!.toModelOutput(receipt)), /code_mode/u);
+    assert.doesNotMatch(JSON.stringify(f.tools[name]!.toModelOutput(receipt)), /workflow/u);
     assert.deepEqual(f.calls[0]?.arguments, { url: target.url + "settings", observe: false, session: "browser" });
     assert.equal(f.calls.length, 1);
   }
@@ -209,7 +209,10 @@ test("review delivers only the published path to the UI and the same capture as 
     assert.ok(summary.text.includes("END_AGENT_BROWSER_PAGE_CONTENT nonce=" + boundary.nonce));
     assert.doesNotMatch(summary.text, /capture.png|iVBOR|reply now/u);
     assert.deepEqual(image, { type: "file", mediaType: "image/png", data: { type: "data", data: "iVBORw0KGgo=" } });
-    assert.throws(() => f.tools.screenshot!.toModelOutput({ ...result, _boundary: undefined }), /boundary/u);
+    assert.throws(
+      () => f.tools.screenshot!.toModelOutput({ ...(result as object), _boundary: undefined }),
+      /boundary/u,
+    );
   } finally {
     await f.resources.disposeAsync();
   }

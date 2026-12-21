@@ -1,17 +1,11 @@
 import assert from "node:assert/strict";
 
 import type { AgentPluginContext, ResolvedTurnPluginSnapshot } from "@repo/agent-plugins";
-import {
-  createCodeModeManifest,
-  type AgentToolManifest,
-  buildAgentToolRouter,
-  emptySessionView,
-  toolOutcomeData,
-} from "@repo/runtime-core";
-import { ModelCatalog } from "@repo/runtime-core/testing";
+import { type AgentToolManifest, buildAgentToolRouter, emptySessionView, toolOutcomeData } from "@repo/runtime-core";
+import { ModelCatalog, testWorkflow } from "@repo/runtime-core/testing";
 
+import { browser } from "../browser.js";
 import { PluginManager } from "../plugin-manager.js";
-import { browser } from "../plugins.js";
 
 /** Drive the same model-facing activation and committed receipts in host contract tests. */
 export async function loadTestPlugins(snapshot: ResolvedTurnPluginSnapshot, context: AgentPluginContext) {
@@ -44,7 +38,7 @@ export async function loadTestPlugins(snapshot: ResolvedTurnPluginSnapshot, cont
       calls,
     } as unknown as typeof view;
     const active = set.project(issued, position);
-    return { ...set, ...active, codeMode: createCodeModeManifest([], active.programs), instructions, issued };
+    return { ...set, ...active, workflow: testWorkflow(active.manifests), instructions, issued };
   } catch (error) {
     await set.dispose();
     throw error;
@@ -79,7 +73,7 @@ export async function assertBrowserContract(snapshot: ResolvedTurnPluginSnapshot
     assert.ok(receipt && typeof receipt === "object" && "instructions" in receipt && "tools" in receipt);
     assert.equal(typeof receipt.instructions, "string");
     assert.match(String(receipt.instructions), /untrusted/i);
-    assert.doesNotMatch(String(receipt.instructions), /wait_for_new_tab|inspect_view|review:true|chrome:\/\/inspect/);
+    assert.doesNotMatch(String(receipt.instructions), /wait_for_new_tab|waitForLang|review:true|chrome:\/\/inspect/);
     const view = {
       ...issued,
       turns: {
@@ -113,17 +107,21 @@ export async function assertBrowserContract(snapshot: ResolvedTurnPluginSnapshot
     const before = await catalog.project(view, 1);
     assert.ok(!before.manifests.some((m) => m.name.startsWith("browser__")));
     const active = await catalog.project(view, 2);
-    const tools = active.manifests.filter((m) => m.policy.pluginId === id);
+    const tools = active.manifests.filter((m) => m.policy.pluginId === id && m.exposure !== "code-mode-only");
     assert.equal(tools.length, 43);
     assert.deepEqual(
       receipt.tools,
       tools.map((m) => m.name),
     );
     assert.ok(tools.every((m) => m.exposure === "deferred" && m.policy.pluginApprovalKey?.digest));
-    assert.deepEqual(set.project(view, 1).programs, []);
-    assert.deepEqual(
-      set.project(view, 2).programs.map((p) => p.pluginId),
-      [id],
+    assert.equal(
+      before.manifests.some((m) => m.policy.callableByCodeMode && m.policy.pluginId === id),
+      false,
+    );
+    assert.ok(
+      active.manifests.some(
+        (m) => m.name === "browser__locate" && m.exposure === "code-mode-only" && m.policy.callableByCodeMode,
+      ),
     );
     assert.ok(active.tools.load_skill);
     assert.ok(!active.activeTools.some((name) => name.startsWith("browser__")));
