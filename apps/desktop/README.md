@@ -5,17 +5,25 @@ Desktop 与 Web 渲染同一套 Platform 和 Chat 组件。开发入口加载平
 在仓库根目录选择所需命令。
 
 ```sh
+# 本地联调，任选一条命令即可启动开发栈和桌面应用
 just app
+just app dev
+# 连接 VPS 测试站点，无需本地开发栈
+just app vps
+# 自定义站点
+COMER_PLATFORM_URL=https://platform.example.com just app
 just desktop-package
-# 如需联调，在另一个终端单独运行 just dev，再指定开发站点
-COMER_PLATFORM_URL=http://localhost:3000 just app
 # 构建时可指定部署站点和输出目录
 COMER_PLATFORM_URL=https://platform.example.com just desktop-package /absolute/path/to/output
 # 指定与同机 CLI 共享的运行目录
 COMER_HOME=/absolute/path/to/comer just app
 ```
 
-`just app` 只启动桌面应用。启动和退出均不影响 `just dev` 管理的开发环境。Desktop 与 CLI 默认使用 `http://124.222.245.5:8080`，仅供受控测试，连接没有传输加密，请勿使用正式账号。开发启动和打包时可用 `COMER_PLATFORM_URL` 指定 Platform 根地址，其他远程站点必须使用 HTTPS。
+本地联调先用 `just up` 准备基础设施。之后在一个终端运行 `just app` 或 `just app dev`。[启动器](../../scripts/app.mjs)会启动 `just dev` 或复用已有开发栈，等 Platform、Gateway、IAM 和 AI Gateway 就绪后打开桌面应用。两分钟内未就绪会列出未通过检查的地址。退出应用或按 Ctrl+C 只停止这次命令启动的开发栈，已有开发栈和 Docker 基础设施继续运行。
+
+默认站点为 `http://localhost:3000`，页面、登录和模型请求使用同一站点。本地开发站点默认把 `/api` 转发到 `http://localhost:8000`。切换站点前先完全退出 Comer。不同站点的登录凭据和本地会话历史分开保存。
+
+不带参数时可用 `COMER_PLATFORM_URL` 指定 Platform 根地址。显式指定 `dev` 或 `vps` 时以参数为准。VPS 和自定义远程站点跳过本地开发栈。`just app vps` 连接 CLI 和安装包构建的默认测试站点 `http://124.222.245.5:8080`。该连接没有传输加密，请勿使用正式账号。其他远程站点必须使用 HTTPS。
 
 开发和打包需要 macOS、Xcode Command Line Tools 与 `just install`。`just app` 在系统临时缓存中从当前 Electron 版本生成本地签名的 `Comer.app`，通过 [LaunchServices](scripts/launch.swift) 启动，让 macOS 把权限记在 Comer 名下。启动器只传入 `COMER_HOME` 和 `COMER_PLATFORM_URL` 两项开发配置，Ctrl+C 只退出本次启动的实例。依赖中的 `Electron.app` 保持原样。
 

@@ -13,7 +13,7 @@
 | CLI 或 Desktop 已获授权 | 在同一用户、运行目录和平台下打开另一端 | 核验或续期现有凭据，无需再次打开浏览器。非交互 CLI 没有凭据时提示先登录 |
 | 换浏览器配置文件、设备、系统用户、运行目录或平台 | 打开 Web 或原生端 | 浏览器按自己的 Cookie 恢复，原生端按本机凭据恢复。缺少相应凭据时，需在该环境登录或授权 |
 
-Web 使用正在访问的 Platform。CLI、Desktop 开发入口和安装包构建共用[站点配置](../../packages/runtime-local/src/platform-url.ts)，默认连接同一 Comer Web 平台。开发联调用 `COMER_PLATFORM_URL` 指定站点根地址。[安装包](../../apps/desktop/electron/embedded-platform.ts)在构建时固定站点。原生客户端无需启动对方或本机开发栈即可登录、续期和退出。站点不可达时报告失败，避免将凭据发往其他站点。
+Web 使用正在访问的 Platform。CLI、Desktop 开发入口和安装包构建共用[站点校验](../../packages/runtime-local/src/platform-url.ts)。[桌面开发命令](../../scripts/app.mjs)默认选择本机 Platform，显式选择 VPS 时使用 CLI 和安装包构建的默认测试站点。自定义站点与参数优先级见[桌面启动说明](../../apps/desktop/README.md)和[启动测试](../../scripts/app.test.mjs)。[安装包](../../apps/desktop/electron/embedded-platform.ts)在构建时固定站点。原生客户端独立登录、续期和退出。站点不可达时报告失败，避免将凭据发往其他站点。
 
 “此计算机”和“云端”仅决定会话由谁执行，切换执行位置沿用当前身份。[本地 App Server](local-app-server.md)仅在使用本机能力时按需连接。登录不会把本机历史上传到云端，也不会授予项目目录、模型或资源权限，详见[产品矩阵](client-resource-boundaries.md)与[作用域和服务授权](identity-and-configuration.md)。
 

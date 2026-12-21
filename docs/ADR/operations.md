@@ -10,7 +10,7 @@
 
 [Tools](durable-execution.md#部署与切换) 独占生成任务数据库、应用账号和 World 消费权。Runtime 不加载 World 凭据。Kubernetes 与 Single-VPS 对应同一服务图、探针和工作负载授权。
 
-空库用 `just up` 初始化 World 和应用库。需要清空开发环境时先排空任务、停止进程并获得明确授权，再由 `just reset dev` 重建。使用 `just dev` 启动开发栈。[Desktop 联调](../../apps/desktop/README.md)需在另一个终端指定开发站点并启动应用。
+空库用 `just up` 初始化 World 和应用库。需要清空开发环境时先排空任务、停止进程并获得明确授权，再由 `just reset dev` 重建。使用 `just dev` 单独启动开发栈。[Desktop 联调](../../apps/desktop/README.md)用 `just app dev` 一次启动开发栈和应用。[启动器](../../scripts/app.mjs)复用正在运行的开发栈，只负责停止自己启动的进程，见[启动测试](../../scripts/app.test.mjs)。
 
 各服务从 `v1.0.0.0` 建库，后续追加连续步骤。发布目录中的 `checksums.yaml` 在连接数据库前校验文件集合和内容。
 [执行器](../../scripts/dbmigrate/migrate.go)只接受四段步骤记录，在同一数据库锁和 Goose 事务内核对版本、完整生效历史、按序审计和来源校验值。三段发布目录名只用于选择目标。

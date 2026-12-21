@@ -81,7 +81,7 @@ flowchart LR
 
 三个入口使用产品标识 `comer`，界面显示 Comer。桌面应用名为 `Comer.app`，标识为 `com.comer.desktop`。桌面应用与 CLI 共用[本机运行目录](local-app-server.md)。
 
-[Desktop 启动](../../apps/desktop/electron/embedded-platform.ts)按 [Electron 的启动方式](https://www.electronjs.org/docs/latest/api/process#processdefaultapp-readonly)确定站点来源。`just app` 只启动 Desktop，与 CLI 共用[平台配置](single-sign-on.md#用户切换入口时会发生什么)。本机开发环境由 `just dev` 独立管理。[安装包](../../apps/desktop/scripts/package.mjs)从 `app://platform` 读取内置页面，浏览器授权、凭据分区与 API 使用包内同一个固定站点。缺失或无效的包内配置会阻止启动，避免意外接入开发站点。
+[Desktop 启动](../../apps/desktop/electron/embedded-platform.ts)按 [Electron 的启动方式](https://www.electronjs.org/docs/latest/api/process#processdefaultapp-readonly)确定站点来源。`just app` 默认[启动或复用本机开发栈](operations.md#数据与启动)，就绪后打开 Desktop。页面、登录与 API 使用[同一站点](single-sign-on.md#用户切换入口时会发生什么)。[安装包](../../apps/desktop/scripts/package.mjs)从 `app://platform` 读取内置页面，浏览器授权、凭据分区与 API 使用包内同一个固定站点。缺失或无效的包内配置会阻止启动，避免意外接入开发站点。
 
 [主进程](../../apps/desktop/electron/main.ts)在 Electron 就绪前注册支持 Fetch 和 CORS 的 `app` 协议。开发时页面跨源读取本机图片，仅 `app://platform/__desktop_preview__/` 下的临时预览地址对本次启动的页面来源返回跨域许可，不携带凭据。主进程核对请求来源和[文件身份](../../apps/desktop/electron/local-preview.ts)。安装包内置页面同源读取。见[来源测试](../../apps/desktop/test/embedded-platform.test.ts)和 [Electron 图片解码测试](../../apps/desktop/test/electron-smoke.mjs)。
 

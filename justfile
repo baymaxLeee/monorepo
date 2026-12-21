@@ -93,9 +93,9 @@ dev-urls:
 build target="":
     @./scripts/build-target.sh "{{ target }}"
 
-# Launch Desktop only. The development stack has its own lifecycle under just dev.
-app:
-    @pnpm --dir apps/desktop launch
+# Launch Desktop with the local dev stack (default) or connect to the VPS.
+app target="":
+    @exec node scripts/app.mjs "$1"
 
 # Exercise the bundled browser through a normal local Agent and save the evidence.
 i18n-demo model="deepseek" scenario="preview": (build "cli")

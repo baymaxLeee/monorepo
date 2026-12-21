@@ -219,7 +219,7 @@ credential policy 独立列出文件和环境变量的 `deny | mask`。`deny` �
 
 ### 桌面入口与资源加载
 
-Electron 是现有 Platform 的宿主，所有页面继续由 Platform / Chat MFE 提供。`just dev` 管理 Web 开发栈。`just app` 独立启动 Electron，按[统一平台配置](single-sign-on.md#用户切换入口时会发生什么)加载站点。`just desktop-package` 生产构建并内置 Platform、Chat、Admin、Canvas 后生成 macOS `.app`。正式包从标准、安全的 `app://platform` 协议读取 ASAR 内资源，只把同源 `/api/*` 请求流式转发到构建时固定的 API authority；renderer origin 与 API/journal authority 分离。preload 能力仍只开放给精确 renderer origin 和主 frame，renderer 不获得 Node、任意文件或通用 HTTP 代理。
+Electron 是现有 Platform 的宿主，所有页面继续由 Platform / Chat MFE 提供。`just app` 本地联调时[启动或复用开发栈](operations.md#数据与启动)，再打开 Electron，按[统一平台配置](single-sign-on.md#用户切换入口时会发生什么)加载站点。`just desktop-package` 生产构建并内置 Platform、Chat、Admin、Canvas 后生成 macOS `.app`。正式包从标准、安全的 `app://platform` 协议读取 ASAR 内资源，只把同源 `/api/*` 请求流式转发到构建时固定的 API authority；renderer origin 与 API/journal authority 分离。preload 能力仍只开放给精确 renderer origin 和主 frame，renderer 不获得 Node、任意文件或通用 HTTP 代理。
 
 当前内部正式包使用 ad-hoc 签名，尚未完成 Developer ID、hardened runtime、Apple 公证、升级回滚及完整离线历史验收。内置页面不意味着 IAM 和远端推理可以离线使用。具体命令和发行待办见 [Desktop README](../../apps/desktop/README.md)。
 
