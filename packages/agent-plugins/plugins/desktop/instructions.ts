@@ -1,4 +1,3 @@
-// Adapted from Vercel, Inc. under Apache-2.0. See LICENSE and NOTICE.
 export const instructions = `<desktop_instructions>
 Use only for requested native app work on this Mac. Use browser tools for web pages. Stop for remote requests. You share the user's windows, keyboard, pointer and clipboard.
 

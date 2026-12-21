@@ -31,7 +31,6 @@ export function scopedSessionDirectory(runtimeHome: string, scope: string): stri
   return join(runtimeHome, "sessions", scope);
 }
 
-// Directory lock adapted under the MIT license. See LICENSE.local.
 // Darwin <sys/fcntl.h>. Node does not export O_EXLOCK.
 const O_EXLOCK = 0x20;
 export function holdRuntimeDirectory(directory: string): () => void {

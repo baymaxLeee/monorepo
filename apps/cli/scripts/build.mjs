@@ -10,7 +10,6 @@ await buildLocalApp(output, {
   "background-client": resolve(root, "src/cli/background-client.ts"),
 });
 for (const [name, source] of [
-  ["THIRD-PARTY-LICENSE", resolve(root, "THIRD-PARTY-LICENSE")],
   ["lovely-mermaid-LICENSE", fileURLToPath(new URL("../LICENSE", import.meta.resolve("lovely-mermaid")))],
   ["diff-LICENSE", fileURLToPath(new URL("../LICENSE", import.meta.resolve("diff")))],
   ["highlight.js-LICENSE", fileURLToPath(new URL("../LICENSE", import.meta.resolve("highlight.js")))],

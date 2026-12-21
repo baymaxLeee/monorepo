@@ -16,7 +16,7 @@ export type AuthorizationReviewKind =
   | "permission-request"
   | "terminal-input";
 
-/** Product presets mirror the upstream picker. Only the preset id is persisted. */
+/** Only the preset id is persisted. */
 const presets = {
   "ask-for-approval": { approvalPolicy: "on-request", approvalsReviewer: "user", profileId: ":workspace" },
   "risk-based-approval": { approvalPolicy: "on-request", approvalsReviewer: "auto_review", profileId: ":workspace" },

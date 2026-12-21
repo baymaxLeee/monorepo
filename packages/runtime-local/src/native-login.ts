@@ -15,7 +15,6 @@ import {
 import { browserGrant } from "./browser-login";
 import { credential, credentialStore, type Credential, type LoginRecord } from "./credential-store";
 
-// Adapted from the Apache-2.0 credential manager. See NOTICE.
 type Store = Awaited<ReturnType<typeof credentialStore>>;
 
 export class WorkspaceDenied extends Error {

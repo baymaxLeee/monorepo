@@ -1,4 +1,3 @@
-// Adapted from Vercel, Inc. under Apache-2.0. See LICENSE and NOTICE.
 import assert from "node:assert/strict";
 
 import { AGENT_BROWSER_SANDBOX_VERSION } from "@agent-browser/sandbox";

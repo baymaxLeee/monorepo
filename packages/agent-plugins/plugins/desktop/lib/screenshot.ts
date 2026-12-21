@@ -1,4 +1,3 @@
-// Adapted from Vercel, Inc. under Apache-2.0. See LICENSE and NOTICE.
 import type { DesktopHost } from "./desktop.js";
 
 const modelPixels = Symbol("modelPixels");

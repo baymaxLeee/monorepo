@@ -1,4 +1,3 @@
-// Adapted from Vercel, Inc. under Apache-2.0. See LICENSE and NOTICE.
 import { refAction } from "../lib/tool.js";
 
 /** Lets the agent give an element keyboard focus. Requires the extension to run `headed`. */

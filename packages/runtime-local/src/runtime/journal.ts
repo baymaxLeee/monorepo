@@ -239,8 +239,8 @@ export class LocalJournal implements RuntimeSessionStore<SessionView> {
       COMMIT;`);
   }
 
-  // Adapted under Apache-2.0 (see NOTICE). Keep creation pending until
-  // the first accepted delivery. Never hold an SQL transaction across I/O.
+  // Keep creation pending until the first accepted delivery.
+  // Never hold an SQL transaction across I/O.
   private readonly deferred = new Map<
     string,
     {

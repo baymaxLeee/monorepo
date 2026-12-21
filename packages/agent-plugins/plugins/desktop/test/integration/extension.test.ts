@@ -1,4 +1,3 @@
-// Adapted from Vercel, Inc. under Apache-2.0. See LICENSE and NOTICE.
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import test from "node:test";

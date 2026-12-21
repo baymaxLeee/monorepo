@@ -18,7 +18,7 @@ export function endpoint(home: string) {
   return { directory, control, path: join(control, "server.sock") };
 }
 
-// LF-only framing and UTF-8 assembly adapted under the MIT license (LICENSE.local).
+// Assemble UTF-8 frames delimited by LF only.
 // Never treat EOF as a complete request. A transport cut must not dispatch half a command.
 export function readFrames(socket: Socket, receive: (value: unknown) => void) {
   const decoder = new StringDecoder("utf8");

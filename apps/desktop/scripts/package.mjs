@@ -61,7 +61,7 @@ try {
     out: release,
     overwrite: true,
     asar: {
-      unpack: "**/dist/{supervisor,agent-browser,agent-desktop,agent-desktop-macos-helper,*.cjs,node,LICENSE.local}",
+      unpack: "**/dist/{supervisor,agent-browser,agent-desktop,agent-desktop-macos-helper,*.cjs,node}",
     },
     osxSign: {
       identity: "-",

@@ -102,15 +102,8 @@ export async function buildLocalApp(output, entries = {}) {
         path.resolve(path.dirname(manifest), file),
         path.join(output, "agent-browser-" + path.basename(file)),
       );
-    for (const directory of ["agent-product", "agent-plugins"]) {
-      for (const file of ["LICENSE", "NOTICE"])
-        await copyFile(path.resolve(root, "..", directory, file), path.join(output, directory + "-" + file));
-    }
-    await copyFile(path.join(root, "LICENSE.local"), path.join(output, "LICENSE.local"));
     const ws = path.dirname(fileURLToPath(import.meta.resolve("ws/package.json")));
     await copyFile(path.join(ws, "LICENSE"), path.join(output, "ws-LICENSE"));
-    for (const name of ["NOTICE", "LICENSE"])
-      await copyFile(path.resolve(root, "../runtime-core", name), path.join(output, name));
     // A cleaned child environment must still start Node via process.execPath.
     await stageExecutable(process.execPath, "node");
     await copyFile(path.resolve(process.execPath, "../../LICENSE"), path.join(output, "node-LICENSE"));

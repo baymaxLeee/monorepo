@@ -1,4 +1,3 @@
-// Adapted from Vercel, Inc. under Apache-2.0. See LICENSE and NOTICE.
 import type { JSONSchema7 } from "@ai-sdk/provider";
 
 // The browser catalog uses flat objects with primitive fields, enums and arrays.

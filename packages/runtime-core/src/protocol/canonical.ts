@@ -30,7 +30,6 @@ export function canonicalDigest(value: unknown): string {
     .digest("hex");
 }
 
-// Adapted under the MIT license. See NOTICE.
 /** Objects `freezeJson()` froze with everything in them. `Object.isFrozen()` holds for shallow freezes too. */
 const deeplyFrozen = new WeakSet<object>();
 

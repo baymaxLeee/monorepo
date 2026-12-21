@@ -1,4 +1,3 @@
-// Adapted from Vercel, Inc. under Apache-2.0. See LICENSE and NOTICE.
 /** One versioned text document loaded from a memory backend. */
 export interface MemoryDocument {
   /** Complete UTF-8 document contents. */

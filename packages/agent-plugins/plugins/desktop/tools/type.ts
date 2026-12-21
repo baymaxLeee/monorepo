@@ -1,4 +1,3 @@
-// Adapted from Vercel, Inc. under Apache-2.0. See LICENSE and NOTICE.
 import { z } from "zod";
 
 import { desktopTool, ref, timeoutMs } from "../lib/tool.js";

@@ -10,7 +10,6 @@ import { z } from "zod";
 import { sessionSchema, TransientAuthError } from "./auth";
 import { ensureRuntimeHome, holdRuntimeDirectory, resolveRuntimeHome } from "./runtime-home";
 
-// Adapted from the Apache-2.0 credential storage transactions. See NOTICE.
 const owner = z.object({ origin: z.string(), generation: z.uuid() });
 export const credential = owner.extend({
   session: sessionSchema,

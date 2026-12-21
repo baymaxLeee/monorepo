@@ -1,4 +1,3 @@
-// Adapted from Vercel, Inc. under Apache-2.0. See LICENSE and NOTICE.
 import { instructions } from "./instructions.js";
 import { DesktopSession, type DesktopHost, DESKTOP_VERSION } from "./lib/desktop.js";
 import toolCheck from "./tools/check.js";

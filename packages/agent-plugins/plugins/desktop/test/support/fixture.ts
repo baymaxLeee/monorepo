@@ -1,4 +1,3 @@
-// Adapted from Vercel, Inc. under Apache-2.0. See LICENSE and NOTICE.
 import { desktopExtension, type DesktopHost } from "../../index.js";
 import { DESKTOP_VERSION } from "../../lib/desktop.js";
 

@@ -1,4 +1,3 @@
-// Adapted from Vercel, Inc. under Apache-2.0. See LICENSE and NOTICE.
 export interface ScreenshotPublication {
   readonly toolCallId: string;
   readonly filename: string;

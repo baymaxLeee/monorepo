@@ -1,4 +1,3 @@
-// Adapted from Vercel, Inc. under Apache-2.0. See LICENSE and NOTICE.
 import { refAction } from "../lib/tool.js";
 
 /** Lets the agent open an element's context menu, which the result lists as a surface to snapshot next. */

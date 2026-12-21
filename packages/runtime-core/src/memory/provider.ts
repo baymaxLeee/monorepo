@@ -1,4 +1,3 @@
-// Adapted from Vercel, Inc. under Apache-2.0. See LICENSE and NOTICE.
 import { MemoryDocumentConflictError, type MemoryDocument, type MemoryDocumentBackend } from "./backend.js";
 
 const DEFAULT_MAX_CHARACTERS = 4_000;

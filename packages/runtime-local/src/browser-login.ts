@@ -2,8 +2,6 @@ import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 
-// Adapted from the Apache-2.0 login server and OAuth helpers. See NOTICE.
-
 export async function browserGrant(
   origin: string,
   signal: AbortSignal,

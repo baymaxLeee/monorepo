@@ -25,7 +25,7 @@
 
 ## 发布与产品选择
 
-内置插件共用 [agent-plugins 的工程清单](../../packages/agent-plugins/package.json)、依赖和测试入口。每个插件在自己的目录内维护声明、技能和参考文件。原生扩展在同一目录维护工具、操作说明、宿主端口契约和测试。包根目录统一维护[许可证](../../packages/agent-plugins/LICENSE)和[上游来源及修改说明](../../packages/agent-plugins/NOTICE)。通用入口只导出装配机制，产品与宿主通过 `@repo/agent-plugins/browser`、`@repo/agent-plugins/desktop` 分别导入所需扩展。
+内置插件共用 [agent-plugins 的工程清单](../../packages/agent-plugins/package.json)、依赖和测试入口。每个插件在自己的目录内维护声明、技能和参考文件。原生扩展在同一目录维护工具、操作说明、宿主端口契约和测试。通用入口只导出装配机制，产品与宿主通过 `@repo/agent-plugins/browser`、`@repo/agent-plugins/desktop` 分别导入所需扩展。
 
 插件跟随宿主发布。云端和本机共享浏览器插件。桌面插件仅供本机使用，[云端构建上下文](../../apps/backend/services/runtime/Dockerfile.dockerignore)排除整个桌面目录。[本机构建](../../packages/runtime-local/scripts/build.mjs)核对两个 CLI 的安装版本与各自的插件声明，随客户端分发可执行文件和许可文件。执行时仍校验服务端握手版本。
 
@@ -104,7 +104,7 @@ flowchart TD
 
 ## 随包扩展与浏览器
 
-[浏览器扩展](../../packages/agent-plugins/plugins/browser/index.ts)沿用[上游扩展目录](../../packages/agent-plugins/NOTICE)的组织方式。单步操作的参数与描述以同版本的 `@agent-browser/sandbox` 目录为基础。选择 `browser@builtin` 后，43 个[浏览器工具](../../packages/agent-plugins/plugins/browser/lib/catalog.ts)通过 `tool_search` 按需发现。浏览器提示词、工具策略、截图和页面内容边界只在扩展内定义。
+[浏览器扩展](../../packages/agent-plugins/plugins/browser/index.ts)的单步操作参数与描述以同版本的 `@agent-browser/sandbox` 目录为基础。选择 `browser@builtin` 后，43 个[浏览器工具](../../packages/agent-plugins/plugins/browser/lib/catalog.ts)通过 `tool_search` 按需发现。浏览器提示词、工具策略、截图和页面内容边界只在扩展内定义。
 
 [浏览器操作](../../packages/agent-plugins/plugins/browser/lib/program.ts)在 `code_mode` 的 `js` 参数说明中列出已许可的常用操作、定位、视图检查、批量读取、控件状态和条件等待的签名。`tool_search` 只返回工具简介，避免在对话历史和工具声明中重复列出签名。其余可用方法通过 `await tools.search({query})` 查询。空查询返回全部补充方法。查询仅在程序白名单内匹配名称和描述，返回方法名、描述和签名，不访问页面、不计入页面操作，也不会授予新能力。已知方法可直接调用。外层 `tool_search` 发现的单步工具不会自动获得程序内权限。
 
@@ -214,7 +214,7 @@ flowchart LR
 
 `code_mode` 选择 `desktop@builtin` 后可组合状态、窗口快照、控件查询及 `sequence`。`sequence` 是逐步复核窗口和按钮身份的受限原生操作。剪贴板、直接物理输入、应用启动和截图保持单步调用。
 
-[桌面扩展](../../packages/agent-plugins/plugins/desktop/index.ts)沿用[上游工具目录](../../packages/agent-plugins/NOTICE)，由[本机宿主](../../packages/runtime-local/src/runtime/local-plugins.ts)将 45 项操作注册为 `desktop__<操作>`。选中 `desktop@builtin` 后通过 `tool_search` 按需发现具体操作。桌面扩展只在本机启用。
+[桌面扩展](../../packages/agent-plugins/plugins/desktop/index.ts)由[本机宿主](../../packages/runtime-local/src/runtime/local-plugins.ts)将 45 项操作注册为 `desktop__<操作>`。选中 `desktop@builtin` 后通过 `tool_search` 按需发现具体操作。桌面扩展只在本机启用。
 
 [连续点按](../../packages/agent-plugins/plugins/desktop/tools/sequence.ts)只接受目标应用、窗口 ID 和有序的按钮名称。整段占用同一队列位置，需要审批时只对本次生效。每步在目标窗口重新读取辅助功能树并按完整名称匹配唯一按钮。目标变化、树不完整、出现对话框、按钮歧义或投递失败立即停止，不自动重发。完成后返回点按数和最终窗口树。键盘、剪贴板、截图、脚本和任意命令不进入连续点按。
 
