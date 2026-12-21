@@ -4,9 +4,9 @@ import {
   type PersistedTurnPluginSnapshot,
   type ResolvedTurnPluginSnapshot,
 } from "@repo/agent-plugins";
+import { desktopExtension } from "@repo/agent-plugins/desktop";
 import { browser, createProductCatalog } from "@repo/agent-product";
 import resources from "@repo/agent-product/resources";
-import { desktopExtension } from "@repo/desktop";
 
 export { browser };
 export const desktop = definePlugin(resources.local.desktop.source, desktopExtension);

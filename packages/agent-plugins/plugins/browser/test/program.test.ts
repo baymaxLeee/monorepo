@@ -2,8 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { browserExtension } from "@repo/browser";
-
+import { browserExtension } from "../index.js";
 import { fixture } from "./browser-fixture.js";
 
 const target = { url: "https://example.com/" };

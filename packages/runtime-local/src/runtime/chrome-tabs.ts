@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { IncomingMessage } from "node:http";
 
-import type { BrowserTabEvents } from "@repo/browser";
+import type { BrowserTabEvents } from "@repo/agent-plugins/browser";
 import { WebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
 

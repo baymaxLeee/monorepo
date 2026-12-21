@@ -4,11 +4,13 @@ import {
   type AgentBrowserMcpClient,
   type AgentBrowserMcpProcess,
 } from "@agent-browser/sandbox";
-import cli from "agent-desktop/package.json" with { type: "json" };
 import { z } from "zod";
 
+import manifest from "../plugin.json" with { type: "json" };
 import { publishScreenshot } from "./screenshot.js";
 
+const cli = manifest.extensions["com.comer"].clis.find(({ bin }) => bin === "agent-desktop");
+if (!cli) throw new Error("Missing agent-desktop CLI declaration");
 export const DESKTOP_VERSION = cli.version;
 export const CALL_DEADLINE_MS = 300_000;
 

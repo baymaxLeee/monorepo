@@ -3,13 +3,13 @@ import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import test from "node:test";
 
-import { desktopExtension } from "../../src/index.js";
+import { desktopExtension } from "../../index.js";
 import { fixture } from "../support/fixture.js";
 
 test("ships all desktop tools", () => {
   const tools = Object.fromEntries(desktopExtension.tools.map((tool) => [tool.name, tool]));
   assert.equal(desktopExtension.tools.length, 45);
-  const files = readdirSync(new URL("../../src/tools", import.meta.url)).map((f) => f.replace(/\.ts$/, ""));
+  const files = readdirSync(new URL("../../tools", import.meta.url)).map((f) => f.replace(/\.ts$/, ""));
   assert.deepEqual(Object.keys(tools).sort(), files.sort());
 });
 

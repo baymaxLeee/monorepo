@@ -5,7 +5,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 
-import type { DesktopHost, DesktopProcess } from "@repo/desktop";
+import type { DesktopHost, DesktopProcess } from "@repo/agent-plugins/desktop";
 
 import { desktop } from "./local-plugins";
 import { publishWorkspaceScreenshot, type ScreenshotWorkspace } from "./screenshots";

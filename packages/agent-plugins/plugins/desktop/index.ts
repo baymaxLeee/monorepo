@@ -1,6 +1,6 @@
 // Adapted from Vercel, Inc. under Apache-2.0. See LICENSE and NOTICE.
 import { instructions } from "./instructions.js";
-import { DesktopSession, type DesktopHost, DESKTOP_VERSION, CALL_DEADLINE_MS } from "./lib/desktop.js";
+import { DesktopSession, type DesktopHost, DESKTOP_VERSION } from "./lib/desktop.js";
 import toolCheck from "./tools/check.js";
 import toolClear from "./tools/clear.js";
 import toolClick from "./tools/click.js";
@@ -55,12 +55,6 @@ export const desktopExtension = {
     resources.defer(() => session.dispose());
     return session;
   },
-  program: {
-    tools: ["status", "snapshot", "find", "get", "is", "sequence"],
-    timeoutMs: CALL_DEADLINE_MS,
-    guide:
-      "Stay in the requested app and window. Use sequence only for known buttons in one stable window. Stop on uncertainty. Return only the requested observations.",
-  },
   tools: [
     toolCheck,
     toolClear,
@@ -73,12 +67,12 @@ export const desktopExtension = {
     toolDoubleClick,
     toolDrag,
     toolExpand,
-    toolFind,
+    { ...toolFind, callableByCodeMode: true },
     toolFocus,
     toolFocusWindow,
-    toolGet,
+    { ...toolGet, callableByCodeMode: true },
     toolHover,
-    toolIs,
+    { ...toolIs, callableByCodeMode: true },
     toolLaunch,
     toolListApps,
     toolListDisplays,
@@ -98,10 +92,10 @@ export const desktopExtension = {
     toolScroll,
     toolScrollTo,
     toolSelect,
-    toolSequence,
+    { ...toolSequence, callableByCodeMode: true },
     toolSetValue,
-    toolSnapshot,
-    toolStatus,
+    { ...toolSnapshot, callableByCodeMode: true },
+    { ...toolStatus, callableByCodeMode: true },
     toolToggle,
     toolTripleClick,
     toolType,
@@ -109,3 +103,5 @@ export const desktopExtension = {
     toolWait,
   ],
 } as const;
+
+export type { DesktopProcess, DesktopHost } from "./lib/desktop.js";

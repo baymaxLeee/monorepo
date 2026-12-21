@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -6,6 +6,14 @@ import { consumersOf, discoverProjects } from "./repository.mjs";
 import { changedFiles } from "./test-affected.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+// Respect literal plugin directory exclusions from the runtime build context.
+const excludedRuntimePlugins = readFileSync(
+  resolve(ROOT, "apps/backend/services/runtime/Dockerfile.dockerignore"),
+  "utf8",
+)
+  .split(/\r?\n/)
+  .filter((line) => /^packages\/agent-plugins\/plugins\/[\w-]+$/.test(line));
 
 const projects = discoverProjects(ROOT);
 const backendServices = projects.filter(({ area, kind }) => area === "backend" && kind === "services");
@@ -102,7 +110,11 @@ function affectedByFile(file) {
       add(
         selected,
         backendServices
-          .filter(({ id }) => affected.has(id))
+          .filter(
+            ({ id }) =>
+              affected.has(id) &&
+              !(id === "backend/runtime" && excludedRuntimePlugins.some((path) => matches(file, path))),
+          )
           .map(imageForProject)
           .map(({ service }) => service),
       );

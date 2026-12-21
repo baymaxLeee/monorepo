@@ -12,3 +12,11 @@ process lifetime, input restrictions, screenshots, compact signatures and
 instructions for sequential programs on a single page.
 The agent-browser catalog and process client are provided by @agent-browser/sandbox
 from vercel-labs/agent-browser, licensed under Apache-2.0.
+
+Adapted desktop extension and tests from vercel/eve at
+4075e9180ade049d21c8f6158981f276aa442a2e, packages/eve-agent-desktop.
+Changes include package registration, native macOS control with the
+agent-desktop CLI and helper, permission checks and screenshot projection.
+
+The packaged macOS CLI and helper are distributed under Apache-2.0.
+https://github.com/vercel-labs/agent-desktop

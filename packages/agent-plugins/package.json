@@ -5,13 +5,17 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./package": "./package.cjs"
+    "./package": "./package.cjs",
+    "./browser": "./plugins/browser/index.ts",
+    "./browser/testing": "./plugins/browser/testing.ts",
+    "./desktop": "./plugins/desktop/index.ts"
   },
   "scripts": {
-    "test": "node --import tsx --test \"src/**/*.test.ts\"",
+    "test": "node --import tsx --test \"src/**/*.test.ts\" \"plugins/**/*.test.ts\"",
     "typecheck": "node node_modules/@typescript/native/bin/tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@agent-browser/sandbox": "catalog:",
     "@ai-sdk/mcp": "catalog:",
     "@ai-sdk/provider": "catalog:",
     "@ai-sdk/provider-utils": "catalog:",

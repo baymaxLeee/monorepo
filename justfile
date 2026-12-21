@@ -198,7 +198,7 @@ fmt-ts:
 typecheck-ts:
     cd apps/backend && just typecheck-node
     pnpm --dir apps/frontend typecheck
-    pnpm --filter @repo/browser --filter @repo/desktop --filter @repo/runtime-local --filter @comer-ai/cli --filter desktop typecheck
+    pnpm --filter @repo/runtime-local --filter @comer-ai/cli --filter desktop typecheck
 
 # Native Ruff arguments, including paths, --fix, --check and --diff.
 lint-py *args:

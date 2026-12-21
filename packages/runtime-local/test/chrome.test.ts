@@ -7,8 +7,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { browserCalls } from "@repo/agent-product/testing";
-import { browserExtension } from "@repo/browser";
+import { browserExtension } from "@repo/agent-plugins/browser";
+import { browserCalls } from "@repo/agent-plugins/browser/testing";
 import { expect, it, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 

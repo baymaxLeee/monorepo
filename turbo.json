@@ -16,7 +16,6 @@
   },
   "boundaries": {
     "tags": {
-      "extension": { "dependencies": { "allow": [] } },
       "local-client": {
         "dependencies": {
           "allow": ["local-runtime", "runtime-core", "platform-client"]
@@ -27,7 +26,7 @@
       },
       "local-runtime": {
         "dependencies": {
-          "allow": ["runtime-core", "platform-client", "extension"]
+          "allow": ["runtime-core", "platform-client"]
         },
         "dependents": {
           "allow": ["local-client"]

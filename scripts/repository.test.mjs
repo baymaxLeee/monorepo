@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -277,9 +286,16 @@ test("the two hosts share product and plugin assembly without reversing kernel o
   assert.deepEqual(direct("shared/agent-product"), hosts);
   assert.deepEqual(direct("shared/agent-plugins"), [...hosts, "shared/agent-product"].sort());
   assert.deepEqual(direct("shared/runtime-core"), [...hosts, "shared/agent-plugins", "shared/agent-product"].sort());
-  for (const id of ["shared/browser", "shared/desktop"]) {
-    assert.ok(!direct(id).includes("shared/runtime-core"));
-    assert.ok(!direct(id).includes("shared/agent-plugins"));
+  const plugins = JSON.parse(readFileSync("packages/agent-plugins/package.json", "utf8"));
+  const local = JSON.parse(readFileSync("packages/runtime-local/package.json", "utf8"));
+  for (const name of ["browser", "desktop"]) {
+    assert.ok(!projects.some((p) => p.id === "shared/" + name));
+    const directory = join("packages/agent-plugins/plugins", name);
+    assert.equal(existsSync(join(directory, "package.json")), false);
+    assert.equal(plugins.exports["./" + name], "./plugins/" + name + "/index.ts");
+    assert.ok(existsSync(join(directory, "index.ts")));
+    assert.ok(local.devDependencies["agent-" + name]);
+    assert.equal(plugins.dependencies["agent-" + name], undefined);
   }
   assert.deepEqual(direct("shared/runtime-local"), ["client/cli", "client/desktop"]);
 });

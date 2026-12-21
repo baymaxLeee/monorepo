@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 
 import type { AgentPluginContext, ResolvedTurnPluginSnapshot } from "@repo/agent-plugins";
-import type { BrowserSandbox } from "@repo/browser";
 import {
   createCodeModeManifest,
   type AgentToolManifest,
@@ -141,32 +140,4 @@ export async function assertBrowserContract(snapshot: ResolvedTurnPluginSnapshot
   } finally {
     await set.dispose();
   }
-}
-
-/** Exercise the product binding with a real or instrumented browser port. */
-export function browserCalls(sandbox: BrowserSandbox, resources: AsyncDisposableStack, signal: AbortSignal) {
-  const { manifests, program } = browser.mount(() => sandbox).bind(resources, signal);
-  assert.ok(program);
-  const { pluginId } = program;
-  const codeMode = createCodeModeManifest([], [program]);
-  async function call(name: string, args: Record<string, unknown> = {}, reportProgress?: (value: unknown) => void) {
-    const tool = name === "code_mode" ? codeMode.tool : manifests.find((m) => m.name === "browser__" + name)?.tool;
-    assert.ok(tool?.execute);
-    const input = name === "code_mode" ? { plugin: pluginId, ...args } : args;
-    const options = {
-      toolCallId: "fixture-call",
-      messages: [],
-      context: undefined,
-      abortSignal: signal,
-      reportProgress,
-    };
-    const output = (await tool.execute(input as never, options)) as {
-      status: string;
-      data: Record<string, unknown>;
-      error?: { message: string };
-    };
-    if (output.status !== "completed") throw new Error(output.error?.message ?? "Call failed");
-    return output.data;
-  }
-  return { call, codeMode };
 }

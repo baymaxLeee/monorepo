@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 
-import type { ScreenshotPublication } from "@repo/browser";
+import type { ScreenshotPublication } from "@repo/agent-plugins/browser";
 import {
   type CommandOutputMetadata,
   type SandboxAttempt,

@@ -2,11 +2,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import resources from "@repo/agent-product/resources";
+import packages from "@repo/agent-plugins/package";
 
-import { fixture } from "../test/browser-fixture.js";
+import { fixture } from "./browser-fixture.js";
 
-const inspection = resources.shared.browser.source.skills!.find((skill) => skill.name === "i18n-inspect")!.body;
+const inspection = packages.readBuiltin("browser").skills!.find((skill) => skill.name === "i18n-inspect")!.body;
 const target = { url: "https://example.com/" };
 test("inspection reports group evidence by finding and identify the view and locale", () => {
   assert.match(inspection, /each confirmed issue a short heading/iu);

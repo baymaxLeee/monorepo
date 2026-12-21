@@ -1,4 +1,4 @@
-// Adapted from Vercel, Inc. under Apache-2.0. See packages/desktop/NOTICE.
+// Adapted from Vercel, Inc. under Apache-2.0. See packages/agent-plugins/NOTICE.
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";

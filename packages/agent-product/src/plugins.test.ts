@@ -7,10 +7,10 @@ import {
   toPersistedTurnPluginSnapshot,
   createPluginSnapshot,
 } from "@repo/agent-plugins";
+import { browserExtension } from "@repo/agent-plugins/browser";
+import { fixture } from "@repo/agent-plugins/browser/testing";
 import resources from "@repo/agent-product/resources";
 import { loadTestPlugins } from "@repo/agent-product/testing";
-import { browserExtension } from "@repo/browser";
-import { fixture } from "@repo/browser/testing";
 import { buildAgentToolRouter, emptySessionView } from "@repo/runtime-core";
 import { ModelCatalog } from "@repo/runtime-core/testing";
 

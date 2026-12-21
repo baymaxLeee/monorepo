@@ -1,6 +1,6 @@
 // Adapted from Vercel, Inc. under Apache-2.0. See LICENSE and NOTICE.
-import { desktopExtension, type DesktopHost } from "../../src/index.js";
-import { DESKTOP_VERSION } from "../../src/lib/desktop.js";
+import { desktopExtension, type DesktopHost } from "../../index.js";
+import { DESKTOP_VERSION } from "../../lib/desktop.js";
 
 // Drive the official process client. Each fixture owns its control process.
 export function fixture(version = DESKTOP_VERSION, access = { accessibility: "granted", screenRecording: "granted" }) {

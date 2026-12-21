@@ -24,8 +24,6 @@
     "@ai-sdk/provider": "catalog:",
     "@repo/agent-plugins": "workspace:*",
     "@repo/agent-product": "workspace:*",
-    "@repo/browser": "workspace:*",
-    "@repo/desktop": "workspace:*",
     "@repo/platform-client": "workspace:*",
     "@repo/runtime-core": "workspace:*",
     "ai": "catalog:",
@@ -40,6 +38,7 @@
     "@types/ws": "catalog:",
     "@typescript/native": "catalog:",
     "agent-browser": "catalog:",
+    "agent-desktop": "catalog:",
     "vitest": "catalog:"
   }
 }

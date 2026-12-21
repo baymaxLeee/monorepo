@@ -30,7 +30,6 @@
     "@hono/node-server": "catalog:",
     "@repo/agent-plugins": "workspace:*",
     "@repo/agent-product": "workspace:*",
-    "@repo/browser": "workspace:*",
     "@repo/platform-client": "workspace:*",
     "@repo/runtime-core": "workspace:*",
     "ai": "catalog:",

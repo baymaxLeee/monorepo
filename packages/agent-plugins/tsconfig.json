@@ -11,5 +11,5 @@
     "noEmit": true,
     "lib": ["ES2024"]
   },
-  "include": ["src/**/*.ts"]
+  "include": ["src/**/*.ts", "plugins/**/*.ts"]
 }

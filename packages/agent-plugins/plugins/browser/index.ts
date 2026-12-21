@@ -167,3 +167,6 @@ export const browserExtension = {
     toolWaitMs,
   ],
 } as const;
+
+export type { BrowserSandbox, BrowserProcess, BrowserTabEvents } from "./lib/browser.js";
+export type { ScreenshotPublication } from "./lib/screenshot.js";

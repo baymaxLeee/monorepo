@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { publishScreenshot, screenshotModelOutput } from "../../src/lib/screenshot.js";
+import { publishScreenshot, screenshotModelOutput } from "../../lib/screenshot.js";
 import { fixture } from "../support/fixture.js";
 
 test("publishes a Mac capture once and limits pixel data to the native model receipt", async () => {

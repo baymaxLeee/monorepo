@@ -5,15 +5,15 @@ import test from "node:test";
 
 import catalog from "@agent-browser/sandbox/mcp-tools.json" with { type: "json" };
 
-import { instructions } from "./instructions.js";
-import { screenshotImage } from "./lib/screenshot.js";
-import { fixture } from "./testing.js";
+import { instructions } from "../instructions.js";
+import { screenshotImage } from "../lib/screenshot.js";
+import { fixture } from "../testing.js";
 
 const boundary = { nonce: "0123456789abcdef0123456789abcdef", origin: "https://example.com" };
 const target = { url: "https://example.com/" };
 test("exposes individual actions and points to the shared program runner", async () => {
   const f = await fixture();
-  const files = readdirSync(new URL("./tools", import.meta.url)).map((file) => file.replace(/\.ts$/u, ""));
+  const files = readdirSync(new URL("../tools", import.meta.url)).map((file) => file.replace(/\.ts$/u, ""));
   assert.deepEqual(Object.keys(f.tools).sort(), files.sort());
   assert.equal(files.length, 43);
   for (const name of files) {

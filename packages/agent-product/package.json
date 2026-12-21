@@ -17,7 +17,6 @@
     "@ai-sdk/provider-utils": "catalog:",
     "@ai-sdk/tool-web-fetch": "catalog:",
     "@repo/agent-plugins": "workspace:*",
-    "@repo/browser": "workspace:*",
     "@repo/platform-client": "workspace:*",
     "@repo/runtime-core": "workspace:*",
     "ai": "catalog:",

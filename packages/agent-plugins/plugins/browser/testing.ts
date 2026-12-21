@@ -2,7 +2,10 @@
 import assert from "node:assert/strict";
 
 import { AGENT_BROWSER_SANDBOX_VERSION } from "@agent-browser/sandbox";
+import packages from "@repo/agent-plugins/package";
+import { createCodeModeManifest } from "@repo/runtime-core";
 
+import { definePlugin } from "../../src/extension.js";
 import { browserExtension, type BrowserSandbox } from "./index.js";
 const boundary = { nonce: "0123456789abcdef0123456789abcdef", origin: "https://example.com" };
 const target = { url: "https://example.com/" };
@@ -191,4 +194,34 @@ export async function fixture(...args: Parameters<typeof browserFixture>) {
   const call = async (name: string, input: Record<string, unknown> = {}) =>
     tools[name]!.execute(input, session, f.lifetime.signal, { toolCallId: "fixture-call" });
   return { ...f, resources, tools, call };
+}
+
+/** Exercise the bundled plugin through the same tool contracts as a live browser. */
+const browser = definePlugin(packages.readBuiltin("browser"), browserExtension);
+
+export function browserCalls(sandbox: BrowserSandbox, resources: AsyncDisposableStack, signal: AbortSignal) {
+  const { manifests, program } = browser.mount(() => sandbox).bind(resources, signal);
+  assert.ok(program);
+  const { pluginId } = program;
+  const codeMode = createCodeModeManifest([], [program]);
+  async function call(name: string, args: Record<string, unknown> = {}, reportProgress?: (value: unknown) => void) {
+    const tool = name === "code_mode" ? codeMode.tool : manifests.find((m) => m.name === "browser__" + name)?.tool;
+    assert.ok(tool?.execute);
+    const input = name === "code_mode" ? { plugin: pluginId, ...args } : args;
+    const options = {
+      toolCallId: "fixture-call",
+      messages: [],
+      context: undefined,
+      abortSignal: signal,
+      reportProgress,
+    };
+    const output = (await tool.execute(input as never, options)) as {
+      status: string;
+      data: Record<string, unknown>;
+      error?: { message: string };
+    };
+    if (output.status !== "completed") throw new Error(output.error?.message ?? "Call failed");
+    return output.data;
+  }
+  return { call, codeMode };
 }

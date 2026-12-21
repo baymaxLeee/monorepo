@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { copyFile, mkdir, rename, rm } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rename, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,7 +10,17 @@ import { rspack } from "@rspack/core";
 import config from "../typescript-config.json" with { type: "json" };
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+async function verifiedCli(source, manifestUrl) {
+  const manifest = fileURLToPath(manifestUrl);
+  const { name, version } = JSON.parse(await readFile(manifest, "utf8"));
+  const cli = source.clis?.find((entry) => entry.identifier === name);
+  if (!cli || cli.version !== version) throw new Error(`Unexpected ${name}@${version} for ${source.namespace}`);
+  return manifest;
+}
+
 export async function buildLocalApp(output, entries = {}) {
+  const local = resources.local;
   await mkdir(output, { recursive: true });
   const compiler = rspack({
     context: root,
@@ -32,7 +42,7 @@ export async function buildLocalApp(output, entries = {}) {
     resolve: { extensions: [".ts", ".js", ".json"], extensionAlias: { ".js": [".ts", ".js"] } },
     externals: {
       // Capture the approved plugin resources in the worker. No runtime disk discovery.
-      "@repo/agent-product/resources": "var " + JSON.stringify({ shared: resources.shared, local: resources.local }),
+      "@repo/agent-product/resources": "var " + JSON.stringify({ shared: resources.shared, local }),
       electron: "commonjs electron",
       "node:sqlite": "commonjs node:sqlite",
     },
@@ -61,7 +71,11 @@ export async function buildLocalApp(output, entries = {}) {
     });
   });
   if (process.platform === "darwin") {
-    const manifest = fileURLToPath(import.meta.resolve("agent-browser/package.json"));
+    const manifest = await verifiedCli(
+      resources.shared.browser.source,
+      import.meta.resolve("agent-browser/package.json"),
+    );
+    const desktopManifest = await verifiedCli(local.desktop.source, import.meta.resolve("agent-desktop/package.json"));
     // Never replace the contents of a binary while an existing worker may be running it.
     async function stageExecutable(source, name) {
       const staged = path.join(output, "." + name + "-" + process.pid);
@@ -76,7 +90,6 @@ export async function buildLocalApp(output, entries = {}) {
       createRequire(manifest).resolve("@agent-browser/cli-darwin-" + process.arch + "/bin/agent-browser"),
       "agent-browser",
     );
-    const desktopManifest = createRequire(import.meta.resolve("@repo/desktop")).resolve("agent-desktop/package.json");
     for (const name of ["agent-desktop", "agent-desktop-macos-helper"]) {
       await stageExecutable(path.join(path.dirname(desktopManifest), "bin", name + "-darwin-" + process.arch), name);
     }
@@ -89,9 +102,10 @@ export async function buildLocalApp(output, entries = {}) {
         path.resolve(path.dirname(manifest), file),
         path.join(output, "agent-browser-" + path.basename(file)),
       );
-    for (const extension of ["agent-product", "browser", "desktop"])
+    for (const directory of ["agent-product", "agent-plugins"]) {
       for (const file of ["LICENSE", "NOTICE"])
-        await copyFile(path.resolve(root, "..", extension, file), path.join(output, extension + "-" + file));
+        await copyFile(path.resolve(root, "..", directory, file), path.join(output, directory + "-" + file));
+    }
     await copyFile(path.join(root, "LICENSE.local"), path.join(output, "LICENSE.local"));
     const ws = path.dirname(fileURLToPath(import.meta.resolve("ws/package.json")));
     await copyFile(path.join(ws, "LICENSE"), path.join(output, "ws-LICENSE"));

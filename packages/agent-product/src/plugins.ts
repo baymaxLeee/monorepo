@@ -9,8 +9,8 @@ import {
   type PluginActivation,
   type ResolvedTurnPluginSnapshot,
 } from "@repo/agent-plugins";
+import { browserExtension } from "@repo/agent-plugins/browser";
 import resources from "@repo/agent-product/resources";
-import { browserExtension } from "@repo/browser";
 
 export const browser = definePlugin(resources.shared.browser.source, browserExtension);
 

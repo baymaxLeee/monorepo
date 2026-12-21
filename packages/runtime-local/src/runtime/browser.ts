@@ -6,7 +6,7 @@ import { Readable, Writable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 
-import type { BrowserProcess, BrowserSandbox, ScreenshotPublication } from "@repo/browser";
+import type { BrowserProcess, BrowserSandbox, ScreenshotPublication } from "@repo/agent-plugins/browser";
 
 import { resolveAttachmentReference } from "./attachments";
 import { acquireChrome, chromeExecutable } from "./chrome";

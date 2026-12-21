@@ -1,7 +1,6 @@
-import { browserFixture } from "@repo/browser/testing";
 import { asSchema } from "ai";
 
-import { browserCalls } from "./plugins.js";
+import { browserCalls, browserFixture } from "../testing.js";
 
 export async function fixture() {
   const f = browserFixture();

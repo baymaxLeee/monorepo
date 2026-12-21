@@ -21,7 +21,7 @@
 
 | 现状 | 下一步 |
 | --- | --- |
-| [浏览器](packages/browser/src/extension.ts)与桌面能力随宿主发布。[扩展注册](packages/agent-plugins/src/extension.ts)区分完整包摘要与工具授权摘要，资源仍随宿主构建。 | 拆开可发布的内容版本与可信宿主实现的版本要求。保留编译进宿主的执行器、参数约束和清理逻辑。 |
+| [浏览器](packages/agent-plugins/plugins/browser/index.ts)与桌面能力随宿主发布。[扩展注册](packages/agent-plugins/src/extension.ts)区分完整包摘要与工具授权摘要，资源仍随宿主构建。 | 拆开可发布的内容版本与可信宿主实现的版本要求。保留编译进宿主的执行器、参数约束和清理逻辑。 |
 | [知识库](packages/agent-plugins/plugins/knowledge)与[画布](packages/agent-plugins/plugins/canvas)和浏览器、桌面使用同一包格式。工具与使用指南由宿主按资源授权装配。 | 独立分发仍使用同一清单和加载器，保留产品授权边界。 |
 | [工作区 Skill 编辑器](apps/backend/services/admin/internal/application/skills.go)有草稿和文件树，[产品宿主](apps/backend/libs/inner-api-go/sessionhost/capabilities.go)单独装配已发布内容。 | 保留编辑体验，发布为仅含 Skill 的插件版本，统一历史、作用域和启用记录。 |
 
