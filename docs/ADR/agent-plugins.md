@@ -207,7 +207,7 @@ flowchart LR
 
 [本机宿主](../../packages/runtime-local/src/runtime/browser.ts)在获准启动时[从系统监听信息定位 Chrome](../../packages/runtime-local/src/runtime/chrome.ts)。macOS 可能限制其他应用读取 Chrome 资料目录。宿主只查询当前用户在本机回环地址监听的标准安装版 Google Chrome，核实进程路径并排除无头、独立资料目录和命令行调试实例。只有唯一候选时才向 `/devtools/browser` 发起[由 Chrome 确认的连接](https://developer.chrome.com/docs/devtools/agents/use-cases/auto-connect)。不读取浏览器资料文件，不探测常用端口。授权覆盖浏览器实例，权限较大，仅用于可信任务。宿主在自己的临时目录持有 Darwin 独占锁，同一个用户的 Chrome 同时只允许一个任务控制。
 
-普通 `browser__open` 默认复用个人 Chrome，登录排障和走查沿用这个默认值。只有用户明确要求无痕、隔离或未登录测试时，才直接使用 [`browser__open_isolated`](../../packages/agent-plugins/plugins/browser/tools/open_isolated.ts)。两个入口共用导航参数和审批策略。切换前先关闭当前连接。未发现个人 Chrome 调试端点时使用临时窗口。多个候选、进程查询失败或已有任务占用时报告失败。查询失败不会缓存为连接，后续明确请求的隔离测试仍可启动。Chrome 拒绝授权后立即释放控制进程和锁，同一轮不再发起连接。调试端点、配置和启动参数由宿主持有。
+普通 `browser__open` 默认复用个人 Chrome，登录排障和走查沿用这个默认值。只有用户明确要求无痕、隔离或未登录测试时，才直接使用 [`browser__open_isolated`](../../packages/agent-plugins/plugins/browser/tools/open_isolated.ts)。两个入口共用导航参数和审批策略。切换前先关闭当前连接。未发现个人 Chrome 调试端点时使用临时窗口。多个候选、进程查询失败或已有任务占用时报告失败。查询失败不会缓存为连接，后续明确请求的隔离测试仍可启动。本机宿主先等待 Chrome 完成授权握手，再启动控制器，避免人工确认占用控制器的协议探测时间。握手被拒绝或等待期间取消时，立即断开连接并释放锁，同一轮不再发起连接。调试端点、配置和启动参数由宿主持有。
 
 [标签选择](../../packages/agent-plugins/plugins/browser/lib/tabs.ts)在扩展内完成。先列出页面，再在当前连接启用[严格的标签绑定](https://agent-browser.dev/cdp-mode#tab-pinning)，避免初次绑定额外创建空白页。`open` 和带网址的 `read` 按完整网址匹配，包括查询和片段。同址多页时优先选择任务已认领的候选，仍有多页时只接受唯一活动页，否则停止并要求选定标签。命中时按目标 ID 切换，核实网址后直接读取现场。未命中时先新建空白页，再在新页导航一次。`tab_new` 总是新建。标签列表和切换限本次已认领的页。只有扩展显式新建的页允许关闭，用户原有和网页打开的标签都保留。目标丢失时停止当前操作。个人 Chrome 禁用页面脚本、诊断日志和隐式新建标签参数。
 

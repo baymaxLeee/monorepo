@@ -16,23 +16,24 @@ import { LocalBrowserSandbox } from "../src/runtime/browser";
 import { acquireChrome, chromeExecutable as chrome, findUserChrome } from "../src/runtime/chrome";
 import { observeChromeTabs } from "../src/runtime/chrome-tabs";
 
-it("accepts one local controller and only reports Chrome page creation with an opener", async () => {
+it("waits for Chrome approval before accepting one controller and observing page openers", async () => {
   const upstream = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   await once(upstream, "listening");
   const address = upstream.address();
   if (!address || typeof address === "string") throw new Error("No fixture");
-  const connection = await observeChromeTabs("ws://127.0.0.1:" + address.port);
+  const connected = once(upstream, "connection");
+  const connection = await observeChromeTabs("ws://127.0.0.1:" + address.port, new AbortController().signal);
   const opened = vi.fn();
   const navigated = vi.fn();
   const destroyed = vi.fn();
   connection.observeTabs({ opened, navigated, closed: destroyed });
   try {
+    // The controller starts its probe immediately, so Chrome approval must already be complete.
+    expect(upstream.clients.size).toBe(1);
     const origin = new WebSocket(connection.endpoint, { origin: "https://example.com" });
     await expect(once(origin, "open")).rejects.toThrow();
     const wrong = new WebSocket(connection.endpoint + "other");
     await expect(once(wrong, "open")).rejects.toThrow();
-    expect(upstream.clients.size).toBe(0);
-    const connected = once(upstream, "connection");
     const controller = new WebSocket(connection.endpoint);
     await once(controller, "open");
     const [chrome] = (await connected) as [WebSocket];
@@ -74,6 +75,28 @@ it("accepts one local controller and only reports Chrome page creation with an o
   } finally {
     connection.close();
     upstream.close();
+  }
+});
+
+it("disconnects a pending Chrome approval when the tool is cancelled", async () => {
+  const chrome = createServer();
+  chrome.listen(0, "127.0.0.1");
+  await once(chrome, "listening");
+  const address = chrome.address();
+  if (!address || typeof address === "string") throw new Error("No fixture");
+  const lifetime = new AbortController();
+  const upgrade = once(chrome, "upgrade");
+  const pending = observeChromeTabs("ws://127.0.0.1:" + address.port, lifetime.signal);
+  const [, socket] = await upgrade;
+  try {
+    const disconnected = once(socket, "end");
+    socket.resume();
+    lifetime.abort();
+    await expect(pending).rejects.toBe(lifetime.signal.reason);
+    await disconnected;
+  } finally {
+    socket.destroy();
+    chrome.close();
   }
 });
 

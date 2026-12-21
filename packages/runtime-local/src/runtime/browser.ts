@@ -57,6 +57,7 @@ interface LocalBrowserOptions {
 export class LocalBrowserSandbox implements BrowserSandbox {
   private root?: string;
   private chrome?: Awaited<ReturnType<typeof acquireChrome>>;
+  private connectionFailed = false;
   private connection?: Awaited<ReturnType<typeof observeChromeTabs>>;
 
   constructor(private readonly options: LocalBrowserOptions) {}
@@ -67,12 +68,21 @@ export class LocalBrowserSandbox implements BrowserSandbox {
 
   async start(signal: AbortSignal, { isolated = false } = {}): Promise<BrowserProcess> {
     signal.throwIfAborted();
+    if (this.connectionFailed) throw new Error("Browser session ended. Start a new turn.");
     if (this.root) await this.dispose();
     const root = (this.root = await realpath(await mkdtemp(join(tmpdir(), "browser-"))));
     const config = join(root, "config.json");
     await writeFile(config, "{}", { mode: 0o600 });
     if (!isolated && this.options.findChrome) this.chrome = await acquireChrome(this.options.findChrome);
-    if (this.chrome) this.connection = await observeChromeTabs(this.chrome.endpoint);
+    if (this.chrome) {
+      try {
+        this.connection = await observeChromeTabs(this.chrome.endpoint, signal);
+      } catch (error) {
+        this.connectionFailed = true;
+        await this.dispose();
+        throw error;
+      }
+    }
     const env = {
       HOME: root,
       PATH: "/usr/bin:/bin:/usr/sbin:/sbin",

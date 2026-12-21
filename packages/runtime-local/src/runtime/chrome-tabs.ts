@@ -24,10 +24,11 @@ const tabEvent = z.discriminatedUnion("method", [created, changed, destroyed]);
 
 // The pinned controller omits openerId from tab_list. Observe Chrome's discovery
 // events on its existing connection, without a second authorization or CDP client.
-export async function observeChromeTabs(endpoint: string) {
+export async function observeChromeTabs(endpoint: string, signal: AbortSignal) {
+  signal.throwIfAborted();
   const path = "/devtools/browser/" + randomUUID();
   let controller: WebSocket | undefined;
-  let chrome: WebSocket | undefined;
+  const chrome = new WebSocket(endpoint, { perMessageDeflate: false });
   let closed = false;
   let tabs: BrowserTabEvents | undefined;
   const server = new WebSocketServer({
@@ -42,20 +43,29 @@ export async function observeChromeTabs(endpoint: string) {
     closed = true;
     if (!controller) server.close();
     controller?.terminate();
-    chrome?.terminate();
+    chrome.terminate();
+  }
+  chrome.on("error", close);
+  chrome.once("close", close);
+  // agent-browser probes immediately after connecting. Wait for Chrome's user
+  // confirmation before handing the controller a socket and starting its probe.
+  try {
+    await Promise.all([once(server, "listening", { signal }), once(chrome, "open", { signal })]);
+  } catch (error) {
+    close();
+    signal.throwIfAborted();
+    throw new Error(
+      "无法连接现有 Chrome。本轮浏览器已停止。请检查 chrome://inspect/#remote-debugging 并在新一轮中确认连接。",
+      { cause: error },
+    );
   }
   server.on("connection", (client) => {
     controller = client;
     server.close();
-    client.pause();
-    const upstream = (chrome = new WebSocket(endpoint, { perMessageDeflate: false }));
-    for (const socket of [client, upstream]) {
-      socket.once("error", close);
-      socket.once("close", close);
-    }
-    upstream.once("open", () => client.resume());
-    client.on("message", (data, binary) => upstream.send(data, { binary }));
-    upstream.on("message", (data, binary) => {
+    client.once("error", close);
+    client.once("close", close);
+    client.on("message", (data, binary) => chrome.send(data, { binary }));
+    chrome.on("message", (data, binary) => {
       if (!binary && Buffer.isBuffer(data) && data.includes('"Target.target')) {
         let event: unknown;
         try {
@@ -76,9 +86,11 @@ export async function observeChromeTabs(endpoint: string) {
       client.send(data, { binary });
     });
   });
-  await once(server, "listening");
   const address = server.address();
-  if (!address || typeof address === "string") throw new Error("无法监听本机 Chrome 连接。");
+  if (!address || typeof address === "string") {
+    close();
+    throw new Error("无法监听本机 Chrome 连接。");
+  }
   return {
     endpoint: "ws://127.0.0.1:" + address.port + path,
     observeTabs(listener: BrowserTabEvents) {
