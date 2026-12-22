@@ -40,8 +40,8 @@ COPY apps/frontend/apps ./apps/frontend/apps
 COPY apps/frontend/packages ./apps/frontend/packages
 COPY packages/runtime-core ./packages/runtime-core
 
-# The Web image never launches Electron or needs its platform binary.
-RUN ELECTRON_SKIP_BINARY_DOWNLOAD=1 pnpm install --frozen-lockfile \
+# Install only the Web applications and their workspace dependencies.
+RUN pnpm --filter '{apps/frontend/apps/*}...' install --frozen-lockfile \
     --config.registry=${NPM_CONFIG_REGISTRY}
 
 # Build-time configuration. Empty API_BASE_URL → same-origin (nginx proxy).
