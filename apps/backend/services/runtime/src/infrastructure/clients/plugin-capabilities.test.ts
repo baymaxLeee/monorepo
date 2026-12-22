@@ -115,3 +115,56 @@ test("a delegated Turn uses root product authority with its own execution fence"
   assert.equal(headers["X-Runtime-Turn-ID"], child.runId);
   assert.equal(headers["X-Runtime-Attempt-Epoch"], "4");
 });
+
+test("only the designated inspection session can read evidence for its fixed publication destination", async () => {
+  const service = createCloudPlugins({
+    internalApiToken: "test",
+    knowledgeServiceUrl: "http://knowledge",
+    canvasServiceUrl: "http://canvas",
+    inspectionReport: {
+      sessionId: "inspection",
+      appId: "cli_report",
+      appSecret: "test-private-credential",
+    },
+  });
+  const unexpected = async () => assert.fail("No browser should start when exporting a report");
+  for (const [sessionId, parentToken, canRead] of [
+    ["other", undefined, false],
+    ["inspection", "changed", false],
+    ["inspection", undefined, true],
+  ] as const) {
+    const snapshot = service.authorizeTurn({}, lease, sessionId);
+    const reads: string[] = [];
+    const extensions = service.mount(
+      snapshot,
+      { start: unexpected, publishScreenshot: unexpected, uploadFiles: unexpected },
+      {
+        sessionId,
+        read: async (path) => {
+          reads.push(path);
+          return null;
+        },
+      },
+    );
+    const loaded = await loadTestPlugins(snapshot, { extensions });
+    try {
+      const tool = loaded.manifests.find((m) => m.name === "doubaowork-i18n__publish_report")!;
+      const output = await tool.tool!.execute!(
+        { date: "2026-12-21", environment: "test", ...(parentToken && { parentToken }) } as never,
+        {
+          messages: [],
+          toolCallId: "report",
+          context: undefined,
+        },
+      );
+      assert.deepEqual(reads, canRead ? ["reports/i18n-2026-12-21-test.md"] : []);
+      assert.doesNotMatch(
+        JSON.stringify([toPersistedTurnPluginSnapshot(snapshot), loaded.issued, output]),
+        /test-private-credential|cli_report/,
+      );
+      assert.match(JSON.stringify(output), /failed|blocked/);
+    } finally {
+      await loaded.dispose();
+    }
+  }
+});

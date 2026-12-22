@@ -208,6 +208,7 @@ function start() {
   for (const file of [
     "supervisor",
     "agent-browser",
+    "lark-cli",
     "agent-desktop",
     "agent-desktop-macos-helper",
     "runtime-worker.cjs",

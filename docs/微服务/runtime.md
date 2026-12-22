@@ -16,6 +16,16 @@ Chat 个人根会话在受理时接收偏好和主题目录。[Runtime 客户端
 [运行组装](../../apps/backend/services/runtime/src/bootstrap/runs.ts)将执行领取、租约控制和委派查询交给云端适配器。
 [产品组装层](../../packages/agent-product/src/catalog.ts)与本机共用工具、指令和[插件包](../ADR/agent-plugins.md#插件作者入口)。[浏览器扩展](../ADR/agent-plugins.md#随包扩展与浏览器)由运行宿主注册，浏览器在[沙箱](sandbox.md)内执行。发布时一起更新 Runtime 和沙箱镜像。
 
+[豆包工作国际化巡检](../ADR/agent-plugins.md#豆包工作国际化巡检与上报)默认随宿主发布。不开飞书上报也能巡检和导出。需要自动上传带截图的日报时，按下面的顺序配置 Runtime 服务端。
+
+1. 在[本机服务配置](../../apps/backend/services/runtime/.env.example)对应的 `.env` 中填写 `RUNTIME_I18N_APP_ID` 和 `RUNTIME_I18N_APP_SECRET`。部署到 Kubernetes 时由 `runtime-server-secrets` 注入，单机 VPS 由 SOPS 注入。两项必须成对配置，不能放进插件、前端或沙箱。
+2. 插件已把[豆包工作国际化巡检日报](https://bytedance.larkoffice.com/wiki/IZoQwZYnbi3rFAknvEMcW09JnCb)设为固定根节点。只给应用该页及其子页面的编辑权限。应用需能读取节点、列出子页面、创建和读取云文档，并上传素材（`docs:document.media:upload`）。
+3. 将专用巡检会话的 ID 填入 `RUNTIME_I18N_SESSION_ID` 后重新启动 Runtime。留空时上报关闭，绑定会话后缺少应用凭据会拒绝启动。只有绑定的会话能上报，换会话需重新绑定。定时任务还需指定站点、环境、巡检范围并授权同步。
+
+每次同步都在根节点下新建一份直接子文档，标题取同步时的北京时间，例如 `豆包工作国际化巡检日报-2026-12-26 14:00:00`。补传也用当前时间。巡检日期和环境写在正文里。根页面和历史日报保持原样。
+
+浏览器登录和飞书授权相互独立。若飞书返回 `131006`，检查应用对目标节点的访问权限。若返回 `99991672`，按失败步骤核对应用身份的接口权限是否已发布生效。如果正文已写入但缺图，先核对原文档，避免重复发布。
+
 HTTP 路由接收已装配的用例。宿主提供模型、工具、沙箱和能力续期，Turn 决策由共享内核负责。
 删除会话树先通过内核结算，再锁定并复核成员、租约与沙箱状态，文件 Claim 释放意图与删除一同提交。
 [后台恢复](../../apps/backend/services/runtime/src/bootstrap/server-runtime.ts)负责沙箱对账、Claim 投递与会话唤醒。

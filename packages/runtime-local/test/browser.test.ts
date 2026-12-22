@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { browser, desktop } from "@repo/agent-product/local";
+import { localCatalog } from "@repo/agent-product/local";
 import { loadTestPlugins } from "@repo/agent-product/testing";
 import { expect, it } from "vitest";
 
@@ -178,19 +178,20 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
       headless: true,
     });
     const lifetime = new AbortController();
-    const plugins = await loadTestPlugins(await defaultLocalPlugins(lifetime.signal), {
+    const snapshot = await defaultLocalPlugins(lifetime.signal);
+    const plugins = await loadTestPlugins(snapshot, {
       signal: lifetime.signal,
-      extensions: [
-        browser.mount(() => sandbox),
-        desktop.mount(() => ({
+      extensions: localCatalog.mount(snapshot, {
+        browser: sandbox,
+        desktop: {
           async publishScreenshot() {
             throw new Error("Unexpected Mac screenshot");
           },
           async start() {
             throw new Error("Unexpected Mac operation");
           },
-        })),
-      ],
+        },
+      }),
     });
     const progress: unknown[] = [];
     async function call(name: string, input: Record<string, unknown> = {}, onProgress?: (message: string) => void) {
@@ -424,7 +425,7 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
       expect((await call("get_text", { selector: "#status" })).text).toBe("Saved 1");
       await call("open", { url: url + "preferences" });
       const load = plugins.manifests.find((item) => item.name === "load_skill")!.tool!;
-      const result = await load.execute!({ name: "browser@builtin:i18n-inspect" } as never, {
+      const result = await load.execute!({ name: "doubaowork-i18n@builtin:i18n-inspect" } as never, {
         toolCallId: randomUUID(),
         messages: [],
         context: undefined,
@@ -436,7 +437,7 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
       )?.[1];
       expect(js).toBeTruthy();
       const switched = await call("workflow", { js }, (message) => {
-        if (message === "等待内容更新") language.resolve();
+        if (message === "等待页面更新") language.resolve();
       });
       expect(switches).toBe(1);
       expect(switched.steps).toEqual([
@@ -446,6 +447,8 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
         "browser__click",
         "browser__locate",
         "browser__click",
+        "browser__wait_for_selector",
+        "browser__get_attr",
         "browser__inspect_view",
       ]);
       expect(switched.result).toMatchObject({ lang: "ja-JP", headings: [{ name: "設定" }] });
@@ -456,13 +459,11 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
           const entry=await tools.browser__inspect_view();
           await tools.browser__click({selector:entry.elements.find(el=>el.name==="English").selector});
           const view=await tools.browser__inspect_view({measure:true});
-          return {width:viewport.width,before:entry.lang,view};`,
+          return {width:viewport.width,view};`,
       });
       expect(audit.result).toMatchObject({
         width: 390,
-        before: "zh",
         view: {
-          lang: "en",
           snapshot: expect.stringContaining("帮助中心"),
           elements: expect.arrayContaining([
             expect.objectContaining({

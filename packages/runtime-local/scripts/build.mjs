@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import larkCli from "@repo/agent-plugins/doubaowork-i18n/binary";
 import resources from "@repo/agent-product/resources";
 import { rspack } from "@rspack/core";
 
@@ -90,6 +91,8 @@ export async function buildLocalApp(output, entries = {}) {
       createRequire(manifest).resolve("@agent-browser/cli-darwin-" + process.arch + "/bin/agent-browser"),
       "agent-browser",
     );
+    await stageExecutable(larkCli.path, "lark-cli");
+    await copyFile(larkCli.license, path.join(output, "lark-cli-LICENSE"));
     for (const name of ["agent-desktop", "agent-desktop-macos-helper"]) {
       await stageExecutable(path.join(path.dirname(desktopManifest), "bin", name + "-darwin-" + process.arch), name);
     }

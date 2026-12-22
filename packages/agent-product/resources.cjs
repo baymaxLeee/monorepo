@@ -6,7 +6,10 @@ function entry(name, access, native = false) {
   return { source: readBuiltin(name), access, native };
 }
 module.exports = {
-  shared: { browser: entry("browser", "default", true) },
+  shared: {
+    browser: entry("browser", "default", true),
+    "doubaowork-i18n": entry("doubaowork-i18n", "default", true),
+  },
   get local() {
     return { desktop: entry("desktop", "default", true) };
   },

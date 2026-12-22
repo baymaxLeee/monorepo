@@ -255,8 +255,9 @@ it.skipIf(process.platform !== "darwin")(
       expect(instructions).not.toContain("knowledge@builtin");
       expect(loader?.description).toContain("browser@builtin");
       expect(loader?.description).toContain("desktop@builtin");
-      expect(firstRequest).not.toContain("browser@builtin:i18n-inspect");
-      expect(tools.some((tool) => /^(browser|desktop)__/u.test(tool.name))).toBe(false);
+      expect(instructions).toContain('load_plugin({"id":"doubaowork-i18n@builtin"})');
+      expect(firstRequest).not.toContain("doubaowork-i18n@builtin:i18n-inspect");
+      expect(tools.some((tool) => /^(browser|desktop|doubaowork-i18n)__/u.test(tool.name))).toBe(false);
       expect(firstRequest).not.toContain("tools.select(input:");
       expect(firstRequest).not.toContain("macOS Accessibility");
       const start = first.segment?.chunks.find((chunk) => chunk.type === "start");

@@ -4,7 +4,7 @@ import test from "node:test";
 import { asSchema } from "@ai-sdk/provider-utils";
 import { createPluginSnapshot, type ResolvedPluginSet, type ResolvedTurnPluginSnapshot } from "@repo/agent-plugins";
 import { prepareProductInstructions } from "@repo/agent-product";
-import { browser } from "@repo/agent-product/cloud";
+import { browser, cloudCatalog } from "@repo/agent-product/cloud";
 import { pluginReceipt } from "@repo/agent-product/testing";
 import type { AgentToolPort } from "@repo/runtime-core";
 
@@ -177,22 +177,21 @@ void test("catalog reports cleanup failures and releases each acquired resource 
 });
 
 void test("cloud mounts the same bundled browser tools and reads the inspection skill offline", async () => {
-  const mounted = browser.mount(() => ({
-    async start() {
-      throw new Error("Unexpected process");
+  const frozen = cloudCatalog.select();
+  const mounted = cloudCatalog.mount(frozen, {
+    browser: {
+      async start() {
+        throw new Error("Unexpected process");
+      },
+      async publishScreenshot() {
+        throw new Error("Unexpected capture");
+      },
+      async uploadFiles() {
+        throw new Error("Unexpected upload");
+      },
     },
-    async publishScreenshot() {
-      throw new Error("Unexpected capture");
-    },
-    async uploadFiles() {
-      throw new Error("Unexpected upload");
-    },
-  }));
-  const catalog = await new ToolCatalog().resolve(
-    { ...context, extensions: [mounted] },
-    providers,
-    createPluginSnapshot([browser]),
-  );
+  });
+  const catalog = await new ToolCatalog().resolve({ ...context, extensions: mounted }, providers, frozen);
   try {
     const { text, snapshot } = prepareProductInstructions(
       { ...catalog, memory: null, view: { deliveries: {} } },
@@ -229,7 +228,13 @@ void test("cloud mounts the same bundled browser tools and reads the inspection 
     assert.ok(opened.manifests.some((m) => m.name === "browser__inspect_view" && m.policy.callableByCodeMode));
     assert.equal(screenshot?.policy.callableByCodeMode, undefined);
     assert.equal(tools.find((tool) => tool.name === "browser__open")?.policy.effect, "unknown");
-    const result = await opened.tools.load_skill.execute?.({ name: "browser@builtin:i18n-inspect" }, {
+    assert.ok(!opened.tools.load_skill);
+    assert.ok(!opened.tools["doubaowork-i18n__publish_report"]);
+    const selected = await pluginReceipt(catalog.tools.load_plugin!, "doubaowork-i18n@builtin");
+    const inspection = catalog.catalogAt!(selected, selected.position);
+    assert.ok(!inspection.tools.browser__open);
+    assert.ok(inspection.tools["doubaowork-i18n__publish_report"]?.deferLoading);
+    const result = await inspection.tools.load_skill.execute?.({ name: "doubaowork-i18n@builtin:i18n-inspect" }, {
       toolCallId: "skill",
       messages: [],
     } as never);

@@ -3,12 +3,12 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { browser, desktop } from "@repo/agent-product/local";
+import { createPluginSnapshot } from "@repo/agent-plugins";
+import { desktop } from "@repo/agent-product/local";
 import { loadTestPlugins } from "@repo/agent-product/testing";
 import { expect, it } from "vitest";
 
 import { MacDesktopHost } from "../src/runtime/desktop";
-import { defaultLocalPlugins } from "../src/runtime/local-plugins";
 
 it.runIf(process.platform === "darwin")(
   "uses the bundled Mac binary and helper, and checks privacy permissions before any app access",
@@ -16,20 +16,9 @@ it.runIf(process.platform === "darwin")(
     const workspace = await mkdtemp(join(tmpdir(), "desktop-test-"));
     const lifetime = new AbortController();
     const prompts: string[] = [];
-    const plugins = await loadTestPlugins(await defaultLocalPlugins(lifetime.signal), {
+    const plugins = await loadTestPlugins(createPluginSnapshot([desktop]), {
       signal: lifetime.signal,
       extensions: [
-        browser.mount(() => ({
-          async start() {
-            throw new Error("Unexpected browser");
-          },
-          async publishScreenshot() {
-            throw new Error("Unexpected capture");
-          },
-          async uploadFiles() {
-            throw new Error("Unexpected upload");
-          },
-        })),
         desktop.mount(
           () =>
             new MacDesktopHost(resolve("dist"), { workspace, controlDirectories: [] }, (permission) =>

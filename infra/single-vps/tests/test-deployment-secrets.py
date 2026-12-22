@@ -18,6 +18,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 VPS = ROOT / "infra/single-vps"
+REPORT_KEYS = {"RUNTIME_I18N_APP_ID", "RUNTIME_I18N_APP_SECRET", "RUNTIME_I18N_SESSION_ID"}
 
 
 class DeploymentSecretsTest(unittest.TestCase):
@@ -208,7 +209,7 @@ class DeploymentSecretsTest(unittest.TestCase):
     def test_compose_injects_credentials(self):
         source = (VPS / "docker-compose.prod.yml").read_text()
         keys = set(re.findall(r"\$\{([A-Z][A-Z0-9_]*):\?", source))
-        values = {key: hashlib.sha256(key.encode()).hexdigest() for key in keys}
+        values = {key: hashlib.sha256(key.encode()).hexdigest() for key in keys | REPORT_KEYS}
         values.update(
             IMAGE_REGISTRY="example.invalid/test",
             PUBLIC_GATEWAY_URL="https://example.invalid",
@@ -235,6 +236,11 @@ class DeploymentSecretsTest(unittest.TestCase):
                 check=True,
             )
         services = json.loads(result.stdout)["services"]
+        for key in REPORT_KEYS:
+            recipients = {
+                name: svc["environment"][key] for name, svc in services.items() if key in svc.get("environment", {})
+            }
+            self.assertEqual(recipients, {"runtime": values[key]})
         with self.subTest(service="storage"):
             self.assertEqual(
                 services["storage"]["environment"].get("STORAGE_SIGNING_KEY"),
@@ -296,6 +302,11 @@ class DeploymentSecretsTest(unittest.TestCase):
 
     def test_k8s_secret_templates(self):
         base = ROOT / "infra/k8s/base"
+        runtime = yaml.safe_load((base / "runtime/secret.yaml").read_text())["stringData"]
+        sandbox = yaml.safe_load((base / "runtime/sandbox-secret.yaml").read_text())["stringData"]
+        for key in REPORT_KEYS:
+            self.assertEqual(runtime.get(key), "")
+            self.assertNotIn(key, sandbox)
         storage = yaml.safe_load((base / "storage/secret.yaml").read_text())["stringData"]
         gateway = yaml.safe_load((base / "gateway/secret.yaml").read_text())["stringData"]
         ai_gateway = yaml.safe_load((base / "ai-gateway/secret.yaml").read_text())["stringData"]

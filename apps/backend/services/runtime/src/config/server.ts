@@ -20,6 +20,7 @@ export interface ServerSettings extends DatabaseSettings {
   internalApiToken: string;
   productTokens: Readonly<Partial<Record<"chat" | "canvas", string>>>;
   toolApprovalSecret: string;
+  inspectionReport?: { sessionId: string; appId: string; appSecret: string };
 }
 
 function serviceUrl(env: NodeJS.ProcessEnv, key: string, fallback: string): string {
@@ -40,6 +41,16 @@ function serviceUrl(env: NodeJS.ProcessEnv, key: string, fallback: string): stri
     throw new Error(`${key} must be an absolute HTTP URL without credentials, query, or fragment`);
   }
   return parsed.toString().replace(/\/$/, "");
+}
+
+function inspectionReport(env: NodeJS.ProcessEnv): ServerSettings["inspectionReport"] {
+  const sessionId = env.RUNTIME_I18N_SESSION_ID?.trim();
+  const appId = env.RUNTIME_I18N_APP_ID?.trim();
+  const appSecret = env.RUNTIME_I18N_APP_SECRET?.trim();
+  if (!sessionId && !appId && !appSecret) return;
+  if (!appId || !appSecret) throw new Error("Configure both Feishu app credentials together.");
+  if (!sessionId) return;
+  return { sessionId, appId, appSecret };
 }
 
 export function parseServerSettings(env: NodeJS.ProcessEnv): ServerSettings {
@@ -105,6 +116,7 @@ export function parseServerSettings(env: NodeJS.ProcessEnv): ServerSettings {
     internalApiToken,
     productTokens,
     toolApprovalSecret: toolApprovalSecret || DEV_INTERNAL_TOKEN,
+    inspectionReport: inspectionReport(env),
   };
 }
 

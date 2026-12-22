@@ -29,7 +29,7 @@
 
 内置插件共用 [agent-plugins 的工程清单](../../packages/agent-plugins/package.json)、依赖和测试入口。每个插件在自己的目录内维护声明、技能和参考文件。原生扩展在同一目录维护工具、操作说明、宿主端口契约和测试。通用入口只导出装配机制，产品与宿主通过 `@repo/agent-plugins/browser`、`@repo/agent-plugins/desktop` 分别导入所需扩展。
 
-插件跟随宿主发布。云端和本机共享浏览器插件。桌面插件仅供本机使用，[云端构建上下文](../../apps/backend/services/runtime/Dockerfile.dockerignore)排除整个桌面目录。[本机构建](../../packages/runtime-local/scripts/build.mjs)核对两个 CLI 的安装版本与各自的插件声明，随客户端分发可执行文件和许可文件。执行时仍校验服务端握手版本。
+插件跟随宿主发布。云端和本机通过[同一入口](../../packages/agent-product/src/shared-plugins.ts)分别挂载浏览器和豆包工作国际化巡检插件。桌面插件仅供本机使用，[云端构建上下文](../../apps/backend/services/runtime/Dockerfile.dockerignore)排除整个桌面目录。[本机构建](../../packages/runtime-local/scripts/build.mjs)核对浏览器、桌面和飞书 CLI 的安装版本与各自的插件声明，随客户端分发可执行文件和许可文件。浏览器和桌面连接时仍校验服务端握手版本。
 
 云端按资源授权向模型提供以下候选包。
 
@@ -47,7 +47,7 @@
 | 包内位置 | 贡献 | 宿主职责 |
 | --- | --- | --- |
 | [plugin.json](../../packages/agent-plugins/plugins/browser/plugin.json) | 必需的 `$schema`、`name`、`version`、`description`。可选 `extensions["com.comer"]` 提供 `displayName`、`clis` 和 `mcpContracts` | 校验包名与目录一致。随包 ID 为 `name@builtin` |
-| [skills/名称/SKILL.md](../../packages/agent-plugins/plugins/browser/skills/i18n-inspect/SKILL.md) | 可选。每个目录一份 YAML 头部和 Markdown 正文，`name` 与目录同名，`description` 说明适用场景 | 插件激活后公布限定名和描述。正文和目录内的文本参考文件各自计入修订，按需读取 |
+| [skills/名称/SKILL.md](../../packages/agent-plugins/plugins/doubaowork-i18n/skills/i18n-inspect/SKILL.md) | 可选。每个目录一份 YAML 头部和 Markdown 正文，`name` 与目录同名，`description` 说明适用场景 | 插件激活后公布限定名和描述。正文和目录内的文本参考文件各自计入修订，按需读取 |
 | [mcp.json](../../packages/agent-plugins/plugins/browser/mcp.json) | 可选。按服务名给出 `type: stdio`、`command` 和固定 `args`，可以使用已由宿主提供的程序 | 核对已审核适配器的命令、参数和版本，按需启动。HTTP 服务见下一行 |
 | [HTTP MCP](../../packages/agent-plugins/plugins/knowledge/mcp.json) | `type: streamable-http` 和逻辑 URL。`extensions["com.comer"].mcpContracts` 按同名服务声明工具、输入输出 schema、策略和绑定 | 云端只接受已配置服务的 `http://<服务名>/mcp`，实际域名和凭据由宿主绑定。缺失或多余的契约均拒绝加载 |
 | `extensions["com.comer"].clis[]` | 可选。`registryType: npm`、`identifier`、精确 `version`、`bin`。需要模型直接调用时声明 `tool.name` 和 `tool.description` | 发行或部署流程准备受管程序。单独分发或仅为服务提供可执行文件时不生成命令工具。直接调用必须另行绑定同包、同名、同版执行端口 |
@@ -141,21 +141,37 @@ flowchart TD
 
 程序完成后向模型返回 `data.result` 和 `data.steps`，后者按调用顺序记录完整工具名。程序中每次 `await tools.browser__snapshot()` 直接取得操作数据。原生命令的内容边界经过校验，组合结果使用程序结束时生成的新边界。
 
-两端按需加载[国际化巡检 Skill](../../packages/agent-plugins/plugins/browser/skills/i18n-inspect/SKILL.md)。快速查验覆盖指定页面和主要路径，优先核实疑点并交代缺口。完整走查按角色、数据、语言、视口和界面状态追踪每个相关操作，继续探索交互后才出现的分支，直到逐项检查或有明确阻塞原因。只报告漏翻与国际化引起的布局问题。每次离开需要取证的视图前单独截图。模型根据实测内容记录复现步骤、截图顺序和相关计算样式，区分已确认和待核实项。
+[视图检查](../../packages/agent-plugins/plugins/browser/lib/inspection.ts)通过 `tools.browser__inspect_view()` 返回含静态文字的快照和本次引用。需要等待界面就绪时，先按页面实际条件使用 `browser__wait_for_selector` 或 `browser__wait_for_text`。检查视图本身不会额外读取语言属性。
 
-输出阶段用 `read_skill_file` 读取同包[问题格式](../../packages/agent-plugins/plugins/browser/skills/i18n-inspect/references/findings.md)。确认问题按 P0 到 P2 排序，每项用加粗标题独占一行，依次写问题描述、结合元素和计算样式的根因、截图证据和修复建议。无法证实原因时标为待验证。聊天正文保留截图文件链接。需要文件时按格式补读 [Markdown 指南](../../packages/agent-plugins/plugins/browser/skills/i18n-inspect/references/markdown.md)或 [HTML 指南](../../packages/agent-plugins/plugins/browser/skills/i18n-inspect/references/html.md)。后续导出复用已核实的结论和已发布图片。Markdown 报告用相对报告目录的图片语法内嵌截图。普通链接无法显示配图。例如在 `reports/check.md` 中可这样引用。
+`measure: true` 按批读取范围内所有引用的边界框和布局样式，保留同名控件及测量失败的记录。只投影布局相关属性。无障碍名称完整或声明省略号都不能单独证明文字已截断。
+
+临时浏览器支持在程序内切换视口和[处理原生确认框](../../packages/agent-plugins/plugins/browser/lib/dialog.ts)。`tools.browser__dialog_status()` 返回类型和提示文字，省略预填值。`tools.browser__respond_dialog` 在提交前重新核对当前确为 confirm 且消息完全匹配。未匹配不投递，结果不明不重试。[个人 Chrome](../../packages/agent-plugins/plugins/browser/lib/tabs.ts)在派发前拒绝这些原生操作。浏览器隔离不代表后台数据隔离。走查只有在用户授权的可重置测试数据上才实际提交业务变更，每个操作沿用自己的审批与取消机制。
+
+### 豆包工作国际化巡检与上报
+
+[内置巡检插件](../../packages/agent-plugins/plugins/doubaowork-i18n/plugin.json)拥有 `doubaowork-i18n@builtin:i18n-inspect` 和飞书发布工具。通用浏览器不加载巡检规则。只导出已有报告时无需启动浏览器。现场走查时，技能引导模型单独加载 `browser@builtin`。现有任务调度每次触发一轮，沿用内核的审批、取消和恢复。
+
+两端按需加载[国际化巡检 Skill](../../packages/agent-plugins/plugins/doubaowork-i18n/skills/i18n-inspect/SKILL.md)。快速查验覆盖指定页面和主要路径，优先核实疑点并交代缺口。完整走查按角色、数据、语言、视口和界面状态追踪每个相关操作，继续探索交互后才出现的分支，逐项点击、悬停并验证操作结果，记录受阻与未查状态。在指定巡检账号内允许创建会话、发测试问题、追问和消耗正常推理 Token。此授权仅适用于巡检范围，沿用宿主权限和审批。只报告严重漏翻与国际化引起的布局问题。普通截断、轻微换行、单独的无障碍标签漏翻不列入报告。每次离开需要取证的视图前单独截图。模型根据实测内容记录复现步骤、截图顺序和相关计算样式，区分已确认和待核实项。
+
+输出阶段用 `read_skill_file` 读取同包[问题格式](../../packages/agent-plugins/plugins/doubaowork-i18n/skills/i18n-inspect/references/findings.md)。确认问题先列 P0，再列 P1，每项用加粗标题独占一行，依次写问题描述、结合元素和计算样式的根因、截图证据和修复建议。无法证实原因时标为待验证。聊天正文保留截图文件链接。需要文件时按格式补读 [Markdown 指南](../../packages/agent-plugins/plugins/doubaowork-i18n/skills/i18n-inspect/references/markdown.md)或 [HTML 指南](../../packages/agent-plugins/plugins/doubaowork-i18n/skills/i18n-inspect/references/html.md)。后续导出复用已核实的结论和已发布图片。Markdown 报告用相对报告目录的图片语法内嵌截图。普通链接无法显示配图。例如在 `reports/check.md` 中可这样引用。
 
 ```markdown
 ![英文导航截断](../screenshots/view.png)
 ```
 
-同一语言、同一页面的文案前后不一致时，保留两次结果和中间操作，包括短暂通知。先取证，再在不丢失草稿、不重复写入的前提下对照直接进入和操作后返回的结果。报告说明问题出现的条件，无法隔离触发步骤时标明未验证。浏览器语言、时区和已保存的页面状态可能不同，只有对照验证后才能归因。见[弹窗取证示例测试](../../packages/agent-plugins/plugins/browser/test/i18n-inspect.test.ts)。
+同一语言、同一页面的文案前后不一致时，保留两次结果和中间操作，包括短暂通知。先取证，再在不丢失草稿、不重复写入的前提下对照直接进入和操作后返回的结果。报告说明问题出现的条件，无法隔离触发步骤时标明未验证。浏览器语言、时区和已保存的页面状态可能不同，只有对照验证后才能归因。见[弹窗取证示例测试](../../packages/agent-plugins/plugins/doubaowork-i18n/test/i18n-inspect.test.ts)。
 
-[视图检查](../../packages/agent-plugins/plugins/browser/lib/inspection.ts)在程序内通过 `tools.browser__inspect_view()` 返回页面语言、含静态文字的快照和本次引用。网站用 `html.lang` 标明当前语言时，切换后可传 `waitForLang`。扩展等语言标签匹配后才读快照和布局，避免在加载提示尚未出现时误读旧页面。匹配忽略大小写，允许以连字符分隔的子标签，例如 `en` 可以匹配 `en-CA`。等待沿用 `timeoutMs` 和取消信号，失败后不继续操作。模型仍须核对可见文案。见[异步语言切换测试](../../packages/runtime-local/test/browser.test.ts)。
+若网站通过 `html.lang` 表示当前语言，巡检示例会等待语言选择器匹配，再读取实际属性和可见文案。比如 `html[lang|="en" i]` 可匹配 `en-CA`。见[异步语言切换测试](../../packages/runtime-local/test/browser.test.ts)。
 
-`measure: true` 按批读取范围内所有引用的边界框和布局样式，保留同名控件及测量失败的记录。只投影布局相关属性。无障碍名称完整或声明省略号都不能单独证明文字已截断。
+按[飞书上报指南](../../packages/agent-plugins/plugins/doubaowork-i18n/skills/i18n-inspect/references/feishu.md)处理已授权的日报。模型调用 `doubaowork-i18n__publish_report` 时只传巡检日期和环境名，用于定位源文件。工具只供顶层调用，按外部写入审批，不复用会话级授权。
 
-临时浏览器支持在程序内切换视口和[处理原生确认框](../../packages/agent-plugins/plugins/browser/lib/dialog.ts)。`tools.browser__dialog_status()` 返回类型和提示文字，省略预填值。`tools.browser__respond_dialog` 在提交前重新核对当前确为 confirm 且消息完全匹配。未匹配不投递，结果不明不重试。[个人 Chrome](../../packages/agent-plugins/plugins/browser/lib/tabs.ts)在派发前拒绝这些原生操作。浏览器隔离不代表后台数据隔离。走查只有在用户授权的可重置测试数据上才实际提交业务变更，每个操作沿用自己的审批与取消机制。
+本机和云端共用[插件中固定的根节点](../../packages/agent-plugins/plugins/doubaowork-i18n/lark.ts)。每次同步都在[豆包工作国际化巡检日报](https://bytedance.larkoffice.com/wiki/IZoQwZYnbi3rFAknvEMcW09JnCb)下新建直接子文档。标题取同步时的北京时间，精确到秒。巡检日期和环境名写在正文里。插件不改根页面，也不向历史日报追加内容。
+
+创建后核对父节点、文档标识和标题，回读巡检记录并检查截图顺序。若同一秒已有同名子文档，只核对已有记录。遇到重名、目录不符、快捷方式或记录不匹配时停止。正文成功但截图失败时提示检查原文，不自动重发。定时任务应避免并发发布。
+
+本机通过受管进程使用本人的飞书登录。云端由[授权会话的运行服务](../微服务/runtime.md)调用巡检插件。每次上报先用应用凭据向飞书换取一次 `tenant_access_token`，随后使用同一个短期令牌运行随包 CLI。应用密钥不传给 CLI，工作区和浏览器也拿不到凭据。未授权会话仍能生成本地报告。见[上报测试](../../packages/agent-plugins/plugins/doubaowork-i18n/test/lark.test.ts)。
+
+### 插件与工作区的协作
 
 ```mermaid
 flowchart LR
@@ -169,6 +185,13 @@ flowchart LR
     Policy -->|按需加载| Skill[巡检 Skill 与示例]
     Skill --> Model
     Policy --> CLI[已绑定的命令端口]
+    Policy -->|获准发布| Publish[豆包工作巡检插件]
+    HostFiles -->|日报和引用的截图| Publish
+    Publish -->|云端每次上报换取令牌| FeishuAuth[飞书应用授权]
+    FeishuAuth -->|短期应用令牌| Publish
+    Publish -->|受管 lark-cli| Feishu[指定根节点下的日报子文档]
+    Feishu -->|回读核对| Publish
+    Publish -->|报告链接与截图数| Model
     Catalog --> Policy[共享执行与审批]
     Policy --> Remote[远端 MCP]
     Policy -->|打开、观察、截图、关闭和按需单步操作| Browser[浏览器扩展]
@@ -176,7 +199,7 @@ flowchart LR
     Program -->|逐项请求已获准的工具| Policy
     Desktop -->|子调用结果| Program
     Browser -->|窗口类型与不可信页面观察| Model
-    Browser -->|页面语言、控件和布局样式| Program
+    Browser -->|页面快照、控件和布局样式| Program
     Program -->|本次程序的结果| Model
     Browser -->|截图原始字节| HostFiles[宿主工作区]
     HostFiles -->|发布成功| Evidence[文件引用]

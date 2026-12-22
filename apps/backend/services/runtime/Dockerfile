@@ -1,7 +1,11 @@
 FROM docker:29-cli AS docker
 FROM registry.k8s.io/kubectl:v1.35.0 AS kubectl
 
-FROM node:24.18.0-slim AS build
+FROM node:24.18.0-slim AS base
+# The pinned Lark CLI installer downloads and verifies its platform binary.
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
+
+FROM base AS build
 ARG NPM_CONFIG_REGISTRY=https://registry.npmjs.org
 ARG COREPACK_NPM_REGISTRY=https://registry.npmjs.org
 ENV npm_config_registry=${NPM_CONFIG_REGISTRY}
@@ -28,7 +32,7 @@ COPY apps/backend/services/runtime ./apps/backend/services/runtime
 WORKDIR /app/apps/backend/services/runtime
 RUN pnpm run build
 
-FROM node:24.18.0-slim
+FROM base
 ARG NPM_CONFIG_REGISTRY=https://registry.npmjs.org
 ARG COREPACK_NPM_REGISTRY=https://registry.npmjs.org
 ENV npm_config_registry=${NPM_CONFIG_REGISTRY}

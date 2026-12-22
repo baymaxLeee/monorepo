@@ -1,9 +1,5 @@
-import type { BrowserSandbox } from "@repo/agent-plugins/browser";
-
-import { browser } from "./browser.js";
 import { createProductCatalog } from "./plugins.js";
+import { sharedPlugins, type SharedPorts } from "./shared-plugins.js";
 
-export { browser };
-export const cloudCatalog = createProductCatalog<BrowserSandbox>("cloud", {
-  browser: { manifest: browser.manifest, mount: (port) => browser.mount(() => port) },
-});
+export { browser } from "./browser.js";
+export const cloudCatalog = createProductCatalog<SharedPorts>("cloud", sharedPlugins);

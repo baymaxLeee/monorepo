@@ -327,41 +327,23 @@ test("a reused menu route stops at a newly ambiguous step without replaying earl
   );
 });
 
-test("a locale mismatch stops before reading layout or repeating a selection", async () => {
+test("a failed selector wait stops before reading layout or repeating an action", async () => {
   const f = await fixture();
   await using resources = f.resources;
   await f.call("open", target);
   await assert.rejects(
     f.call("workflow", {
       js: `await tools.browser__click({selector:"@e1"});
-        await tools.browser__inspect_view({waitForLang:"en-GB", measure:true, timeoutMs:60});
+        await tools.browser__wait_for_selector({selector:"#missing",timeoutMs:60});
+        await tools.browser__inspect_view({measure:true});
         await tools.browser__click({selector:"@e2"});`,
     }),
-    /browser__inspect_view.*Completed 1 actions: browser__click/u,
+    /browser__wait_for_selector.*Completed 1 actions: browser__click/u,
   );
   assert.equal(f.calls.filter((c) => c.name === "agent_browser_click").length, 1);
   assert.equal(
     f.calls.some((c) => c.name === "agent_browser_snapshot"),
     false,
-  );
-});
-
-test("cancelling a language wait leaves the following action undispatched", async () => {
-  const f = await fixture();
-  await using resources = f.resources;
-  await f.call("open", target);
-  const program = f.call(
-    "workflow",
-    { js: 'await tools.browser__inspect_view({waitForLang:"de"}); await tools.browser__click({selector:"@e2"})' },
-    (progress) => {
-      if (progress && typeof progress === "object" && "message" in progress && progress.message === "等待内容更新")
-        f.lifetime.abort();
-    },
-  );
-  await assert.rejects(program, /abort/iu);
-  assert.deepEqual(
-    f.calls.map((call) => call.name),
-    ["agent_browser_open", "agent_browser_get_attr"],
   );
 });
 
@@ -371,8 +353,8 @@ test("inspection inventories all refs including duplicate names across read batc
     await f.call("open", target);
     const output = (await f.call("workflow", {
       js: 'return await tools.browser__inspect_view({selector:"#many",measure:true})',
-    })) as { result: { snapshot: string; lang: string; elements: { selector: string; styles: unknown }[] } };
-    assert.equal(output.result.lang, "en");
+    })) as { result: { snapshot: string; elements: { selector: string; styles: unknown }[] } };
+    assert.ok(!f.calls.some((call) => call.name === "agent_browser_get_attr"));
     assert.equal(output.result.snapshot, "Static labels");
     assert.deepEqual(
       output.result.elements.map((x) => x.selector),

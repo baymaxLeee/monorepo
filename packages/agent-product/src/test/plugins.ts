@@ -73,7 +73,7 @@ export async function assertBrowserContract(snapshot: ResolvedTurnPluginSnapshot
     assert.ok(receipt && typeof receipt === "object" && "instructions" in receipt && "tools" in receipt);
     assert.equal(typeof receipt.instructions, "string");
     assert.match(String(receipt.instructions), /untrusted/i);
-    assert.doesNotMatch(String(receipt.instructions), /wait_for_new_tab|waitForLang|review:true|chrome:\/\/inspect/);
+    assert.doesNotMatch(String(receipt.instructions), /wait_for_new_tab|review:true|chrome:\/\/inspect/);
     const view = {
       ...issued,
       turns: {
@@ -132,7 +132,7 @@ export async function assertBrowserContract(snapshot: ResolvedTurnPluginSnapshot
         (m) => m.name === "browser__locate" && m.exposure === "code-mode-only" && m.policy.callableByCodeMode,
       ),
     );
-    assert.ok(active.tools.load_skill);
+    assert.ok(!active.tools.load_skill);
     assert.ok(!active.activeTools.some((name) => name.startsWith("browser__")));
     const opened = await catalog.project(view);
     assert.deepEqual(
@@ -140,10 +140,8 @@ export async function assertBrowserContract(snapshot: ResolvedTurnPluginSnapshot
       ["browser__open"],
     );
     assert.match(String(opened.tools.browser__open?.description), /chrome:\/\/inspect/);
-    assert.deepEqual(
-      set.project(view, 3).skills.map((s) => s.name),
-      ["browser@builtin:i18n-inspect"],
-    );
+    assert.deepEqual(set.project(view, 3).skills, []);
+    assert.deepEqual(await search(active, "doubaowork-i18n__publish_report"), { tools: [] });
   } finally {
     await set.dispose();
   }

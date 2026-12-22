@@ -62,7 +62,7 @@ test("only deployed runtime consumers affect cloud images", () => {
     "packages/runtime-core/src/execution/session/turn.ts",
     "packages/agent-plugins/src/contributions.ts",
     "packages/agent-plugins/plugins/browser/index.ts",
-    "packages/agent-plugins/plugins/browser/skills/i18n-inspect/SKILL.md",
+    "packages/agent-plugins/plugins/doubaowork-i18n/skills/i18n-inspect/SKILL.md",
   ])
     assert.deepEqual(imagePlan([source]).build, ["runtime"]);
   assert.deepEqual(

@@ -95,11 +95,19 @@ export class CloudKernelHost implements SessionRuntimeHost {
         : undefined;
     const catalog = await catalogProvider.resolve(
       {
-        extensions: mount(input.pluginSnapshot, {
-          start: (signal, options) => sandbox.startBrowser(signal, options),
-          publishScreenshot: (capture, signal) => sandbox.publishScreenshot(capture, signal),
-          uploadFiles: (files, signal) => sandbox.browserUploads(files, signal),
-        }),
+        extensions: mount(
+          input.pluginSnapshot,
+          {
+            start: (signal, options) => sandbox.startBrowser(signal, options),
+            publishScreenshot: (capture, signal) => sandbox.publishScreenshot(capture, signal),
+            uploadFiles: (files, signal) => sandbox.browserUploads(files, signal),
+          },
+          {
+            sessionId: input.lease.sessionId,
+            read: (relative, signal) =>
+              sandbox.readBinaryFile({ path: "/workspace/work/" + relative, abortSignal: signal }),
+          },
+        ),
         turnId: input.lease.runId,
         sessionId: input.lease.sessionId,
         signal: input.signal,

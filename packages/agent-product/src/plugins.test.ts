@@ -9,6 +9,7 @@ import {
 } from "@repo/agent-plugins";
 import { browserExtension } from "@repo/agent-plugins/browser";
 import { fixture } from "@repo/agent-plugins/browser/testing";
+import { inspectionExtension } from "@repo/agent-plugins/doubaowork-i18n";
 import resources from "@repo/agent-product/resources";
 import { loadTestPlugins } from "@repo/agent-product/testing";
 import { buildAgentToolRouter, emptySessionView } from "@repo/runtime-core";
@@ -17,6 +18,7 @@ import { ModelCatalog } from "@repo/runtime-core/testing";
 import { browser } from "./browser.js";
 import { PluginManager } from "./plugin-manager.js";
 import { createProductCatalog } from "./plugins.js";
+import { inspection } from "./shared-plugins.js";
 
 test("a terminal browser failure withdraws the plugin from this turn after settlement only", async (t) => {
   const f = await fixture("0.0.0");
@@ -55,37 +57,39 @@ test("a terminal browser failure withdraws the plugin from this turn after settl
 test("editing an inspection changes its package revision, never browser tools or approvals", async () => {
   const next = definePlugin(
     {
-      ...resources.shared.browser.source,
-      skills: resources.shared.browser.source.skills!.map((skill) => ({
+      ...resources.shared["doubaowork-i18n"].source,
+      skills: resources.shared["doubaowork-i18n"].source.skills!.map((skill) => ({
         ...skill,
-        body: skill.body + "\\nReview all labels.",
+        body: skill.body + "\nReview all labels.",
       })),
     },
-    browserExtension,
+    inspectionExtension,
   );
-  assert.notEqual(browser.inventory.skills[0]!.sha256, next.inventory.skills[0]!.sha256);
-  assert.notEqual(browser.manifest.digest, next.manifest.digest);
-  const frozen = toPersistedTurnPluginSnapshot(createPluginSnapshot([browser]));
+  assert.deepEqual(browser.inventory.skills, []);
+  assert.notEqual(inspection.inventory.skills[0]!.sha256, next.inventory.skills[0]!.sha256);
+  assert.notEqual(inspection.manifest.digest, next.manifest.digest);
+  const frozen = toPersistedTurnPluginSnapshot(createPluginSnapshot([browser, inspection]));
   await assert.rejects(
-    resolveTurnPluginSnapshot(frozen, async () => createPluginSnapshot([next])),
+    resolveTurnPluginSnapshot(frozen, async () => createPluginSnapshot([browser, next])),
     /插件配置已变更/,
   );
   const f = await fixture();
   await using scope = f.resources;
-  async function catalog(plugin: typeof browser) {
-    const loaded = await loadTestPlugins(createPluginSnapshot([plugin]), {
-      extensions: [plugin.mount(() => f.sandbox)],
+  async function catalog(plugin?: typeof inspection) {
+    const loaded = await loadTestPlugins(createPluginSnapshot(plugin ? [browser, plugin] : [browser]), {
+      extensions: [browser.mount(() => f.sandbox), ...(plugin ? [plugin.mount(() => undefined)] : [])],
     });
     scope.defer(loaded.dispose);
-    const model = new ModelCatalog(
-      buildAgentToolRouter(loaded.manifests.filter((tool) => tool.name !== "load_plugin")),
-    );
+    const tools = loaded.manifests.filter((t) => t.policy.pluginId === browser.manifest.id);
+    const model = new ModelCatalog(buildAgentToolRouter(tools));
     return {
-      tools: loaded.manifests.map(({ name, policy }) => [name, policy.pluginApprovalKey]),
+      tools: tools.map(({ name, policy }) => [name, policy.pluginApprovalKey]),
       digest: (await model.project(emptySessionView())).digest,
     };
   }
-  assert.deepEqual(await catalog(browser), await catalog(next));
+  const standalone = await catalog();
+  assert.deepEqual(standalone, await catalog(inspection));
+  assert.deepEqual(standalone, await catalog(next));
   assert.ok(browser.inventory.clis.every((cli) => !cli.tool));
   assert.doesNotMatch(
     JSON.stringify([browserExtension.instructions, browserExtension.tools]),

@@ -84,3 +84,23 @@ test("Runtime accepts either product alone and rejects absent, unknown, weak or 
     assert.throws(() => parse(invalid), /INTERNAL_SERVICE_TOKENS/);
   }
 });
+
+test("inspection publication is optional, requires a complete binding and never configures the sandbox", () => {
+  const env = {
+    ENVIRONMENT: "development",
+    RUNTIME_I18N_SESSION_ID: "inspection",
+    RUNTIME_I18N_APP_ID: "cli_test",
+    RUNTIME_I18N_APP_SECRET: "private-test-value",
+  };
+  assert.equal(parseServerSettings({ ENVIRONMENT: "development" }).inspectionReport, undefined);
+  const staged = { ...env, RUNTIME_I18N_SESSION_ID: "" };
+  assert.equal(parseServerSettings(staged).inspectionReport, undefined);
+  assert.throws(() => parseServerSettings({ ...staged, RUNTIME_I18N_APP_ID: "" }), /credentials/);
+  assert.throws(() => parseServerSettings({ ...env, RUNTIME_I18N_APP_SECRET: "" }), /credentials/);
+  assert.deepEqual(parseServerSettings(env).inspectionReport, {
+    sessionId: "inspection",
+    appId: "cli_test",
+    appSecret: "private-test-value",
+  });
+  assert.doesNotMatch(JSON.stringify(getSandboxSettings(env)), /private-test-value|cli_test/);
+});

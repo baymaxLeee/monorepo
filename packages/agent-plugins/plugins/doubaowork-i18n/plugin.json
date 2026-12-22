@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "doubaowork-i18n",
+  "version": "1.0.0",
+  "description": "Run Doubao Work P0/P1 localization checks (豆包工作国际化巡检、严重漏翻、布局适配), export the findings or publish a screenshot report to Feishu. Pair with browser for live checks.",
+  "extensions": {
+    "com.comer": {
+      "displayName": "豆包工作国际化巡检",
+      "clis": [
+        {
+          "registryType": "npm",
+          "identifier": "@larksuite/cli",
+          "version": "1.0.101",
+          "bin": "lark-cli"
+        }
+      ]
+    }
+  }
+}

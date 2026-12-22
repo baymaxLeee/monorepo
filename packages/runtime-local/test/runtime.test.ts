@@ -1380,21 +1380,22 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(f.options.config).toHaveBeenCalledTimes(2);
   });
 
-  it("loads a browser plugin, its Skill and a single requested tool in separate steps", async () => {
+  it("loads the inspection plugin and its skill independently of browser actions", async () => {
     const requests: ModelCallInput[] = [];
     const f = await fixture(async (request) => {
       requests.push(request);
-      if (requests.length === 1) return pluginRequest("browser@builtin");
+      if (requests.length === 1) return pluginRequest("doubaowork-i18n@builtin");
       if (requests.length === 2)
         return reply([
           {
             type: "tool-call",
             toolCallId: "skill",
             toolName: "load_skill",
-            input: JSON.stringify({ name: "browser@builtin:i18n-inspect" }),
+            input: JSON.stringify({ name: "doubaowork-i18n@builtin:i18n-inspect" }),
           },
         ]);
-      if (requests.length === 3)
+      if (requests.length === 3) return pluginRequest("browser@builtin");
+      if (requests.length === 4)
         return reply([
           {
             type: "tool-call",
@@ -1405,17 +1406,17 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
         ]);
       return reply(text());
     });
-    await f.runtime.send(f.sessionSnapshot.id, user("inspect the page"), randomUUID());
+    await f.runtime.send(f.sessionSnapshot.id, user("检查豆包工作的国际化问题"), randomUUID());
     expect((await done(f.runtime, f.sessionSnapshot.id)).status).toBe("idle");
     const tools = requests.map((request) => request.options.tools?.map((t) => t.name));
     expect(tools[0]).toContain("load_plugin");
     expect(tools[0]).not.toContain("load_skill");
     expect(JSON.stringify(requests[0]!.options.prompt)).not.toContain("browser__");
-    expect(JSON.stringify(requests[1]!.options.prompt)).toContain("browser@builtin:i18n-inspect");
+    expect(JSON.stringify(requests[1]!.options.prompt)).toContain("doubaowork-i18n@builtin:i18n-inspect");
     expect(tools[1]).toContain("load_skill");
     expect(tools[2]).toContain("workflow");
     expect(JSON.stringify(requests[2]!.options.prompt)).toContain("loaded_skill");
-    expect(JSON.stringify(requests[3]!.options.prompt)).toContain("waitForLang");
+    expect(JSON.stringify(requests[4]!.options.prompt)).toContain("browser__wait_for_selector");
     expect(requests[3]!.options.tools?.find((t) => t.name === "workflow")).toEqual(
       requests[0]!.options.tools?.find((t) => t.name === "workflow"),
     );

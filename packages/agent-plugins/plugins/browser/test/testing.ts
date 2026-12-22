@@ -12,7 +12,7 @@ const target = { url: "https://example.com/" };
 export function browserFixture(version = AGENT_BROWSER_SANDBOX_VERSION, headed = false, cdpEndpoint?: string) {
   const calls: { name: string; arguments: Record<string, unknown> }[] = [];
   const statusTexts: string[] = [];
-  const languages: (string | null)[] = [];
+  const attributeValues: (string | null)[] = [];
   const snapshots: unknown[] = [];
   const faults: ("eof" | "initialize-eof" | { code: number; message: string })[] = [];
   const isolated: boolean[] = [];
@@ -65,8 +65,8 @@ export function browserFixture(version = AGENT_BROWSER_SANDBOX_VERSION, headed =
         structuredContent: { response: { data: { title: "Example", observation: { snapshot } }, _boundary: boundary } },
       };
     }
-    if (name === "agent_browser_get_attr" && args.name === "lang") {
-      const value = languages.length ? languages.shift() : "en";
+    if (name === "agent_browser_get_attr") {
+      const value = attributeValues.shift() ?? null;
       return { structuredContent: { response: { data: { value }, _boundary: boundary } } };
     }
     if (name === "agent_browser_snapshot" && args.selector === "#many") {
@@ -113,6 +113,8 @@ export function browserFixture(version = AGENT_BROWSER_SANDBOX_VERSION, headed =
           },
         },
       };
+    if (name === "agent_browser_wait_for_selector" && args.selector === "#missing")
+      return { isError: true, content: [{ type: "text", text: "Selector timeout" }] };
     if (name === "agent_browser_get_box" && args.selector === "[role=dialog]")
       return { isError: true, content: [{ type: "text", text: "Untrusted page error" }] };
     if (name === "agent_browser_wait_ms" || args.selector === "#loading") {
@@ -196,7 +198,7 @@ export function browserFixture(version = AGENT_BROWSER_SANDBOX_VERSION, headed =
     sandbox,
     published,
     statusTexts,
-    languages,
+    attributeValues,
     snapshots,
     calls,
     isolated,

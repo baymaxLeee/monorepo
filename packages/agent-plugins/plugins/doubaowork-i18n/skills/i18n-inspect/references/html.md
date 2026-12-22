@@ -14,12 +14,12 @@
 </style>
 <div class="evidence">
   <figure>
-    <img src="../screenshots/en.png" alt="英文导航截断">
-    <figcaption>English · 两个入口文字相同</figcaption>
+    <img src="../screenshots/en.png" alt="英文确认按钮被遮挡">
+    <figcaption>English · 说明文字盖住确认按钮</figcaption>
   </figure>
   <figure>
-    <img src="../screenshots/zh.png" alt="中文导航完整">
-    <figcaption>中文 · 两个入口可区分</figcaption>
+    <img src="../screenshots/zh.png" alt="中文按钮可点击">
+    <figcaption>中文 · 取消和确定都能点击</figcaption>
   </figure>
 </div>
 ```

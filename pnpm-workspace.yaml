@@ -110,6 +110,7 @@ catalog:
   zustand: ^5.0.2
 
 allowBuilds:
+  "@larksuite/cli": true
   agent-browser: false
   agent-desktop: false
   "@mongodb-js/zstd": false

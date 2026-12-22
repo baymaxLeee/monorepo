@@ -1,6 +1,9 @@
 import { createHmac } from "node:crypto";
 
-import { type McpConnectionGrant } from "@repo/agent-plugins";
+import { type McpConnectionGrant, type ResolvedTurnPluginSnapshot } from "@repo/agent-plugins";
+import type { BrowserSandbox } from "@repo/agent-plugins/browser";
+import type { ReportHost } from "@repo/agent-plugins/doubaowork-i18n";
+import larkCli from "@repo/agent-plugins/doubaowork-i18n/binary";
 import { cloudCatalog as catalog } from "@repo/agent-product/cloud";
 
 import type { ResourceGrants } from "../../application/capability.js";
@@ -10,7 +13,7 @@ import type { getServerSettings } from "../../config/server.js";
 
 type Settings = Pick<
   ReturnType<typeof getServerSettings>,
-  "internalApiToken" | "knowledgeServiceUrl" | "canvasServiceUrl"
+  "internalApiToken" | "knowledgeServiceUrl" | "canvasServiceUrl" | "inspectionReport"
 >;
 type Execution = { kind: "turn"; id: string; epoch: string } | { kind: "app"; id: string; epoch: "" };
 
@@ -71,7 +74,24 @@ export function createCloudPlugins(settings: Settings) {
     });
   }
   return {
-    mount: catalog.mount,
+    mount(
+      snapshot: ResolvedTurnPluginSnapshot,
+      browser: BrowserSandbox,
+      source?: { sessionId: string; read: ReportHost["read"] },
+    ) {
+      const config = settings.inspectionReport;
+      return catalog.mount(snapshot, {
+        browser,
+        get report(): ReportHost | undefined {
+          if (!source || !config || config.sessionId !== source.sessionId || isCanvasSession(source.sessionId)) return;
+          return {
+            binary: larkCli.path,
+            read: source.read,
+            identity: { as: "bot", appId: config.appId, appSecret: config.appSecret },
+          };
+        },
+      });
+    },
     authorizeTurn(grants: ResourceGrants, lease: { runId: string; attemptEpoch: bigint }, rootSessionId: string) {
       if (!lease.runId || lease.attemptEpoch < 1n) throw new CapabilityBindingError("Invalid Runtime Turn fence");
       return resolve(grants, rootSessionId, { kind: "turn", id: lease.runId, epoch: String(lease.attemptEpoch) });

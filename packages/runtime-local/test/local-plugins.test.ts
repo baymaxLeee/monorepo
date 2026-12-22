@@ -1,3 +1,7 @@
+import { link, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { createPluginSnapshot, toPersistedTurnPluginSnapshot, validateResolvedSnapshot } from "@repo/agent-plugins";
 import { localCatalog } from "@repo/agent-product/local";
 import { assertBrowserContract, loadTestPlugins } from "@repo/agent-product/testing";
@@ -5,6 +9,7 @@ import { expect, it, vi } from "vitest";
 
 import { LocalBrowserSandbox } from "../src/runtime/browser";
 import { defaultLocalPlugins, resolveLocalPlugins } from "../src/runtime/local-plugins";
+import { mountLocalPlugins } from "../src/runtime/plugin-ports";
 import { sessionCommand } from "../src/session-commands";
 
 const signal = new AbortController().signal;
@@ -14,7 +19,11 @@ it("registers browser tools and the inspection skill offline, without reading us
   try {
     const snapshot = await resolveLocalPlugins(null, defaultLocalPlugins, signal);
     validateResolvedSnapshot(snapshot);
-    expect(snapshot.plugins.map((p) => p.manifest.id)).toEqual(["browser@builtin", "desktop@builtin"]);
+    expect(snapshot.plugins.map((p) => p.manifest.id)).toEqual([
+      "browser@builtin",
+      "doubaowork-i18n@builtin",
+      "desktop@builtin",
+    ]);
     expect(snapshot.connectionGrants).toEqual([]);
     const sandbox = new LocalBrowserSandbox({
       binary: "unavailable",
@@ -72,7 +81,10 @@ it("registers browser tools and the inspection skill offline, without reading us
         ]),
       );
       expect(set.instructions?.join(" ")).toContain("browser__open");
-      expect(set.skills[0]?.name).toBe("browser@builtin:i18n-inspect");
+      expect(set.skills[0]?.name).toBe("doubaowork-i18n@builtin:i18n-inspect");
+      const publish = set.manifests.find((t) => t.name === "doubaowork-i18n__publish_report");
+      expect(publish?.policy).toMatchObject({ effect: "write", pluginApprovalKey: { session: false } });
+      expect(publish?.policy.callableByCodeMode).toBeUndefined();
       const load = set.manifests.find((item) => item.name === "load_skill")!.tool!;
       const skill = JSON.stringify(
         await load.execute!({ name: set.skills[0]!.name } as never, {
@@ -126,4 +138,47 @@ it("rejects client-supplied activations even when the list is empty", () => {
   };
   expect(() => sessionCommand("create", input)).not.toThrow();
   expect(() => sessionCommand("create", { ...input, pluginActivations: [] })).toThrow();
+});
+
+it("the local report tool refuses linked sources before invoking the supervised CLI", async () => {
+  const root = await mkdtemp(join(tmpdir(), "local-report-"));
+  const workspace = join(root, "workspace");
+  const target = join(workspace, "reports/i18n-2026-12-21-test.md");
+  const outside = join(root, "private");
+  const snapshot = await defaultLocalPlugins(signal);
+  const extensions = mountLocalPlugins(
+    snapshot,
+    { id: "test", workspace },
+    {
+      supervisor: "unavailable",
+      fileWorker: join(root, "file-worker.cjs"),
+      controlDirectories: [],
+      emit: vi.fn(),
+    },
+  );
+  const loaded = await loadTestPlugins(snapshot, { extensions, signal });
+  try {
+    await mkdir(join(workspace, "reports"), { recursive: true });
+    await writeFile(outside, "Private file");
+    const tool = loaded.manifests.find((m) => m.name === "doubaowork-i18n__publish_report")!.tool!;
+    const publish = async () =>
+      JSON.stringify(
+        await tool.execute!({ date: "2026-12-21", environment: "test" } as never, {
+          toolCallId: "report",
+          messages: [],
+          context: undefined,
+        }),
+      );
+    await symlink(outside, target);
+    expect(await publish()).toContain("Invalid report source");
+    await rm(target);
+    await link(outside, target);
+    expect(await publish()).toContain("Invalid report file");
+    await rm(target);
+    await writeFile(target, "No P0 or P1");
+    expect(await publish()).toContain("Feishu wiki +node-get failed");
+  } finally {
+    await loaded.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
 });
