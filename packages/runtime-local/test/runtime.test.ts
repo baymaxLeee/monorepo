@@ -25,6 +25,7 @@ import { type ModelCallInput, platformModelCall } from "../src/runtime/local-mod
 import { defaultLocalPlugins } from "../src/runtime/local-plugins";
 import { LocalSessionManager, type LocalSessionOptions } from "../src/runtime/session-manager";
 import { LocalSandbox } from "../src/sandbox";
+import { bindWorkspaceDirectory } from "../src/workspace-grants";
 
 const finish: LanguageModelV4StreamPart = {
   type: "finish",
@@ -4234,10 +4235,13 @@ it("binds app cancellation to its session and releases the request id on failure
 });
 
 function memoryFixture(call: LocalSessionOptions["call"]) {
-  // Keep the real journal, approvals and memory store on every platform. Only
-  // the missing file in the failed-step scenario needs a Seatbelt file worker.
+  // Keep the real workspace binding; only the Seatbelt probe and file worker are unavailable.
   if (process.platform !== "darwin") {
-    const initialize = vi.spyOn(LocalSandbox.prototype, "initialize").mockResolvedValue(undefined);
+    const initialize = vi
+      .spyOn(LocalSandbox.prototype, "initialize")
+      .mockImplementation(async function (this: LocalSandbox) {
+        Object.defineProperty(this, "workspace", { value: await bindWorkspaceDirectory(this.options.root) });
+      });
     const file = vi.spyOn(LocalSandbox.prototype, "file").mockResolvedValue(null);
     onTestFinished(() => {
       file.mockRestore();
