@@ -1,4 +1,4 @@
-import { link, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -11,6 +11,7 @@ import { LocalBrowserSandbox } from "../src/runtime/browser";
 import { defaultLocalPlugins, resolveLocalPlugins } from "../src/runtime/local-plugins";
 import { mountLocalPlugins } from "../src/runtime/plugin-ports";
 import { sessionCommand } from "../src/session-commands";
+import { bindWorkspaceDirectory } from "../src/workspace-grants";
 
 const signal = new AbortController().signal;
 
@@ -140,25 +141,28 @@ it("rejects client-supplied activations even when the list is empty", () => {
   expect(() => sessionCommand("create", { ...input, pluginActivations: [] })).toThrow();
 });
 
-it("the local report tool refuses linked sources before invoking the supervised CLI", async () => {
-  const root = await mkdtemp(join(tmpdir(), "local-report-"));
+it("the report tool checks the authorized directory before staging a report", async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "local-report-")));
+  t.onTestFinished(() => rm(root, { recursive: true, force: true }));
   const workspace = join(root, "workspace");
   const target = join(workspace, "reports/i18n-2026-12-21-test.md");
   const outside = join(root, "private");
+  await mkdir(join(workspace, "reports"), { recursive: true });
+  const directory = await bindWorkspaceDirectory(workspace);
   const snapshot = await defaultLocalPlugins(signal);
   const extensions = mountLocalPlugins(
     snapshot,
-    { id: "test", workspace },
+    "test",
     {
       supervisor: "unavailable",
       fileWorker: join(root, "file-worker.cjs"),
       controlDirectories: [],
       emit: vi.fn(),
     },
+    directory,
   );
   const loaded = await loadTestPlugins(snapshot, { extensions, signal });
   try {
-    await mkdir(join(workspace, "reports"), { recursive: true });
     await writeFile(outside, "Private file");
     const tool = loaded.manifests.find((m) => m.name === "doubaowork-i18n__publish_report")!.tool!;
     const publish = async () =>
@@ -177,8 +181,16 @@ it("the local report tool refuses linked sources before invoking the supervised 
     await rm(target);
     await writeFile(target, "No P0 or P1");
     expect(await publish()).toContain("Feishu wiki +node-get failed");
+    expect((await bindWorkspaceDirectory(workspace)).digest).toBe(directory.digest);
+    await rename(workspace, join(root, "original"));
+    await mkdir(join(workspace, "reports"), { recursive: true });
+    await writeFile(target, "Unrelated report");
+    expect((await bindWorkspaceDirectory(workspace)).digest).not.toBe(directory.digest);
+    expect(await publish()).toContain("移动或替换");
+    await rename(workspace, join(root, "replacement"));
+    await symlink(join(root, "replacement"), workspace);
+    expect(await publish()).toContain("移动或替换");
   } finally {
     await loaded.dispose();
-    await rm(root, { recursive: true, force: true });
   }
 });

@@ -18,6 +18,7 @@ interface HostPlugin<Host> {
 }
 interface Authorization {
   allows(resource: string): boolean;
+  authorityDigest?(manifest: AgentPluginManifest): string | undefined;
   bind(manifest: AgentPluginManifest): {
     bindings?: PluginActivation["bindings"];
     endpoints?: PluginActivation["endpoints"];
@@ -76,11 +77,12 @@ export function createProductCatalog<Host>(
         required,
       } of catalog.values()) {
         if (!required.every((name) => authorization?.allows(name))) continue;
+        const authorityDigest = authorization?.authorityDigest?.(manifest);
         if (manifest.mcpServers.length) {
           const { connections, ...activation } = authorization!.bind(manifest);
           grants.push(...connections);
-          selected.push({ manifest, ...activation });
-        } else selected.push({ manifest });
+          selected.push({ manifest, authorityDigest, ...activation });
+        } else selected.push({ manifest, authorityDigest });
       }
       return createPluginSnapshot(selected, grants);
     },

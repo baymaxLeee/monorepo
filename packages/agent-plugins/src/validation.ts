@@ -59,6 +59,13 @@ function validateManifest(manifest: AgentPluginManifest, activation: PluginActiv
   if (activation.pluginId !== manifest.id) {
     throw new Error(`resolved plugin identity mismatch: selected ${activation.pluginId}, received ${manifest.id}`);
   }
+  if (
+    activation.authorityDigest !== undefined &&
+    (manifest.source !== "bundled" ||
+      typeof activation.authorityDigest !== "string" ||
+      !DIGEST_PATTERN.test(activation.authorityDigest))
+  )
+    throw new Error("Invalid bundled plugin authority digest: " + manifest.id);
   if (manifest.schemaVersion !== 1 || !manifest.version || !DIGEST_PATTERN.test(manifest.digest)) {
     throw new Error(`agent plugin ${manifest.id} has an invalid immutable release identity`);
   }

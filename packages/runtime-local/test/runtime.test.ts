@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -3578,6 +3578,41 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       }
     },
   );
+
+  it("rejects a pending report approval after a restart if the workspace directory was replaced", async () => {
+    const plugin = "doubaowork-i18n@builtin";
+    const toolName = "doubaowork-i18n__publish_report";
+    const call = vi
+      .fn<LocalSessionOptions["call"]>()
+      .mockImplementationOnce(async () => pluginRequest(plugin))
+      .mockImplementationOnce(async () => pluginRequest(plugin, toolName))
+      .mockImplementationOnce(async () =>
+        reply([
+          {
+            type: "tool-call",
+            toolName,
+            toolCallId: "publish",
+            input: JSON.stringify({ date: "2026-12-21", environment: "test" }),
+          },
+        ]),
+      );
+    const f = await fixture(call);
+    const { id, workspace } = f.sessionSnapshot;
+    await f.runtime.send(id, user("publish report"), randomUUID());
+    const waiting = await done(f.runtime, id);
+    expect(waiting.status).toBe("waiting");
+    expect(waiting.interactionBindings.some((b) => b.toolCallId === "publish")).toBe(true);
+    await f.runtime.close();
+    runtimes.splice(runtimes.indexOf(f.runtime), 1);
+    await rename(workspace, workspace + "-original");
+    await mkdir(workspace);
+    const resumed = new LocalSessionManager(f.options);
+    runtimes.push(resumed);
+    await expect.poll(() => resumed.get(id).status).toBe("error");
+    const { view } = await resumed.journal.load(id);
+    expect(Object.values(view.effects).some((effect) => effect.callId === "publish")).toBe(false);
+    expect(call).toHaveBeenCalledTimes(3);
+  });
 
   it.each([false, true])("refreshes grants only for the frozen MCP configuration (changed=%s)", async (changed) => {
     const original = docsSnapshot();

@@ -826,10 +826,10 @@ export class LocalSessionManager {
           controlDirectories: this.options.controlDirectories,
           workspaces: this.workspaces,
           plugins: {
-            load: (snapshot, context) =>
+            load: (snapshot, context, workspace) =>
               this.plugins.load(snapshot, {
                 ...context,
-                extensions: mountLocalPlugins(snapshot, sessionSnapshot, this.options),
+                extensions: mountLocalPlugins(snapshot, sessionSnapshot.id, this.options, workspace),
               }),
           },
           delegation: this.delegationPort(sessionSnapshot, storedSession, attemptEpoch),

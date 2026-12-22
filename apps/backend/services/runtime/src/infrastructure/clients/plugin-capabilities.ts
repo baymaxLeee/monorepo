@@ -2,10 +2,12 @@ import { createHmac } from "node:crypto";
 
 import { type McpConnectionGrant, type ResolvedTurnPluginSnapshot } from "@repo/agent-plugins";
 import type { BrowserSandbox } from "@repo/agent-plugins/browser";
-import type { ReportHost } from "@repo/agent-plugins/doubaowork-i18n";
+import { reportParentToken, type ReportHost } from "@repo/agent-plugins/doubaowork-i18n";
 import larkCli from "@repo/agent-plugins/doubaowork-i18n/binary";
-import { cloudCatalog as catalog } from "@repo/agent-product/cloud";
+import { cloudCatalog as catalog, inspection } from "@repo/agent-product/cloud";
+import { canonicalDigest } from "@repo/runtime-core";
 
+import type { RunLeaseToken } from "../../application/agent/runs/ports.js";
 import type { ResourceGrants } from "../../application/capability.js";
 import { CapabilityBindingError } from "../../application/errors.js";
 import { isCanvasSession } from "../../application/product.js";
@@ -15,11 +17,19 @@ type Settings = Pick<
   ReturnType<typeof getServerSettings>,
   "internalApiToken" | "knowledgeServiceUrl" | "canvasServiceUrl" | "inspectionReport"
 >;
-type Execution = { kind: "turn"; id: string; epoch: string } | { kind: "app"; id: string; epoch: "" };
+type Execution =
+  | { kind: "turn"; id: string; epoch: string; sessionId: string }
+  | { kind: "app"; id: string; epoch: "" };
 
 // Only this host can route a package's logical endpoint to a deployed service.
 // The product request supplies no URL, manifest, headers, tool policy or executable.
 export function createCloudPlugins(settings: Settings) {
+  // A delegated Turn inherits product grants, but never its parent's Feishu identity.
+  const report = settings.inspectionReport;
+  function reportAuthority(sessionId: string) {
+    if (!report || report.sessionId !== sessionId || isCanvasSession(sessionId)) return;
+    return "sha256:" + canonicalDigest({ sessionId, appId: report.appId, parent: reportParentToken });
+  }
   const endpoints = new Map([
     ["knowledge", settings.knowledgeServiceUrl],
     ["canvas", settings.canvasServiceUrl],
@@ -35,6 +45,10 @@ export function createCloudPlugins(settings: Settings) {
     }
     return catalog.select({
       allows: (name) => Object.hasOwn(grants, name),
+      authorityDigest: (manifest) =>
+        manifest.id === inspection.manifest.id && execution.kind === "turn"
+          ? reportAuthority(execution.sessionId)
+          : undefined,
       bind(manifest) {
         const bindings: Record<string, string> = {};
         const routes: Record<string, string> = {};
@@ -79,22 +93,30 @@ export function createCloudPlugins(settings: Settings) {
       browser: BrowserSandbox,
       source?: { sessionId: string; read: ReportHost["read"] },
     ) {
-      const config = settings.inspectionReport;
+      const selected = snapshot.plugins.find(({ manifest }) => manifest.id === inspection.manifest.id);
+      const authority = source && reportAuthority(source.sessionId);
+      if (selected && selected.activation.authorityDigest !== authority)
+        throw new CapabilityBindingError("Inspection report authority changed. Start a new Turn.");
       return catalog.mount(snapshot, {
         browser,
         get report(): ReportHost | undefined {
-          if (!source || !config || config.sessionId !== source.sessionId || isCanvasSession(source.sessionId)) return;
+          if (!source || !report || !selected?.activation.authorityDigest) return;
           return {
             binary: larkCli.path,
             read: source.read,
-            identity: { as: "bot", appId: config.appId, appSecret: config.appSecret },
+            identity: { as: "bot", appId: report.appId, appSecret: report.appSecret },
           };
         },
       });
     },
-    authorizeTurn(grants: ResourceGrants, lease: { runId: string; attemptEpoch: bigint }, rootSessionId: string) {
+    authorizeTurn(grants: ResourceGrants, lease: RunLeaseToken, rootSessionId: string) {
       if (!lease.runId || lease.attemptEpoch < 1n) throw new CapabilityBindingError("Invalid Runtime Turn fence");
-      return resolve(grants, rootSessionId, { kind: "turn", id: lease.runId, epoch: String(lease.attemptEpoch) });
+      return resolve(grants, rootSessionId, {
+        kind: "turn",
+        id: lease.runId,
+        epoch: String(lease.attemptEpoch),
+        sessionId: lease.sessionId,
+      });
     },
     authorizeApp(grants: ResourceGrants, sessionId: string, requestId: string) {
       return resolve(grants, sessionId, { kind: "app", id: requestId, epoch: "" });

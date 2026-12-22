@@ -108,7 +108,7 @@ test("attempts and App calls receive distinct proofs, only stable package state 
 });
 
 test("a delegated Turn uses root product authority with its own execution fence", () => {
-  const child = { runId: "child-turn", attemptEpoch: 4n };
+  const child = { sessionId: "child", runId: "child-turn", attemptEpoch: 4n };
   assert.throws(() => host.authorizeTurn({ canvas }, child, lease.sessionId));
   const snapshot = host.authorizeTurn({ canvas }, child, canvasLease.sessionId);
   const headers = snapshot.connectionGrants[0]!.headers;
@@ -133,7 +133,7 @@ test("only the designated inspection session can read evidence for its fixed pub
     ["inspection", "changed", false],
     ["inspection", undefined, true],
   ] as const) {
-    const snapshot = service.authorizeTurn({}, lease, sessionId);
+    const snapshot = service.authorizeTurn({}, { ...lease, sessionId }, sessionId);
     const reads: string[] = [];
     const extensions = service.mount(
       snapshot,
@@ -167,4 +167,58 @@ test("only the designated inspection session can read evidence for its fixed pub
       await loaded.dispose();
     }
   }
+});
+
+test("report authority is frozen across recovery and approval, but the same app can rotate its secret", async () => {
+  const sessionId = "inspection";
+  const service = (appId?: string, appSecret = "private-first", target = sessionId) =>
+    createCloudPlugins({
+      internalApiToken: "test",
+      knowledgeServiceUrl: "http://knowledge",
+      canvasServiceUrl: "http://canvas",
+      inspectionReport: appId ? { sessionId: target, appId, appSecret } : undefined,
+    });
+  const disabled = service();
+  const enabled = service("cli_initial");
+  const changed = service("cli_changed");
+  const rotated = service("cli_initial", "private-renewed");
+  const moved = service("cli_initial", "private-first", "other");
+  const unexpected = async () => assert.fail("No browser or report access while checking authority");
+  const browser = { start: unexpected, uploadFiles: unexpected, publishScreenshot: unexpected };
+  const source = { sessionId, read: unexpected };
+  const authorize = (host: typeof enabled, attemptEpoch = 1n) =>
+    host.authorizeTurn({}, { ...lease, sessionId, attemptEpoch }, sessionId);
+  const original = authorize(enabled);
+  const saved = toPersistedTurnPluginSnapshot(original);
+  const resume = (host: typeof enabled) => resolveTurnPluginSnapshot(saved, async () => authorize(host, 2n));
+  const approval = async (host: typeof enabled) => {
+    const snapshot = authorize(host);
+    const loaded = await loadTestPlugins(snapshot, { extensions: host.mount(snapshot, browser, source) });
+    try {
+      const key = loaded.manifests.find((m) => m.name === "doubaowork-i18n__publish_report")!.policy.pluginApprovalKey!;
+      assert.equal(key.session, false);
+      return key.digest;
+    } finally {
+      await loaded.dispose();
+    }
+  };
+  const frozenDisabled = toPersistedTurnPluginSnapshot(authorize(disabled));
+  await assert.rejects(
+    resolveTurnPluginSnapshot(frozenDisabled, async () => authorize(enabled, 2n)),
+    /插件配置/,
+  );
+  const key = await approval(enabled);
+  for (const host of [disabled, moved, changed]) {
+    await assert.rejects(resume(host), /插件配置/);
+    assert.notEqual(await approval(host), key);
+    assert.throws(() => host.mount(original, browser, source));
+  }
+  assert.throws(() => enabled.mount(authorize(disabled), browser, source));
+  assert.throws(() => enabled.mount(original, browser, { ...source, sessionId: "other" }));
+  assert.equal((await resume(rotated)).snapshotDigest, original.snapshotDigest);
+  assert.equal(await approval(rotated), key);
+  assert.doesNotMatch(JSON.stringify([saved, await resume(rotated)]), /private-first|private-renewed|cli_initial/);
+  const child = { ...lease, sessionId: "child" };
+  assert.equal(enabled.authorizeTurn({}, child, sessionId).snapshotDigest, frozenDisabled.snapshotDigest);
+  assert.equal(enabled.authorizeApp({}, sessionId, "app").snapshotDigest, frozenDisabled.snapshotDigest);
 });

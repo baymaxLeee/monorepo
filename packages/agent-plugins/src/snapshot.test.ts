@@ -90,3 +90,25 @@ test("Turn recovery rejects a renewed plugin projection that differs from the fr
     /插件配置已变更/,
   );
 });
+
+test("only a validated non-secret authority digest is persisted for a bundled extension", () => {
+  const manifest = { ...knowledgeSnapshot("temporary").plugins[0]!.manifest, mcpServers: [] };
+  const authorityDigest = "sha256:" + "c".repeat(64);
+  const resolved = createPluginSnapshot([{ manifest, authorityDigest }]);
+  const persisted = toPersistedTurnPluginSnapshot(resolved);
+  assert.deepEqual(persisted.plugins[0]?.activation, { pluginId: manifest.id, authorityDigest });
+  assert.notEqual(resolved.snapshotDigest, createPluginSnapshot([{ manifest }]).snapshotDigest);
+  for (const invalid of ["", "private-value", authorityDigest + "extra"]) {
+    assert.throws(() => createPluginSnapshot([{ manifest, authorityDigest: invalid }]), /authority digest/);
+  }
+  assert.throws(
+    () =>
+      createPluginSnapshot([
+        {
+          manifest: { ...manifest, source: "external-mcp", trust: "unverified" },
+          authorityDigest,
+        },
+      ]),
+    /authority digest/,
+  );
+});

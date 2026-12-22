@@ -169,7 +169,11 @@ flowchart TD
 
 创建后核对父节点、文档标识和标题，回读巡检记录并检查截图顺序。若同一秒已有同名子文档，只核对已有记录。遇到重名、目录不符、快捷方式或记录不匹配时停止。正文成功但截图失败时提示检查原文，不自动重发。定时任务应避免并发发布。
 
-本机通过受管进程使用本人的飞书登录。云端由[授权会话的运行服务](../微服务/runtime.md)调用巡检插件。每次上报先用应用凭据向飞书换取一次 `tenant_access_token`，随后使用同一个短期令牌运行随包 CLI。应用密钥不传给 CLI，工作区和浏览器也拿不到凭据。未授权会话仍能生成本地报告。见[上报测试](../../packages/agent-plugins/plugins/doubaowork-i18n/test/lark.test.ts)。
+本机通过受管进程使用本人的飞书登录。[报告读取端口](../../packages/runtime-local/src/runtime/plugin-ports.ts)和沙箱共用同一份工作目录授权。读取正文和每张截图时都核对目录身份，读完确认路径仍指向原文件。若项目被移走、同名目录替换了原项目，或路径指向了其他文件，停止上报。见[目录替换测试](../../packages/runtime-local/test/local-plugins.test.ts)。
+
+云端由[运行服务](../微服务/runtime.md)按实际执行会话绑定上报权限，子会话不继承父会话的飞书授权。获准时，[宿主](../../apps/backend/services/runtime/src/infrastructure/clients/plugin-capabilities.ts)将会话、应用 ID 和目标根节点一起计算成摘要，写入巡检插件的 `activation.authorityDigest`。快照和工具审批键都包含该摘要。恢复时授权发生变化就拒绝继续，挂载时再次核对。只轮换同一应用的密钥不改变授权。未授权会话仍能生成本地报告。见[授权恢复测试](../../apps/backend/services/runtime/src/infrastructure/clients/plugin-capabilities.test.ts)。
+
+每次云端上报先用应用凭据向飞书换取一次 `tenant_access_token`，随后使用同一个短期令牌运行随包 CLI。快照不保存凭据。应用密钥不传给 CLI，工作区和浏览器也拿不到凭据。见[上报测试](../../packages/agent-plugins/plugins/doubaowork-i18n/test/lark.test.ts)。
 
 ### 插件与工作区的协作
 
@@ -179,6 +183,7 @@ flowchart LR
     Product -->|短期资源授权| Grant[执行宿主内存]
     Grant -->|执行证明| Remote
     Release[插件清单与技能目录] --> Frozen
+    ReportScope[云端巡检会话、应用和根节点] -->|授权范围摘要| Frozen
     Frozen -->|首次执行和恢复共用的插件声明| Manager[PluginManager]
     Manager --> Catalog[共享产品组装]
     Catalog -->|限定名与描述| Model[模型]
@@ -186,7 +191,7 @@ flowchart LR
     Skill --> Model
     Policy --> CLI[已绑定的命令端口]
     Policy -->|获准发布| Publish[豆包工作巡检插件]
-    HostFiles -->|日报和引用的截图| Publish
+    HostFiles -->|核对工作区后读取日报和截图| Publish
     Publish -->|云端每次上报换取令牌| FeishuAuth[飞书应用授权]
     FeishuAuth -->|短期应用令牌| Publish
     Publish -->|受管 lark-cli| Feishu[指定根节点下的日报子文档]

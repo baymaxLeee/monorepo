@@ -6,6 +6,7 @@ import { publishReport, type ReportHost } from "./lark.js";
 import { request } from "./report.js";
 
 export type { ReportHost };
+export { reportParentToken } from "./lark.js";
 export const inspectionExtension = {
   instructions:
     "Load this plugin's i18n-inspect skill for Doubao Work audits or exports. For live UI work also activate browser@builtin. Publish only when the task authorizes a Feishu report.",

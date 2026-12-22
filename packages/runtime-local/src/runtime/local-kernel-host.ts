@@ -15,7 +15,6 @@ import {
   type buildAgentToolRouter,
   type MemoryContext,
   TurnPreparationRejectedError,
-  canonicalDigest,
   compilePermissionProfile,
   permissionProfileForAuthorizationMode,
   permissionProfileIdForAuthorizationMode,
@@ -35,6 +34,7 @@ import type { UIMessage, UIMessageChunk } from "ai";
 
 import type { LocalContextUsage, LocalSessionSnapshot } from "../../contracts/bridge.generated";
 import type { InferenceConfig, ReasoningEffort } from "../../contracts/inference.generated";
+import type { WorkspaceDirectory } from "../workspace-grants";
 import { attachmentDirectory } from "./attachments";
 import { localExecutionEnvironment, localExecutionTools } from "./execution-tools";
 import type { LocalJournal } from "./journal";
@@ -63,7 +63,11 @@ export interface LocalKernelHostInput {
   readonly controlDirectories: readonly string[];
   readonly workspaces: LocalWorkspaces;
   readonly plugins: {
-    load(snapshot: ResolvedTurnPluginSnapshot, context: AgentPluginContext): Promise<ResolvedPluginSet>;
+    load(
+      snapshot: ResolvedTurnPluginSnapshot,
+      context: AgentPluginContext,
+      workspace: WorkspaceDirectory,
+    ): Promise<ResolvedPluginSet>;
   };
   /** The same durable Task/ChildSession port used by every local Session,
    * including Sessions that were themselves spawned as children. */
@@ -151,6 +155,7 @@ export class LocalKernelHost implements SessionRuntimeHost {
     settings: ReturnType<LocalJournal["settings"]>,
     instructions: ReturnType<typeof prepareProductInstructions>,
     recoveryCapabilities: LocalRecoveryCapabilities,
+    workspace: WorkspaceDirectory,
   ) {
     this.#input = input;
     this.#tools = tools;
@@ -161,7 +166,7 @@ export class LocalKernelHost implements SessionRuntimeHost {
     this.#model = localModel(config, input.call);
     this.#persistedPlugins = recoveryCapabilities.plugins;
     this.#memory = recoveryCapabilities.memory;
-    this.#workspaceGeneration = canonicalDigest(input.sessionSnapshot.workspace);
+    this.#workspaceGeneration = workspace.digest;
   }
 
   static async create(input: LocalKernelHostInput): Promise<LocalKernelHost> {
@@ -195,10 +200,17 @@ export class LocalKernelHost implements SessionRuntimeHost {
         snapshot,
       });
     await using acquired = new AsyncDisposableStack();
-    const pluginSet = await input.plugins.load(snapshot, {
-      signal: input.signal,
-      skillSource: { skills: [], history: { view: input.initial, turnId } },
-    } satisfies AgentPluginContext);
+    const { sandbox } = await input.workspaces.open(input.sessionSnapshot.workspace);
+    const workspace = sandbox.workspace;
+    await workspace.verify();
+    const pluginSet = await input.plugins.load(
+      snapshot,
+      {
+        signal: input.signal,
+        skillSource: { skills: [], history: { view: input.initial, turnId } },
+      } satisfies AgentPluginContext,
+      workspace,
+    );
     acquired.defer(() => pluginSet.dispose());
     const attachmentRoot = attachmentDirectory(input.directory, input.sessionSnapshot.id);
     const mediaOwnerRef = (callId: string) =>
@@ -284,6 +296,7 @@ export class LocalKernelHost implements SessionRuntimeHost {
       settings,
       instructions,
       recoveryCapabilities,
+      workspace,
     );
     host.#resources.use(acquired.move());
     return host;

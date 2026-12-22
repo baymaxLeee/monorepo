@@ -79,6 +79,7 @@ function projectManifest(manifest: AgentPluginManifest): AgentPluginManifest {
 function projectActivation(activation: PluginActivation): PluginActivation {
   return {
     pluginId: activation.pluginId,
+    ...(activation.authorityDigest !== undefined && { authorityDigest: activation.authorityDigest }),
     ...(activation.endpoints && { endpoints: { ...activation.endpoints } }),
     ...(activation.bindings
       ? {
@@ -141,9 +142,9 @@ export function createPluginSnapshot(
   connectionGrants: ResolvedTurnPluginSnapshot["connectionGrants"] = [],
 ): ResolvedTurnPluginSnapshot {
   const { plugins, snapshotDigest, validated } = project(
-    packages.map(({ manifest, bindings, endpoints }) => ({
+    packages.map(({ manifest, bindings, endpoints, authorityDigest }) => ({
       manifest,
-      activation: { pluginId: manifest.id, ...(bindings && { bindings }), ...(endpoints && { endpoints }) },
+      activation: { pluginId: manifest.id, bindings, endpoints, authorityDigest },
     })),
   );
   const snapshot = {

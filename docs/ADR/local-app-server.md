@@ -104,6 +104,8 @@ flowchart TB
 
 单个客户端只消费状态。每次取得物理执行权才调用一次 `createSessionRuntime`。内存里的工作区、进程、订阅句柄随这次执行管理，不能从 SQLite 还原操作系统句柄。
 
+[工作区身份](../../packages/runtime-local/src/workspace-grants.ts)由物理路径、设备号和 inode 共同确定。沙箱执行命令和巡检插件读取材料时都核对这份身份。[本机宿主](../../packages/runtime-local/src/runtime/local-kernel-host.ts)把摘要写入恢复边界。进程重启后，同一路径如果已经换成另一个目录，旧轮次无法继续，待审批的操作也不会在新目录执行。见[恢复测试](../../packages/runtime-local/test/runtime.test.ts)。
+
 ## 断开与恢复
 
 [套接字写入](../../packages/runtime-local/src/socket.ts)按连接独立保序。写入遇到反压后等 `drain` 再继续，最多排队 256 帧，新增积压连同套接字待写字节上限为 16 MiB。已交给套接字的单条响应可以更大。溢出只断开慢连接。终结响应最多等待 10 秒排空。重连后从会话读取已提交状态。

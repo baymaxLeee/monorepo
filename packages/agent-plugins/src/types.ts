@@ -16,6 +16,8 @@ import type { PluginPackage } from "./package.js";
 export interface PluginActivation {
   /** Stable `name@marketplace` identity selected by the product host. */
   pluginId: string;
+  /** Non-secret scope of a bundled extension, shared by recovery and tool approval. */
+  authorityDigest?: string;
   /** Manifest-declared, non-secret resource bindings such as project or canvas IDs. */
   bindings?: Readonly<Record<string, string>>;
   /** Actual HTTP routes for logical package endpoints, supplied only by the trusted host. */

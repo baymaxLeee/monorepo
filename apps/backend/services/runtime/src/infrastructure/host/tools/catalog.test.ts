@@ -118,7 +118,7 @@ void test("cloud product skills load on demand and resume from the same package 
     canvasServiceUrl: "http://canvas",
   });
   const grants = { knowledge: { token: "opaque", expiresAt: new Date(Date.now() + 60000).toISOString() } };
-  const frozen = host.authorizeTurn(grants, { runId: "run", attemptEpoch: 1n }, "chat");
+  const frozen = host.authorizeTurn(grants, { sessionId: "chat", runId: "run", attemptEpoch: 1n }, "chat");
   const port = async () => {
     throw new Error("Unexpected browser access");
   };

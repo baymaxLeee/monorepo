@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createWriteStream, type WriteStream } from "node:fs";
-import { mkdir, realpath, rm, stat } from "node:fs/promises";
+import { mkdir, realpath, rm } from "node:fs/promises";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { finished } from "node:stream/promises";
@@ -21,6 +21,7 @@ import {
 
 import { ManagedNetworkProxy } from "./runtime/network-proxy";
 import { seatbeltProfile } from "./sandboxing/seatbelt";
+import { bindWorkspaceDirectory, type WorkspaceDirectory } from "./workspace-grants";
 
 const NATIVE_EXECUTION = "--native";
 
@@ -70,7 +71,7 @@ export interface SandboxOptions {
 }
 export class LocalSandbox {
   private readonly manager: SandboxManager<"macos-seatbelt">;
-  private identity: { dev: number; ino: number } | null = null;
+  private directory?: WorkspaceDirectory;
   private active = new Set<() => void>();
   private readonly environment: NodeJS.ProcessEnv = { ...process.env };
   private shellEnvironment?: NodeJS.ProcessEnv;
@@ -80,11 +81,14 @@ export class LocalSandbox {
     this.manager = new SandboxManager("macos-seatbelt", options.scratch);
   }
 
+  get workspace() {
+    if (!this.directory) throw new Error("工作目录尚未授权");
+    return this.directory;
+  }
+
   async initialize() {
     if (process.platform !== "darwin") throw new Error("本地执行目前仅支持 macOS + Seatbelt");
-    const root = await realpath(this.options.root);
-    if (root !== this.options.root) throw new Error("工作目录授权已变化，请重新选择目录");
-    this.identity = await stat(root);
+    this.directory = await bindWorkspaceDirectory(this.options.root);
     const profile = compilePermissionProfile(":workspace", { workspaceRoots: [this.options.root] }).profile;
     const result = await this.processes.run((process, abortSignal) =>
       this.execute(
@@ -193,14 +197,7 @@ export class LocalSandbox {
   ): Promise<SandboxAttemptResult> {
     const operationSignal = signal ? AbortSignal.any([signal, attempt.abortSignal]) : attempt.abortSignal;
     operationSignal.throwIfAborted();
-    const current = await stat(this.options.root);
-    if (
-      !this.identity ||
-      current.dev !== this.identity.dev ||
-      current.ino !== this.identity.ino ||
-      (await realpath(this.options.root)) !== this.options.root
-    )
-      throw new Error("工作目录已被移动或替换，请重新授权");
+    await this.workspace.verify();
     const workingDirectory = cwd
       ? await realpath(isAbsolute(cwd) ? cwd : resolve(this.options.root, cwd))
       : this.options.root;
