@@ -1,11 +1,12 @@
 import { randomBytes } from "node:crypto";
 
 import { asSchema } from "ai";
+import type { RunResolution } from "run";
 import { z } from "zod";
 
 import { canonicalDigest } from "#protocol/canonical.js";
 import type { CallRow } from "#protocol/session-projection/tables.js";
-import { parseJsonObject } from "#shared/json.js";
+import { parseJsonObject, type JsonObject } from "#shared/json.js";
 
 import type { ProgramCursor } from "../../hosts/fenced/storage.js";
 import { isToolOutcome } from "../core/outcome.js";
@@ -35,6 +36,24 @@ export function programEntry(manifest: AgentToolManifest) {
     (manifest.exposure === "direct" || manifest.exposure === "deferred" || manifest.exposure === "code-mode-only") &&
     !!manifest.tool?.execute
   );
+}
+
+export function programMethod(name: string) {
+  return /^[A-Za-z_$][\w$]*$/.test(name) ? "tools." + name : "tools[" + JSON.stringify(name) + "]";
+}
+
+async function checkedInput(manifest: AgentToolManifest, raw: unknown) {
+  let input;
+  try {
+    input = parseJsonObject(raw);
+  } catch {
+    return;
+  }
+  const schema = asSchema(manifest.tool!.inputSchema);
+  const valid = schema.validate
+    ? (await schema.validate(input)).success
+    : z.fromJSONSchema((await schema.jsonSchema) as z.core.JSONSchema.JSONSchema).safeParse(input).success;
+  return valid ? input : undefined;
 }
 
 export type Child = Pick<CallRow, "program" | "capability" | "outcome" | "output" | "ordinal">;
@@ -70,8 +89,9 @@ export async function runProgramStep(
   const available = manifests.filter(programEntry);
   const byName = new Map(available.map((m) => [m.name, m]));
   const search = createToolSearch(available, async (m, description) => {
-    const method = /^[A-Za-z_$][\w$]*$/.test(m.name) ? "tools." + m.name : "tools[" + JSON.stringify(m.name) + "]";
-    return method + "(" + JSON.stringify(await asSchema(m.tool!.inputSchema).jsonSchema) + ")\n" + description;
+    return (
+      programMethod(m.name) + "(" + JSON.stringify(await asSchema(m.tool!.inputSchema).jsonSchema) + ")\n" + description
+    );
   });
   const first = children.findLastIndex((c) => !!c.program?.cursorDigest);
   if (children.length || cursor) {
@@ -83,7 +103,7 @@ export async function runProgramStep(
       throw new ProgramError("Program checkpoint unavailable or changed. Verify completed actions before continuing.");
     }
   }
-  const { createRunner, createSignedContinuationCodec, getHostFunctionContext } = await import("run");
+  const { createRunner, createSignedContinuationCodec, getHostFunctionContext, RunError } = await import("run");
   const signingKey = cursor?.signingKey ?? randomBytes(32).toString("base64url");
   const steps = children.map((c) => c.capability.name);
   const runner = createRunner({
@@ -91,84 +111,113 @@ export async function runProgramStep(
     continuationCodec: createSignedContinuationCodec({ secret: signingKey, maxAgeMs: 365 * 24 * 60 * 60 * 1000 }),
   });
   const batch = first < 0 ? [] : children.slice(first);
-  const resolutions = batch.map(resolveChild);
-  const outcome = await runner.run({
-    abortSignal: signal,
-    continuationContext: identity,
-    continuation: cursor?.continuation,
-    // Each step replaces the previous cursor. The VM never holds an execution permit.
-    limits: {
-      cpuTimeoutMs: 30_000,
-      timeoutMs: 300_000,
-      memoryLimitBytes: 64 * 1024 * 1024,
-      maxStackSizeBytes: 1024 * 1024,
-      maxSourceBytes: 256 * 1024 + Buffer.byteLength(prelude) + 128,
-      maxContinuationBytes: 8 * 1024 * 1024,
-      maxBridgeRequests: 2048,
-      maxInFlightBridgeRequests: 2048,
-      maxHostFunctionArgumentsBytes: 1024 * 1024,
-      maxHostFunctionOutputBytes: 4 * 1024 * 1024,
-      maxResultBytes: 1024 * 1024,
-    },
-    resolutions: resolutions.length ? resolutions : undefined,
-    source: prelude + "\nreturn JSON.stringify((await (async () => {\n" + js + "\n})()) ?? null);",
-    hostFunctions: {
-      __bridge: {
-        async search(input: unknown) {
-          const { query, limit } = searchInput.parse(input);
-          return search(query, limit);
-        },
-        async call(name: unknown, input: unknown) {
-          const context = getHostFunctionContext();
-          if (context.resume) return context.resume.resolution;
-          return context.interrupt({ name, input });
-        },
-      },
-    },
-  });
-  if (outcome.status === "completed") {
-    return { status: outcome.status, data: { result: JSON.parse(String(outcome.value)) as unknown, steps } };
+  // The guest can catch admission errors. Only host-authored messages may reach a failed parent.
+  const issues = new Set<string>();
+  function rejectCall(message: string): never {
+    issues.add(message);
+    throw Object.assign(new RunError(message, "PROGRAM_TOOL_ERROR"), { name: "ToolError" });
   }
-  const nextCursor = { callId: identity.callId, signingKey, continuation: outcome.continuation };
-  if (outcome.interruptions.length > 32 || steps.length + outcome.interruptions.length > 1024)
-    throw new ProgramError("Split this program into smaller batches of up to 32 calls.");
-  const calls = await Promise.all(
-    outcome.interruptions.map(async ({ id, payload }, index) => {
-      const { name, input: raw } = payload as { name: string; input: unknown };
-      const manifest = byName.get(name);
-      if (!manifest) {
-        const direct = manifests.find(
-          (m) => m.name === name && m.availability === "available" && isDeferred(m.exposure),
-        );
-        if (direct)
-          throw new ProgramError(direct.name + " is only available directly. Use tool_search outside this program.");
-        throw new ProgramError("Unavailable tool. Use await tools.tool_search({query}) to find a callable name.");
+  type Request = { name: string; input: JsonObject } | { issue: string };
+  const run = (continuation: string | undefined, resolutions: RunResolution[]) =>
+    runner
+      .run({
+        abortSignal: signal,
+        continuationContext: identity,
+        continuation,
+        // Each step replaces the previous cursor. The VM never holds an execution permit.
+        limits: {
+          cpuTimeoutMs: 30_000,
+          timeoutMs: 300_000,
+          memoryLimitBytes: 64 * 1024 * 1024,
+          maxStackSizeBytes: 1024 * 1024,
+          maxSourceBytes: 256 * 1024 + Buffer.byteLength(prelude) + 128,
+          maxContinuationBytes: 8 * 1024 * 1024,
+          maxBridgeRequests: 2048,
+          maxInFlightBridgeRequests: 2048,
+          maxHostFunctionArgumentsBytes: 1024 * 1024,
+          maxHostFunctionOutputBytes: 4 * 1024 * 1024,
+          maxResultBytes: 1024 * 1024,
+        },
+        resolutions: resolutions.length ? resolutions : undefined,
+        source: prelude + "\nreturn JSON.stringify((await (async () => {\n" + js + "\n})()) ?? null);",
+        hostFunctions: {
+          __bridge: {
+            async search(input: unknown) {
+              const parsed = searchInput.safeParse(input);
+              if (!parsed.success) rejectCall("Use await tools.tool_search({query}) with a non-empty string.");
+              return search(parsed.data.query, parsed.data.limit);
+            },
+            async call(name: unknown, raw: unknown) {
+              const context = getHostFunctionContext();
+              if (context.resume) {
+                const request = context.resume.payload as Request;
+                if ("issue" in request) rejectCall(request.issue);
+                return context.resume.resolution;
+              }
+              const manifest = typeof name === "string" && byName.get(name);
+              if (!manifest) {
+                const direct = manifests.find(
+                  (m) => m.name === name && m.availability === "available" && isDeferred(m.exposure),
+                );
+                const issue = direct
+                  ? direct.name +
+                    " is only available directly. Find an alternative with await tools.tool_search({query})."
+                  : "Unavailable tool. Use await tools.tool_search({query}) to find a callable name.";
+                return context.interrupt({ issue });
+              }
+              const input = await checkedInput(manifest, raw);
+              if (!input)
+                return context.interrupt({
+                  issue:
+                    "Invalid input for " +
+                    manifest.name +
+                    ". Check its signature with await tools.tool_search({query}).",
+                });
+              return context.interrupt({ name: manifest.name, input });
+            },
+          },
+        },
+      })
+      .catch((error: unknown) => {
+        if (RunError.isInstance(error) && error.code === "PROGRAM_TOOL_ERROR" && issues.has(error.message))
+          throw new ProgramError(error.message);
+        throw error;
+      });
+  let outcome = await run(cursor?.continuation, batch.map(resolveChild));
+  while (outcome.status === "interrupted") {
+    const { interruptions, continuation } = outcome;
+    if (interruptions.length > 32 || steps.length + interruptions.length > 1024)
+      throw new ProgramError("Split this program into smaller batches of up to 32 calls.");
+    // Check the entire batch before rejecting any sibling. Otherwise a parallel write
+    // could appear to be the only request still pending and reach the executor.
+    const rejected: RunResolution[] = [];
+    const admitted = [];
+    for (const { id, payload } of interruptions) {
+      const request = payload as Request;
+      if ("issue" in request) {
+        rejected.push({ interruptionId: id, value: null });
+        continue;
       }
-      const invalid = new ProgramError(
-        "Invalid input for " + name + ". Check its signature with await tools.tool_search({query}).",
-      );
-      let input;
-      try {
-        input = parseJsonObject(raw);
-      } catch {
-        throw invalid;
-      }
-      const schema = asSchema(manifest.tool!.inputSchema);
-      const valid = schema.validate
-        ? (await schema.validate(input)).success
-        : z.fromJSONSchema((await schema.jsonSchema) as z.core.JSONSchema.JSONSchema).safeParse(input).success;
-      if (!valid) throw invalid;
-      return {
-        manifest,
-        input,
-        ordinal: children.length + index,
-        program: { interruptionId: id, ...(index === 0 && { cursorDigest: canonicalDigest(nextCursor) }) },
-      };
-    }),
-  );
-  if (calls.length > 1 && calls.some(({ manifest }) => manifest.policy.effect !== "read"))
-    throw new ProgramError("Await actions in order. Use Promise.all for independent reads only.");
-  return { status: outcome.status, calls, cursor: nextCursor };
+      const manifest = byName.get(request.name)!;
+      if (interruptions.length > 1 && manifest.policy.effect !== "read")
+        throw new ProgramError("Await actions in order. Use Promise.all for independent reads only.");
+      admitted.push({ id, manifest, input: request.input });
+    }
+    if (rejected.length) {
+      // A partial resume delivers only ToolErrors. No cursor or child is committed yet.
+      outcome = await run(continuation, rejected);
+      continue;
+    }
+    const nextCursor = { callId: identity.callId, signingKey, continuation };
+    const calls = admitted.map(({ id, manifest, input }, index) => ({
+      manifest,
+      input,
+      ordinal: children.length + index,
+      program: { interruptionId: id, ...(index === 0 && { cursorDigest: canonicalDigest(nextCursor) }) },
+    }));
+    return { status: outcome.status, calls, cursor: nextCursor };
+  }
+  return { status: outcome.status, data: { result: JSON.parse(String(outcome.value)) as unknown, steps } };
 }
 
 export function programFailure(error: unknown, steps: readonly string[]) {

@@ -1,19 +1,24 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { createPluginSnapshot } from "@repo/agent-plugins";
 import {
   emptySessionView,
   type AgentToolPort,
   buildAgentToolRouter,
   defineAgentTool,
+  toolOutcomeData,
   withToolExposure,
 } from "@repo/runtime-core";
 import { AgentToolRegistry, ModelCatalog, testWorkflow } from "@repo/runtime-core/testing";
-import { generateText, tool } from "ai";
+import { generateText, tool, type Tool } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { z } from "zod";
 
+import { browser } from "./browser.js";
 import { createProductTools } from "./catalog.js";
+import { PluginManager } from "./plugin-manager.js";
+import { pluginReceipt } from "./test/plugins.js";
 
 const delegation = {
   spawn: async ({ taskName }) => ({
@@ -27,6 +32,45 @@ const delegation = {
   list: async () => ({ tasks: [] }),
 } satisfies AgentToolPort<Record<string, never>>;
 const webSearch = async (input: { query: string }) => ({ query: input.query, untrusted: true as const, results: [] });
+
+test("active browser programs keep their guidance and identify direct-only tools at discovery", async (t) => {
+  await using resources = new AsyncDisposableStack();
+  const plugins = await new PluginManager().load(createPluginSnapshot([browser]), {
+    extensions: [browser.mount(() => assert.fail("catalog projection must not launch Chrome"))],
+  });
+  t.after(plugins.dispose);
+  const product = createProductTools({ resources, delegation, webSearch, plugins });
+  const catalog = new ModelCatalog(product.buildRouter([]));
+  const view = await pluginReceipt(plugins.manifests[0]!.tool!, browser.manifest.id);
+  const receipt = toolOutcomeData(view.calls[browser.manifest.id]!.output);
+  assert.ok(receipt && typeof receipt === "object" && "instructions" in receipt);
+  assert.match(String(receipt.instructions), /default to `workflow`.*every predictable browser sequence/i);
+  assert.match(String(receipt.instructions), /after a screenshot.*workflow/i);
+  const before = await catalog.project(view, 1);
+  const active = await catalog.project(view, 2);
+  assert.doesNotMatch(String(before.tools.workflow!.description), /browser__/);
+  const guide = String(active.tools.workflow!.description);
+  assert.match(guide, /browser__locate/);
+  assert.match(guide, /browser__inspect_view/);
+  assert.match(guide, /stop condition/i);
+  assert.match(guide, /remaining steps.*workflow/i);
+  assert.match(guide, /browser__wait_ms/);
+  assert.ok(!active.activeTools.some((name) => name.startsWith("browser__")));
+  const search = active.tools.tool_search as Tool<
+    { query: string },
+    { tools: { name: string; description: string }[] }
+  >;
+  const find = (query: string) => search.execute!({ query }, { toolCallId: query, messages: [], context: undefined });
+  assert.match(JSON.stringify(await find("browser__click")), /tools\.browser__click/);
+  assert.match(JSON.stringify(await find("browser__wait_ms")), /direct only/i);
+  assert.match(JSON.stringify(await find("browser__screenshot")), /direct only/i);
+  assert.deepEqual(await find("browser__locate"), { tools: [] });
+  const replay = await new ModelCatalog(product.buildRouter([])).project(view, 2);
+  assert.equal(replay.tools.workflow!.description, guide);
+  assert.equal(replay.digest, active.digest);
+  const next = await catalog.project({ ...view, selection: { turnId: "next" } } as typeof view, 3);
+  assert.equal(next.tools.workflow!.description, before.tools.workflow!.description);
+});
 
 test("portable manifests do not duplicate shared runtime core tools", async () => {
   await using resources = new AsyncDisposableStack();

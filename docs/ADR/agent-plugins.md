@@ -108,11 +108,13 @@ flowchart TD
 
 ## 共享 Code Mode
 
-[内核](../../packages/runtime-core/src/tools/workflow/manifest.ts)提供 Code Mode，默认入口为 `workflow({js})`。[产品目录](../../packages/agent-product/src/catalog.ts)显式挂载[前台工作流工具](../../packages/agent-product/src/tools/workflow.ts)，模型可以在当前轮次直接收到结果。调度与恢复点清理通过签发时的工具策略识别程序，不依赖入口名称。在 `load_plugin` 成功后，程序可以组合本轮已激活的多个插件与默认网页工具。例如 `workflow({js:"return await tools.browser__snapshot()"})`。激活只改变可用目录，入口的参数声明保持稳定。
+[内核](../../packages/runtime-core/src/tools/workflow/manifest.ts)提供 Code Mode，默认入口为 `workflow({js})`。[产品目录](../../packages/agent-product/src/catalog.ts)显式挂载[前台工作流工具](../../packages/agent-product/src/tools/workflow.ts)，模型可以在当前轮次直接收到结果。调度与恢复点清理通过签发时的工具策略识别程序，不依赖入口名称。在 `load_plugin` 成功后，程序可以组合本轮已激活的多个插件与默认网页工具。例如 `workflow({js:"return await tools.browser__snapshot()"})`。
+
+[产品指令](../../packages/agent-product/src/instructions/work-policy.ts)引导模型把可预期的连续操作、循环、并行读取和结果筛选放进程序，单步任务直接调用。每步都要检查用户的停止条件。[插件管理器](../../packages/agent-product/src/plugin-manager.ts)只从当前可用的已激活随包扩展取得 `programInstructions`。[工具目录](../../packages/runtime-core/src/tools/router.ts)把这段指导附在程序工具的说明里，入口参数保持稳定。压缩后仍从已提交的激活记录重建说明，插件失效或切到新轮次时同步撤下。指导参与插件版本摘要，不改变操作授权。见[目录测试](../../packages/agent-product/src/catalog.test.ts)和[撤回测试](../../packages/agent-product/src/plugins.test.ts)。
 
 [工具目录](../../packages/runtime-core/src/tools/discovery/tool-search.ts)按调用方筛选后再排序和截取结果。两处都用 `tool_search`，返回 `tools` 数组，每项含 `name` 和 `description`。带命名空间的完整名称只精确匹配，当前范围找不到就返回空列表。按 `browser__` 等前缀或关键词可查询多项。
 
-- 顶层 `tool_search` 检索供模型直接调用的延迟工具。结果提交后，下一步才加载相应声明。
+- 顶层 `tool_search` 检索供模型直接调用的延迟工具。存在程序入口时，搜索结果与模型声明按同一份工具策略标明程序调用方式或仅限单步。结果提交后，下一步才加载相应声明。
 - 程序内 `await tools.tool_search({query, limit})` 只查当前程序可调用的方法，`limit` 可省略。说明中含调用签名。查询不产生子调用，也不改变模型下一步的工具列表。已知完整名称可直接调用，并发只用于独立读取。见[搜索与签发测试](../../packages/runtime-core/src/tools/workflow/manifest.test.ts)。
 
 [随包扩展](../../packages/agent-plugins/src/extension.ts)每项工具只声明一次。默认供模型单步使用，`codeMode: "shared"` 允许在程序中复用，`codeMode: "only"` 只供程序使用。模型直接调用和程序子调用共用从冻结 JSON Schema 编译的校验器。校验在审批和执行前完成，保留原始参数，默认值由获准操作填充。程序复用同一份执行函数和权限，不能直接调用产物工具、私有数据工具或任意命令。每个子调用都在原模型请求签发的目录内单独核验和审批，拒绝或结果不明时停止。
@@ -121,7 +123,9 @@ flowchart TD
 
 [浏览器扩展](../../packages/agent-plugins/plugins/browser/index.ts)的单步操作参数与描述以同版本的 `@agent-browser/sandbox` 目录为基础。选择 `browser@builtin` 后，43 个[浏览器工具](../../packages/agent-plugins/plugins/browser/lib/catalog.ts)通过 `tool_search` 按需发现。浏览器提示词、工具策略、截图和页面内容边界只在扩展内定义。
 
-[浏览器操作](../../packages/agent-plugins/plugins/browser/lib/action.ts)共用一套执行适配。走查页面时先用顶层 `tool_search({"query":"browser__open"})` 发现入口，直接打开页面并确认能访问目标，再组合连续操作。程序可用 `(await tools.tool_search({query:"browser__locate"})).tools` 查询定位方法。打开页面、发布截图和固定等待都只能单步调用。误用时程序停止，说明调用方式和已完成的动作，模型先核对页面再继续。见[程序测试](../../packages/agent-plugins/plugins/browser/test/program.test.ts)。
+[浏览器操作](../../packages/agent-plugins/plugins/browser/lib/action.ts)共用一套执行适配。先用顶层 `tool_search({"query":"browser__open"})` 发现入口，直接打开页面并确认能访问目标。[浏览器指引](../../packages/agent-plugins/plugins/browser/instructions.ts)对所有任务生效。每段可预期的连续操作默认用一次 `workflow` 完成动作、重新观察和核验。每步检查用户的停止条件，满足即返回。需要判断时先返回证据。截图或纠正参数后，后续获准的连续操作从当前状态接着组合，已完成的动作不重放。
+
+程序可用 `(await tools.tool_search({query:"browser__locate"})).tools` 查询定位方法。打开页面、发布截图和固定等待都只能单步调用。误用固定等待时，程序可捕获签发前的错误，改为等待已知文字或选择器，保留先前点击的结果。见[程序测试](../../packages/agent-plugins/plugins/browser/test/program.test.ts)。
 
 [交互等待](../../packages/agent-plugins/plugins/browser/lib/interaction.ts)由单步工具和程序共用。点击、双击、悬停、拖动、输入、选择和勾选先查目标，拒绝多义选择器。等控件可见、可用，可编辑字段还要解除只读。勾选和取消勾选允许操作隐藏的复选框。悬停、拖动和双击比对连续的边界框。单击由原生工具在发出输入前检查位置和遮挡。只有固定版本明确返回尚未投递的遮挡或禁用错误才会继续等。投递不明、观察失败或取消都停止，禁止重发。`tools.browser__locate` 按已知角色和完整名称定位唯一控件，可限定容器。如果紧接的操作在投递前发现引用失效，可在同一网址、同一范围内重新定位一次。匹配不唯一、网址改变、已尝试投递或只提供裸引用时停止。
 
@@ -151,9 +155,11 @@ flowchart TD
 
 [内置巡检插件](../../packages/agent-plugins/plugins/doubaowork-i18n/plugin.json)拥有 `doubaowork-i18n@builtin:i18n-inspect` 和飞书发布工具。通用浏览器不加载巡检规则。只导出已有报告时无需启动浏览器。现场走查时，技能引导模型单独加载 `browser@builtin`。现有任务调度每次触发一轮，沿用内核的审批、取消和恢复。
 
-两端按需加载[国际化巡检 Skill](../../packages/agent-plugins/plugins/doubaowork-i18n/skills/i18n-inspect/SKILL.md)。快速查验覆盖指定页面和主要路径，优先核实疑点并交代缺口。完整走查按角色、数据、语言、视口和界面状态追踪每个相关操作，继续探索交互后才出现的分支，逐项点击、悬停并验证操作结果，记录受阻与未查状态。在指定巡检账号内允许创建会话、发测试问题、追问和消耗正常推理 Token。此授权仅适用于巡检范围，沿用宿主权限和审批。只报告严重漏翻与国际化引起的布局问题。普通截断、轻微换行、单独的无障碍标签漏翻不列入报告。每次离开需要取证的视图前单独截图。模型根据实测内容记录复现步骤、截图顺序和相关计算样式，区分已确认和待核实项。
+两端按需加载[国际化巡检 Skill](../../packages/agent-plugins/plugins/doubaowork-i18n/skills/i18n-inspect/SKILL.md)，遵守[用户指定的范围与停止条件](agent-runtime.md#contextinstructions-与-compaction)。要求发现首个问题就返回时，首个符合用户条件且已确认的问题即结束探索。可能触发停止条件的操作分批执行。要求现场取证时复用已有截图，缺图且操作仍获准时只截当前画面一次。停止浏览器操作后不再补图、关闭弹窗或恢复语言，交代未恢复项。简报和仍获授权的飞书同步使用已有材料。取消全部任务也取消交付。
 
-输出阶段用 `read_skill_file` 读取同包[问题格式](../../packages/agent-plugins/plugins/doubaowork-i18n/skills/i18n-inspect/references/findings.md)。确认问题先列 P0，再列 P1，每项用加粗标题独占一行，依次写问题描述、结合元素和计算样式的根因、截图证据和修复建议。无法证实原因时标为待验证。聊天正文保留截图文件链接。需要文件时按格式补读 [Markdown 指南](../../packages/agent-plugins/plugins/doubaowork-i18n/skills/i18n-inspect/references/markdown.md)或 [HTML 指南](../../packages/agent-plugins/plugins/doubaowork-i18n/skills/i18n-inspect/references/html.md)。后续导出复用已核实的结论和已发布图片。Markdown 报告用相对报告目录的图片语法内嵌截图。普通链接无法显示配图。例如在 `reports/check.md` 中可这样引用。
+快速查验覆盖指定页面和主要路径，优先核实疑点并交代缺口。完整走查按角色、数据、语言、视口和界面状态追踪每个相关操作，继续探索交互后才出现的分支，逐项点击、悬停并验证操作结果，记录受阻与未查状态。在指定巡检账号内走查会话时允许创建会话、发测试问题、追问和消耗正常推理 Token。此授权仅适用于巡检范围，沿用宿主权限和审批。未指定筛选条件时默认只报 P0 和 P1。普通截断、轻微换行、单独的无障碍标签漏翻不达到此门槛。走查中每次离开需要取证的视图前单独截图。模型根据实测内容记录复现步骤、截图顺序和相关计算样式，区分已确认和待核实项。
+
+简报只写现象、影响和已有证据。完整报告用 `read_skill_file` 读取同包[问题格式](../../packages/agent-plugins/plugins/doubaowork-i18n/skills/i18n-inspect/references/findings.md)。默认先列 P0，再列 P1，每项用加粗标题独占一行，依次写问题描述、结合元素和计算样式的根因、截图证据和修复建议。无法证实原因时标为待验证。聊天正文保留截图文件链接。需要文件时按格式补读 [Markdown 指南](../../packages/agent-plugins/plugins/doubaowork-i18n/skills/i18n-inspect/references/markdown.md)或 [HTML 指南](../../packages/agent-plugins/plugins/doubaowork-i18n/skills/i18n-inspect/references/html.md)。后续导出复用已核实的结论和已发布图片。Markdown 报告用相对报告目录的图片语法内嵌截图。普通链接无法显示配图。例如在 `reports/check.md` 中可这样引用。
 
 ```markdown
 ![英文导航截断](../screenshots/view.png)
@@ -237,7 +243,9 @@ flowchart LR
 
 启动参数、会话、浏览器配置、输出目录和关闭范围归宿主。只允许显式打开无凭据的 HTTP(S) 网址。导航、点击、脚本和上传使用共享的外部副作用审批。读取页面、等待和截图需要先打开目标。上传限制在当前工作区。浏览器反馈保留 CLI 的内容边界，页面文本作为不可信输入。[截图工具](../../packages/agent-plugins/plugins/browser/tools/screenshot.ts)按新增文件审批。扩展校验 PNG、JPEG 或 WebP，单张上限 4 MiB。宿主按调用身份在工作区的 `screenshots/` 下独占新建文件，云端目录为 `/workspace/work/screenshots/`。发布成功才返回 `files[]`，模型获得工作区路径，客户端从 [持久文件引用](chat-ui-protocol.md)打开图片。浏览器关闭后文件保留。失败和取消不得产生虚假交付。视觉复核时 `review: true` 由扩展消费，使用 SDK 原生图片文件部分传递像素，保留页面内容边界，禁止把图片编码、临时路径或签名地址写入文本。[模型投影](../../packages/runtime-core/src/harness/messages.ts)对纯文本模型明确提示图片已省略，像素相关项标为未验证。截图可能进入会话和模型输入，避免敏感内容。按指定视图取证，不查找或复制临时文件。见[本机浏览器集成测试](../../packages/runtime-local/test/browser.test.ts)。
 
-[内核执行器](../../packages/runtime-core/src/tools/workflow/program.ts)按需加载 `run`。程序遇到调用时暂停，[父调用](../../packages/runtime-core/src/tools/workflow/harness.ts)在同一事务里替换私有恢复点并提交子调用。子调用经普通执行器结算后，程序读取回执继续。同一程序复用签名密钥，仅保留最新恢复点。签名、会话、调用身份或目录校验失败时停止，不会从头重发操作。
+[内核执行器](../../packages/runtime-core/src/tools/workflow/program.ts)按需加载 `run`。方法不可用或参数校验未通过时，程序收到可捕获的 `ToolError`，可以原地纠正。此时尚未提交子调用，也不计入已执行步骤。未捕获时，父调用只返回可信的纠正提示和已完成动作。审批拒绝、实际调用失败、结果不明和取消仍会终止程序。
+
+程序暂停时先检查整批请求。并发批次包含写操作时整批停止，即使同批其他方法无效也不放行写操作。独立读取中出现参数错误时，仅将错误交还程序，合法的读取仍待签发。通过检查后，[父调用](../../packages/runtime-core/src/tools/workflow/harness.ts)在同一事务里替换私有恢复点并提交子调用。子调用经普通执行器结算后，程序读取回执继续。同一程序复用签名密钥，仅保留最新恢复点。签名、会话、调用身份或目录校验失败时停止，不会从头重发操作。
 
 浏览器操作和桌面连续点按通过[随包扩展入口](../../packages/agent-plugins/src/extension.ts)上报动作或等待原因，只传固定提示。[工具进度](chat-ui-protocol.md)沿用对应子调用的临时输出，取消或结束后停止发布。审批展示实际工具和参数，程序内部的原始结果及恢复点不进入对话历史。
 

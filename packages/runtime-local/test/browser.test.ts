@@ -260,7 +260,12 @@ it.runIf(process.platform === "darwin" && existsSync("/Applications/Google Chrom
           await tools.browser__fill({selector:"#query",text:"Paris"});
           await tools.browser__select({selector:"#lang",values:["zh"]});
           await tools.browser__click({selector:"button",observe:true});
-          await tools.browser__wait_for_text({text:"Paris-zh-1",timeoutMs:2000});
+          try {
+            await tools.browser__wait_ms({ms:200});
+          } catch (error) {
+            if (error.name !== "ToolError" || !error.message.includes("browser__wait_ms")) throw error;
+            await tools.browser__wait_for_text({text:"Paris-zh-1",timeoutMs:2000});
+          }
           return (await tools.browser__snapshot({interactive:false})).snapshot;`,
       });
       expect(program.steps).toEqual([

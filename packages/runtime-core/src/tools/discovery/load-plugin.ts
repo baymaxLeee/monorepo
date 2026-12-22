@@ -72,7 +72,7 @@ export function createPluginDiscovery(plugins: readonly PluginListing[], signal:
       const lines = [
         "Check the plugin descriptions in load_plugin even when the user does not name a plugin.",
         "When a plugin directly supports the request, activate it first unless already active this turn. Wait for its result before trying shell commands or web requests for the same task.",
-        "Follow its guidance, load relevant skills with load_skill and find individual tools by exact name with tool_search.",
+        "Use its guidance within the user's requested scope. Load relevant skills with load_skill and find individual tools by exact name with tool_search.",
         "Search cannot find tools from inactive plugins. Check this list before reporting a missing capability.",
       ];
       for (const id of entries.keys()) {

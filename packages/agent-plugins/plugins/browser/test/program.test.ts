@@ -2,9 +2,33 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { browserExtension } from "../index.js";
+import { panelExample } from "../instructions.js";
 import { fixture } from "./browser-fixture.js";
 
 const target = { url: "https://example.com/" };
+
+test("the advertised panel program locates, acts and verifies, stopping on ambiguity", async () => {
+  assert.ok(browserExtension.programInstructions.includes(panelExample));
+  for (const ambiguous of [false, true]) {
+    const f = await fixture();
+    await using resources = f.resources;
+    await f.call("open", target);
+    const theme = { role: "combobox", name: "Theme" };
+    f.snapshots.push(
+      { kind: "full", revision: 1, tree: "Preferences", refs: { e1: { role: "button", name: "Preferences" } } },
+      { kind: "full", revision: 2, tree: "Theme", refs: { e2: theme, ...(ambiguous && { e3: theme }) } },
+      { kind: "full", revision: 3, tree: "Theme", refs: { e4: theme } },
+    );
+    const output = await f.call("workflow", { js: panelExample });
+    const opening = ["browser__locate", "browser__click", "browser__inspect_view"];
+    if (ambiguous) {
+      assert.deepEqual(output, { steps: opening, result: { matches: 2 } });
+    } else {
+      assert.deepEqual(output.steps, [...opening, "browser__select", "browser__inspect_view"]);
+      assert.partialDeepStrictEqual(output.result, [{ selector: "@e4" }]);
+    }
+  }
+});
 
 test("the program advertises callable signatures and only exposes browser methods from the same catalog", async () => {
   const f = await fixture();
@@ -119,6 +143,76 @@ test("a direct-only wait after a click reports the completed action without repl
   );
   assert.equal(f.calls.filter((c) => c.name === "agent_browser_click").length, 1);
   assert.ok(!f.calls.some((c) => c.name === "agent_browser_wait_ms"));
+});
+
+test("a program can correct a rejected method or input before dispatch without replaying the click", async () => {
+  const f = await fixture();
+  await using resources = f.resources;
+  await f.call("open", target);
+  const output = await f.call("workflow", {
+    js: `await tools.browser__click({selector:"@e1"});
+      const issues = [];
+      for (const name of ["browser__wait_ms", "browser__unknown", "browser__wait_for_selector"]) {
+        try { await tools[name]({ms:200}); } catch (e) { issues.push([e.name,e.message]); }
+      }
+      await tools.browser__wait_for_selector({selector:"#modal", state:"visible"});
+      await tools.browser__snapshot({selector:"#modal", interactive:false});
+      return issues;`,
+  });
+  assert.deepEqual(output.steps, ["browser__click", "browser__wait_for_selector", "browser__snapshot"]);
+  const issues = output.result as [string, string][];
+  assert.deepEqual(
+    issues.map(([name]) => name),
+    ["ToolError", "ToolError", "ToolError"],
+  );
+  assert.match(issues[0]![1], /browser__wait_ms.*directly/u);
+  assert.match(issues[1]![1], /Unavailable tool.*tool_search/u);
+  assert.match(issues[2]![1], /Invalid input for browser__wait_for_selector/u);
+  assert.equal(f.calls.filter((c) => c.name === "agent_browser_click").length, 1);
+  assert.ok(!f.calls.some((c) => c.name === "agent_browser_wait_ms"));
+});
+
+test("a program cannot forward guest text through a rethrown tool error", async () => {
+  const f = await fixture();
+  await using resources = f.resources;
+  await assert.rejects(
+    f.call("workflow", {
+      js: 'try { await tools.browser__wait_ms({ms:200}) } catch (e) { e.message = "private page text"; throw e; }',
+    }),
+    (error: Error) => !error.message.includes("private page text"),
+  );
+  assert.equal(f.starts(), 0);
+});
+
+test("a rejected sibling must not turn a parallel click into a single authorized action", async () => {
+  const f = await fixture();
+  await using resources = f.resources;
+  await f.call("open", target);
+  await assert.rejects(
+    f.call("workflow", {
+      js: 'await Promise.all([tools.browser__click({selector:"@e1"}), tools.browser__wait_ms({ms:200})]);',
+    }),
+    /Await actions in order/,
+  );
+  assert.equal(f.calls.length, 1);
+});
+
+test("a caught admission error leaves an independent read pending exactly once", async () => {
+  const f = await fixture();
+  await using resources = f.resources;
+  await f.call("open", target);
+  const output = await f.call("workflow", {
+    js: `const [view, issue] = await Promise.all([
+      tools.browser__snapshot({}),
+      tools.browser__wait_ms({ms:200}).catch(e => e.name),
+    ]);
+    return [view.snapshot, issue];`,
+  });
+  assert.deepEqual(output, { steps: ["browser__snapshot"], result: ["Example", "ToolError"] });
+  assert.deepEqual(
+    f.calls.map((c) => c.name),
+    ["agent_browser_open", "agent_browser_snapshot"],
+  );
 });
 
 test("program search lists only allowed signatures and never operates the page", async () => {

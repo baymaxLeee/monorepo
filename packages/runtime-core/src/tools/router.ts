@@ -6,6 +6,7 @@ import { manifestsToTools } from "./core/manifest.js";
 import type { AgentToolManifest, ToolExposure } from "./core/types.js";
 import { createToolSearchManifest, isDeferred } from "./discovery/tool-search.js";
 import { createInteractionToolManifests } from "./interaction/ask-user.js";
+import { programEntry, programMethod } from "./workflow/program.js";
 
 /** Pure derivation from committed history at the current sampling boundary. */
 export type ContextHint = (
@@ -17,16 +18,31 @@ export interface ToolRoutingOptions {
   /** Host projection of tools from committed history, including historical issuance cutoffs. */
   catalogAt?: (view: SessionView, before: number) => AgentToolRouter;
   contextHints?: readonly ContextHint[];
+  /** Trusted instructions contributed by active extensions at this catalog boundary. */
+  programInstructions?: readonly string[];
 }
 
 const DIRECT_EXPOSURES = new Set<ToolExposure>(["direct", "direct-model-only"]);
 
-function exposeDefinition(manifest: AgentToolManifest): AgentToolManifest {
-  if (!manifest.tool || !isDeferred(manifest.exposure)) return manifest;
-  return {
-    ...manifest,
-    tool: { ...manifest.tool, deferLoading: true },
-  };
+function exposeDefinition(
+  manifest: AgentToolManifest,
+  program: string | undefined,
+  instructions?: readonly string[],
+): AgentToolManifest {
+  if (!manifest.tool) return manifest;
+  const deferred = isDeferred(manifest.exposure);
+  let note: string | undefined;
+  if (manifest.policy.codeModeCaller) note = instructions?.join("\n");
+  else if (program && deferred) {
+    note = programEntry(manifest)
+      ? `In ${program}, call await ${programMethod(manifest.name)}(input).`
+      : `Direct only. Call outside ${program}.`;
+  }
+  if (!note && !deferred) return manifest;
+  const tool = { ...manifest.tool };
+  if (deferred) tool.deferLoading = true;
+  if (note) tool.description = [tool.description ?? manifest.planning.summary, note].join("\n");
+  return { ...manifest, tool };
 }
 
 function directCaller(exposure: ToolExposure): boolean {
@@ -71,7 +87,9 @@ export class AgentToolRouter {
     this.contextHints = options.contextHints;
     this.catalogAt = options.catalogAt;
     const available = input.filter((manifest) => manifest.tool && manifest.availability === "available");
-    this.manifests = [...available, createToolSearchManifest(available)].map(exposeDefinition);
+    const program = available.find((m) => m.policy.codeModeCaller)?.name;
+    const described = available.map((m) => exposeDefinition(m, program, options.programInstructions));
+    this.manifests = [...described, createToolSearchManifest(described)];
     this.tools = manifestsToTools(this.manifests);
     this.activeTools = this.manifests.filter(({ exposure }) => directCaller(exposure)).map(({ name }) => name);
     this.toolOrder = this.activeTools;

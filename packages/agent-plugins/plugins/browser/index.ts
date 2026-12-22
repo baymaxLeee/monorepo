@@ -1,6 +1,6 @@
 import { AGENT_BROWSER_SANDBOX_VERSION } from "@agent-browser/sandbox";
 
-import { instructions } from "./instructions.js";
+import { instructions, programInstructions } from "./instructions.js";
 import { browserAction } from "./lib/action.js";
 import { BrowserSession, type BrowserSandbox } from "./lib/browser.js";
 import { catalogTool } from "./lib/catalog.js";
@@ -68,6 +68,7 @@ export const browserExtension = {
     },
   ],
   instructions,
+  programInstructions,
   tools: [
     browserAction(toolBack),
     browserAction(toolCheck, "shared"),

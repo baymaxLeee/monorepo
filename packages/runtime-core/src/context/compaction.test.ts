@@ -60,7 +60,7 @@ test("extracts the last assistant visible text when the convenience text result 
   );
 });
 
-test("preserves nested steering text and file metadata in compaction input", async () => {
+test("preserves user corrections and file metadata even when a later plan conflicts", async () => {
   let prompt = "";
   const model: LanguageModelV4 = {
     specificationVersion: "v4",
@@ -99,6 +99,8 @@ test("preserves nested steering text and file metadata in compaction input", asy
           { type: "file", filename: "constraints.txt", mediaType: "text/plain", data: new URL("file:///host/file") },
         ],
       }),
+      serializeModelMessage({ role: "user", content: "Stop checking and send only the report." }),
+      serializeModelMessage({ role: "assistant", content: "I will continue checking every page." }),
     ],
     previous: null,
   });
@@ -106,6 +108,9 @@ test("preserves nested steering text and file metadata in compaction input", asy
   assert.match(prompt, /use the attached constraints/);
   assert.match(prompt, /constraints\.txt/);
   assert.doesNotMatch(prompt, /\/host\/file/);
+  assert.match(prompt, /Stop checking.*continue checking/);
+  assert.match(prompt, /latest user instruction.*stopping conditions/i);
+  assert.doesNotMatch(prompt, /newest statement/i);
 });
 
 test("accepts a valid compaction summary emitted across multiple text segments", async () => {

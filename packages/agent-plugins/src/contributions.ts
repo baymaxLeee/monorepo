@@ -64,6 +64,7 @@ export function preparePlugins(
       tools,
       digest: plugin.digest,
       instructions: extension?.instructions ?? "",
+      programInstructions: extension?.programInstructions,
       skills: extension ? pluginSkills(extension) : [],
       open() {
         signal.throwIfAborted();

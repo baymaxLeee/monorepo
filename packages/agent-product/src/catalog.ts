@@ -80,7 +80,10 @@ export function createProductTools<
             const selection = project(view, before);
             let router = routers.get(selection.key);
             if (!router) {
-              router = buildAgentToolRouter([...base, ...selection.manifests], { memory });
+              router = buildAgentToolRouter([...base, ...selection.manifests], {
+                memory,
+                programInstructions: selection.programInstructions,
+              });
               routers.set(selection.key, router);
             }
             return router;

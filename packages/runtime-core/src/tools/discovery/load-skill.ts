@@ -92,7 +92,7 @@ export function createSkillCatalog(source: SkillSource, lifetime: AbortSignal) {
       "load_skill",
       tool({
         description:
-          "Load the full instructions for a skill listed by load_plugin or in <available_skills>. Load distinct skills in separate steps when their guidance is complementary. Each skill loads once per turn. Call this as the only tool in the current step, observe its result, then follow the loaded instructions in the next step.",
+          "Load guidance for a skill listed by load_plugin or in <available_skills>. Each skill loads once per turn. Call this as the only tool in the current step. After observing the result, apply only the guidance consistent with the user's current request.",
         inputSchema: z.object({ name: z.string().min(1) }),
         outputSchema: loadSkillOutputSchema,
         execute: async ({ name }, { abortSignal }) => {

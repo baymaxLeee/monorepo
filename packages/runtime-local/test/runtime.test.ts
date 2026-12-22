@@ -60,6 +60,14 @@ function pluginRequest(id: string, query?: string) {
     },
   ]);
 }
+function inspectionSkillCall(): LanguageModelV4StreamPart {
+  return {
+    type: "tool-call",
+    toolCallId: "skill",
+    toolName: "load_skill",
+    input: JSON.stringify({ name: "doubaowork-i18n@builtin:i18n-inspect" }),
+  };
+}
 const user = (value: string) => [{ type: "text" as const, text: value }];
 const directories: string[] = [],
   runtimes: LocalSessionManager[] = [];
@@ -1385,15 +1393,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const f = await fixture(async (request) => {
       requests.push(request);
       if (requests.length === 1) return pluginRequest("doubaowork-i18n@builtin");
-      if (requests.length === 2)
-        return reply([
-          {
-            type: "tool-call",
-            toolCallId: "skill",
-            toolName: "load_skill",
-            input: JSON.stringify({ name: "doubaowork-i18n@builtin:i18n-inspect" }),
-          },
-        ]);
+      if (requests.length === 2) return reply([inspectionSkillCall()]);
       if (requests.length === 3) return pluginRequest("browser@builtin");
       if (requests.length === 4)
         return reply([
@@ -1417,9 +1417,16 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(tools[2]).toContain("workflow");
     expect(JSON.stringify(requests[2]!.options.prompt)).toContain("loaded_skill");
     expect(JSON.stringify(requests[4]!.options.prompt)).toContain("browser__wait_for_selector");
-    expect(requests[3]!.options.tools?.find((t) => t.name === "workflow")).toEqual(
-      requests[0]!.options.tools?.find((t) => t.name === "workflow"),
-    );
+    const programs = requests.map((request) => request.options.tools?.find((t) => t.name === "workflow"));
+    const initial = programs[0];
+    const active = programs[3];
+    if (initial?.type !== "function" || active?.type !== "function") throw new Error("Missing workflow declaration");
+    expect(programs[2]).toEqual(initial);
+    expect(initial.description).not.toContain("browser__");
+    expect(active.description).toContain("tools.browser__locate");
+    expect(active.description).toContain("tools.browser__inspect_view");
+    expect({ ...active, description: initial.description }).toEqual(initial);
+    expect(programs[4]).toEqual(active);
     expect(tools[3]).not.toContain("browser__click");
     expect(tools[3]).not.toContain("desktop__snapshot");
   });
@@ -3627,7 +3634,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const load = vi.fn(async (snapshot: ResolvedTurnPluginSnapshot) => ({
       snapshotId: snapshot.snapshotId,
       snapshotDigest: snapshot.snapshotDigest,
-      project: () => ({ key: "[]", manifests: [], skills: [], unavailable: [] }),
+      project: () => ({ key: "[]", manifests: [], skills: [], unavailable: [], programInstructions: [] }),
       packages: [],
       skills: [],
       manifests: [],
@@ -3930,34 +3937,43 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     }
   });
 
-  it("steers the current sample before output even if an earlier step already published text", async () => {
+  it("steers before output after an earlier step published text and loaded a skill", async () => {
     const entered = gate();
     const release = gate();
     const requests: ModelCallInput[] = [];
-    let secondSignal: AbortSignal | undefined;
+    let pendingSignal: AbortSignal | undefined;
     const f = await fixture(async (request, signal) => {
       requests.push(request);
-      if (requests.length === 1)
-        return reply([...text(), { type: "tool-call", toolCallId: "list", toolName: "list_agents", input: "{}" }]);
-      if (requests.length === 2) {
-        secondSignal = signal;
+      if (requests.length === 1) return pluginRequest("doubaowork-i18n@builtin");
+      if (requests.length === 2) return reply([...text("准备巡检"), inspectionSkillCall()]);
+      if (requests.length === 3) {
+        pendingSignal = signal;
         entered.resolve();
         await release.promise;
       }
       return reply(text());
     });
     const { id } = f.sessionSnapshot;
-    await f.runtime.send(id, user("first"), randomUUID());
+    const original = "完整巡检并写简报";
+    const correction = "停止巡检，只用现有证据写简报";
+    await f.runtime.send(id, user(original), randomUUID());
     await entered.promise;
+    const turnId = f.runtime.get(id).turnId!;
     try {
-      await f.runtime.submitRunInput(id, f.runtime.get(id).turnId!, user("also check this"), randomUUID(), "follow-up");
-      await vi.waitFor(() => expect(secondSignal?.aborted).toBe(true));
+      await f.runtime.submitRunInput(id, turnId, user(correction), randomUUID(), "follow-up");
+      await vi.waitFor(() => expect(pendingSignal?.aborted).toBe(true));
     } finally {
       release.resolve();
     }
-    expect((await done(f.runtime, id)).status).toBe("idle");
-    expect(requests).toHaveLength(3);
-    expect(JSON.stringify(requests[2]?.options.prompt)).toContain("also check this");
+    expect(await done(f.runtime, id)).toMatchObject({ status: "idle", turnId });
+    expect(requests).toHaveLength(4);
+    const { prompt } = requests[3]!.options;
+    const relevant = prompt.filter((message) =>
+      [original, "<loaded_skill", correction].some((part) => JSON.stringify(message.content).includes(part)),
+    );
+    expect(relevant.map((message) => message.role)).toEqual(["user", "tool", "user"]);
+    expect(JSON.stringify(relevant[0])).toContain(original);
+    expect(JSON.stringify(relevant[2])).toContain(correction);
   });
 
   it("keeps the streaming reply when a follow-up arrives after its first text", async () => {

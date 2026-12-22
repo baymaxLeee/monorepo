@@ -52,15 +52,18 @@ export class PluginManager {
             signal,
           )
         : discovery;
-      const opened = enabled.filter((entry) => !unavailable.has(entry.inventory.id)).map((entry) => entry.open());
+      const accessible = enabled.filter((entry) => !unavailable.has(entry.inventory.id));
+      const programInstructions = accessible.flatMap((entry) =>
+        entry.programInstructions ? [entry.programInstructions] : [],
+      );
       const manifests = [
         ...available.manifests,
         ...catalog.manifests,
-        ...opened.flatMap((entry) =>
-          entry.manifests.map((manifest) => ({ ...manifest, discoveryScope: "turn" as const })),
+        ...accessible.flatMap((entry) =>
+          entry.open().manifests.map((manifest) => ({ ...manifest, discoveryScope: "turn" as const })),
         ),
       ];
-      const scope = { key, manifests, skills: catalog.skills, unavailable: blocked };
+      const scope = { key, manifests, skills: catalog.skills, unavailable: blocked, programInstructions };
       scopes.set(key, scope);
       return scope;
     }

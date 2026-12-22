@@ -151,6 +151,7 @@ export interface ResolvedPluginSet {
     manifests: AgentToolManifest[];
     skills: SkillListing[];
     unavailable: readonly string[];
+    programInstructions: readonly string[];
   };
   instructions?: readonly string[];
   snapshotId: string;

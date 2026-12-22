@@ -40,6 +40,7 @@ export interface ExtensionTool<Context> {
 export interface MountedExtension {
   readonly manifest: AgentPluginManifest;
   readonly instructions: string;
+  readonly programInstructions?: string;
   readonly executionDigest: string;
   readonly toolNames: readonly string[];
 
@@ -122,6 +123,7 @@ export function definePlugin<Port = void, Context = void>(
       readonly args: readonly string[];
     }[];
     instructions?: string;
+    programInstructions?: string;
     tools: readonly ExtensionTool<Context>[];
   },
   mountName = input.namespace,
@@ -144,6 +146,7 @@ export function definePlugin<Port = void, Context = void>(
   )
     throw new Error("MCP adapter and plugin package disagree: " + id);
   const instructions = adapter?.instructions ?? "";
+  const programInstructions = adapter?.programInstructions;
   const activate = adapter?.activate;
   const tools = (adapter?.tools ?? []).map((tool) => {
     const inputSchema = freezeDeclaration(structuredClone(tool.inputSchema));
@@ -204,6 +207,7 @@ export function definePlugin<Port = void, Context = void>(
       release,
       executionDigest,
       instructions,
+      ...(programInstructions && { programInstructions }),
       skills: inventory.skills,
     });
   const manifest: AgentPluginManifest = freezeDeclaration({ ...release, digest });
@@ -226,6 +230,7 @@ export function definePlugin<Port = void, Context = void>(
         ),
         manifest,
         instructions,
+        ...(programInstructions && { programInstructions }),
         executionDigest,
         inventory,
         loadBody,

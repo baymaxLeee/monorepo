@@ -686,6 +686,27 @@ test("a partly successful image tool exposes its failure alongside the published
   expect(useChatStore.getState().imagePreview.images).toMatchObject([{ fileId: image.id }]);
 });
 
+test("a requested screenshot opens inline while the next browser action is running", async () => {
+  const shot = file("/workspace/work/screenshots/settings.png", "b", "image/png");
+  const parts: ChatUIMessage["parts"] = [
+    image,
+    shot,
+    { type: "step-start" },
+    text("当前画面是 [settings.png](/workspace/work/screenshots/settings.png)，接下来继续检查。"),
+    { type: "dynamic-tool", toolName: "browser__click", toolCallId: "click", state: "input-available", input: {} },
+  ];
+  const { container } = render(reply(parts, { streaming: true, busy: true, workspaceRoot: "/workspace/work" }));
+  const link = screen.getByRole("button", { name: "打开文件 settings.png" });
+  expect(link.closest("p")?.textContent).toBe("当前画面是 settings.png，接下来继续检查。");
+  expect(link.querySelector(".lucide-file-image")).toBeTruthy();
+  expect(container.querySelector("a, img")).toBeNull();
+  expect(screen.queryByText(/其他图片/)).toBeNull();
+  fireEvent.focus(link);
+  expect(await screen.findByText(shot.data.workspace_path)).toBeTruthy();
+  fireEvent.click(link);
+  expect(useChatStore.getState().imagePreview.index).toBe(1);
+});
+
 test("a folded browser capture stays in the final reply and accompanies both published and shell reports", () => {
   const shot = file("screenshots/shot.png", "a", "image/png");
   const page = file("reports/results.html", "b", "text/html");

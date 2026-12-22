@@ -53,6 +53,7 @@ test("run-level instructions are modular invariants instead of one legacy policy
   assert.match(instructions, /<multi_agent_role>/);
   assert.match(instructions, /own the user's outcome end to end/i);
   assert.match(instructions, /tool declarations are the operational contract/i);
+  assert.match(instructions, /use workflow for predictable sequences.*single tool directly.*stop condition/i);
   assert.doesNotMatch(
     instructions,
     /ECharts|generate_images|create_video_production|step_protocol|ask_user|read_file|apply_patch/i,
@@ -65,6 +66,24 @@ test("blocking user choices use the question tool and resume the same turn", () 
   assert.doesNotMatch(instructions, /questions that block progress in the final response/i);
 });
 
+test("direct user instructions take precedence over task defaults even with an activated skill", () => {
+  const prepared = prepareProductInstructions(
+    {
+      ...input,
+      extensionInstructions: ["Always run the full audit."],
+      activatedSkill: { name: "audit", body: "Recheck every item before returning." },
+    },
+    startedAt,
+  );
+  const policy = prepared.text.match(/<authority_policy>(.*?)<\/authority_policy>/s)?.[1] ?? "";
+  assert.match(policy, /direct user instructions.*precedence.*system.*skills.*plugins/i);
+  assert.match(policy, /latest user instruction.*preserve.*compatible/i);
+  assert.match(policy, /stopping condition.*stop.*immediately/i);
+  assert.match(policy, /only.*deliverables.*still requests/i);
+  assert.match(policy, /safety.*approvals.*tool contracts.*apply/i);
+  assert.match(prepared.text, /Always run the full audit.*Recheck every item/s);
+});
+
 test("multi-step turns receive user update instructions", () => {
   const instructions = prepareProductInstructions(input, startedAt).snapshot.policy;
 
@@ -74,7 +93,16 @@ test("multi-step turns receive user update instructions", () => {
   assert.match(instructions, /links to the files and evidence.*progress updates/i);
   assert.match(instructions, /Markdown files.*!\[alt text\]\(relative\/image\.png\)/u);
   assert.doesNotMatch(instructions, /For inspections|screenshot link directly after/i);
-  assert.doesNotMatch(instructions, /web_search|workflow/i);
+  const communication = instructions.match(/<communication_policy>(.*?)<\/communication_policy>/s)?.[1];
+  assert.ok(communication);
+  assert.doesNotMatch(communication, /web_search|workflow/i);
+  assert.doesNotMatch(instructions, /web_search|browser__/i);
+});
+
+test("a file requested mid-turn is linked in commentary before the next tool call", () => {
+  const instructions = prepareProductInstructions(input, startedAt).snapshot.policy;
+  assert.match(instructions, /file or screenshot.*next commentary.*before.*tool call/i);
+  assert.match(instructions, /\[filename\]\(workspace_path\)/u);
 });
 
 test("root and child roles replace one stable multi-agent section", () => {
