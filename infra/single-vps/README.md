@@ -43,7 +43,7 @@ The VPS assembles its own compose `.env` from three disjoint sources — you onl
 | `IMAGE_REGISTRY` / `IMAGE_TAG` / `PUBLIC_PORT` / `PUBLIC_GATEWAY_URL` | CI / `deploy.sh` | passed in the environment |
 | Database passwords + per-service `*_INTERNAL_API_TOKEN` credentials + `TOOL_APPROVAL_SECRET` + `STORAGE_SIGNING_KEY` | **auto-generated on the VPS** | `.env.secrets` (0600, VPS-only, never in git) |
 | super-admin login, `EXA_API_KEY` / `TAVILY_API_KEY`, `ACCESS_TOKEN_SECRET`, `ADMIN_SECRET_KEY` | **you** | `secrets.sops.env` (SOPS-encrypted, committed) |
-| Optional [Feishu inspection reports](../../docs/微服务/runtime.md) with `RUNTIME_I18N_*` | **you** | `secrets.sops.env` (SOPS-encrypted, injected into the Runtime server only) |
+| Optional [Feishu inspection reports](../../docs/微服务/runtime.md) | **you** | Set `RUNTIME_I18N_APP_ID` and `RUNTIME_I18N_APP_SECRET` in `secrets.sops.env` (SOPS-encrypted, injected into the Runtime server only). |
 | `AI_GATEWAY_SECRET_KEY`, seed-only `ARK_API_KEY` | **you** | `ai-gateway.secrets.sops.env` (SOPS-encrypted, committed) |
 
 ---

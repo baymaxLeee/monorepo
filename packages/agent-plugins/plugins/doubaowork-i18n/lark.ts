@@ -119,75 +119,43 @@ const childNode = z.object({
   parent_node_token: token,
   node_type: z.string(),
 });
-const nodeList = z.object({ has_more: z.literal(false), nodes: z.array(childNode) });
 
-async function findReport(run: Run, title: string) {
-  const node = z
-    .object({ space_id: token, node_token: z.literal(reportParentToken), obj_token: token })
-    .parse(await run(["wiki", "+node-get", "--node-token", reportParentToken]));
-  const children = nodeList.parse(
-    await run([
-      "wiki",
-      "+node-list",
-      "--space-id",
-      node.space_id,
-      "--parent-node-token",
-      reportParentToken,
-      "--page-all",
-      "--page-limit",
-      "0",
-    ]),
-  );
-  const matches = children.nodes.filter((n) => n.title === title);
-  const current = matches.at(0);
-  if (
-    matches.length > 1 ||
-    (current &&
-      (current.obj_token === node.obj_token ||
-        current.parent_node_token !== reportParentToken ||
-        current.obj_type !== "docx" ||
-        current.node_type !== "origin"))
-  )
-    throw new Error("Ambiguous daily report. Check the destination before publishing.");
-  return current?.obj_token;
-}
-
+// A timestamp is a display name. Two sessions may publish in the same second.
 export async function syncReport(run: Run, report: Awaited<ReturnType<typeof stageReport>>) {
-  let id = await findReport(run, report.title);
-  let url: string | undefined;
-  if (!id) {
-    const result = await run([
-      "docs",
-      "+create",
-      "--parent-token",
-      reportParentToken,
-      "--title",
-      report.title,
-      "--doc-format",
-      "xml",
-      "--content",
-      "@./report.xml",
-    ]);
-    const created = z
-      .object({
-        document: z.object({
-          document_id: token,
-          url: z.url({ protocol: /^https$/u, hostname: /(^|\.)(feishu\.cn|larkoffice\.com|larksuite\.com)$/iu }),
-        }),
-      })
-      .parse(result).document;
-    id = created.document_id;
-    url = created.url;
-    const node = childNode.parse(await run(["wiki", "+node-get", "--node-token", id]));
-    if (
-      node.parent_node_token !== reportParentToken ||
-      node.obj_type !== "docx" ||
-      node.obj_token !== id ||
-      node.node_type !== "origin" ||
-      node.title !== report.title
-    )
-      throw new Error("Cannot verify the new report under the authorized wiki parent. Do not resend.");
-  }
+  const root = z
+    .object({ node_token: z.literal(reportParentToken), obj_token: token })
+    .parse(await run(["wiki", "+node-get", "--node-token", reportParentToken]));
+  const result = await run([
+    "docs",
+    "+create",
+    "--parent-token",
+    reportParentToken,
+    "--title",
+    report.title,
+    "--doc-format",
+    "xml",
+    "--content",
+    "@./report.xml",
+  ]);
+  const created = z
+    .object({
+      document: z.object({
+        document_id: token,
+        url: z.url({ protocol: /^https$/u, hostname: /(^|\.)(feishu\.cn|larkoffice\.com|larksuite\.com)$/iu }),
+      }),
+    })
+    .parse(result).document;
+  const { document_id: id, url } = created;
+  const node = childNode.parse(await run(["wiki", "+node-get", "--node-token", id]));
+  if (
+    id === root.obj_token ||
+    node.parent_node_token !== reportParentToken ||
+    node.obj_type !== "docx" ||
+    node.obj_token !== id ||
+    node.node_type !== "origin" ||
+    node.title !== report.title
+  )
+    throw new Error("Cannot verify the new report under the authorized wiki parent. Do not resend.");
   const {
     document: { content },
   } = z
@@ -195,18 +163,18 @@ export async function syncReport(run: Run, report: Awaited<ReturnType<typeof sta
     .parse(await run(["docs", "+fetch", "--doc", id, "--detail", "full"]));
   const records = content.match(/>巡检记录 [0-9a-f]{16}<\/h2>/gu);
   if (records?.length !== 1 || records[0] !== ">" + report.marker + "</h2>")
-    throw new Error("A different report has the same title. No existing page was changed.");
+    throw new Error("Cannot verify the new report content. Check the document and do not resend.");
   const images = Array.from(content.matchAll(/<img\s[^>]*>/gu), ([tag]) =>
     /\bsrc="[a-zA-Z0-9]+"/u.test(tag) ? /\bname="([^"]+)"/u.exec(tag)?.[1] : undefined,
   );
   if (images.length !== report.images.length || images.some((name, i) => name !== report.images[i]))
     throw new Error("Publication could not be verified. Check the original document and screenshots.");
-  return { url: url ?? "https://www.feishu.cn/docx/" + id, screenshots: images.length, verified: true };
+  return { url, screenshots: images.length, verified: true };
 }
 
 export async function publishReport(input: unknown, host: ReportHost | undefined, signal: AbortSignal) {
   signal.throwIfAborted();
-  if (!host) throw new Error("Feishu reporting is not configured for this session. Keep the workspace reports.");
+  if (!host) throw new Error("Feishu reporting is not configured on this host. Keep the workspace reports.");
   const params = request.parse(input);
   const directory = await mkdtemp(join(tmpdir(), "i18n-report-"));
   try {

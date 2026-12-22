@@ -24,10 +24,10 @@ type Execution =
 // Only this host can route a package's logical endpoint to a deployed service.
 // The product request supplies no URL, manifest, headers, tool policy or executable.
 export function createCloudPlugins(settings: Settings) {
-  // A delegated Turn inherits product grants, but never its parent's Feishu identity.
+  // Scope each approval to the workspace, Feishu app and publication target.
   const report = settings.inspectionReport;
   function reportAuthority(sessionId: string) {
-    if (!report || report.sessionId !== sessionId || isCanvasSession(sessionId)) return;
+    if (!report) return;
     return "sha256:" + canonicalDigest({ sessionId, appId: report.appId, parent: reportParentToken });
   }
   const endpoints = new Map([

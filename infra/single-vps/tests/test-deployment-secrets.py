@@ -18,7 +18,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 VPS = ROOT / "infra/single-vps"
-REPORT_KEYS = {"RUNTIME_I18N_APP_ID", "RUNTIME_I18N_APP_SECRET", "RUNTIME_I18N_SESSION_ID"}
+REPORT_KEYS = {"RUNTIME_I18N_APP_ID", "RUNTIME_I18N_APP_SECRET"}
 
 
 class DeploymentSecretsTest(unittest.TestCase):

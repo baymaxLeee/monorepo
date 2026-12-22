@@ -91,7 +91,7 @@ Production deployment of the full backend stack. **Do not** `kubectl apply -k` t
    cluster with old or mismatched identity keys fails closed while existing
    workloads remain untouched. `chat-secrets` also includes
    `TOOL_APPROVAL_SECRET`. Give `tools-secrets` its own `POSTGRES_HOST`, `POSTGRES_USER=tools`, `POSTGRES_PASSWORD` and `WORKFLOW_POSTGRES_URL`. Configure `EXA_API_KEY` or `TAVILY_API_KEY` there for search. Only Tools receives both the Tools and Workflow database credentials.
-   For [Feishu inspection reports](../../../../docs/微服务/runtime.md), put the optional `RUNTIME_I18N_*` values in `runtime-server-secrets` only. Leave the session ID empty to keep publication disabled.
+   To publish [Feishu inspection reports](../../../../docs/微服务/runtime.md), set `RUNTIME_I18N_APP_ID` and `RUNTIME_I18N_APP_SECRET` in `runtime-server-secrets`.
    `ai-gateway-provider-seed-secrets` is read only by the one-shot provider seed
    Job; the long-running AI Gateway Deployment never receives `ARK_API_KEY`.
    For real ops, switch to ExternalSecrets Operator pointing at 火山引擎 KMS or Vault, or use sealed-secrets. Before deploying, provision one same-named PostgreSQL database/owner role for `iam`, `admin`, `ai_gateway`, `canvas`, `chat`, `runtime`, `tools`, `knowledge`, `storage`, and `telemetry`; reserve the `workflow` role/database for Workflow World. Enable `vector` only in `knowledge`.

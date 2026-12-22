@@ -163,15 +163,15 @@ flowchart TD
 
 若网站通过 `html.lang` 表示当前语言，巡检示例会等待语言选择器匹配，再读取实际属性和可见文案。比如 `html[lang|="en" i]` 可匹配 `en-CA`。见[异步语言切换测试](../../packages/runtime-local/test/browser.test.ts)。
 
-按[飞书上报指南](../../packages/agent-plugins/plugins/doubaowork-i18n/skills/i18n-inspect/references/feishu.md)处理已授权的日报。模型调用 `doubaowork-i18n__publish_report` 时只传巡检日期和环境名，用于定位源文件。工具只供顶层调用，按外部写入审批，不复用会话级授权。
+按[飞书上报指南](../../packages/agent-plugins/plugins/doubaowork-i18n/skills/i18n-inspect/references/feishu.md)在顶层调用 `doubaowork-i18n__publish_report`，传入巡检日期和环境名来定位源文件。每次发布按外部写入审批。
 
-本机和云端共用[插件中固定的根节点](../../packages/agent-plugins/plugins/doubaowork-i18n/lark.ts)。每次同步都在[豆包工作国际化巡检日报](https://bytedance.larkoffice.com/wiki/IZoQwZYnbi3rFAknvEMcW09JnCb)下新建直接子文档。标题取同步时的北京时间，精确到秒。巡检日期和环境名写在正文里。插件不改根页面，也不向历史日报追加内容。
+本机和云端共用[插件配置的根节点](../../packages/agent-plugins/plugins/doubaowork-i18n/lark.ts)。每次同步都在[豆包工作国际化巡检日报](https://bytedance.larkoffice.com/wiki/IZoQwZYnbi3rFAknvEMcW09JnCb)下新建一份子文档。标题取同步时的北京时间，精确到秒。正文保留巡检日期和环境名。
 
-创建后核对父节点、文档标识和标题，回读巡检记录并检查截图顺序。若同一秒已有同名子文档，只核对已有记录。遇到重名、目录不符、快捷方式或记录不匹配时停止。正文成功但截图失败时提示检查原文，不自动重发。定时任务应避免并发发布。
+插件根据飞书返回的文档 ID 核对父节点、文档类型和标题，再回读巡检记录并检查截图顺序。核对成功后返回文档链接和截图数量。正文已写入但缺图时，提示用户检查原文档和素材上传权限。
 
 本机通过受管进程使用本人的飞书登录。[报告读取端口](../../packages/runtime-local/src/runtime/plugin-ports.ts)和沙箱共用同一份工作目录授权。读取正文和每张截图时都核对目录身份，读完确认路径仍指向原文件。若项目被移走、同名目录替换了原项目，或路径指向了其他文件，停止上报。见[目录替换测试](../../packages/runtime-local/test/local-plugins.test.ts)。
 
-云端由[运行服务](../微服务/runtime.md)按实际执行会话绑定上报权限，子会话不继承父会话的飞书授权。获准时，[宿主](../../apps/backend/services/runtime/src/infrastructure/clients/plugin-capabilities.ts)将会话、应用 ID 和目标根节点一起计算成摘要，写入巡检插件的 `activation.authorityDigest`。快照和工具审批键都包含该摘要。恢复时授权发生变化就拒绝继续，挂载时再次核对。只轮换同一应用的密钥不改变授权。未授权会话仍能生成本地报告。见[授权恢复测试](../../apps/backend/services/runtime/src/infrastructure/clients/plugin-capabilities.test.ts)。
+云端由[运行服务](../微服务/runtime.md)提供飞书应用凭据。[宿主](../../apps/backend/services/runtime/src/infrastructure/clients/plugin-capabilities.ts)从当前工作区读取报告和截图，用执行会话、应用 ID 和目标根节点计算 `activation.authorityDigest`。快照和工具审批键都包含该摘要。恢复任务时校验摘要，支持同一应用轮换密钥。见[授权恢复测试](../../apps/backend/services/runtime/src/infrastructure/clients/plugin-capabilities.test.ts)。
 
 每次云端上报先用应用凭据向飞书换取一次 `tenant_access_token`，随后使用同一个短期令牌运行随包 CLI。快照不保存凭据。应用密钥不传给 CLI，工作区和浏览器也拿不到凭据。见[上报测试](../../packages/agent-plugins/plugins/doubaowork-i18n/test/lark.test.ts)。
 
@@ -183,7 +183,7 @@ flowchart LR
     Product -->|短期资源授权| Grant[执行宿主内存]
     Grant -->|执行证明| Remote
     Release[插件清单与技能目录] --> Frozen
-    ReportScope[云端巡检会话、应用和根节点] -->|授权范围摘要| Frozen
+    ReportScope[工作区、飞书应用和根节点] -->|授权范围摘要| Frozen
     Frozen -->|首次执行和恢复共用的插件声明| Manager[PluginManager]
     Manager --> Catalog[共享产品组装]
     Catalog -->|限定名与描述| Model[模型]

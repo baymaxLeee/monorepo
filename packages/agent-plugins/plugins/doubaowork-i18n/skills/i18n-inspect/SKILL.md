@@ -99,10 +99,10 @@ Keep Markdown and HTML for a scheduled report. For an ad hoc request, produce on
 - HTML reports — `references/html.md`
 - Authorized Feishu sync (including a follow-up export) — `references/feishu.md` and `references/markdown.md`
 
-### 飞书日报的固定位置和命名
+### 同步飞书日报
 
-所有获准同步的国际化报告都放在[豆包工作国际化巡检日报](https://bytedance.larkoffice.com/wiki/IZoQwZYnbi3rFAknvEMcW09JnCb)下。本机和云端每次同步都新建一个直接子文档。保留根页面和之前的日报，不向其中追加内容。
+每次同步都在[豆包工作国际化巡检日报](https://bytedance.larkoffice.com/wiki/IZoQwZYnbi3rFAknvEMcW09JnCb)下新建一份子文档。把截图放在对应问题下方，核对成功后返回文档链接和截图数量。
 
-标题由插件按同步时的北京时间生成，格式为 `豆包工作国际化巡检日报-YYYY-MM-DD HH:mm:ss`，例如 `豆包工作国际化巡检日报-2026-12-26 14:00:00`。补传历史报告也用当前时间。巡检日期和环境名写在正文里。调用上报工具只传 `date` 和 `environment`，无需询问目录或标题。
+用巡检日期 `date` 和环境名 `environment` 定位报告。插件按同步时的北京时间生成标题，例如 `豆包工作国际化巡检日报-2026-12-26 14:00:00`。补传时复用已有报告和截图，正文保留原巡检日期和环境名。
 
 Publish the requested report and link it in chat. Do not file tickets, change application code or claim a fix was applied.

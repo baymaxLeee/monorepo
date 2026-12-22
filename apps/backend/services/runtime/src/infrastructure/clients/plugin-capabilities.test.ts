@@ -116,24 +116,25 @@ test("a delegated Turn uses root product authority with its own execution fence"
   assert.equal(headers["X-Runtime-Attempt-Epoch"], "4");
 });
 
-test("only the designated inspection session can read evidence for its fixed publication destination", async () => {
+test("Chat, delegated and Canvas turns publish evidence from their own workspaces", async () => {
   const service = createCloudPlugins({
     internalApiToken: "test",
     knowledgeServiceUrl: "http://knowledge",
     canvasServiceUrl: "http://canvas",
     inspectionReport: {
-      sessionId: "inspection",
       appId: "cli_report",
       appSecret: "test-private-credential",
     },
   });
   const unexpected = async () => assert.fail("No browser should start when exporting a report");
-  for (const [sessionId, parentToken, canRead] of [
-    ["other", undefined, false],
-    ["inspection", "changed", false],
-    ["inspection", undefined, true],
+  for (const [sessionId, rootSessionId, parentToken] of [
+    ["first", "first", undefined],
+    ["second", "second", undefined],
+    ["child", "first", undefined],
+    [canvasLease.sessionId, canvasLease.sessionId, undefined],
+    ["first", "first", "changed"],
   ] as const) {
-    const snapshot = service.authorizeTurn({}, { ...lease, sessionId }, sessionId);
+    const snapshot = service.authorizeTurn({}, { ...lease, sessionId }, rootSessionId);
     const reads: string[] = [];
     const extensions = service.mount(
       snapshot,
@@ -157,7 +158,8 @@ test("only the designated inspection session can read evidence for its fixed pub
           context: undefined,
         },
       );
-      assert.deepEqual(reads, canRead ? ["reports/i18n-2026-12-21-test.md"] : []);
+      assert.deepEqual(reads, parentToken ? [] : ["reports/i18n-2026-12-21-test.md"]);
+      if (!parentToken) assert.match(JSON.stringify(output), /Missing or empty inspection report/);
       assert.doesNotMatch(
         JSON.stringify([toPersistedTurnPluginSnapshot(snapshot), loaded.issued, output]),
         /test-private-credential|cli_report/,
@@ -171,18 +173,17 @@ test("only the designated inspection session can read evidence for its fixed pub
 
 test("report authority is frozen across recovery and approval, but the same app can rotate its secret", async () => {
   const sessionId = "inspection";
-  const service = (appId?: string, appSecret = "private-first", target = sessionId) =>
+  const service = (appId?: string, appSecret = "private-first") =>
     createCloudPlugins({
       internalApiToken: "test",
       knowledgeServiceUrl: "http://knowledge",
       canvasServiceUrl: "http://canvas",
-      inspectionReport: appId ? { sessionId: target, appId, appSecret } : undefined,
+      inspectionReport: appId ? { appId, appSecret } : undefined,
     });
   const disabled = service();
   const enabled = service("cli_initial");
   const changed = service("cli_changed");
   const rotated = service("cli_initial", "private-renewed");
-  const moved = service("cli_initial", "private-first", "other");
   const unexpected = async () => assert.fail("No browser or report access while checking authority");
   const browser = { start: unexpected, uploadFiles: unexpected, publishScreenshot: unexpected };
   const source = { sessionId, read: unexpected };
@@ -208,7 +209,7 @@ test("report authority is frozen across recovery and approval, but the same app 
     /插件配置/,
   );
   const key = await approval(enabled);
-  for (const host of [disabled, moved, changed]) {
+  for (const host of [disabled, changed]) {
     await assert.rejects(resume(host), /插件配置/);
     assert.notEqual(await approval(host), key);
     assert.throws(() => host.mount(original, browser, source));
@@ -219,6 +220,12 @@ test("report authority is frozen across recovery and approval, but the same app 
   assert.equal(await approval(rotated), key);
   assert.doesNotMatch(JSON.stringify([saved, await resume(rotated)]), /private-first|private-renewed|cli_initial/);
   const child = { ...lease, sessionId: "child" };
-  assert.equal(enabled.authorizeTurn({}, child, sessionId).snapshotDigest, frozenDisabled.snapshotDigest);
+  const childSnapshot = enabled.authorizeTurn({}, child, sessionId);
+  assert.notEqual(childSnapshot.snapshotDigest, frozenDisabled.snapshotDigest);
+  assert.notEqual(childSnapshot.snapshotDigest, original.snapshotDigest);
+  await assert.rejects(
+    resolveTurnPluginSnapshot(saved, async () => childSnapshot),
+    /插件配置/,
+  );
   assert.equal(enabled.authorizeApp({}, sessionId, "app").snapshotDigest, frozenDisabled.snapshotDigest);
 });

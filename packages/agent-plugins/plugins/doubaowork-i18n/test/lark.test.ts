@@ -89,58 +89,56 @@ test("cloud and local reports use the current Beijing time, not the audit date o
   assert.equal(next.title, "豆包工作国际化巡检日报-2027-01-01 00:00:01");
 });
 
-test("a sync creates one direct child and never appends to the root or another report", async (t) => {
+test("same-second publications get independent direct children and only read back their own document", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-26T06:00:00Z") });
   const dir = await directory(t);
   const report = await stageReport(args, host.read, dir, signal);
-  const root = { space_id: "123", node_token: rootToken, obj_token: "rootDoc" };
-  const child = {
-    title: report.title,
-    obj_type: "docx",
-    obj_token: "sample",
-    parent_node_token: rootToken,
-    node_type: "origin",
-  };
-  let content = "";
+  const content = (await readFile(join(dir, "report.xml"), "utf8")).replace(
+    'path="@./' + name + '"',
+    'name="' + name + '" src="imageToken"',
+  );
   const writes: string[][] = [];
-  const url = "https://sample.feishu.cn/docx/sample";
+  const reads: string[] = [];
   async function run(argv: string[]) {
+    const id = "doc" + writes.length;
     switch (argv[1]) {
       case "+node-get":
-        if (argv[3] === rootToken) return root;
-        assert.equal(argv[3], child.obj_token);
-        return child;
-      case "+node-list":
-        assert.equal(argv[argv.indexOf("--parent-node-token") + 1], rootToken);
-        return { has_more: false, nodes: content ? [child] : [] };
-      case "+create":
+        if (argv[3] === rootToken) return { space_id: "123", node_token: rootToken, obj_token: "rootDoc" };
+        assert.equal(argv[3], id);
+        return {
+          title: report.title,
+          obj_type: "docx",
+          obj_token: id,
+          parent_node_token: rootToken,
+          node_type: "origin",
+        };
+      case "+create": {
         writes.push(argv);
-        content = (await readFile(join(dir, "report.xml"), "utf8")).replace(
-          'path="@./' + name + '"',
-          'name="' + name + '" src="imageToken"',
-        );
-        return { document: { document_id: child.obj_token, url } };
+        const created = "doc" + writes.length;
+        return { document: { document_id: created, url: "https://sample.feishu.cn/docx/" + created } };
+      }
       case "+fetch":
-        assert.equal(argv[3], child.obj_token);
-        return { document: { content, revision_id: 3 } };
+        reads.push(argv[3]!);
+        return { document: { content } };
       default:
-        return assert.fail("Never update another document");
+        return assert.fail("Never list, reuse or update another session's report");
     }
   }
-  assert.deepEqual(await syncReport(run, report), { verified: true, url, screenshots: 1 });
-  assert.deepEqual(writes[0]!.slice(0, 6), ["docs", "+create", "--parent-token", rootToken, "--title", report.title]);
-  assert.equal((await syncReport(run, report)).verified, true);
-  const other = await stageReport(args, async () => Buffer.from("其他问题"), await directory(t), signal);
-  await assert.rejects(syncReport(run, other), /same title/u);
-  const original = content;
-  content += "<h2>" + other.marker + "</h2>";
-  await assert.rejects(syncReport(run, report), /same title/u);
-  content = original.replace('src="imageToken"', 'src=""');
-  await assert.rejects(syncReport(run, report), /verified/u);
-  assert.equal(writes.length, 1);
+  for (const id of ["doc1", "doc2"]) {
+    assert.deepEqual(await syncReport(run, report), {
+      verified: true,
+      url: "https://sample.feishu.cn/docx/" + id,
+      screenshots: 1,
+    });
+  }
+  assert.deepEqual(reads, ["doc1", "doc2"]);
+  assert.equal(writes.length, 2);
+  for (const argv of writes) {
+    assert.deepEqual(argv.slice(0, 6), ["docs", "+create", "--parent-token", rootToken, "--title", report.title]);
+  }
 });
 
-test("refuses ambiguous, misplaced and shortcut children before reading or writing a document", async (t) => {
+test("rejects a wrong parent, shortcut, mismatched record or missing image without a second write", async (t) => {
   const report = await stageReport(args, host.read, await directory(t), signal);
   const child = {
     title: report.title,
@@ -149,23 +147,31 @@ test("refuses ambiguous, misplaced and shortcut children before reading or writi
     parent_node_token: rootToken,
     node_type: "origin",
   };
-  for (const nodes of [
-    [child, child],
-    [{ ...child, parent_node_token: "other" }],
-    [{ ...child, node_type: "shortcut" }],
-    [{ ...child, obj_token: "rootDoc" }],
-  ]) {
+  const record = "<h2>" + report.marker + "</h2>";
+  for (const [node, content] of [
+    [{ ...child, parent_node_token: "other" }, null],
+    [{ ...child, node_type: "shortcut" }, null],
+    [{ ...child, obj_token: "rootDoc" }, null],
+    [{ ...child, title: "another" }, null],
+    [child, record + record],
+    [child, "<h2>巡检记录 0000000000000000</h2>"],
+    [child, record + '<img name="' + name + '" src=""/>'],
+  ] as const) {
     const calls: string[] = [];
     await assert.rejects(
       syncReport(async (argv) => {
         calls.push(argv[1]!);
-        return argv[1] === "+node-get"
-          ? { space_id: "123", node_token: rootToken, obj_token: "rootDoc" }
-          : { nodes, has_more: false };
+        if (argv[1] === "+node-get" && argv[3] === rootToken)
+          return { space_id: "123", node_token: rootToken, obj_token: "rootDoc" };
+        if (argv[1] === "+create")
+          return { document: { document_id: "child", url: "https://sample.feishu.cn/docx/child" } };
+        if (argv[1] === "+node-get") return node;
+        if (argv[1] === "+fetch") return { document: { content } };
+        return assert.fail("Unexpected command");
       }, report),
-      /Ambiguous/u,
+      /verify|verified/u,
     );
-    assert.deepEqual(calls, ["+node-get", "+node-list"]);
+    assert.deepEqual(calls, ["+node-get", "+create", "+node-get", ...(content === null ? [] : ["+fetch"])]);
   }
 });
 
@@ -226,7 +232,6 @@ test -z "$LARKSUITE_CLI_APP_SECRET$RUNTIME_I18N_APP_SECRET"
 echo "$2" >> "${calls}"
 case "$2" in
   +node-get) test "$4" = "${rootToken}"; echo '{"ok":true,"data":{"space_id":"123","node_token":"${rootToken}","obj_token":"rootDoc"}}' ;;
-  +node-list) test "$6" = "${rootToken}"; echo '{"ok":true,"data":{"has_more":false,"nodes":[]}}' ;;
   +create) test "$4" = "${rootToken}"; echo "$LARKSUITE_CLI_TENANT_ACCESS_TOKEN" >&2; exit 1 ;;
   *) echo "$LARKSUITE_CLI_TENANT_ACCESS_TOKEN" >&2; exit 1 ;;
 esac
@@ -238,7 +243,7 @@ esac
     (error) => error instanceof Error && /create/u.test(error.message) && !error.message.includes("short-lived"),
   );
   assert.equal(auth.mock.callCount(), 1);
-  assert.equal(await readFile(calls, "utf8"), "+node-get\n+node-list\n+create\n");
+  assert.equal(await readFile(calls, "utf8"), "+node-get\n+create\n");
 });
 
 test("a denied token exchange stops before running the CLI and keeps Feishu diagnostics private", async (t) => {
@@ -261,7 +266,6 @@ test("a partial Feishu write reports the missing media scope without replaying t
 echo "$2" >> "${calls}"
 case "$2" in
   +node-get) echo '{"ok":true,"data":{"space_id":"123","node_token":"${rootToken}","obj_token":"rootDoc"}}' ;;
-  +node-list) echo '{"ok":true,"data":{"has_more":false,"nodes":[]}}' ;;
   +create)
     echo '{"ok":false,"data":{"result":"success","local_resource_failures":[{"kind":"image","status":"upload_failed","error":{"code":99991672,"message":"sensitive-detail"}}]}}'
     exit 1 ;;
@@ -276,7 +280,7 @@ esac
       /docs:document.media:upload/u.test(error.message) &&
       !error.message.includes("sensitive-detail"),
   );
-  assert.equal(await readFile(calls, "utf8"), "+node-get\n+node-list\n+create\n");
+  assert.equal(await readFile(calls, "utf8"), "+node-get\n+create\n");
 });
 
 test("an interrupted bot command is stopped, its private working copy removed and diagnostics kept out of results", async (t) => {
