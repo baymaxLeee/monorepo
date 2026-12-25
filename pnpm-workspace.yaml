@@ -109,9 +109,15 @@ catalog:
   zod: ^4.6.5
   zustand: ^5.0.2
 
+permissions:
+  agent-browser:
+    build: false
+    skills: [agent-browser]
+  ai:
+    skills: [ai-sdk]
+
 allowBuilds:
   "@larksuite/cli": true
-  agent-browser: false
   agent-desktop: false
   "@mongodb-js/zstd": false
   "@swc/core": true
