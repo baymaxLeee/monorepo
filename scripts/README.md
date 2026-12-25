@@ -160,11 +160,15 @@ and format checks. Documentation-only diffs run repository and tooling checks.
 Agent/editor instructions, lint/format/pre-commit configuration and tooling workflows
 also reuse existing immutable images; when mixed with runtime source, they do not widen
 the source-derived image set.
-GitHub jobs use the pinned Ubuntu 24.04 image; Node, pnpm, Python, uv, Go, just
-and Buf versions come from `mise.toml`. Docker/buildx and that pinned toolchain
-must be available locally. The
-command installs selected dependencies and may regenerate affected contract output;
-it does not auto-fix source. Changes to tracked or untracked source during checks fail
+
+GitHub jobs use the pinned Ubuntu 24.04 image. `mise.toml` pins Node, pnpm,
+Python, uv, Go, just and Buf. When upgrading pnpm, update both `mise.toml` and
+`packageManager` in the root `package.json`, then run `mise install pnpm` and
+`pnpm install` to refresh `pnpm-lock.yaml`.
+
+Docker/buildx and the pinned toolchain must be available locally. The code gate
+installs selected dependencies and may regenerate affected contract output.
+It does not auto-fix source. Changes to tracked or untracked source during checks fail
 the run. Existing empty-suite policy is preserved, including failures for selected
 projects without tests; a broader suite's UNTESTED notice is not coverage.
 
