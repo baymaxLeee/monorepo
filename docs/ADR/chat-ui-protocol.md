@@ -1,4 +1,4 @@
-# 当前决策：基于 Vercel AI SDK 的 Chat 协议与交互
+# 当前决策：基于 AI SDK 的 Chat 协议与交互
 
 Chat 和 Desktop 共用 AI SDK 的 UIMessage、transport 和工具状态。Chat 校验产品会话与资源权限，Runtime 将 Session 事实写入 journal，并投影出客户端读取的消息。
 

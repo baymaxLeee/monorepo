@@ -123,7 +123,7 @@ it("keeps a static tabby header at the top without a timer, including while edit
   }
 });
 
-it("keeps the cat compact and repaints its fur and wordmark with the Pi theme", () => {
+it("keeps the cat compact and repaints its fur and wordmark when the theme changes", () => {
   vi.stubEnv("TERM_PROGRAM", "test");
   const { ui } = display();
   const screen = ui["renderer"];

@@ -2,7 +2,7 @@
 
 本文件是仓库级 UI 设计规范，也是 code agent 处理前端界面的首要设计上下文。它定义产品视觉语言、组件选型、交互与无障碍规则、AI 界面模式以及浮层策略。`AGENTS.md` 负责路由；按主题维护的 ADR 解释当前架构取舍，具体 UI 规则在本文件原地维护。
 
-本规范以仓库现状为事实基础，并将 Vercel Web Interface Guidelines、AI Elements、shadcn/ui 与 Base UI 的成熟实践改写为本项目可执行的约束。不要为了“更像 Vercel”复制私有样式或创造第二套 token；应复用相同的设计原则和本仓库的公共组件。
+界面复用本仓库的设计 token 和公共组件。
 
 ## 规则级别与优先级
 
@@ -35,9 +35,7 @@
 7. **AI 行为可见且可控**：区分用户内容、模型输出、工具调用和系统状态；高影响动作必须让用户确认。
 8. **语义优先于数值**：使用 token、variant、状态和组件关系，不在业务代码散落颜色、尺寸与 `z-index` 魔法数字。
 
-### Vercel guideline baseline
-
-本仓库直接采用 Vercel Web Interface Guidelines 的通用规则，但不复制其品牌专属视觉。以下规则视为默认验收标准：
+### 默认验收标准
 
 - 键盘路径完整，焦点环始终可见且不被 sticky/overlay 遮挡；弹层负责移动和归还焦点。
 - 控件视觉目标小于 24 px 时扩展命中区域到至少 24 px；移动端目标至少 44 px。移动端文本输入字号至少 16 px，且不得禁用浏览器缩放或粘贴。
@@ -48,7 +46,7 @@
 - 表单提交前保持按钮可用以暴露校验错误，提交中再禁用并防止重复；错误就近展示并告诉用户如何恢复。
 - 性能判断基于测量；避免主线程长任务、无界列表和图片 CLS，并在 iOS Low Power Mode 与 Safari 上覆盖关键交互。
 
-Vercel 的 Title Case、英文文案使用 `&` 等品牌规则不直接套用到中文产品；中文界面沿用本仓库术语与语气。
+中文界面沿用本仓库术语与语气。
 
 ## 标准 UI 栈
 
@@ -99,12 +97,12 @@ Vercel 的 Title Case、英文文案使用 `&` 等品牌规则不直接套用到
 - 数据图表：`chart-1` 至 `chart-5`
 - 应用侧栏：完整 `sidebar-*` token 组
 
-状态必须同时有文字或可识别的图标。调整色值时，在浅色和深色下分别验证普通状态文字与实际背景的对比度至少为 4.5∶1，包含悬停后的背景。新增公共颜色按 shadcn 的方式成对定义，并按 Geist 的背景、文字和图标用途选色。[shadcn Theming](https://ui.shadcn.com/docs/theming#adding-new-tokens) · [Geist Colors](https://vercel.com/geist/colors)
+状态必须同时有文字或可识别的图标。调整色值时，在浅色和深色下分别验证普通状态文字与实际背景的对比度至少为 4.5∶1，包含悬停后的背景。新增公共颜色按用途成对定义背景色与前景色。[shadcn Theming](https://ui.shadcn.com/docs/theming#adding-new-tokens)
 
 ### 主题从浏览器到微前端
 
 - **偏好与实际外观**。Platform 是主题偏好的写入方。`comer.theme` 保存当前浏览器的 `system`、`light` 或 `dark`，首次访问跟随系统。应用栏按钮按当前实际外观一键反转，账号菜单可恢复跟随系统。系统模式响应操作系统变化，显式选择跨刷新、同源标签页生效。参见 [shadcn 官网按钮](https://github.com/shadcn-ui/ui/blob/main/apps/v4/components/mode-switcher.tsx)与 [shadcn 三种偏好](https://ui.shadcn.com/docs/dark-mode/vite)。
-- **首屏与运行时**。Host HTML 在 React 启动前解析偏好，设置 `<html>` 的主题 class 和 `color-scheme`。生产 HTML 在 head 加载全局 CSS，浏览器的 `theme-color` 读取设计系统的 `--background`。React 启动后由 next-themes 维护根节点与跨标签同步。切换时临时关闭 CSS 过渡，使文字、背景和弹层同时换色。参见 [Tailwind Dark Mode](https://tailwindcss.com/docs/dark-mode)、[next-themes](https://github.com/pacocoursey/next-themes#disable-transitions-on-theme-change) 与 [Vercel Web Interface Guidelines](https://vercel.com/design/guidelines)。
+- **首屏与运行时**。Host HTML 在 React 启动前解析偏好，设置 `<html>` 的主题 class 和 `color-scheme`。生产 HTML 在 head 加载全局 CSS，浏览器的 `theme-color` 读取设计系统的 `--background`。React 启动后由 next-themes 维护根节点与跨标签同步。切换时临时关闭 CSS 过渡，使文字、背景和弹层同时换色。参见 [Tailwind Dark Mode](https://tailwindcss.com/docs/dark-mode)、[next-themes](https://github.com/pacocoursey/next-themes#disable-transitions-on-theme-change)。
 - **消费与隔离**。普通页面、Chat Sources 和挂到 body 的 Base UI 浮层直接继承语义 token。需要显式传入明暗值的第三方组件通过 `@repo/design-system/hooks/use-resolved-theme` 只读订阅文档根节点；React Flow 接收 `colorMode`，CodeMirror 原地重配外观并保留选区和历史。MCP App 通过 AI SDK 的 `hostContext.theme` 接收实际外观。媒体内容、打印样式和独立 HTML 预览按各自渲染边界处理。参见 [Base UI 样式](https://base-ui.com/react/handbook/styling)、[React Flow 主题](https://reactflow.dev/learn/customization/theming) 与 [CodeMirror 样式](https://codemirror.net/examples/styling/)。
 
 ### Token 规则
@@ -217,8 +215,6 @@ Vercel 的 Title Case、英文文案使用 `&` 等品牌规则不直接套用到
 
 ## Interaction 与 accessibility
 
-以下规则直接采用 Vercel Web Interface Guidelines 的方向，并按本仓库组件体系落地。
-
 ### Keyboard 与 focus
 
 - 所有功能必须可仅用键盘完成，焦点顺序与视觉阅读顺序一致。
@@ -275,7 +271,7 @@ Vercel 的 Title Case、英文文案使用 `&` 等品牌规则不直接套用到
 
 ## AI-native interfaces
 
-AI 界面不是普通聊天气泡加一个 loading spinner。优先使用 Vercel AI SDK 的 message/stream/tool/artifact 语义和本仓库 `@repo/ai-elements` 组件，不创建平行的消息协议或视觉体系。
+AI 界面使用 AI SDK 的 message、stream、tool、artifact 语义和本仓库的 `@repo/ai-elements` 组件。
 
 ### 组件映射
 
@@ -453,13 +449,10 @@ pnpm lint:ui-contracts
 
 本仓库通过官方 shadcn CLI 获取 Base Nova 源码，用 `just ui-add <组件> --diff <文件>` 查看上游变更。基础组件遵循仓库 lint 和格式规范，验收时核对组件结构、默认属性、Tailwind 类名和交互行为。主题 token 由全局样式提供，公共入口组合仓库需要的浮层层级和无障碍行为。升级时同时验证这些入口及其调用方。
 
-- Vercel Web Interface Guidelines：https://vercel.com/design/guidelines
-- Vercel Web Interface Guidelines source：https://github.com/vercel-labs/web-interface-guidelines
 - Tailwind v4 主题与默认色阶：[Theme variables](https://tailwindcss.com/docs/theme)、[Colors](https://tailwindcss.com/docs/colors)
 - shadcn 语义变量与 Base UI 状态样式：[Theming](https://ui.shadcn.com/docs/theming)、[Styling](https://base-ui.com/react/handbook/styling)
-- 排版角色和阅读节奏：[Geist Typography](https://vercel.com/geist/typography)、[Tailwind font-size](https://tailwindcss.com/docs/font-size)、[shadcn Typeset](https://ui.shadcn.com/docs/typeset)
-- Vercel Geist：https://vercel.com/geist
-- Vercel AI Elements：https://ui.shadcn.com/docs/ai-elements
+- 排版角色和阅读节奏：[Tailwind font-size](https://tailwindcss.com/docs/font-size)、[shadcn Typeset](https://ui.shadcn.com/docs/typeset)
+- AI Elements：https://ui.shadcn.com/docs/ai-elements
 - shadcn/ui：https://ui.shadcn.com/docs
 - Base UI：https://base-ui.com/react/overview/quick-start
 - Base UI composition：https://base-ui.com/react/handbook/composition

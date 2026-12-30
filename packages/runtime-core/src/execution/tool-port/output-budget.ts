@@ -1,4 +1,3 @@
-// Adapted to native SDK outputs. Keep provider annotations and non-text parts.
 import type { ToolResultOutput } from "@ai-sdk/provider-utils";
 
 function utf8ByteLength(value: string) {

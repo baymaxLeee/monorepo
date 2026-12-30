@@ -21,11 +21,11 @@ Both UI packages use the official CLI directly: `"ui:add": "shadcn add"`.
 | `@repo/ai-elements` | `just ai-add @ai-elements/message --dry-run` | `pnpm --dir apps/frontend/packages/ai-elements ui:add @ai-elements/message --dry-run` |
 | `@repo/design-system` | `just ui-add button --dry-run` | `pnpm --dir apps/frontend/packages/design-system ui:add button --dry-run` |
 
-Both packages declare the same catalog-pinned shadcn version. Root recipes only set the package directory through `pnpm --dir`; all arguments and behavior come from shadcn. Use `@ai-elements/<name>` for the official Vercel registry and bare names for shadcn Base Nova. Append `--dry-run`, `--diff` or `--view` to preview.
+Both packages declare the same catalog-pinned shadcn version. Root recipes only set the package directory through `pnpm --dir`; all arguments and behavior come from shadcn. Use `@ai-elements/<name>` for the AI Elements registry and bare names for shadcn Base Nova. Append `--dry-run`, `--diff` or `--view` to preview.
 
 Registry sources land in `src/components/ai-elements/`, separate from existing adapted compositions. Expose reviewed components through an explicit `package.json#exports` entry. `components.json` routes UI dependencies to `@repo/design-system/shadcn` and utilities to `@repo/shared`. The preview can include shared primitive and dependency updates: inspect the whole diff before applying, including design-system changes.
 
-The [Vercel registry](https://elements.ai-sdk.dev/docs/setup) supplies the older AI SDK Elements sources. Those may contain Radix-specific hooks or `asChild`; they are not automatically compatible with this repository's Base UI stack. Preview, adapt the owned source to Base UI and the public workspace imports, and run the checks below before exposing it to an app. Preserve modal layers, stream semantics, and existing customized components when updating a composition.
+The [AI Elements registry](https://elements.ai-sdk.dev/docs/setup) supplies the older AI SDK Elements sources. Those may contain Radix-specific hooks or `asChild`; they are not automatically compatible with this repository's Base UI stack. Preview, adapt the owned source to Base UI and the public workspace imports, and run the checks below before exposing it to an app. Preserve modal layers, stream semantics, and existing customized components when updating a composition.
 
 For current implementations, use the [shadcn AI Elements Base patterns](https://ui.shadcn.com/docs/ai-elements): these are documented compositions rather than additional registry packages. Existing registry files do not update themselves when upstream changes.
 

@@ -1,4 +1,3 @@
-// Adapted turn_details.rs to UIMessage steps, independent virtual rows and approvals.
 import { getToolName, isToolUIPart } from "ai/ui";
 
 import type { ChatUIMessage } from "../lib/chat-message";

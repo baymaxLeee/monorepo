@@ -2,7 +2,7 @@
 
 Status: current implemented contract.
 
-The chat SSE stream is a **cross-stack wire contract**, exactly like `openapi/` and `proto/` — so it lives here. It is the Vercel AI SDK **UI Message Stream** carried over SSE from Runtime through the Chat BFF to `apps/frontend/packages/ai-elements` (consumer, via `useChat`). Chat authorizes the product conversation and maps it to a Runtime Session; it does not become a second stream or execution owner.
+The chat SSE stream is a **cross-stack wire contract**, exactly like `openapi/` and `proto/` — so it lives here. It is the AI SDK **UI Message Stream** carried over SSE from Runtime through the Chat BFF to `apps/frontend/packages/ai-elements` (consumer, via `useChat`). Chat authorizes the product conversation and maps it to a Runtime Session; it does not become a second stream or execution owner.
 
 The golden rule for this contract: **reuse official AI SDK parts first. Only invent a `data-*` part for data the official protocol has no part for.** A custom part that duplicates an official one is a bug (see the file-token precedent below), not a feature.
 

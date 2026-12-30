@@ -1,4 +1,3 @@
-// Template ToolGroup, ToolCallItem and ToolPayload with the SDK's native states.
 import { DisclosureChevron } from "@repo/design-system";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@repo/design-system/shadcn/collapsible";
 import { cn } from "@repo/shared";
