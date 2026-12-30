@@ -63,6 +63,7 @@ test("local startup waits, sets up Workflow and migrates once without dropping d
         cwd,
         encoding: "utf8",
         env: {
+          HOME: cwd,
           PATH: cwd + ":" + process.env.PATH,
           LOG: log,
           RESET_DEMO_DATA: "true",

@@ -1,16 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import {
-  copyFileSync,
-  cpSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -88,35 +78,29 @@ test("pre-commit CLI defaults to staged checks and forwards explicit all-files",
 
 function typescriptFixture(t) {
   const f = fixture(t);
-  mkdirSync(join(f.root, "node_modules/.bin"), { recursive: true });
-  for (const name of ["oxfmt", "oxlint"]) {
+  mkdirSync(join(f.root, "node_modules"));
+  for (const name of [".bin", "oxfmt", "oxlint", "oxlint-tsgolint"]) {
     symlinkSync(join(source, "node_modules", name), join(f.root, "node_modules", name), "dir");
-    symlinkSync(realpathSync(join(source, "node_modules/.bin", name)), join(f.root, "node_modules/.bin", name));
   }
-  for (const path of [
-    "package.json",
-    "pnpm-lock.yaml",
-    "pnpm-workspace.yaml",
-    ".pnpmfile.mjs",
-    "oxlint.config.ts",
-    "oxfmt.config.ts",
-  ]) {
+  for (const path of ["oxlint.config.ts", "oxfmt.config.ts"]) {
     copyFileSync(join(source, path), join(f.root, path));
   }
-  cpSync(join(source, "patches"), join(f.root, "patches"), { recursive: true });
+  const { packageManager, scripts, type } = JSON.parse(readFileSync(join(source, "package.json"), "utf8"));
+  writeFileSync(join(f.root, "package.json"), JSON.stringify({ type, scripts, packageManager }, null, 2) + "\n");
+  writeFileSync(join(f.root, "pnpm-workspace.yaml"), "packages: []\n");
   for (const path of ["apps/frontend/apps/example/src", "packages", "scripts"]) {
     mkdirSync(join(f.root, path), { recursive: true });
   }
-  // Mirror a workspace consumer so pnpm can resolve the same patched SDK.
-  writeFileSync(
-    join(f.root, "apps/frontend/apps/example/package.json"),
-    JSON.stringify({
-      name: "example",
-      dependencies: { "@ai-sdk/mcp": "catalog:" },
-    }) + "\n",
-  );
   return f;
 }
+
+test("shared TS gate accepts a clean project with the installed tools under CI", (t) => {
+  const f = typescriptFixture(t);
+  writeFileSync(join(f.root, "scripts/example.mts"), "export const value = 1;\n");
+  const result = spawnSync("just", ["lint-ts"], { cwd: f.root, encoding: "utf8", env: { ...process.env, CI: "true" } });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.doesNotMatch(result.stdout + result.stderr, /ERR_PNPM_/);
+});
 
 test("shared TS lint rejects the same defect in frontend, Node and repository scripts", (t) => {
   const f = typescriptFixture(t);
