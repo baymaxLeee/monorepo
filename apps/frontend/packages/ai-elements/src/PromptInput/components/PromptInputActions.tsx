@@ -55,18 +55,18 @@ export function PromptInputActions({
         <Button
           type={stopsRun ? "button" : "submit"}
           size="icon-xs"
-          className={`cursor-pointer rounded-full ${composerControlClassName}`}
+          className={`size-7 cursor-pointer rounded-full bg-foreground text-background shadow-none hover:bg-foreground/90 disabled:cursor-not-allowed disabled:opacity-30 ${composerControlClassName}`}
           disabled={loading && !submitWhileLoading ? !onStop : sendDisabled}
           aria-label={stopsRun ? "停止生成" : (progress ?? (loading ? "补充当前任务" : "发送消息"))}
           onClick={stopsRun ? onStop : undefined}
         >
           {submitLabel ??
             (stopsRun ? (
-              <Square className="size-3" />
+              <Square className="size-2.5 fill-current" />
             ) : progress ? (
               <Loader2 className="size-3 motion-safe:animate-spin" />
             ) : (
-              <ArrowUp className="size-3" />
+              <ArrowUp className="size-3.5" />
             ))}
         </Button>
       </div>

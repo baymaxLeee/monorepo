@@ -1,7 +1,7 @@
-import { Reasoning, ReasoningAttachmentContent, ReasoningTrigger, type SourceItem } from "@repo/ai-elements";
-import { ReasoningContent } from "@repo/ai-elements/reasoning-content";
-import { Badge, Spinner } from "@repo/design-system";
-import { isFileUIPart, isReasoningFileUIPart, isToolUIPart } from "ai";
+import type { SourceItem } from "@repo/ai-elements";
+import { Badge, Skeleton } from "@repo/design-system";
+import { TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger } from "@repo/design-system/shadcn/trace";
+import { isFileUIPart, isReasoningFileUIPart, isToolUIPart } from "ai/ui";
 import { SparklesIcon } from "lucide-react";
 import { lazy, memo, Suspense, useCallback } from "react";
 
@@ -28,6 +28,7 @@ export function openMessageImage(conversationId: string, images: MessageImage[],
 }
 
 type ChatMessagePartProps = MessageFileHost & {
+  nested?: boolean;
   part: ChatUIMessage["parts"][number];
   sources: SourceItem[];
   files: MessageFiles;
@@ -47,6 +48,7 @@ type ChatMessagePartProps = MessageFileHost & {
 
 export const ChatMessagePart = memo(function ChatMessagePart({
   part,
+  nested,
   sources,
   files,
   partIndex,
@@ -71,19 +73,6 @@ export const ChatMessagePart = memo(function ChatMessagePart({
     [conversationId, imageRefs],
   );
 
-  if (part.type === "reasoning") {
-    const isReasoningStreaming = streaming && part.state === "streaming";
-    if (!isReasoningStreaming && !part.text.trim()) {
-      return null;
-    }
-    return (
-      <Reasoning isStreaming={isReasoningStreaming}>
-        <ReasoningTrigger />
-        <ReasoningContent>{part.text}</ReasoningContent>
-      </Reasoning>
-    );
-  }
-
   if (part.type === "text") {
     if (variant === "user") {
       return <span className="whitespace-pre-wrap break-words">{part.text}</span>;
@@ -91,7 +80,7 @@ export const ChatMessagePart = memo(function ChatMessagePart({
     return (
       <ChatCitedResponse
         text={part.text}
-        streaming={streaming}
+        streaming={streaming && part.state === "streaming"}
         sources={sources}
         files={files}
         onOpenImage={onOpenImage}
@@ -159,13 +148,12 @@ export const ChatMessagePart = memo(function ChatMessagePart({
         workspaceRoot={workspaceRoot}
       />
     );
-    return isReasoningFileUIPart(part) ? (
-      <Reasoning defaultOpen={false}>
-        <ReasoningTrigger>推理附件</ReasoningTrigger>
-        <ReasoningAttachmentContent>{file}</ReasoningAttachmentContent>
-      </Reasoning>
-    ) : (
-      file
+    if (!isReasoningFileUIPart(part)) return file;
+    return (
+      <TraceCollapsible>
+        <TraceCollapsibleTrigger className="min-h-6 text-sm pointer-coarse:min-h-11">推理附件</TraceCollapsibleTrigger>
+        <TraceCollapsibleContent>{file}</TraceCollapsibleContent>
+      </TraceCollapsible>
     );
   }
 
@@ -173,13 +161,13 @@ export const ChatMessagePart = memo(function ChatMessagePart({
     return (
       <Suspense
         fallback={
-          <span role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Spinner />
-            加载工具…
-          </span>
+          <div aria-hidden="true" className={nested ? "ml-2 border-l border-border/80 py-2 pl-4" : "py-1.5"}>
+            <Skeleton className="h-4 w-36 max-w-full" />
+          </div>
         }
       >
         <ToolPartView
+          nested={nested}
           fileHost={{ onOpenFile, onOpenWorkspaceFile, resolveWorkspaceImage, workspaceRoot }}
           conversationId={conversationId}
           delegatedParentSessionId={delegatedParentSessionId}
@@ -202,6 +190,7 @@ function sameMessagePartProps(previous: ChatMessagePartProps, next: ChatMessageP
     shallowEqualSnapshot(previous.part, next.part) &&
     shallowEqualSnapshotList(previous.sources, next.sources) &&
     (next.part.type !== "text" || shallowEqualSnapshotList(previous.files.items, next.files.items)) &&
+    previous.nested === next.nested &&
     previous.partIndex === next.partIndex &&
     previous.conversationId === next.conversationId &&
     previous.delegatedParentSessionId === next.delegatedParentSessionId &&

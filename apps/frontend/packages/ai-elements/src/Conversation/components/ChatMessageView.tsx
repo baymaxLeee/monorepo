@@ -3,19 +3,14 @@ import {
   MessageAction,
   MessageActions,
   MessageBranch,
-  MessageBranchNext,
-  MessageBranchPage,
-  MessageBranchPrevious,
-  MessageBranchSelector,
   MessageContent,
   MessageToolbar,
   type SourceItem,
 } from "@repo/ai-elements";
 import { Button, Spinner } from "@repo/design-system";
 import { Textarea } from "@repo/design-system/shadcn/textarea";
-import { TraceCollapsible, TraceCollapsibleTrigger } from "@repo/design-system/shadcn/trace";
 import { cn } from "@repo/shared";
-import { isFileUIPart, isReasoningFileUIPart, isToolUIPart } from "ai";
+import { isFileUIPart, isReasoningFileUIPart, isToolUIPart } from "ai/ui";
 import {
   CheckIcon,
   CopyIcon,
@@ -38,7 +33,10 @@ import { ChatCheckpoint } from "./ChatCheckpoint";
 import { Sources } from "./ChatCitedResponse";
 import { RemainingFiles, type MessageFileHost } from "./ChatFileLink";
 import { ChatMessagePart, openMessageImage, type MessageImage } from "./ChatMessagePart";
-import { turnParts } from "./turn-parts";
+import { messageBlocks, useExpandedBlocks } from "./message-blocks";
+import type { DisplayBlock } from "./tool-groups";
+import { formatTurnDuration, ToolGroup } from "./ToolGroup";
+import { messageRows, partRowKey } from "./transcript-rows";
 
 const StableSources = memo(
   function StableSources({
@@ -58,11 +56,7 @@ const StableSources = memo(
 
 export interface ChatMessageViewProps extends MessageFileHost {
   message: ChatUIMessage;
-  partIndex?: number;
-  expanded?: boolean;
-  onToggleTurn?: (id: string) => void;
-  showHeader?: boolean;
-  showFooter?: boolean;
+  readOnly?: boolean;
   failureInComposer?: boolean;
   rating?: MessageRating;
   onFeedback?: (id: string, rating: MessageRating | null) => Promise<void>;
@@ -81,11 +75,53 @@ export interface ChatMessageViewProps extends MessageFileHost {
   busy: boolean;
 }
 
-export const ChatMessageView = memo(function ChatMessageView({
+export function ThinkingStatus() {
+  return (
+    <div role="status" className="w-fit text-sm leading-6 text-muted-foreground shimmer motion-reduce:shimmer-none">
+      正在思考
+    </div>
+  );
+}
+
+// Embedded conversations lay out the same rows without a second virtualizer.
+export const ChatMessageView = memo(function ChatMessageView(props: ChatMessageViewProps) {
+  const { opened, toggle } = useExpandedBlocks(props.conversationId);
+  const rows = messageRows(props.message, undefined, props.streaming, opened);
+  return (
+    <div className="min-w-0">
+      {rows.map((row) =>
+        row.pending ? (
+          <ThinkingStatus key={row.key} />
+        ) : (
+          <ChatMessageRow
+            key={row.key}
+            {...props}
+            block={row.block}
+            insideGroup={row.insideGroup}
+            showHeader={row.showHeader}
+            showFooter={row.showFooter}
+            onToggleBlock={toggle}
+          />
+        ),
+      )}
+    </div>
+  );
+});
+
+export interface ChatMessageRowProps extends ChatMessageViewProps {
+  block?: DisplayBlock;
+  insideGroup?: boolean;
+  showHeader?: boolean;
+  showFooter?: boolean;
+  onToggleBlock: (id: string, open: boolean) => void;
+}
+
+export const ChatMessageRow = memo(function ChatMessageRow({
   message,
-  partIndex,
-  expanded,
-  onToggleTurn,
+  block,
+  insideGroup,
+  readOnly,
+  onToggleBlock,
   showHeader = true,
   showFooter = true,
   failureInComposer,
@@ -108,7 +144,7 @@ export const ChatMessageView = memo(function ChatMessageView({
   onRegenerate,
   interactionController,
   busy,
-}: ChatMessageViewProps) {
+}: ChatMessageRowProps) {
   const isUser = message.role === "user";
   const notice = message.metadata?.notice;
   const variant = isUser ? "user" : "assistant";
@@ -140,14 +176,19 @@ export const ChatMessageView = memo(function ChatMessageView({
   const project = useMemo(() => createStableMessageViewProjection(), []);
   const projection = project(message);
   const { imageRefs, sources, files } = projection;
-  const { visible, summary, answer, settled } = turnParts(message);
-  const [openTurn, setOpenTurn] = useState<string>();
-  const open = expanded ?? openTurn === message.id;
-  const collapsed = summary && !open && (showHeader || onToggleTurn !== undefined);
-  const visibleParts = collapsed ? summary : visible;
+  const { visible, settled, nested } = messageBlocks(message);
+  const durationMs = message.metadata?.durationMs;
+  const duration =
+    showHeader &&
+    message.role === "assistant" &&
+    durationMs !== undefined &&
+    Number.isSafeInteger(durationMs) &&
+    durationMs >= 0
+      ? "用时 " + formatTurnDuration(durationMs)
+      : undefined;
   const text =
-    showFooter && !streaming
-      ? answer
+    showFooter && !readOnly && !streaming
+      ? message.parts
           .filter((part) => part.type === "text")
           .map((part) => part.text)
           .join("\n")
@@ -161,79 +202,77 @@ export const ChatMessageView = memo(function ChatMessageView({
   );
 
   return (
-    <AiMessage from={message.role} className={cn(!isUser && "max-w-full items-stretch")}>
+    <AiMessage
+      from={message.role}
+      className={cn(!isUser && "max-w-full items-stretch", !showFooter && !insideGroup && "pb-3")}
+    >
       <div
         data-slot="message-turn-content"
         className={cn(
           "flex min-w-0 flex-col",
-          isUser && !editing ? "ml-auto w-fit max-w-[80%] items-end" : "w-full items-stretch",
+          isUser && !editing ? "ml-auto w-fit max-w-[85%] items-end" : "w-full items-stretch",
         )}
       >
         {(!editing || message.parts.some((part) => part.type !== "text")) && (
           <MessageContent
             className={cn(
-              isUser ? "block leading-6 pointer-coarse:text-base pointer-coarse:leading-6" : "w-full space-y-3",
+              isUser
+                ? "block leading-6 pointer-coarse:text-base pointer-coarse:leading-6"
+                : "w-full gap-3 text-sm leading-6",
             )}
           >
-            {showHeader &&
-              message.role === "assistant" &&
-              (summary ? (
-                <TraceCollapsible
-                  open={open}
-                  onOpenChange={(next) => {
-                    if (onToggleTurn) onToggleTurn(message.id);
-                    else setOpenTurn(next ? message.id : undefined);
-                  }}
-                >
-                  <TraceCollapsibleTrigger className="type-label min-h-6 gap-2 pointer-coarse:min-h-11">
-                    执行过程
-                    <TurnDuration durationMs={message.metadata?.durationMs} />
-                  </TraceCollapsibleTrigger>
-                </TraceCollapsible>
-              ) : (
-                <TurnDuration durationMs={message.metadata?.durationMs} />
-              ))}
+            {duration && typeof block !== "object" && (
+              <span className="type-label block text-muted-foreground tabular-nums">{duration}</span>
+            )}
             {isUser && delegatedParentSessionId && <span className="sr-only">主 Agent</span>}
-            {(partIndex === undefined ? visibleParts : [visibleParts[partIndex]]).map((part, offset) => {
-              const index = partIndex ?? offset;
-              return (
-                part && (
-                  <ChatMessagePart
-                    key={partKey(message.id, part, index)}
-                    part={part}
-                    sources={sources}
-                    files={files}
-                    partIndex={index}
-                    conversationId={conversationId}
-                    delegatedParentSessionId={delegatedParentSessionId}
-                    streaming={streaming}
-                    variant={variant}
-                    onOpenArtifact={onOpenArtifact}
-                    onOpenFile={onOpenFile}
-                    onOpenWorkspaceFile={onOpenWorkspaceFile}
-                    resolveWorkspaceImage={resolveWorkspaceImage}
-                    workspaceRoot={workspaceRoot}
-                    resolveSourceHref={resolveSourceHref}
-                    resolveSourceAction={resolveSourceAction}
-                    imageRefs={imageRefs}
-                    interactionBindings={
-                      isToolUIPart(part) ? interactionController?.bindingsFor(message.id, part.toolCallId) : undefined
-                    }
-                    interactionResponseState={
-                      isToolUIPart(part)
-                        ? interactionController?.responseStateFor(message.id, part.toolCallId)
-                        : undefined
-                    }
-                    interactionController={interactionController}
-                  />
-                )
-              );
-            })}
-            {/* The final row owns the remaining files, including a file-only turn.
-                Expanded child transcripts have no toolbar or virtual rows. */}
-            {settled && !streaming && files.items.length > 0 && (showFooter || partIndex === undefined) && (
+            {typeof block === "object" ? (
+              <ToolGroup
+                group={block}
+                duration={duration}
+                startedAt={showHeader && block.kind === "turn" && streaming ? message.metadata?.startedAt : undefined}
+                toggle={onToggleBlock}
+              />
+            ) : (
+              (block === undefined ? Array.from(visible.keys()) : [block]).map((index) => {
+                const part = visible[index];
+                return (
+                  part && (
+                    <ChatMessagePart
+                      key={partRowKey(message, index)}
+                      nested={nested.has(index)}
+                      part={part}
+                      sources={sources}
+                      files={files}
+                      partIndex={index}
+                      conversationId={conversationId}
+                      delegatedParentSessionId={delegatedParentSessionId}
+                      streaming={streaming}
+                      variant={variant}
+                      onOpenArtifact={onOpenArtifact}
+                      onOpenFile={onOpenFile}
+                      onOpenWorkspaceFile={onOpenWorkspaceFile}
+                      resolveWorkspaceImage={resolveWorkspaceImage}
+                      workspaceRoot={workspaceRoot}
+                      resolveSourceHref={resolveSourceHref}
+                      resolveSourceAction={resolveSourceAction}
+                      imageRefs={imageRefs}
+                      interactionBindings={
+                        isToolUIPart(part) ? interactionController?.bindingsFor(message.id, part.toolCallId) : undefined
+                      }
+                      interactionResponseState={
+                        isToolUIPart(part)
+                          ? interactionController?.responseStateFor(message.id, part.toolCallId)
+                          : undefined
+                      }
+                      interactionController={interactionController}
+                    />
+                  )
+                );
+              })
+            )}
+            {showFooter && settled && !streaming && files.items.length > 0 && (
               <RemainingFiles
-                parts={answer}
+                parts={message.parts}
                 actions={{
                   files,
                   workspaceRoot,
@@ -331,6 +370,7 @@ export const ChatMessageView = memo(function ChatMessageView({
           </form>
         ) : null}
         {showFooter &&
+        !readOnly &&
         !editing &&
         !streaming &&
         (copyText ||
@@ -463,10 +503,10 @@ export const ChatMessageView = memo(function ChatMessageView({
 // Virtualized middle rows render a single part. A tail delta also clones the
 // earlier parts, but only citations, file references, the gallery and the heading
 // can change their presentation independently of that part.
-function sameMessageViewProps(previous: ChatMessageViewProps, next: ChatMessageViewProps) {
+function sameMessageViewProps(previous: ChatMessageRowProps, next: ChatMessageRowProps) {
   if (previous.message === next.message) return shallowEqualSnapshot(previous, next);
-  const index = next.partIndex;
-  if (index === undefined || next.showFooter !== false) return false;
+  const index = next.block;
+  if (typeof index !== "number" || next.showFooter !== false) return false;
   const { message: before, ...previousProps } = previous;
   const { message: after, ...nextProps } = next;
   if (
@@ -479,9 +519,9 @@ function sameMessageViewProps(previous: ChatMessageViewProps, next: ChatMessageV
     return false;
   const a = messageViewProjection(before);
   const b = messageViewProjection(after);
-  const left = turnParts(before);
-  const right = turnParts(after);
-  if (Boolean(left.summary) !== Boolean(right.summary)) return false;
+  const left = messageBlocks(before);
+  const right = messageBlocks(after);
+  if (left.nested.has(index) !== right.nested.has(index)) return false;
   const previousPart = left.visible[index];
   const nextPart = right.visible[index];
   return Boolean(
@@ -552,22 +592,6 @@ function messageViewProjection(message: ChatUIMessage): MessageViewProjection {
   return projection;
 }
 
-function TurnDuration({ durationMs }: { durationMs?: number }) {
-  if (durationMs === undefined || !Number.isSafeInteger(durationMs) || durationMs < 0) return null;
-  return (
-    <span className="type-label block text-muted-foreground tabular-nums">用时 {formatTurnDuration(durationMs)}</span>
-  );
-}
-
-function formatTurnDuration(durationMs: number): string {
-  const seconds = Math.floor(durationMs / 1000);
-  if (seconds === 0) return "不到 1 秒";
-  if (seconds < 60) return `${seconds} 秒`;
-  const minutes = Math.floor(seconds / 60);
-  const remainder = seconds % 60;
-  return remainder === 0 ? `${minutes} 分钟` : `${minutes} 分 ${remainder} 秒`;
-}
-
 function editedMessageParts(parts: ChatUIMessage["parts"], text: string): ChatUIMessage["parts"] {
   let replaced = false;
   const next: ChatUIMessage["parts"] = [];
@@ -599,7 +623,7 @@ function BranchSelector({
   );
   return (
     <MessageBranch
-      className="w-fit shrink-0"
+      disabled={busy}
       currentBranch={selectedIndex}
       totalBranches={branch.candidates.length}
       onBranchChange={(index) => {
@@ -607,13 +631,7 @@ function BranchSelector({
         if (!candidate || candidate.message_id === branch.selected_message_id) return;
         void onSelect(candidate.leaf_message_id);
       }}
-    >
-      <MessageBranchSelector aria-label="消息候选">
-        <MessageBranchPrevious disabled={busy} />
-        <MessageBranchPage />
-        <MessageBranchNext disabled={busy} />
-      </MessageBranchSelector>
-    </MessageBranch>
+    />
   );
 }
 
@@ -646,14 +664,4 @@ async function copyMessageText(text: string) {
       for (const range of ranges) selection.addRange(range);
     }
   }
-}
-
-function partKey(messageId: string, part: ChatUIMessage["parts"][number], index: number) {
-  if (isToolUIPart(part)) {
-    return `${messageId}-${part.toolCallId}`;
-  }
-  if (part.type === "reasoning" && part.id) {
-    return `${messageId}-${part.id}`;
-  }
-  return `${messageId}-${part.type}-${index}`;
 }

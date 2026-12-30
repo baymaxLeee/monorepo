@@ -112,7 +112,7 @@ Turn 受理事务同时写入 Delivery、Turn、首次 physical attempt 和去�
 
 工作区由同一会话树的成员共享。Cloud 宿主等最后一个成员退出后才冻结工作区。代际和接管规则见[会话生命周期](session-runtime.md)。
 
-子任务设置 `fork_turns=all` 时，首次 Delivery 从 `child.opened` 之前的父会话 journal 前缀导入历史。导入消息以唯一的 `id` 和结构化 `parts` 保存。延迟调度和崩溃恢复使用同一个位置。[首次真正启动的子 Turn](../../packages/runtime-core/src/execution/session/owner-boot.ts) 消费这份前缀。若初次委派在启动前被拒绝或中断，后续追问仍使用原冻结前缀，不重放失败的委派正文。[历史导入](../../packages/runtime-core/src/hosts/runtime/history.ts)和界面读取同一份[有序日志投影](../../packages/runtime-core/src/hosts/runtime/transcript.ts)。导入按模型步保留已结算的工具回执和用户中途补充的输入。子任务前缀跳过未结算调用、展示数据和父会话私有附件绑定。分支和子任务都不会从 UI 卡片重新推导模型回执，也不会把历史调用登记为可执行工作。
+子任务设置 `fork_turns=all` 时，首次 Delivery 从 `child.opened` 之前的父会话 journal 前缀导入历史。导入消息以唯一的 `id` 和结构化 `parts` 保存。延迟调度和崩溃恢复使用同一个位置。[首次真正启动的子 Turn](../../packages/runtime-core/src/execution/session/owner-boot.ts) 消费这份前缀。首次委派在启动前被拒绝或中断时关闭该任务，不导入前缀。[历史导入](../../packages/runtime-core/src/hosts/runtime/history.ts)和界面读取同一份[有序日志投影](../../packages/runtime-core/src/hosts/runtime/transcript.ts)。导入按模型步保留已结算的工具回执和用户中途补充的输入。子任务前缀跳过未结算调用、展示数据和父会话私有附件绑定。分支和子任务都不会从 UI 卡片重新推导模型回执，也不会把历史调用登记为可执行工作。
 
 `settleOwnedTurn` 在一笔事务中写入 Turn 终态和 physical attempt 终态，并校验当前执行权。投影位置已变化时，完成动作重新读取 journal。活动 physical attempt 从位置 `P` 的一致快照启动有序 stream，先发布该快照，再由共享 `SessionCommitPublisher` 从 `P` 起读取 journal；每条 line 按自身位置折叠出唯一 post-commit view 后发布，不能依赖写入该 line 的 `RuntimeSession` 对象通知。`publishedState` 在每次决策前等待 publisher 覆盖其读取的 journal 前缀，等待 Interaction 的唤醒发生在同一 line 发布之后；正常结束也要先发布最终前缀再写 `finish`。PostgreSQL `LISTEN/NOTIFY` 与 Desktop `EventTarget` 只是低延迟唤醒提示，按位置补读和有界重查负责丢失最后一条提示后的恢复。旧 attempt 释放 publisher 后不得发布 replacement attempt 的 line。stream/telemetry 发布失败不能把已经 durable 的 append 重新报告为失败。
 
@@ -201,6 +201,8 @@ canonical journal 与 bounded model projection 分离。每次 ModelRun 从权�
 
 `steer` 投递到当前 Turn 的下一安全 ModelRun boundary；`queue` 排在当前 Turn 后，两者不自动互换。accepted 只表示持久接收，不等于已经进入模型上下文。journal 订阅或 observer 失败是基础设施错误，不能伪造成 `GenerationSteered` 或生成一个空的替代 ModelRun。
 
+[当前轮次查询](../../packages/runtime-core/src/execution/session/turn-state.ts)只读同一份 journal 投影，返回空闲、运行或等待，列出发起人、已消费补充或回答问题的其他参与者、待处理交互和工作任务。发起人再次补充时清空此前的参与者摘要。查询不启动 owner、不续租、不代答。不可变工具目录可与模型准备并行读取。授权和指令绑定仍使用该次采样捕获的设置修订。
+
 delegation 是父 Call 创建的 Session-owned Task actor 与 ChildSession，ChildSession 使用同一 Runtime 状态机、context 和 executor；它不创建可配置 Agent/Bot 产品模型，也不把 actor 生命周期挂在创建它的 Turn 上。ChildSession 默认继承父 Host 已冻结的 workspace、provider、授权策略、plugin/skill snapshot 和执行环境，因而可以独立调研、review、编辑和验证。root/child role 是 shared instruction plan 中由 journal facts 选择的稳定 section，禁止用 research-only allowlist 把 child 降格成第二套 harness。
 
 `ask_user` 不进入 child 模型目录；目录投影和 ModelRun 结果准入都执行该限制。child 需要判断时通过 `send_message` 向 parent 发送普通协作消息，然后完成当前 assignment 并进入 idle；parent 能决定时直接形成答案，需要用户决定时由 root 自己调用 `ask_user`。获得答案后只能用 `followup_task` 在同一 ChildSession 创建新 Turn，不能为等待普通答案挂住旧 child Turn，也不能用 Interaction 或专用回复工具承载它。approval、permission、sign-in、network approval 和 budget 等绑定具体执行 Call 的 blocking Interaction 仍由 source child Session 持有并挂起原 Turn。根会话独立于子卡片挂载持有递归 child stream 订阅，在 composer 上方的统一审批区展示并响应它；响应精确携带 `{sourceSessionId, interactionId}`，以 root Session 校验 tree authorization 后直接在 source Session 结算，不创建 parent mirror。
@@ -215,9 +217,9 @@ delegation 是父 Call 创建的 Session-owned Task actor 与 ChildSession，Chi
 
 每个 Cloud Runtime 宿主和 Desktop manager 各持有一个 [AgentTreeController](../../packages/runtime-core/src/agent/control.ts)。工具调用、启动恢复与周期扫描共享它。同一个 Task 同时最多有一次协调或退避等待，其间到达的新 Delivery 留给下一轮读取。宿主关闭时停止调度，取消退避并等待在途协调退出。瞬时故障保留已有的子会话和调度状态，按有界退避重试。禁止根据一次读取结果删除可能已由另一 owner 启动的 child。跨实例或重启时，journal 提交身份、child Delivery 身份和物理 Turn 准入保证同一委派只创建一个 child、同时只有一个执行者，且只结算一次。明确的[启动拒绝](session-runtime.md#sandbox-边界)也要结算并释放名额。
 
-父任务只接受当前最新委派投递的结果。一次委派完成写入 `task.idled`，失败或取消同时向父 mailbox 投递一条 QueueOnly 通知。成功时 child 通过 `send_message(parent)` 寄回文字报告。若本次委派有已发布文件或已接收的下级文件，包括报告、数据、媒体和截图，[完成投影](../../packages/runtime-core/src/agent/completion.ts)在同一次结算中投递文件更新，删除也沿这条路径传递。父级消费后，引用进入对应回复。文件通知的正文为空，既不复制路径到模型历史，也不触发额外采样。没有文件更新时不发送完成通知。派单方在初始请求写清回传内容和接收方，中间层整合结果并逐级汇报，只有 root 对用户总结。父上下文不复制 child 的完整 transcript。普通消息不会启动空闲 root Turn，也不复用 spawn Call 的输出通道。
+父任务只接受当前最新委派投递的结果。任务空闲与结束事件共用[结果载荷](../../packages/runtime-core/src/protocol/session-events/families/task.ts)。[任务状态选择器](../../packages/runtime-core/src/protocol/session-projection/selectors.ts)在回放与实时执行中都只允许结果为 completed 的空闲任务续派。成功委派写入 `task.idled`。失败或取消写入 `task.ended`，在同一提交向父 mailbox 投递一条 QueueOnly 通知，控制器按父任务终态关闭子会话树。成功时 child 通过 `send_message(parent)` 寄回文字报告。若本次委派有已发布文件或已接收的下级文件，包括报告、数据、媒体和截图，[完成投影](../../packages/runtime-core/src/agent/completion.ts)在同一次结算中投递文件更新，删除也沿这条路径传递。父级消费后，引用进入对应回复。文件通知的正文为空，既不复制路径到模型历史，也不触发额外采样。没有文件更新时不发送完成通知。派单方在初始请求写清回传内容和接收方，中间层整合结果并逐级汇报，只有 root 对用户总结。父上下文不复制 child 的完整 transcript。普通消息不会启动空闲 root Turn，也不复用 spawn Call 的输出通道。
 
-`wait_agent` 观察[本会话的任务完成与收件](session-runtime.md#sandbox-边界)，只返回本会话的 Task 状态。即使 child 静默完成，父级也能通过 `followup_task` 在同一 ChildSession 继续询问，原子写入 `task.resumed + child.sent`。只有显式终止 actor 或 Session tree 终结才写 `task.ended`。
+`wait_agent` 观察[本会话的任务完成与收件](session-runtime.md#sandbox-边界)，只返回本会话的 Task 状态。即使 child 静默完成，父级也能通过 `followup_task` 在同一 ChildSession 继续询问，原子写入 `task.resumed + child.sent`。失败、取消、显式终止或会话树关闭后，任务不可再次派发。
 
 媒体等 durable tool 可以在 host 内提交稳定 Job 并持续等待终态，或显式转为 detached task；不论内部有多少 Workflow step，模型只收到一次 terminal ToolResult。付费或不可逆操作必须有稳定 operation ID 和可查询结果，Workflow retry 不能代替业务幂等。
 

@@ -88,7 +88,11 @@ function validateManifest(manifest: AgentPluginManifest, activation: PluginActiv
     throw new Error("Invalid host endpoint bindings: " + manifest.id);
   }
   for (const server of manifest.mcpServers) {
-    if (!SERVER_NAME_PATTERN.test(server.name) || server.tools.length === 0) {
+    if (
+      !SERVER_NAME_PATTERN.test(server.name) ||
+      server.tools.length === 0 ||
+      (server.skills !== undefined && server.skills !== true)
+    ) {
       throw new Error(`agent plugin ${manifest.id} has an invalid MCP server manifest`);
     }
     for (const url of activation.endpoints ? [server.url, activation.endpoints[server.name]!] : [server.url]) {

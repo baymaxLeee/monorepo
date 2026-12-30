@@ -14,6 +14,7 @@ import {
   isAgentMailboxMessage,
   isTurnFollowUp,
   taskAssignmentTurn,
+  taskStatus,
   turnRequester,
 } from "../protocol/session-projection/selectors.js";
 import type { DeliveryRow, SessionView } from "../protocol/session-projection/tables.js";
@@ -27,16 +28,18 @@ export function stableId(prefix: string, ...parts: string[]): string {
 }
 
 function summary(view: SessionView) {
-  return Object.values(view.tasks).map(
-    (task): AgentTaskSummary => ({
-      taskId: task.taskId,
-      name: task.name,
-      status: task.status === "running" ? "working" : task.status,
-      childSessionId: Object.values(view.childSessions).find(
-        (child) => "taskId" in child.owner && child.owner.taskId === task.taskId,
-      )?.sessionId,
-    }),
-  );
+  return Object.values(view.tasks)
+    .filter((task) => task.kind === "agent")
+    .map(
+      (task): AgentTaskSummary => ({
+        taskId: task.taskId,
+        name: task.name,
+        status: taskStatus(task),
+        childSessionId: Object.values(view.childSessions).find(
+          (child) => "taskId" in child.owner && child.owner.taskId === task.taskId,
+        )?.sessionId,
+      }),
+    );
 }
 
 function inputActivity(source: DeliveryRow["source"], turnId: string) {
@@ -55,10 +58,12 @@ function bindAgentTools<C extends Record<string, unknown>>(
   const taskByTarget = async (target: string) => {
     const projection = await session.load();
     const direct = projection.view.tasks[target];
-    const named = Object.values(projection.view.tasks).filter((candidate) => candidate.name === target);
+    const named = Object.values(projection.view.tasks).filter(
+      (candidate) => candidate.kind === "agent" && candidate.name === target,
+    );
     if (!direct && named.length > 1) throw new Error(`delegated task name ${target} is ambiguous; use a task id`);
     const task = direct ?? named[0];
-    if (!task) throw new Error(`delegated task ${target} does not exist`);
+    if (task?.kind !== "agent") throw new Error(`delegated task ${target} does not exist`);
     return { projection, task };
   };
 
@@ -98,7 +103,7 @@ function bindAgentTools<C extends Record<string, unknown>>(
             }
             return { replayOf: taskId };
           }
-          if (Object.values(view.tasks).some((task) => task.name === input.taskName)) {
+          if (Object.values(view.tasks).some((task) => task.kind === "agent" && task.name === input.taskName)) {
             throw new Error(`delegated task name ${input.taskName} already exists in this Session`);
           }
           return SessionCommands.startTask(view, {
@@ -152,7 +157,7 @@ function bindAgentTools<C extends Record<string, unknown>>(
               if (
                 view.session.status !== "open" ||
                 !task ||
-                task.status === "ended" ||
+                taskStatus(task) === "ended" ||
                 !child ||
                 !("taskId" in child.owner) ||
                 child.owner.taskId !== task.taskId
@@ -181,7 +186,7 @@ function bindAgentTools<C extends Record<string, unknown>>(
         return { taskId: parent.taskId, status: "queued" };
       }
       const { projection, task } = await taskByTarget(input.target);
-      if (task.status === "ended") throw new Error(`delegated task ${task.taskId} already ended`);
+      if (taskStatus(task) === "ended") throw new Error(`delegated task ${task.taskId} already ended`);
       const child = Object.values(projection.view.childSessions).find(
         (candidate) => "taskId" in candidate.owner && candidate.owner.taskId === task.taskId,
       );
@@ -192,7 +197,7 @@ function bindAgentTools<C extends Record<string, unknown>>(
         const expectedTool = input.mode === "queue" ? "send_message" : "followup_task";
         if (call?.capability.name !== expectedTool) throw new Error(`${expectedTool} requires its admitted Call`);
         const currentTask = view.tasks[task.taskId];
-        if (!currentTask || currentTask.status === "ended")
+        if (!currentTask || taskStatus(currentTask) === "ended")
           throw new Error(`delegated task ${task.taskId} already ended`);
         if (input.mode === "queue" && currentTask.status !== "running")
           throw new Error(
@@ -272,8 +277,9 @@ function bindAgentTools<C extends Record<string, unknown>>(
         if (!child) throw new Error(`Delegated Task ${task.taskId} has no child`);
         if (child.deliveries?.some((row) => row.deliveryId === deliveryId)) return { replayOf: deliveryId };
         const current = view.tasks[task.taskId]!;
-        if (current.status !== "running") {
-          status = current.status;
+        const activity = taskStatus(current);
+        if (activity !== "working") {
+          status = activity;
           return { replayOf: task.taskId };
         }
         const call = view.calls[input.callId];
@@ -342,7 +348,7 @@ export async function readAgentWork(
 ): Promise<AgentTaskWork | null> {
   const view = (await session.load()).view;
   const task = view.tasks[taskId];
-  if (!task || task.status !== "running") return null;
+  if (task?.kind !== "agent" || task.status !== "running") return null;
   const child = Object.values(view.childSessions).find(
     (candidate) => "taskId" in candidate.owner && candidate.owner.taskId === taskId,
   );
@@ -673,7 +679,8 @@ export class AgentTreeController<C extends Record<string, unknown> = Record<stri
     const { view } = await child.load();
     const result = assignmentCompletion(view, view.deliveries[latest.childDeliveryId]);
     if (!result) return;
-    await publishAgentCompletion(work, result, parent);
+    const committed = await publishAgentCompletion(work, result, parent);
+    if (committed && result.outcome !== "completed") await finalizeSessionTree(child, this.host, "parent-task-ended");
     this.stopWatching(parentSessionId, taskId);
   }
 

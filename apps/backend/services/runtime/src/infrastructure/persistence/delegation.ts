@@ -5,7 +5,7 @@ import { NotFoundError } from "../../application/errors.js";
 import { isCanvasSession } from "../../application/product.js";
 import { getDb } from "./index.js";
 import { sessionChildSessions, sessionTasks, sessions } from "./schema.js";
-import { findStoredChild, runtimeSession } from "./sessions.js";
+import { findStoredChild, listProviderSettings, runtimeSession } from "./sessions.js";
 
 export function listDelegatedTaskWork(): Promise<Array<{ parentSessionId: string; taskId: string }>> {
   return getDb()
@@ -79,9 +79,19 @@ export async function delegatedTreeStream(rootSessionId: string, requestSignal?:
         const stored = await findStoredChild(child.sessionId);
         const session = stored ?? runtimeSession(child.sessionId);
         let projection = stored ? await stored.load() : null;
-        const publish = () => {
+        const providers = new Map<number, string>();
+        const publish = async () => {
           signal.throwIfAborted();
-          const frame = projectDelegatedTaskStreamFrame(child.sessionId, projection);
+          // Revisions belong to the child. Load once per settings change, including
+          // when a subscription starts before the child store has been created.
+          if (projection && !providers.has(projection.currentSettingsRevision)) {
+            const settings = await listProviderSettings(child.sessionId);
+            signal.throwIfAborted();
+            for (const row of settings) providers.set(Number(row.revision), row.providerId);
+          }
+          const frame = projectDelegatedTaskStreamFrame(child.sessionId, projection, (revision) =>
+            providers.get(revision),
+          );
           controller.enqueue(
             encoder.encode(
               `data: ${JSON.stringify({
@@ -93,15 +103,15 @@ export async function delegatedTreeStream(rootSessionId: string, requestSignal?:
             ),
           );
           if (projection) discover(child.sessionId, projection.view);
-          return frame.status;
+          return projection?.view.session.status;
         };
-        if (publish() === "ended") return;
+        if ((await publish()) === "ended") return;
         let cursor = projection?.position ?? 0;
         for await (const _line of session.streamJournal(cursor, signal)) {
           projection = await session.load();
           if (projection.position <= cursor) continue;
           cursor = projection.position;
-          if (publish() === "ended") break;
+          if ((await publish()) === "ended") break;
         }
       }
 

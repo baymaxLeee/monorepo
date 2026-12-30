@@ -386,6 +386,13 @@ test("accepted request_permissions executes its grant after approval in the resp
   // no planning-time JavaScript state is available here.
   const resumed = new StoredRuntimeSession("session", store);
   const commitCount = store.commits.length;
+  assert.deepEqual(await resumed.getTurnState(), {
+    status: "paused",
+    turnId: "turn",
+    caller: { type: "user", id: "user" },
+    waitingOn: ["approval"],
+  });
+  assert.equal(store.commits.length, commitCount);
   await resumed.respondToInteraction(
     {
       idempotencyKey: "permission-click",
@@ -628,6 +635,12 @@ test("ask_user accepts only raw complete answers and owns the CallResult in resp
         owner: { modelRunId: "model" },
       }),
       fact("interaction.opened", {
+        audience: {
+          principals: [
+            { type: "user", id: "user" },
+            { type: "user", id: "collaborator" },
+          ],
+        },
         interactionId: "question",
         request: { kind: "question", prompt: "Answer the requested questions." },
         subject: { callId: "ask" },
@@ -738,10 +751,17 @@ test("ask_user accepts only raw complete answers and owns the CallResult in resp
       subjectRevision: 1,
       value: { data: { answers: { scope: { answers: ["Shared"] } } } },
     },
-    { principal: { id: "user", type: "user" }, source: { channel: "test" } },
+    { principal: { id: "collaborator", type: "user" }, source: { channel: "test" } },
   );
   await publisher.publishedThrough(answered.projection.position);
   await publisher[Symbol.asyncDispose]();
+  assert.deepEqual(await responseSession.getTurnState(), {
+    status: "paused",
+    turnId: "turn",
+    caller: { type: "user", id: "user" },
+    waitingOn: ["question"],
+    steeredBy: [{ id: "collaborator", type: "user" }],
+  });
 
   assert.deepEqual(
     streamed.find((chunk) => chunk.type === "tool-output-available"),

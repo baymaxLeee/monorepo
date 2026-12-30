@@ -74,6 +74,7 @@ flowchart TB
 3. 候选进程先取得运行目录上的 Darwin 独占锁。失败者退出成功路径，不清理端点，不打开数据库。胜者核验并清理失效套接字。[宿主](../../packages/runtime-local/src/server.ts)在端点私有目录下重建 `runtime/`，用硬链接保留运行中的 Node 可执行文件，避免每次启动都复制并首次执行一个大文件。跨卷或文件系统不允许链接时复制。监督程序、浏览器和 Mac 控制程序及其辅助程序、两个独立打包的 worker 均从宿主安装包复制，全部就绪才监听。更新通过原子替换安装文件完成，不原地改写可执行文件。移除或替换安装目录后，存活的宿主仍能恢复或新建 worker。启动失败和最后一条连接退出时清理运行副本并释放锁。受管文件助手只额外获得自身脚本的读取权限，命令仍不能读写控制目录。
 4. 握手先核对协议版本，再向 IAM 核验身份。版本不符只拒绝新连接，已有连接继续工作。待所有本地连接关闭后，下一端按需启动自己携带的宿主。握手成功后按身份复用分区。worker 在打开 SQLite 和扫描恢复任务前还要取得分区目录锁。App Server 崩溃、旧 worker 正在关闭的窗口内，新进程不能同时取得该分区执行权。
 5. 同分区初始化共享一项进行中的操作。关闭期间的新连接等上一个 worker 释放资源。开发重置入口也要先取得运行目录锁。进程异常退出由操作系统释放锁，端点遗留本身不授予接管权。
+6. [会话管理器](../../packages/runtime-local/src/runtime/session-manager.ts)按会话恢复，读取投影、调度子任务和唤醒都在同一个错误处理范围内。某条日志校验失败时报告该会话的恢复错误，保留原日志，其他会话和项目列表继续可用。[恢复测试](../../packages/runtime-local/test/runtime.test.ts)覆盖同一分区内同时有可读和损坏的会话。
 
 采用 [Node 本地 IPC](https://nodejs.org/api/net.html#ipc-support) 和 [Darwin open 的独占锁语义](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/open.2.html)。部署范围是支持文件锁和 [SQLite WAL](https://www.sqlite.org/wal.html) 的本地文件系统。App Server 不监听 TCP，不支持跨机器共享目录或无锁运行。Desktop 与 CLI 浏览器授权期间临时监听本机回环地址，见[单点登录](single-sign-on.md)。
 

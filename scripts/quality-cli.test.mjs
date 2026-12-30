@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
   copyFileSync,
+  cpSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -102,9 +103,18 @@ function typescriptFixture(t) {
   ]) {
     copyFileSync(join(source, path), join(f.root, path));
   }
+  cpSync(join(source, "patches"), join(f.root, "patches"), { recursive: true });
   for (const path of ["apps/frontend/apps/example/src", "packages", "scripts"]) {
     mkdirSync(join(f.root, path), { recursive: true });
   }
+  // Mirror a workspace consumer so pnpm can resolve the same patched SDK.
+  writeFileSync(
+    join(f.root, "apps/frontend/apps/example/package.json"),
+    JSON.stringify({
+      name: "example",
+      dependencies: { "@ai-sdk/mcp": "catalog:" },
+    }) + "\n",
+  );
   return f;
 }
 

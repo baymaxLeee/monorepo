@@ -17,7 +17,7 @@ const PromptInput = forwardRef<PromptInputRef, PromptInputProps>(function Prompt
       ref={ref}
       fallback={
         <div style={style} className={cn("prompt-input", className)} aria-hidden="true">
-          <div className="min-h-24 w-full rounded-3xl border border-input bg-background" />
+          <div className="min-h-24 w-full rounded-3xl border border-border/70 bg-card shadow-lg shadow-foreground/[0.04] dark:bg-muted/45" />
         </div>
       }
     />

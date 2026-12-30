@@ -3,9 +3,11 @@ import { isDeepStrictEqual } from "node:util";
 import type { Tool } from "ai";
 
 import { canonicalDigest } from "#protocol/canonical.js";
+import { isDispatchableCall } from "#protocol/session-projection/selectors.js";
 import type { CallRow, SessionView } from "#protocol/session-projection/tables.js";
 
 import { freezeToolResultOutput } from "../../execution/ai-sdk-values.js";
+import { boundToolModelOutput } from "../../execution/tool-port/output-budget.js";
 import { toJsonObject } from "../../harness/call-facts.js";
 import type { HostTransitions } from "../../harness/session-machine/host-transitions.js";
 import type { AgentToolManifest, RuntimeToolContext } from "../core/types.js";
@@ -29,7 +31,7 @@ export async function programChildVisible(
 ) {
   if (
     !parent ||
-    parent.status !== "requested" ||
+    !isDispatchableCall(parent) ||
     !manifests.some((m) => m.policy.codeModeCaller && m.name === parent.capability.name) ||
     !manifest ||
     !programEntry(manifest) ||
@@ -93,6 +95,6 @@ export function programCall(
     }
     const output = { ok: true, status: "completed", data: result.data };
     const modelOutput = await definition.toModelOutput!({ toolCallId: callId, input: value, output });
-    return { output, modelOutput: freezeToolResultOutput(modelOutput) };
+    return { output, modelOutput: freezeToolResultOutput(boundToolModelOutput(modelOutput)) };
   };
 }

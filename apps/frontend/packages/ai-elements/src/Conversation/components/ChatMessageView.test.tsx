@@ -10,7 +10,7 @@ import type {
 import { useChatStore } from "../store/useChatStore";
 import { renderConversation as render } from "../test/render";
 import { ChatImagePreview } from "./ChatImagePreview";
-import { ChatMessageView, type ChatMessageViewProps } from "./ChatMessageView";
+import { ChatMessageRow, ChatMessageView, type ChatMessageViewProps } from "./ChatMessageView";
 import { SessionApproval } from "./SessionApproval";
 
 vi.stubGlobal(
@@ -42,6 +42,7 @@ const interactionController: InteractionResponseController = {
   submit: submitInteraction,
 };
 
+const toggle = vi.fn();
 const props: Omit<ChatMessageViewProps, "message"> = {
   conversationId: "conversation",
   streaming: true,
@@ -344,10 +345,10 @@ test("cloud and local user files share the same file tag interaction", async () 
   expect(screen.getByText("阅读理解这个图片的内容")).toBeTruthy();
 });
 
-test("a running tool opens and closes when it completes", async () => {
+test("a running tool stays compact until the reader opens it", async () => {
   const view = render(message(running));
-  expect((await screen.findByRole("button", { name: /fetch\s*执行中/ })).getAttribute("aria-expanded")).toBe("true");
-  expect(screen.getByText(/raw-input/)).toBeTruthy();
+  expect((await screen.findByRole("button", { name: /fetch\s*执行中/ })).getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByText(/raw-input/)).toBeNull();
 
   view.rerender(message({ ...running, state: "output-available", output: { result: "raw-output" } }));
   const trigger = screen.getByRole("button", { name: /fetch\s*已完成/ });
@@ -358,7 +359,7 @@ test("a running tool opens and closes when it completes", async () => {
   expect(screen.getByText(/raw-output/)).toBeTruthy();
 });
 
-test("preliminary terminal output remains open until the tool reaches a final state", async () => {
+test("preliminary terminal output never forces a disclosure open", async () => {
   const preliminary: DynamicToolUIPart = {
     ...running,
     toolName: "bash",
@@ -370,13 +371,13 @@ test("preliminary terminal output remains open until the tool reaches a final st
   };
   const view = render(message(preliminary));
   const trigger = await screen.findByRole("button", { name: /test.*执行中/ });
-  expect(trigger.getAttribute("aria-expanded")).toBe("true");
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
 
   view.rerender(message({ ...preliminary, preliminary: false, output: { output: "done", exit_code: 0 } }));
   expect(trigger.getAttribute("aria-expanded")).toBe("false");
 });
 
-test("each running tool opens from its own lifecycle state", async () => {
+test("a run of tools has one disclosure and retains the individual live inputs", async () => {
   const view = render(
     <ChatMessageView
       {...props}
@@ -387,7 +388,7 @@ test("each running tool opens from its own lifecycle state", async () => {
       }}
     />,
   );
-  expect((await screen.findByRole("button", { name: /fetch\s*执行中/ })).getAttribute("aria-expanded")).toBe("true");
+  expect((await screen.findByRole("button", { name: /fetch\s*执行中/ })).getAttribute("aria-expanded")).toBe("false");
 
   view.rerender(
     <ChatMessageView
@@ -403,23 +404,44 @@ test("each running tool opens from its own lifecycle state", async () => {
     />,
   );
 
+  const group = await screen.findByRole("button", { name: /fetch · 2 次调用.*2 项执行中/ });
+  expect(group.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByText(/older-input/)).toBeNull();
+  fireEvent.click(group);
   const triggers = await screen.findAllByRole("button", { name: /fetch\s*执行中/ });
-  expect(triggers[0]?.getAttribute("aria-expanded")).toBe("true");
-  expect(triggers[1]?.getAttribute("aria-expanded")).toBe("true");
+  expect(triggers[0]?.getAttribute("aria-expanded")).toBe("false");
+  expect(triggers[1]?.getAttribute("aria-expanded")).toBe("false");
+  for (const trigger of triggers) fireEvent.click(trigger);
   expect(screen.getByText(/older-input/)).toBeTruthy();
   expect(screen.getByText(/newer-input/)).toBeTruthy();
 });
 
-test("completion closes a tool even after a user opened it", async () => {
+test("a reader can inspect the same open disclosure through completion", async () => {
   const view = render(message(running));
   const runningTrigger = await screen.findByRole("button", { name: /fetch\s*执行中/ });
   fireEvent.click(runningTrigger);
-  fireEvent.click(runningTrigger);
   view.rerender(message({ ...running, state: "output-available", output: "raw-output" }));
   const completedTrigger = screen.getByRole("button", { name: /fetch\s*已完成/ });
-  expect(completedTrigger.getAttribute("aria-expanded")).toBe("false");
-  fireEvent.click(completedTrigger);
+  expect(completedTrigger).toBe(runningTrigger);
+  expect(completedTrigger.getAttribute("aria-expanded")).toBe("true");
   expect(screen.getByText("raw-output")).toBeTruthy();
+});
+
+test("the source controller alone disables and retires an approval", () => {
+  const view = (state: "idle" | "submitting" | "accepted") => (
+    <SessionApproval
+      binding={bindingFor("message", "tool")}
+      controller={{ ...interactionController, responseStateFor: () => state }}
+      source="主 Agent"
+    />
+  );
+  const { rerender } = render(view("idle"));
+  const approve = screen.getByRole("button", { name: "允许一次" });
+  rerender(view("submitting"));
+  expect(approve.matches(":disabled, [aria-disabled=true]")).toBe(true);
+  expect(screen.getByText("提交中…")).toBeTruthy();
+  rerender(view("accepted"));
+  expect(screen.queryByRole("button", { name: "允许一次" })).toBeNull();
 });
 
 test("required approval submits its exact accept and decline options", async () => {
@@ -542,7 +564,7 @@ test("tool metadata cannot hide a tool call", async () => {
       toolMetadata: { agent: { visibility: "internal" } },
     }),
   );
-  expect(await screen.findByRole("button", { name: /previously_internal\s*执行中/ })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: /previously internal\s*执行中/ })).toBeTruthy();
 });
 
 test("successful todo snapshots leave the transcript while pending approval points to the root", async () => {
@@ -655,8 +677,7 @@ test("cloud upload stays observable alongside the final file link", () => {
       }}
     />,
   );
-  fireEvent.click(screen.getByRole("button", { name: /执行过程/ }));
-  expect(screen.getByRole("button", { name: /upload_artifacts\s*已完成/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /上传文件\s*已完成/ })).toBeTruthy();
   expect(screen.getAllByText("demo.js")).toHaveLength(1);
   fireEvent.click(screen.getByRole("button", { name: "打开文件 demo.js" }));
   expect(props.onOpenFile).toHaveBeenCalledWith(fileId);
@@ -700,8 +721,7 @@ test("generated media stays observable alongside one final file link without a p
     />,
   );
 
-  fireEvent.click(screen.getByRole("button", { name: /执行过程/ }));
-  expect(screen.getByRole("button", { name: /generate_images\s*已完成/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /生成图片\s*已完成/ })).toBeTruthy();
   expect(screen.getAllByText("sunset.png")).toHaveLength(1);
   expect(screen.queryByRole("button", { name: "预览" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "打开文件 sunset.png" }));
@@ -725,7 +745,7 @@ test("artifact metadata never replaces the observable tool shell with a preview 
       },
     }),
   );
-  expect(screen.getByRole("button", { name: /publish_artifact\s*已完成/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /发布文件\s*已完成/ })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "预览" })).toBeNull();
 });
 
@@ -966,7 +986,7 @@ test.each(["workflow", "desktop__sequence"])("shows live progress for %s even wh
   const header = await screen.findByRole("button", { name: /等待控件启用/ });
   expect(screen.getByRole("status").textContent).toContain("第 2 步");
   expect(view.container.textContent).not.toContain("private");
-  fireEvent.click(header);
+  expect(header.getAttribute("aria-expanded")).toBe("false");
   view.rerender(
     message({ ...part, output: { ok: true, status: "running", progress: { progress: 1, message: "正在点击" } } }),
   );
@@ -1012,7 +1032,6 @@ test.each([false, true])(
     expect(screen.getByRole("progressbar")).toBe(bar);
     expect(screen.getByText("正在整理结果")).toBeTruthy();
     expect(screen.queryByText("已完成")).toBeNull();
-    fireEvent.click(trigger);
     view.rerender(snapshot(3, "正在返回资料", 3));
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
     view.rerender(
@@ -1117,9 +1136,10 @@ test("a stable virtual image row opens the current gallery after a later image a
   } as const;
   const second = { ...first, filename: "two.png", url: "data:image/png;base64,Yg==" };
   const row = (images: ChatMessageViewProps["message"]["parts"]) => (
-    <ChatMessageView
+    <ChatMessageRow
       {...props}
-      partIndex={0}
+      onToggleBlock={toggle}
+      block={0}
       showFooter={false}
       message={{ id: "gallery", role: "assistant", parts: images }}
     />
@@ -1346,17 +1366,18 @@ test("an assistant segment renders only its selected tool part", async () => {
     })),
   ];
   render(
-    <ChatMessageView
+    <ChatMessageRow
       {...props}
       message={{ id: "long", role: "assistant", parts }}
-      partIndex={100}
+      onToggleBlock={toggle}
+      block={100}
       showHeader={false}
       showFooter={false}
     />,
   );
-  expect(await screen.findByRole("button", { name: /read_99/ })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: /read 99/ })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "允许一次" })).toBeNull();
-  expect(screen.getAllByRole("button", { name: /read_\d+/ })).toHaveLength(1);
+  expect(screen.getAllByRole("button", { name: /read \d+/ })).toHaveLength(1);
 });
 
 test("a desktop screenshot uses only the shared published link in the reply", () => {
@@ -1400,4 +1421,402 @@ test("a desktop screenshot uses only the shared published link in the reply", ()
     images: [{ workspacePath: file.workspace_path }],
   });
   useChatStore.getState().closeImagePreview();
+});
+
+test("a tool run stops at prose and steering, reveals approvals and summarizes failures", async () => {
+  const read = (id: string): DynamicToolUIPart => ({
+    ...running,
+    toolCallId: id,
+    state: "output-available",
+    output: { ok: true, status: "completed", data: id },
+  });
+  const issue = { code: "INCOMPLETE", message: "缺少一项", retryable: false };
+  const parts: ChatMessageViewProps["message"]["parts"] = [
+    read("a"),
+    { type: "step-start" },
+    read("b"),
+    { type: "text", text: "开始检查" },
+    read("c"),
+    { type: "steering-message", id: "s", parts: [{ type: "text", text: "换个方向" }] },
+    read("d"),
+    { ...running, toolCallId: "error", state: "output-error", errorText: "读取失败" },
+    {
+      ...running,
+      toolCallId: "partial",
+      state: "output-available",
+      output: { ok: false, status: "partial", data: {}, error: issue },
+    },
+    { ...running, toolCallId: "approval", state: "approval-requested", approval: { id: "review" } },
+  ];
+  const view = render(<ChatMessageView {...props} message={{ id: "reply", role: "assistant", parts }} />);
+  expect(screen.getAllByRole("button", { name: /fetch · 2 次调用/ })).toHaveLength(1);
+  expect(screen.getByText("开始检查")).toBeTruthy();
+  expect(screen.getByText("换个方向")).toBeTruthy();
+  expect(await screen.findByText("等待授权")).toBeTruthy();
+  expect(screen.getByText("部分成功")).toBeTruthy();
+  expect(screen.getByText("失败")).toBeTruthy();
+  view.rerender(
+    <ChatMessageView
+      {...props}
+      streaming={false}
+      message={{
+        id: "reply",
+        role: "assistant",
+        metadata: { status: "completed" },
+        parts: [...parts.slice(0, -1), { type: "text", text: "最终答复" }],
+      }}
+    />,
+  );
+  const group = screen.getByRole("button", { name: /fetch · 3 次调用.*失败/ });
+  expect(group.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByText("部分成功")).toBeNull();
+  expect(screen.getByText("换个方向")).toBeTruthy();
+  fireEvent.click(group);
+  expect(screen.getByText("最终答复")).toBeTruthy();
+  expect(screen.getByText("部分成功")).toBeTruthy();
+  expect(screen.getByText("失败")).toBeTruthy();
+});
+
+test("repeated reads share a target summary and keep separate inspectable receipts", async () => {
+  const parts = ["src/main.ts", "src/main.ts", "src/ui.ts"].map((path, index) => ({
+    type: "tool-read_file" as const,
+    toolCallId: "read" + index,
+    state: "output-available" as const,
+    input: { path, offset: index + 1 },
+    output: "receipt " + index,
+  }));
+  render(<ChatMessageView {...props} message={{ id: "read", role: "assistant", parts }} />);
+  const group = screen.getByRole("button", { name: /读取 src\/main.ts、src\/ui.ts · 3 次调用/ });
+  expect(group.textContent?.match(/main.ts/g)).toHaveLength(1);
+  fireEvent.click(group);
+  expect(group.hasAttribute("aria-controls")).toBe(false);
+  const calls = await screen.findAllByRole("button", { name: /读取 src\/main.ts\s*已完成/ });
+  expect(calls).toHaveLength(2);
+  fireEvent.click(calls[1]!);
+  expect(screen.getByText("receipt 1")).toBeTruthy();
+  expect(screen.queryByText("receipt 0")).toBeNull();
+});
+
+test("group and expanded rows use the same action labels when waiting for a child", async () => {
+  render(
+    <ChatMessageView
+      {...props}
+      message={{
+        id: "waiting",
+        role: "assistant",
+        parts: [
+          { type: "tool-read_memory", toolCallId: "read", state: "output-available", input: {}, output: "ok" },
+          {
+            type: "tool-wait_agent",
+            toolCallId: "wait",
+            state: "input-available",
+            input: {},
+            toolMetadata: { agent: { uiKind: "subagent" } },
+          },
+        ],
+      }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /等待子任务 · 2 项操作/ }));
+  expect(await screen.findByText("读取记忆")).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "等待子任务 · 进行中" })).toBeTruthy();
+});
+
+test("the compact summary names the current action and exposes a nonzero process exit", async () => {
+  const renderRun = (complete: boolean) => (
+    <ChatMessageView
+      {...props}
+      message={{
+        id: "live",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-write_file",
+            toolCallId: "write",
+            state: "output-available",
+            input: { path: "result.txt", content: "private body" },
+            output: "saved",
+          },
+          {
+            type: "tool-bash",
+            toolCallId: "verify",
+            input: { command: "pnpm test" },
+            toolMetadata: { agent: { uiKind: "terminal" } },
+            ...(complete
+              ? { state: "output-available" as const, output: { exit_code: 7, output: "full log" } }
+              : { state: "input-available" as const }),
+          },
+        ],
+      }}
+    />
+  );
+  const view = render(renderRun(false));
+  const group = screen.getByRole("button", { name: /运行 pnpm test · 2 项操作.*1 项执行中/ });
+  expect(view.container.textContent).not.toContain("private body");
+  view.rerender(renderRun(true));
+  expect(screen.getByRole("button", { name: /运行 pnpm test.*失败（退出码 7）/ })).toBe(group);
+  expect(group.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(group);
+  expect(await screen.findByRole("button", { name: /写入 result.txt/ })).toBeTruthy();
+  expect(view.container.textContent).not.toContain("full log");
+});
+
+test("tool steps hide reasoning and fold narration, keeping live progress and the final answer visible", async () => {
+  const command = "cd /tmp && python3 - <<'EOF'\nfrom bs4 import BeautifulSoup\nEOF";
+  const run = (id: string, command: string, exit?: number): DynamicToolUIPart => ({
+    type: "dynamic-tool",
+    toolName: "bash",
+    toolCallId: id,
+    input: { command },
+    toolMetadata: { agent: { uiKind: "terminal" } },
+    ...(exit === undefined
+      ? { state: "input-available" as const }
+      : {
+          state: "output-available" as const,
+          output: { exit_code: exit, output: exit ? "module unavailable" : "ok" },
+        }),
+  });
+  function transcript(done: boolean) {
+    const parts: ChatMessageViewProps["message"]["parts"] = [
+      { type: "step-start" },
+      { type: "reasoning", text: "确认数据", state: "done" },
+      { type: "text", text: "开始抓取周榜", state: "done" },
+      run("1", "cd /workspace && curl -fsSL https://example.com -o /tmp/trending.html", 0),
+      { type: "step-start" },
+      { type: "reasoning", text: "解析", state: "done" },
+      { type: "text", text: "页面已拿到", state: "done" },
+      run("2", command, 1),
+      { type: "step-start" },
+      { type: "reasoning", text: "切换解析器", state: "done" },
+      { type: "text", text: "改用标准库解析", state: "done" },
+      run("3", "cd /tmp && python3 - <<'EOF'\nimport re,html\nEOF", done ? 0 : undefined),
+    ];
+    if (done)
+      parts.push(
+        { type: "step-start" },
+        { type: "reasoning", text: "汇总", state: "done" },
+        { type: "text", text: "本周排名如下", state: "done" },
+      );
+    return (
+      <ChatMessageView
+        {...props}
+        streaming={!done}
+        message={{
+          id: "trending",
+          role: "assistant",
+          parts,
+          metadata: done ? { status: "completed", durationMs: 215000 } : { status: "streaming" },
+        }}
+      />
+    );
+  }
+  const view = render(transcript(false));
+  const group = screen.getByRole("button", { name: "处理中" });
+  expect(group.getAttribute("aria-expanded")).toBe("true");
+  expect(await screen.findByRole("button", { name: /访问 example.com/ })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: /Python 脚本.*执行中/ })).toBeTruthy();
+  expect(screen.getByText("开始抓取周榜")).toBeTruthy();
+  expect(screen.queryByText("思考过程")).toBeNull();
+  expect(screen.getByText("改用标准库解析")).toBeTruthy();
+  view.rerender(transcript(true));
+  expect(screen.getByRole("button", { name: /用时 3 分 35 秒.*1 项失败/ })).toBe(group);
+  expect(group.getAttribute("aria-expanded")).toBe("false");
+  expect(view.container.textContent).not.toMatch(/思考过程|改用标准库|cd \/|BeautifulSoup/);
+  const answer = screen.getByText("本周排名如下");
+  fireEvent.click(group);
+  expect(screen.getByText("开始抓取周榜")).toBeTruthy();
+  const failed = await screen.findByRole("button", { name: /Python 脚本.*失败（退出码 1）/ });
+  expect(failed.textContent).not.toContain("BeautifulSoup");
+  fireEvent.click(failed);
+  expect(screen.getByText(/from bs4 import/)).toBeTruthy();
+  expect(screen.getByText("module unavailable")).toBeTruthy();
+  fireEvent.click(group);
+  expect(screen.getByText("本周排名如下")).toBe(answer);
+});
+
+test("an independent answer step and referenced files stay outside an action summary", async () => {
+  const read = (id: string): DynamicToolUIPart => ({
+    ...running,
+    toolCallId: id,
+    state: "output-available",
+    output: "ok",
+  });
+  const parts: ChatMessageViewProps["message"]["parts"] = [
+    { type: "step-start" },
+    { type: "text", text: "第一段进展" },
+    read("1"),
+    { type: "step-start" },
+    { type: "text", text: "独立结论" },
+    { type: "step-start" },
+    { type: "text", text: "已生成 [报告](https://example.com/report)" },
+    read("2"),
+    { type: "step-start" },
+    { type: "text", text: "最终结论" },
+  ];
+  render(<ChatMessageView {...props} streaming={false} message={{ id: "separate", role: "assistant", parts }} />);
+  expect(screen.getByText("独立结论")).toBeTruthy();
+  expect(screen.getByRole("link", { name: /报告/ })).toBeTruthy();
+  expect(screen.getByText("最终结论")).toBeTruthy();
+});
+
+test("browser activity keeps corrections readable, hides implementation details and folds repeated calls", async () => {
+  const done = (id: string, toolName: string, input: unknown = {}): DynamicToolUIPart => ({
+    type: "dynamic-tool",
+    toolName,
+    toolCallId: id,
+    state: "output-available",
+    input,
+    output: { ok: true },
+  });
+  const parts: ChatMessageViewProps["message"]["parts"] = [
+    { type: "step-start" },
+    { type: "reasoning", text: "记录一", state: "done" },
+    { type: "text", text: "我先确认浏览器可用。" },
+    done("a", "tool_search", { query: "browser__open" }),
+    done("b", "browser__open", { url: "https://github.com/trending?since=weekly" }),
+    { type: "step-start" },
+    { type: "reasoning", text: "记录二", state: "done" },
+    { type: "text", text: "浏览器可用，报告里的排名写错了。" },
+    ...Array.from({ length: 12 }, (_, i) => done(String(i), "browser__get_text")),
+  ];
+  const view = render(
+    <ChatMessageView {...props} message={{ id: "web", role: "assistant", metadata: { status: "streaming" }, parts }} />,
+  );
+  expect(screen.getByText("我先确认浏览器可用。")).toBeTruthy();
+  const correction = screen.getByText("浏览器可用，报告里的排名写错了。");
+  expect(correction.closest(".text-muted-foreground")).toBeNull();
+  expect(screen.queryByText("思考过程")).toBeNull();
+  const open = screen.getByRole("button", { name: /打开网页.*github.com/ });
+  const reads = screen.getByRole("button", { name: /读取网页.*12 次调用/ });
+  expect(open.compareDocumentPosition(correction) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(open);
+  expect(await screen.findByRole("button", { name: /查找工具/ })).toBeTruthy();
+  expect(view.container.querySelector("button .font-mono")).toBeNull();
+  expect(view.container.querySelector("button .lucide-check")).toBeNull();
+  expect(reads.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(reads);
+  expect((await screen.findAllByRole("button", { name: /读取网页.*已完成/ })).length).toBeGreaterThanOrEqual(12);
+  expect(view.container.textContent).not.toMatch(/思考|记录一|记录二/);
+});
+
+test("a live action becomes a source summary without losing its disclosure or inventing repeated calls", async () => {
+  const command = "cd /tmp && python3 - <<'PY'\nprint('raw')\nPY";
+  function reply(done: boolean) {
+    const parts: ChatMessageViewProps["message"]["parts"] = [
+      { type: "step-start" },
+      { type: "text", text: "核对周榜。" },
+      {
+        type: "tool-browser__open",
+        toolCallId: "open",
+        input: { url: "https://example.org/trending?token=private" },
+        state: "output-available",
+        output: "ok",
+      },
+      { type: "step-start" },
+      { type: "reasoning", text: "解析记录", state: "done" },
+      {
+        type: "tool-bash",
+        toolCallId: "parse",
+        toolMetadata: { agent: { uiKind: "terminal" } },
+        input: { command },
+        ...(done
+          ? { state: "output-available" as const, output: { exit_code: 0 } }
+          : { state: "input-available" as const }),
+      },
+    ];
+    if (done) parts.push({ type: "step-start" }, { type: "text", text: "这是最终结果。" });
+    return (
+      <ChatMessageView
+        {...props}
+        streaming={!done}
+        message={{
+          role: "assistant",
+          id: "run",
+          metadata: { status: done ? "completed" : "streaming", durationMs: done ? 5800 : undefined },
+          parts,
+        }}
+      />
+    );
+  }
+  const view = render(reply(false));
+  const turn = screen.getByRole("button", { name: "处理中" });
+  const tools = screen.getByRole("button", { name: /运行 Python 脚本 · 2 项操作.*执行中/ });
+  expect(turn.querySelector(".lucide-chevron-down")).toBeTruthy();
+  expect(tools.querySelector(".lucide-chevron-right")).toBeTruthy();
+  expect(view.container.textContent).not.toMatch(/思考|解析记录|private|print\(/);
+  fireEvent.click(tools);
+  expect(tools.querySelector(".lucide-chevron-down")).toBeTruthy();
+  const child = await screen.findByRole("button", { name: /打开网页 example.org.*已完成/ });
+  expect(child.querySelector(".lucide-chevron-right")).toBeTruthy();
+  fireEvent.click(child);
+  expect(child.querySelector(".lucide-chevron-down")).toBeTruthy();
+  fireEvent.click(child);
+  fireEvent.click(turn);
+  expect(turn.querySelector(".lucide-chevron-right")).toBeTruthy();
+  fireEvent.click(turn);
+  view.rerender(reply(true));
+  expect(turn.getAttribute("aria-expanded")).toBe("true");
+  const updated = screen.getByRole("button", { name: /打开网页 example.org · 2 项操作/ });
+  expect(updated.getAttribute("aria-expanded")).toBe("true");
+  expect(view.container.textContent).not.toMatch(/private|print\(|脚本 · 2 次调用/);
+  view.unmount();
+  render(reply(true));
+  expect(screen.getByRole("button", { name: "用时 5 秒" }).getAttribute("aria-expanded")).toBe("false");
+  expect(screen.getByText("这是最终结果。")).toBeTruthy();
+  expect(screen.queryByText("核对周榜。")).toBeNull();
+});
+
+test("terminal calls preserve the SDK title and keep the full command behind disclosure", async () => {
+  const command = "python3 - <<'PY'\nprint('details')\nPY";
+  const action = {
+    type: "tool-bash",
+    toolCallId: "parse",
+    toolMetadata: { agent: { uiKind: "terminal" } },
+    title: "核对周榜顺序",
+    input: { command },
+    state: "output-available",
+    output: { exit_code: 0 },
+  } as const;
+  const message = { id: "named-command", role: "assistant" as const, parts: [action] };
+  const view = render(<ChatMessageView {...props} message={message} />);
+  const trigger = await screen.findByRole("button", { name: /核对周榜顺序/ });
+  expect(view.container.textContent).not.toContain(command);
+  fireEvent.click(trigger);
+  expect(view.container.textContent).toContain(command);
+  view.rerender(
+    <ChatMessageView
+      {...props}
+      message={{ ...message, parts: [action, { ...action, toolCallId: "verify", input: { command: "wc -l weekly" } }] }}
+    />,
+  );
+  expect(screen.getByRole("button", { name: /核对周榜顺序 · 2 条命令/ })).toBeTruthy();
+  expect(view.container.textContent).not.toContain(command);
+});
+
+test("a new approval opens both disclosures even if the user closed the prior request", async () => {
+  const reply = (id: string) => (
+    <ChatMessageView
+      {...props}
+      message={{
+        role: "assistant",
+        id: "requests",
+        metadata: { status: "streaming" },
+        parts: [
+          { type: "step-start" },
+          { type: "text", text: "需要授权。" },
+          { ...running, toolCallId: "previous", state: "output-available", output: "read" },
+          { ...running, state: "approval-requested", approval: { id } },
+        ],
+      }}
+    />
+  );
+  const view = render(reply("1"));
+  expect(await screen.findByText("等待授权")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /等待你处理/ }));
+  fireEvent.click(screen.getByRole("button", { name: "处理中" }));
+  expect(screen.queryByText("等待授权")).toBeNull();
+  view.rerender(reply("2"));
+  expect(await screen.findByText("等待授权")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "处理中" }).getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByRole("button", { name: /等待你处理/ }).getAttribute("aria-expanded")).toBe("true");
 });

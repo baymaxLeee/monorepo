@@ -36,3 +36,4 @@ export {
   SiteHeaderNav,
 } from "@repo/design-system/layout";
 export * from "@repo/design-system/shadcn";
+export { DisclosureChevron } from "./controls/disclosure-chevron";

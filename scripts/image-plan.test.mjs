@@ -177,3 +177,7 @@ test("sandbox browser command matches the shared plugin", () => {
       .includes("exec /usr/local/bin/" + [command, ...args, "--config", "/tmp/config.json"].join(" ")),
   );
 });
+
+test("dependency patches rebuild the same Node images as the frozen workspace lock", () => {
+  assert.deepEqual(imagePlan(["patches/dep.patch"]).build, imagePlan(["pnpm-lock.yaml"]).build);
+});

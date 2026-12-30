@@ -36,7 +36,7 @@
 
 .response :is(h1, h2, h3, h4, h5, h6)[data-streamdown] {
   line-height: var(--leading-snug);
-  margin-block: calc(var(--spacing) * 3) var(--spacing);
+  margin-block: calc(var(--spacing) * 6) calc(var(--spacing) * 2);
   text-wrap: pretty;
 }
 
@@ -52,4 +52,32 @@
 
 .response [data-streamdown="list-item"] {
   padding-block: 0;
+}
+
+.response {
+  line-height: var(--leading-relaxed);
+}
+
+.response [data-streamdown="table-wrapper"] :is(table, thead, tbody, tr, th, td) {
+  background-color: transparent;
+  border-inline: 0;
+}
+
+.response [data-streamdown="table-wrapper"] :is(th, td) {
+  padding-block: calc(var(--spacing) * 2.5);
+  border-block: 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.response [data-streamdown="table-wrapper"] :is(th, td):first-child {
+  padding-inline-start: 0;
+}
+
+.response [data-streamdown="table-wrapper"] :is(th, td):last-child {
+  padding-inline-end: 0;
+}
+
+.response [data-streamdown="table-wrapper"] > div:has(> table) {
+  border: 0;
+  border-radius: 0;
 }

@@ -498,10 +498,10 @@ test(
       assert.equal(Object.keys(child.turns).length, 0);
       assert.equal(child.deliveries.initial.outcome, "failed");
       assert.equal(child.deliveries.late.outcome, "failed");
-      const frame = projectDelegatedTaskStreamFrame(childId, projection);
+      const frame = projectDelegatedTaskStreamFrame(childId, projection, () => assert.fail("no Turn started"));
       assert.equal(frame.status, "failed");
       const { view } = await parent.load();
-      assert.equal(view.tasks.task.status, "idle");
+      assert.equal(view.tasks.task.status, "ended");
       assert.equal(view.tasks.task.error?.code, "DELEGATED_CHILD_START_FAILED");
       assert.equal(view.calls["spawn-call"].outcome, "completed");
       const reports = Object.values(view.deliveries).filter((row) => row.source && "taskId" in row.source);
@@ -1080,7 +1080,7 @@ test("child result settlement idles the durable Task exactly once", async () => 
   assert.equal(view.calls["spawn-call"]?.status, "settled");
 });
 
-test("child failure reports the assignment and leaves the durable Task addressable", async () => {
+test("child failure ends the Task, reports once and rejects follow-up", async () => {
   const session = await fixture();
   const port = testAgentTools(
     { sessionId: "parent", turnId: "turn", attemptEpoch: 1 },
@@ -1105,11 +1105,22 @@ test("child failure reports the assignment and leaves the durable Task addressab
   );
 
   const view = (await session.load()).view;
-  assert.equal(view.tasks[receipt.taskId]?.status, "idle");
+  assert.equal(view.tasks[receipt.taskId]?.status, "ended");
   assert.equal(view.tasks[receipt.taskId]?.outcome, "failed");
   assert.equal(view.calls["spawn-call"]?.status, "settled");
   assert.equal(view.calls["spawn-call"]?.outcome, "completed");
   assert.equal(view.tasks[receipt.taskId]?.error?.code, "CHILD_FAILED");
+  assert.equal(await publishAgentCompletion(work, { outcome: "cancelled" }, session), false);
+  await assert.rejects(
+    port.send({
+      callId: "followup-call",
+      target: receipt.taskId,
+      message: "retry",
+      mode: "follow-up",
+      context: { runId: "turn", sessionId: "parent" },
+    }),
+    /already ended/,
+  );
 });
 
 test("follow-up resumes the same ChildSession after an assignment completed", async () => {
@@ -1510,9 +1521,12 @@ test("interrupt_agent enters the persisted Task Call before invoking child clean
   });
   const projection = await child.load();
   assert.equal(projection.view.session.turnCount, 0);
-  assert.equal(projectDelegatedTaskStreamFrame(child.sessionId, projection).status, "cancelled");
+  assert.equal(
+    projectDelegatedTaskStreamFrame(child.sessionId, projection, () => assert.fail("no Turn started")).status,
+    "cancelled",
+  );
   const { view } = await session.load();
-  assert.equal(view.tasks[receipt.taskId].status, "idle");
+  assert.equal(view.tasks[receipt.taskId].status, "ended");
   assert.equal(view.tasks[receipt.taskId].outcome, "cancelled");
 });
 
@@ -1883,6 +1897,33 @@ test(
       assert.partialDeepStrictEqual(await next(), {
         taskId: "task",
         frame: { childSessionId: childId, cursor: 1, status: "working" },
+      });
+      const startedAt = new Date().toISOString();
+      await child.transition({ at: startedAt, commitId: "sample" }, () =>
+        transition([
+          {
+            type: "delivery.admitted",
+            data: { deliveryId: "assign", principal: { type: "agent", id: rootId }, source: { channel: "delegation" } },
+          },
+          { type: "turn.started", data: { cause: { deliveryId: "assign" }, follows: null, turnId: "child-turn" } },
+          { type: "delivery.consumed", data: { deliveryId: "assign", turnId: "child-turn", parts: [] } },
+          {
+            type: "model.requested",
+            data: { modelRunId: "child-model", owner: { turnId: "child-turn" }, settingsRevision: 1 },
+          },
+          { type: "model.started", data: { attempt: 0, modelId: "model", modelRunId: "child-model" } },
+        ]),
+      );
+      const { frame } = await next();
+      assert.partialDeepStrictEqual(frame.messages.at(-1), {
+        role: "assistant",
+        metadata: {
+          runId: "child-turn",
+          providerId: settings.providerId,
+          model: settings.model,
+          status: "streaming",
+          startedAt,
+        },
       });
       draining.abort();
       assert.equal((await reader.read()).done, true);

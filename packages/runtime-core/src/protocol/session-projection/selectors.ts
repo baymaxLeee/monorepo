@@ -126,6 +126,12 @@ export function isWorking(view: SessionView, taskId: string): boolean {
   return view.session.status !== "ended" && view.tasks[taskId]?.status === "running";
 }
 
+/** Only a successfully completed assignment can receive a follow-up. */
+export function taskStatus(task: TaskRow): "working" | "idle" | "ended" {
+  if (task.status === "running") return "working";
+  return task.status === "idle" && task.outcome === "completed" ? "idle" : "ended";
+}
+
 export function tasks(
   view: SessionView,
   filter: { readonly status?: "working" | "idle" | "ended" } = {},
@@ -134,12 +140,11 @@ export function tasks(
     switch (filter.status) {
       case undefined:
         return true;
-      case "ended":
-        return row.status === "ended";
       case "working":
         return isWorking(view, row.taskId);
       case "idle":
-        return row.status === "idle";
+      case "ended":
+        return taskStatus(row) === filter.status;
     }
   });
 }
@@ -218,11 +223,18 @@ export function isProgramCall(call: CallRow | undefined) {
   return typeof agent === "object" && agent !== null && "codeModeCaller" in agent && agent.codeModeCaller === true;
 }
 
+/** A checkpointed program keeps its issuing Call while the model handles a follow-up. */
+export function isDispatchableCall(call: CallRow) {
+  return call.status === "requested" || (call.status === "running" && !!call.taskId && isProgramCall(call));
+}
+
 /** Advance one program and its current batch before admitting later siblings.
  * Child ordinals belong to the parent, not to the issuing model response. */
 export function requestedCalls(calls: readonly CallRow[]) {
-  const requested = calls.filter((call) => call.status === "requested");
-  const roots = requested.filter((call) => !call.program).sort((a, b) => a.ordinal - b.ordinal);
+  const requested = calls.filter(isDispatchableCall);
+  const roots = requested
+    .filter((call) => !call.program)
+    .sort((a, b) => a.introducedAt - b.introducedAt || a.ordinal - b.ordinal);
   const program = roots.findIndex(isProgramCall);
   if (program < 0) return requested;
   if (program > 0) return roots.slice(0, program);

@@ -12,7 +12,7 @@ import type {
   ValueReference,
 } from "../../protocol/session-events/index.js";
 import type { SessionView } from "../../protocol/session-projection/index.js";
-import { callModelRun } from "../../protocol/session-projection/selectors.js";
+import { callModelRun, isDispatchableCall, isProgramCall } from "../../protocol/session-projection/selectors.js";
 import {
   executionPermit,
   type ExecutionPlan,
@@ -25,6 +25,7 @@ import { commitTransitions, transition } from "./commit.js";
 import type { Transition } from "./commit.js";
 import { claimEffect, settleEffect, dispatchEffect, type ClaimEffectResult } from "./effects.js";
 import { requestRun, startRun, retryRun, recordRun, type RuntimeModelRunResult } from "./runs.js";
+import { completeTaskAssignment } from "./tasks.js";
 import { receiveTaskMessages, steer } from "./transitions.js";
 
 export interface RuntimeCallExecutionInput {
@@ -470,7 +471,7 @@ export class HostTransitions {
     const commitId = requests[0]!.callId + ":requested";
     return this.session.transition({ at: isoNow(), commitId, programCursor }, (view) => {
       const parent = view.calls[parentId];
-      if (parent?.status !== "requested" || requests.some((child) => view.calls[child.callId])) {
+      if (!parent || !isDispatchableCall(parent) || requests.some((child) => view.calls[child.callId])) {
         throw new Error("Program no longer owns this batch");
       }
       return transition(requests.map(callRequested));
@@ -498,7 +499,25 @@ export class HostTransitions {
         if (call.executionOwner !== "runtime" || (input.outcome === "completed" && input.source !== "journal-native")) {
           throw new Error(`Runtime Call ${input.callId} cannot complete without execution`);
         }
+        const completion =
+          call.taskId && isProgramCall(call)
+            ? completeTaskAssignment(view, {
+                taskId: call.taskId,
+                deliveryId: canonicalDigest({ taskId: call.taskId, callId: call.callId }),
+                result:
+                  input.outcome === "completed"
+                    ? {
+                        outcome: "completed",
+                        output: input.modelOutput?.type === "text" ? input.modelOutput.value : input.modelOutput,
+                      }
+                    : {
+                        outcome: "failed",
+                        error: input.error ?? { code: "PROGRAM_FAILED", message: input.reason ?? "Workflow failed" },
+                      },
+              }).events
+            : [];
         return transition([
+          ...completion,
           callSettled({
             callId: input.callId,
             error: input.error,

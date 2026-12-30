@@ -24,7 +24,12 @@ import type {
   UserPart,
   ValueReference,
 } from "../protocol/session-events/index.js";
-import { callTurn, conversation, isAgentMessageSource } from "../protocol/session-projection/selectors.js";
+import {
+  callTurn,
+  conversation,
+  isAgentMessageSource,
+  isProgramCall,
+} from "../protocol/session-projection/selectors.js";
 import type {
   CallRow,
   ContentPartRow,
@@ -341,6 +346,26 @@ async function resultOf(call: CallRow, options: SessionModelMessageProjectionOpt
   };
 }
 
+// The tool acknowledgement belongs to the original model step. The result
+// arrives later as task mail and never changes the already sampled prefix.
+function issuedModelCalls(view: SessionView, run: ModelRunRow) {
+  return Object.values(view.calls)
+    .filter((call) => "modelRunId" in call.owner && call.owner.modelRunId === run.modelRunId)
+    .map(
+      (call): CallRow =>
+        call.taskId && isProgramCall(call)
+          ? {
+              ...call,
+              status: "settled",
+              outcome: "completed",
+              modelOutput: { type: "json", value: { taskId: call.taskId, status: "background" } },
+              modelOutputRef: undefined,
+              reason: undefined,
+            }
+          : call,
+    );
+}
+
 async function projectModelRun(
   view: SessionView,
   run: ModelRunRow,
@@ -348,9 +373,7 @@ async function projectModelRun(
   approvalReceipt?: ModelMessage,
 ): Promise<ModelMessage[]> {
   const content = Object.values(view.contentParts).filter((part) => part.modelRunId === run.modelRunId);
-  const calls = Object.values(view.calls).filter(
-    (call) => "modelRunId" in call.owner && call.owner.modelRunId === run.modelRunId,
-  );
+  const calls = issuedModelCalls(view, run);
   const outcomes = Object.values(view.calls).filter((row) => row.providerResult?.modelRunId === run.modelRunId);
   const response = [
     ...outcomes.map((row) => ({ ordinal: row.providerResult!.ordinal, type: "tool-result" as const, row })),
@@ -513,9 +536,7 @@ export function sessionModelHistory(view: SessionView): SessionHistoryItem[] {
       } else {
         const run = entry.row;
         const parts = Object.values(view.contentParts).filter((part) => part.modelRunId === run.modelRunId);
-        const calls = Object.values(view.calls).filter(
-          (call) => "modelRunId" in call.owner && call.owner.modelRunId === run.modelRunId,
-        );
+        const calls = issuedModelCalls(view, run);
         if (run.outcome === "failed" || run.outcome === "interrupted" || run.outcome === "abandoned") continue;
         const results = Object.values(view.calls)
           .filter((call) => call.providerResult?.modelRunId === run.modelRunId)

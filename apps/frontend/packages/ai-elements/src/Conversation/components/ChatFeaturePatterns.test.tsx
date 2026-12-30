@@ -179,7 +179,7 @@ test("invalid model-generated tool input does not expose internal validation dia
     />,
   );
 
-  fireEvent.click(screen.getByRole("button", { name: /generate_images\s*失败/ }));
+  fireEvent.click(screen.getByRole("button", { name: /生成图片\s*失败/ }));
   expect(screen.getByText("工具参数不符合约定，已阻止执行；模型会收到校验结果并可重新提交。")).toBeTruthy();
   expect(screen.queryByText(diagnostic)).toBeNull();
 });

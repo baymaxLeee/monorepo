@@ -69,6 +69,7 @@ function projectManifest(manifest: AgentPluginManifest): AgentPluginManifest {
     mcpServers: manifest.mcpServers.map((server) => ({
       name: server.name,
       url: server.url,
+      ...(server.skills === true && { skills: true as const }),
       ...(server.requiredBindings ? { requiredBindings: [...server.requiredBindings] } : {}),
       ...(server.optionalBindings ? { optionalBindings: [...server.optionalBindings] } : {}),
       tools: server.tools.map(projectTool),

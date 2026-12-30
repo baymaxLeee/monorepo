@@ -121,7 +121,7 @@ test("the child starts with one visible parent bubble that stays stable across s
   expect(card.getAttribute("aria-expanded")).toBe("true");
 });
 
-test("the first follow-up remains visible when the original assignment failed to start", async () => {
+test("a failed start preserves the original assignment and failure without a phantom reply", async () => {
   render(
     <TestConversation value={{ submitInteractionResponse: vi.fn(async () => {}) }}>
       <ChatSubagents conversationId="root" part={worker} />
@@ -129,15 +129,8 @@ test("the first follow-up remains visible when the original assignment failed to
   );
   await act(async () => publish?.({ ...runningFrame(1), status: "failed", messages: [] }));
   expect(screen.getByRole("button", { name: /失败/ })).toBeTruthy();
-  await act(async () =>
-    publish?.({
-      ...runningFrame(2),
-      messages: [{ id: "followup", role: "user", parts: [{ type: "text", text: "恢复后继续" }] }],
-    }),
-  );
   parentBubble(worker.input.message);
-  parentBubble("恢复后继续");
-  expect(screen.getByRole("button", { name: /运行中/ })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /运行中/ })).toBeNull();
 });
 
 test("a long expanded child keeps every row and its interaction state inside the shared viewport", async () => {
@@ -502,6 +495,44 @@ test("a nested Subagent keeps the root conversation route and authorizes through
   fireEvent.click(screen.getByRole("button", { name: "grandchild · 已派发" }));
   const initial = parentBubble("inspect deeper");
   await act(async () => streamCalls[1].publish(runningFrame(4)));
+  const reads: ChatUIMessage["parts"] = ["a.ts", "b.ts"].map((path) => ({
+    type: "tool-read_file",
+    toolCallId: path,
+    state: "output-available",
+    input: { path },
+    output: path,
+  }));
+  const progress = (done: boolean): ChatUIMessage => ({
+    id: "reply",
+    role: "assistant",
+    metadata: done
+      ? { status: "completed", durationMs: 42000 }
+      : { status: "streaming", startedAt: new Date(Date.now() - 41000).toISOString() },
+    parts: [
+      { type: "step-start" },
+      { type: "text", text: "核对文件" },
+      ...reads,
+      ...(done ? [{ type: "text" as const, text: "核对完成" }] : []),
+    ],
+  });
+  await act(async () => streamCalls[1].publish({ ...runningFrame(5), messages: [progress(false)] }));
+  const turn = await screen.findByRole("button", { name: /处理中，已用时/ });
+  const group = screen.getByRole("button", { name: /读取 a.ts、b.ts · 2 次调用/ });
+  expect(group.querySelector(".lucide-chevron-right")).toBeTruthy();
+  fireEvent.click(group);
+  expect(group.querySelector(".lucide-chevron-down")).toBeTruthy();
+  const first = screen.getByRole("button", { name: /读取 a.ts\s*已完成/ }).closest('[data-slot="message"]');
+  const last = screen.getByRole("button", { name: /读取 b.ts\s*已完成/ }).closest('[data-slot="message"]');
+  expect(first?.nextElementSibling).toBe(last);
+  expect(first?.classList.contains("pb-3")).toBe(false);
+  await act(async () =>
+    streamCalls[1].publish({ ...runningFrame(6), status: "completed", messages: [progress(true)] }),
+  );
+  expect(await screen.findByRole("button", { name: "用时 42 秒" })).toBe(turn);
+  expect(turn.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.getByText("核对完成")).toBeTruthy();
+  fireEvent.click(turn);
+  expect(screen.getByRole("button", { name: /读取 a.ts、b.ts · 2 次调用/ }).getAttribute("aria-expanded")).toBe("true");
   expect(parentBubble("inspect deeper")).toBe(initial);
   expect(screen.queryByText(/agent_assignment|父会话的历史/)).toBeNull();
 });
@@ -513,7 +544,7 @@ test.each([
   render(<ChatSubagents part={{ type, toolCallId: "pending", input: {}, state: "input-available" }} />);
   expect(screen.getByText(title)).toBeTruthy();
   expect(screen.getByText("进行中")).toBeTruthy();
-  expect(screen.queryByRole("button")).toBeNull();
+  expect(screen.getByRole("button").hasAttribute("disabled")).toBe(true);
 });
 
 test("spawn is pending until the child starts", () => {
@@ -527,7 +558,9 @@ test("spawn is pending until the child starts", () => {
       }}
     />,
   );
-  expect(screen.getByRole("button", { name: "research · 启动中" })).toBeTruthy();
+  const trigger = screen.getByRole("button", { name: "research · 启动中" });
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(trigger);
   expect(screen.getByText("汇总资料")).toBeTruthy();
 });
 
@@ -567,7 +600,9 @@ test("list_agents shows an idle task without marking its latest Turn successful"
 
   fireEvent.click(screen.getByRole("button", { name: /查看子任务/ }));
   expect(screen.getByText("worker · 空闲")).toBeTruthy();
-  expect(view.container.querySelectorAll('[data-status="completed"]')).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "查看子任务 · 已完成" })).toBeTruthy();
+  expect(view.container.querySelector(".lucide-users")).toBeTruthy();
+  expect(view.container.querySelector(".lucide-check")).toBeNull();
 });
 
 test.each([
@@ -639,7 +674,7 @@ test.each([
   ["completed", "已完成"],
   ["failed", "失败"],
   ["cancelled", "已取消"],
-] as const)("a child with status %s displays %s and accepts another assignment", async (status, label) => {
+] as const)("a child with status %s displays %s and only success permits follow-up", async (status, label) => {
   render(
     <TestConversation value={{ submitInteractionResponse: vi.fn(async () => {}) }}>
       <ChatSubagents
@@ -663,11 +698,13 @@ test.each([
   await act(async () => publish?.(frame));
   expect(screen.getByRole("button", { name: `worker · ${label}` })).toBeTruthy();
 
-  await act(async () => publish?.({ ...frame, cursor: 2, status: "working" }));
-  expect(screen.getByRole("button", { name: "worker · 运行中" })).toBeTruthy();
+  if (status === "completed") {
+    await act(async () => publish?.({ ...frame, cursor: 2, status: "working" }));
+    expect(screen.getByRole("button", { name: "worker · 运行中" })).toBeTruthy();
+  }
 });
 
-test("the same Subagent card continues with child reasoning and text across Turns", async () => {
+test("child thinking is a transient status in the same Subagent card across Turns", async () => {
   render(
     <TestConversation value={{ submitInteractionResponse: vi.fn(async () => {}) }}>
       <ChatSubagents
@@ -702,40 +739,45 @@ test("the same Subagent card continues with child reasoning and text across Turn
   });
   fireEvent.click(screen.getByRole("button", { name: "worker · 已完成" }));
   expect(screen.getByText("需要主 Agent 决策")).toBeTruthy();
-  await act(async () => {
-    publish?.({
-      childSessionId: "child",
-      cursor: 9,
-      status: "working",
-      interactionBindings: [],
-      messages: [
-        {
-          id: "turn-1",
-          role: "assistant",
-          metadata: { status: "completed" },
-          parts: [{ type: "text", text: "需要主 Agent 决策" }],
-        },
-        {
-          id: "agent-message_parent_followup",
-          role: "user",
-          parts: [{ type: "text", text: "预算按三年口径继续。" }],
-        },
-        {
-          id: "turn-2",
-          role: "assistant",
-          metadata: { status: "streaming" },
-          parts: [
-            { type: "reasoning", text: "收到回复后继续", state: "streaming" },
-            { type: "text", text: "正在执行新 Turn", state: "streaming" },
-          ],
-        },
-      ],
+  const update = (cursor: number, parts: ChatUIMessage["parts"]) =>
+    act(async () => {
+      publish?.({
+        childSessionId: "child",
+        cursor,
+        status: "working",
+        interactionBindings: [],
+        messages: [
+          {
+            id: "turn-1",
+            role: "assistant",
+            metadata: { status: "completed" },
+            parts: [{ type: "text", text: "需要主 Agent 决策" }],
+          },
+          {
+            id: "agent-message_parent_followup",
+            role: "user",
+            parts: [{ type: "text", text: "预算按三年口径继续。" }],
+          },
+          {
+            id: "turn-2",
+            role: "assistant",
+            metadata: { status: "streaming" },
+            parts,
+          },
+        ],
+      });
     });
-  });
-  expect(screen.getAllByRole("button", { name: /worker · 运行中|推理过程/ }).length).toBeGreaterThan(0);
+  const live = { type: "reasoning", text: "收到回复后继续", state: "streaming" } as const;
+  await update(9, [live]);
+  expect(screen.getByRole("button", { name: "worker · 运行中" })).toBeTruthy();
+  expect(screen.getByText("正在思考").closest("button")).toBeNull();
+  expect(screen.queryByText(live.text)).toBeNull();
+  await update(10, [live, { type: "text", text: "正在执行新 Turn", state: "streaming" }]);
+  expect(await screen.findByText("正在执行新 Turn")).toBeTruthy();
+  expect(screen.queryByText("正在思考")).toBeNull();
+  expect(screen.queryByText(live.text)).toBeNull();
   parentBubble("预算按三年口径继续。");
   expect(screen.queryByRole("button", { name: "主 Agent 追加说明" })).toBeNull();
-  expect(screen.getByText("正在执行新 Turn")).toBeTruthy();
   expect(screen.getAllByText("需要主 Agent 决策")).toHaveLength(1);
 });
 

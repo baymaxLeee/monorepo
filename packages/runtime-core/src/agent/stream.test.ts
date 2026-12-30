@@ -35,13 +35,16 @@ test("delegated task stream authorization resolves only the exact parent Task", 
 });
 
 test("an admitted child can be observed at cursor zero before its storage exists", () => {
-  assert.deepEqual(projectDelegatedTaskStreamFrame("child", null), {
-    childSessionId: "child",
-    cursor: 0,
-    status: "working",
-    messages: [],
-    interactionBindings: [],
-  });
+  assert.deepEqual(
+    projectDelegatedTaskStreamFrame("child", null, () => assert.fail("storage is not ready")),
+    {
+      childSessionId: "child",
+      cursor: 0,
+      status: "working",
+      messages: [],
+      interactionBindings: [],
+    },
+  );
 });
 
 test("child frames follow the latest assignment even if it fails before creating a Turn", () => {
@@ -74,7 +77,8 @@ test("child frames follow the latest assignment even if it fails before creating
     introducedIndex: 0,
     startedAt: "2026-12-10T00:00:00.000Z",
   };
-  const project = () => projectDelegatedTaskStreamFrame("child", { sessionId: "child", position: 4, view: child });
+  const project = () =>
+    projectDelegatedTaskStreamFrame("child", { sessionId: "child", position: 4, view: child }, () => "provider");
 
   for (const outcome of ["completed", "failed", "cancelled"] as const) {
     Object.assign(child.turns, { turn: { ...turn, status: "settled", outcome } });
@@ -159,7 +163,11 @@ test("child frames keep sibling-local Interaction identity and official UIMessag
     },
   });
 
-  const frame = projectDelegatedTaskStreamFrame("child-b", { sessionId: "child-b", position: 4, view: child });
+  const frame = projectDelegatedTaskStreamFrame(
+    "child-b",
+    { sessionId: "child-b", position: 4, view: child },
+    () => "provider",
+  );
   assert.equal(frame.cursor, 4);
   assert.equal(frame.status, "working");
   assert.equal(

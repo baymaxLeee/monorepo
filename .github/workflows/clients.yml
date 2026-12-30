@@ -8,6 +8,7 @@ on:
       - "schemas/desktop/**"
       - "pnpm-workspace.yaml"
       - "pnpm-lock.yaml"
+      - "patches/**"
       - ".github/workflows/clients.yml"
 jobs:
   local-clients:

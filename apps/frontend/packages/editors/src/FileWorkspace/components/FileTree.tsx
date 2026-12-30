@@ -1,4 +1,11 @@
-import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger, toast } from "@repo/design-system";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+  DisclosureChevron,
+  toast,
+} from "@repo/design-system";
 import { FileIcon } from "@repo/design-system/file-icon";
 import { Input } from "@repo/design-system/shadcn/input";
 import { cn } from "@repo/shared";
@@ -492,7 +499,8 @@ export const FileTree: React.FC<FileTreeProps> = ({
           onDrop={isDir ? (e) => onDrop(e, node.id) : undefined}
           onDragLeave={() => setDragOverId(null)}
         >
-          <span className={NODE_ICON_CLS}>
+          {isDir && <DisclosureChevron expanded={isOpen} className="-mr-1 size-3 text-muted-foreground" />}
+          <span className={cn(NODE_ICON_CLS, !isDir && "ml-4")}>
             {isDir ? (
               isOpen ? (
                 <FolderOpen className="size-4" />
@@ -521,7 +529,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
               {node.children?.map((c) => renderNode(c, depth + 1))}
               {input && !input.renameId && input.parent_id === node.id && (
                 <div className={cn(NODE_BASE, TREE_NODE_CLS)} style={{ paddingLeft: (depth + 1) * 16 + 8 }}>
-                  <span className={NODE_ICON_CLS}>
+                  <span className={cn(NODE_ICON_CLS, "ml-4")}>
                     {input.type === "directory" ? <FolderClosed className="size-4" /> : <FileIcon filename="" />}
                   </span>
                   {renderInput()}
@@ -635,7 +643,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
               {tree.map((n) => renderNode(n, 0))}
               {input && !input.renameId && !input.parent_id && (
                 <div className={cn(NODE_BASE, TREE_NODE_CLS)} style={{ paddingLeft: 8 }}>
-                  <span className={NODE_ICON_CLS}>
+                  <span className={cn(NODE_ICON_CLS, "ml-4")}>
                     {input.type === "directory" ? <FolderClosed className="size-4" /> : <FileIcon filename="" />}
                   </span>
                   {renderInput()}

@@ -4,6 +4,7 @@ export { createPluginDiscovery, PluginUnavailableError, type PluginListing } fro
 export {
   createSkillCatalog,
   type SkillListing,
+  type SkillReference,
   type SkillFileResource,
   type SkillSource,
   type SkillSourceEntry,
@@ -80,6 +81,7 @@ export {
   RuntimeSessionPositionConflictError,
   RuntimeTurnAttemptOwnershipConflictError,
 } from "./hosts/fenced/storage.js";
+export { projectActiveTurn, type ActiveTurnSnapshot } from "./execution/session/turn-state.js";
 export { RuntimeInteractionResponseStaleError, StoredRuntimeSession } from "./execution/session/session.js";
 export { SessionCommands } from "./execution/session-commands.js";
 export type { SandboxViolation } from "./tools/runtimes/escalation.js";

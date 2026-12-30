@@ -8,6 +8,7 @@ import { TurnAbortError, turnAbortKind } from "../../execution/session/turn-cont
 import { SessionExecution } from "../../execution/session/turn.js";
 import type { TurnProgramOutcome } from "../../harness/agent-loop.js";
 import { errorInfo } from "../../harness/facts.js";
+import { prepareBoundary } from "../../harness/inbox.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
 import { TurnServices } from "../../unified-exec/turn-services.js";
 import type { SessionUIStream } from "../runtime/ui-message-stream.js";
@@ -65,7 +66,15 @@ async function driveClaimed(input: CreateSessionRuntimeInput, signal: AbortSigna
       if (turnAbortKind(signal) === "ownership-lost") throw signal.reason;
       const initial = await session.load();
       if (!initial.view.turns[owner.turnId]) throw new Error("The physical owner has no logical Turn");
-      publisher = lifetime.use(input.stream.follow(session, initial, owner.turnId, fence.signal, input.onCommit));
+      const updateSteering = (view: SessionView) =>
+        services.commands.setSteeringPending(prepareBoundary(view, owner.turnId).steering.length > 0);
+      updateSteering(initial.view);
+      publisher = lifetime.use(
+        input.stream.follow(session, initial, owner.turnId, fence.signal, (line, view) => {
+          if (line.facts.some((fact) => fact.type.startsWith("delivery."))) updateSteering(view);
+          return input.onCommit?.(line, view);
+        }),
+      );
       await publisher.publishedThrough(initial.position);
       signal.throwIfAborted();
       const host = resources.use(

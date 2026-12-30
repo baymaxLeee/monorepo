@@ -2,7 +2,6 @@ import {
   Confirmation,
   ConfirmationAction,
   ConfirmationActions,
-  ConfirmationRequest,
   ConfirmationTitle,
   ToolJsonBlock,
 } from "@repo/ai-elements";
@@ -267,82 +266,78 @@ export function SessionApproval({
           choose({ optionId: approval.declineOptionId });
         }
       }}
-      approval={{ id: binding.interactionId }}
-      state="approval-requested"
       className="flex-nowrap items-stretch gap-3 rounded-[20px] bg-background p-4"
     >
-      <ConfirmationRequest>
-        <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-          <Icon className="size-4 shrink-0" aria-hidden />
-          <span>{category}</span>
-          <span className="truncate">{source}</span>
-          {waitingCount > 0 && <span className="ml-auto shrink-0">另有 {waitingCount} 项待审批</span>}
-        </div>
-        <div className="flex max-h-[36dvh] min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain">
-          {request.title && <ConfirmationTitle>{request.title}</ConfirmationTitle>}
-          <p className="whitespace-pre-wrap wrap-anywhere text-sm font-semibold">{request.prompt}</p>
-          {command && !networkAccess && (
-            <pre className="whitespace-pre-wrap wrap-anywhere px-1 py-1.5 font-mono text-sm text-muted-foreground">
-              <code>{command}</code>
-            </pre>
-          )}
-          {input !== undefined &&
-            (networkAccess ||
-              !command ||
-              Object.keys(input as object).some(
-                (key) =>
-                  ![
-                    "command",
-                    "justification",
-                    "prefix_rule",
-                    "sandbox_permissions",
-                    "yield_time_ms",
-                    "max_output_tokens",
-                  ].includes(key),
-              )) && (
-              <details className="w-full text-xs">
-                <summary className="cursor-pointer">{networkAccess ? "发起连接的操作" : "操作详情"}</summary>
-                <ToolJsonBlock value={input} />
-              </details>
-            )}
-          {request.signIn?.instructions && <p className="text-sm">{request.signIn.instructions}</p>}
-          {request.signIn?.userCode && <code>{request.signIn.userCode}</code>}
-          {(request.link?.url ?? request.signIn?.url) && (
-            <a
-              href={request.link?.url ?? request.signIn?.url}
-              target="_blank"
-              rel="noreferrer"
-              className="text-sm underline"
-            >
-              {request.link?.label ?? "打开授权页面"}
-            </a>
-          )}
-          {request.allowFreeform && (
-            <Textarea
-              aria-label="审批补充说明"
-              value={text}
-              onChange={(event) => setText(event.target.value)}
-              disabled={disabled}
-            />
-          )}
-        </div>
-        <ApprovalActions
-          choices={choices}
-          declineOptionId={approval?.declineOptionId}
-          disabled={actionDisabled}
-          choose={choose}
-        />
-        {state === "submitting" && (
-          <p role="status" className="text-sm text-muted-foreground">
-            提交中…
-          </p>
+      <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+        <Icon className="size-4 shrink-0" aria-hidden />
+        <span>{category}</span>
+        <span className="truncate">{source}</span>
+        {waitingCount > 0 && <span className="ml-auto shrink-0">另有 {waitingCount} 项待审批</span>}
+      </div>
+      <div className="flex max-h-[36dvh] min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain">
+        {request.title && <ConfirmationTitle>{request.title}</ConfirmationTitle>}
+        <p className="whitespace-pre-wrap wrap-anywhere text-sm font-semibold">{request.prompt}</p>
+        {command && !networkAccess && (
+          <pre className="whitespace-pre-wrap wrap-anywhere px-1 py-1.5 font-mono text-sm text-muted-foreground">
+            <code>{command}</code>
+          </pre>
         )}
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
+        {input !== undefined &&
+          (networkAccess ||
+            !command ||
+            Object.keys(input as object).some(
+              (key) =>
+                ![
+                  "command",
+                  "justification",
+                  "prefix_rule",
+                  "sandbox_permissions",
+                  "yield_time_ms",
+                  "max_output_tokens",
+                ].includes(key),
+            )) && (
+            <details className="w-full text-xs">
+              <summary className="cursor-pointer">{networkAccess ? "发起连接的操作" : "操作详情"}</summary>
+              <ToolJsonBlock value={input} />
+            </details>
+          )}
+        {request.signIn?.instructions && <p className="text-sm">{request.signIn.instructions}</p>}
+        {request.signIn?.userCode && <code>{request.signIn.userCode}</code>}
+        {(request.link?.url ?? request.signIn?.url) && (
+          <a
+            href={request.link?.url ?? request.signIn?.url}
+            target="_blank"
+            rel="noreferrer"
+            className="text-sm underline"
+          >
+            {request.link?.label ?? "打开授权页面"}
+          </a>
         )}
-      </ConfirmationRequest>
+        {request.allowFreeform && (
+          <Textarea
+            aria-label="审批补充说明"
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            disabled={disabled}
+          />
+        )}
+      </div>
+      <ApprovalActions
+        choices={choices}
+        declineOptionId={approval?.declineOptionId}
+        disabled={actionDisabled}
+        choose={choose}
+      />
+      {state === "submitting" && (
+        <p role="status" className="text-sm text-muted-foreground">
+          提交中…
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
     </Confirmation>
   );
 }

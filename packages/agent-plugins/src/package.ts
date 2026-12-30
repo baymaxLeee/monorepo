@@ -68,6 +68,7 @@ const http = z
     name,
     transport: z.literal("streamable-http"),
     url: z.url({ protocol: /^https?$/ }),
+    skills: z.literal(true).optional(),
     tools: z.array(mcpTool).min(1).readonly(),
     requiredBindings: z.array(name).readonly().optional(),
     optionalBindings: z.array(name).readonly().optional(),

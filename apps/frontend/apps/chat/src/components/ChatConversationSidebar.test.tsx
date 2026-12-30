@@ -114,7 +114,9 @@ test("desktop groups local conversations by project above recent history", async
   expect(group.queryByText("会话 5")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "展开显示" }));
   expect((await group.findByRole("link", { name: "会话 5" })).getAttribute("href")).toBe("/platform/chat/local/5");
+  expect(project.querySelector(".lucide-chevron-down")).toBeTruthy();
   fireEvent.click(project);
+  expect(project.querySelector(".lucide-chevron-right")).toBeTruthy();
   expect(group.queryByText("会话 0")).toBeNull();
   expect(screen.getByRole("button", { name: "magico" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "项目" }));

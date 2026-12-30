@@ -1,6 +1,6 @@
 import { Button } from "@repo/design-system";
 import { replaceEqualDeep } from "@tanstack/react-query";
-import { getToolName, isToolUIPart } from "ai";
+import { getToolName, isToolUIPart } from "ai/ui";
 import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import {

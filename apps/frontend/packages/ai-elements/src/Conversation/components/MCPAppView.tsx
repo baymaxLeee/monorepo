@@ -1,28 +1,12 @@
-import { MCPAppRenderer, type MCPAppBridgeHandlers, type MCPAppRendererProps } from "@ai-sdk/react";
+import { MCPAppRenderer, type MCPAppBridgeHandlers } from "@ai-sdk/react";
 import type { PromptInputRef } from "@repo/ai-elements/prompt-input";
 import { Button } from "@repo/design-system";
 import { useResolvedTheme } from "@repo/design-system/hooks/use-resolved-theme";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { z } from "zod";
 
-import { isMCPTool } from "../lib/conversation-messages";
 import { MCPAppContext } from "../lib/mcp-app-context";
-
-const viewResult = z.object({
-  ok: z.literal(true),
-  status: z.literal("completed"),
-  data: z.looseObject({
-    content: z.array(z.unknown()),
-    _meta: z.looseObject({
-      mcpAppResource: z.object({
-        callback: z.object({ pluginId: z.string().min(1), tool: z.string().min(1) }).optional(),
-        uri: z.string().startsWith("ui://"),
-        mimeType: z.literal("text/html;profile=mcp-app"),
-        html: z.string(),
-      }),
-    }),
-  }),
-});
+import type { readMCPAppView } from "../lib/tool-presentation";
 
 const sandbox = {
   url: new URL("./mcp-app-proxy.html", import.meta.url).href,
@@ -44,22 +28,6 @@ const contextSchema = z.object({
   structuredContent: z.record(z.string(), z.unknown()).optional(),
 });
 type Suggestion = { kind: "message" | "context" | "tool"; text: string; finish: (isError: boolean) => void };
-
-export function readMCPAppView(part: MCPAppRendererProps["part"]) {
-  if (part.state !== "output-available" || part.preliminary || !isMCPTool(part)) return null;
-  const result = viewResult.safeParse(part.output);
-  if (!result.success) return null;
-  const { _meta, ...resultFields } = result.data.data;
-  const { mcpAppResource, ...appMeta } = _meta;
-  const { callback, ...resource } = mcpAppResource;
-  const app = { resourceUri: resource.uri, mimeType: resource.mimeType };
-  return {
-    resource,
-    callback,
-    resultFields,
-    part: { ...part, toolMetadata: { ...part.toolMetadata, app }, output: { ...resultFields, _meta: appMeta } },
-  };
-}
 
 export function MCPAppView({ view }: { view: NonNullable<ReturnType<typeof readMCPAppView>> }) {
   const theme = useResolvedTheme();

@@ -52,14 +52,24 @@ type FrozenCatalog = Pick<AgentToolRouter, "tools" | "toolOrder" | "manifests" |
 /** One physical owner shares the current schema projection across sampling, checkpointing and execution.
  * Every historical read still derives exposure from its own branch and cutoff. */
 export class ModelCatalog {
+  readonly #indices = new WeakMap<FrozenCatalog, Map<string, AgentToolManifest>>();
   readonly #contracts = new WeakMap<AgentToolManifest, ReturnType<typeof toolContract>>();
   #current?: { catalog: FrozenCatalog; key: string; projection: ReturnType<typeof project> };
 
   constructor(private readonly frozen: FrozenCatalog) {}
 
+  #index(catalog: FrozenCatalog) {
+    let index = this.#indices.get(catalog);
+    if (!index) {
+      index = new Map(catalog.manifests.map((item) => [item.name, item]));
+      this.#indices.set(catalog, index);
+    }
+    return index;
+  }
+
   manifest(name: string, view: SessionView) {
     const catalog = this.frozen.catalogAt?.(view, view.position) ?? this.frozen;
-    return catalog.manifests.find((item) => item.name === name);
+    return this.#index(catalog).get(name);
   }
 
   project(view: SessionView, before = view.position) {
@@ -68,7 +78,11 @@ export class ModelCatalog {
     const role = resolveAgentInstructionRole(view);
     const key = JSON.stringify([role, discovered]);
     if (this.#current?.catalog !== catalog || this.#current.key !== key)
-      this.#current = { catalog, key, projection: project(catalog, discovered, role !== "root", this.#contracts) };
+      this.#current = {
+        catalog,
+        key,
+        projection: project(catalog, discovered, role !== "root", this.#contracts, this.#index(catalog)),
+      };
     return this.#current.projection;
   }
 }
@@ -90,6 +104,7 @@ async function project(
   discovered: string[],
   rootCapabilitiesRestricted: boolean,
   cache: WeakMap<AgentToolManifest, ReturnType<typeof toolContract>>,
+  byName: ReadonlyMap<string, AgentToolManifest>,
 ) {
   const rootOnlyToolNames = catalog.manifests
     .filter((manifest) => manifest.policy.execution === "client")
@@ -97,9 +112,8 @@ async function project(
   const rootOnlyTools = new Set(rootOnlyToolNames);
   const allowed = (name: string) => !rootCapabilitiesRestricted || !rootOnlyTools.has(name);
   const direct = catalog.toolOrder.filter((name) => allowed(name) && !catalog.tools[name]?.deferLoading);
-  const loaded = discovered.filter(
-    (name) => allowed(name) && catalog.toolOrder.includes(name) && catalog.tools[name]?.deferLoading,
-  );
+  const available = new Set(catalog.toolOrder);
+  const loaded = discovered.filter((name) => allowed(name) && available.has(name) && catalog.tools[name]?.deferLoading);
   const toolOrder = [...direct, ...loaded];
   const tools: ToolSet = Object.fromEntries(
     toolOrder.map((name) => {
@@ -121,6 +135,7 @@ async function project(
   );
   return {
     manifests: catalog.manifests,
+    byName,
     tools,
     activeTools: toolOrder,
     toolOrder,

@@ -6,6 +6,7 @@ import { normalizeToolJsonOutput } from "#shared/tool-output-serialization.js";
 
 import { freezeToolResultOutput } from "../execution/ai-sdk-values.js";
 import type { SessionProgramScope } from "../execution/session/turn-step-types.js";
+import { boundToolModelOutput } from "../execution/tool-port/output-budget.js";
 import type { HostTransitions } from "../harness/session-machine/host-transitions.js";
 import { callModelRun } from "../protocol/session-projection/selectors.js";
 import type { ModelCatalog } from "./core/loadout.js";
@@ -68,11 +69,11 @@ export class ToolRegistryHost implements ExecutionHost {
         catalog: this.input.catalog.project(scope.view, scope.view.modelRuns[issuer]!.introducedAt),
       };
     const issued = await this.issued.catalog;
-    const manifest = issued.manifests.find((item) => item.name === call.capability.name);
+    const manifest = issued.byName.get(call.capability.name);
     const parent = "callId" in call.owner ? scope.view.calls[call.owner.callId] : undefined;
     const visible = call.program
       ? await programChildVisible(scope.view, execution, call, parent, manifest, issued.manifests)
-      : issued.toolOrder.includes(call.capability.name);
+      : Object.hasOwn(issued.tools, call.capability.name);
     if (issued.digest !== call.catalogRevision || !visible) {
       throw new Error("Call is outside its issuing tool catalog");
     }
@@ -139,7 +140,12 @@ export class ToolRegistryHost implements ExecutionHost {
           : typeof terminal === "string"
             ? { type: "text", value: terminal }
             : { type: "json", value: terminal };
-        return { output: terminal, modelOutput: freezeToolResultOutput(converted as ToolResultOutput) };
+        const receipt = converted as ToolResultOutput;
+        const skill = policy.source === "skill";
+        return {
+          output: terminal,
+          modelOutput: freezeToolResultOutput(skill ? receipt : boundToolModelOutput(receipt)),
+        };
       } catch {
         return {
           output: terminal,

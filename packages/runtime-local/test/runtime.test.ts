@@ -415,6 +415,29 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     await reopened.remove(id);
     expect(reopened.store.listFeedback(id)).toEqual({ ratings: {} });
   });
+  it("isolates a journal replay failure to its session on worker startup", async () => {
+    const f = await fixture(async () => reply(text()));
+    const broken = f.sessionSnapshot;
+    const healthy = await f.runtime.create(broken.workspace, "provider", "medium", "ask-for-approval");
+    for (const { id } of [broken, healthy]) {
+      await f.runtime.send(id, user("hello"), randomUUID());
+      await done(f.runtime, id);
+    }
+    runtimes.splice(runtimes.indexOf(f.runtime), 1);
+    await f.runtime.close();
+    const db = new DatabaseSync(join(f.options.directory, "local.sqlite"));
+    db.prepare("UPDATE session_commits SET digest = 'wrong' WHERE session_id = ? AND position = 0").run(broken.id);
+    db.close();
+    const events: LocalEvent[] = [];
+    const reopened = new LocalSessionManager({ ...f.options, emit: (event) => events.push(event) });
+    runtimes.push(reopened);
+    await expect.poll(() => events.filter((event) => event.type === "runtime-error").length).toBe(1);
+    expect(reopened.store.projects()).toEqual([healthy.workspace]);
+    expect(reopened.store.list().items.map(({ id }) => id)).toContain(healthy.id);
+    expect(reopened.get(healthy.id).messages.length).toBeGreaterThan(0);
+    expect(() => reopened.get(broken.id)).toThrow(/corrupt/);
+  });
+
   it("recovers after deletion committed before attachment and metadata cleanup", async () => {
     const f = await fixture(async () => reply(text()));
     const id = f.sessionSnapshot.id;
@@ -1617,6 +1640,67 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     ).toBe(true);
   });
 
+  it("steers between workflow batches, publishes one task receipt and never repeats the completed batch", async () => {
+    const first = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const trace: string[] = [];
+    const prompts: string[] = [];
+    const f = await fixture(
+      async (request) => {
+        prompts.push(JSON.stringify(request.options.prompt));
+        trace.push("model-" + prompts.length);
+        if (prompts.length === 1)
+          return reply([
+            {
+              type: "tool-call",
+              toolName: "workflow",
+              toolCallId: "program",
+              input: JSON.stringify({
+                js: 'await tools.web_search({query:"first"}); await tools.web_search({query:"second"}); return "both-finished"',
+              }),
+            },
+          ]);
+        return reply(text());
+      },
+      {
+        webSearch: async ({ query }) => {
+          trace.push(query);
+          if (query === "first") {
+            first.resolve();
+            await release.promise;
+          }
+          return { query, untrusted: true, results: [] };
+        },
+      },
+    );
+    const { id } = f.sessionSnapshot;
+    await f.runtime.send(id, user("search twice"), randomUUID());
+    await first.promise;
+    try {
+      await f.runtime.submitRunInput(
+        id,
+        f.runtime.get(id).turnId!,
+        user("answer this first"),
+        randomUUID(),
+        "follow-up",
+      );
+    } finally {
+      release.resolve();
+    }
+    const result = await done(f.runtime, id);
+    expect(result.status).toBe("idle");
+    expect(trace).toEqual(["model-1", "first", "model-2", "second", "model-3"]);
+    expect(prompts[1]).toContain("answer this first");
+    expect(prompts[1]).toContain("taskId");
+    expect(prompts[1]).not.toContain("<task_result ");
+    expect(prompts[2]?.match(/<task_result /gu)).toHaveLength(1);
+    expect(prompts[2]).toContain("both-finished");
+    const { view } = f.runtime.journal.loadProjection(id);
+    expect(view.calls.program?.outcome).toBe("completed");
+    expect(Object.values(view.tasks)).toMatchObject([{ kind: "tool", status: "ended", outcome: "completed" }]);
+    expect(await f.runtime.journal.loadProgramCursor(id, "program")).toBeUndefined();
+  });
+
   it("owns the active program batch across approval and releases its cursor before the next sibling", async () => {
     const reads: string[] = [];
     let step = 0;
@@ -1800,7 +1884,7 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
   });
 
   it.each(["none", "all"])(
-    "reports one refused startup and preserves fork_turns=%s on the first real Turn",
+    "ends a refused startup without replaying fork_turns=%s or admitting a follow-up",
     async (forkTurns) => {
       let drifted = false;
       let spawned = false;
@@ -1851,27 +1935,24 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
       const id = f.sessionSnapshot.id;
       await f.runtime.send(id, user("startup failure"), randomUUID());
       const root = () => f.runtime.journal.loadProjection(id).view;
-      await expect.poll(() => Object.values(root().tasks)[0]?.status).toBe("idle");
-      await done(f.runtime, id);
+      await expect.poll(() => Object.values(root().tasks)[0]?.status).toBe("ended");
+      const completed = await done(f.runtime, id);
       const view = root();
       const children = Object.values(view.childSessions);
       expect(children).toHaveLength(1);
       expect(Object.values(view.deliveries).filter((row) => row.source && "taskId" in row.source)).toHaveLength(1);
-      expect(Object.values(view.tasks)[0]).toMatchObject({ status: "idle", outcome: "completed" });
+      expect(Object.values(view.tasks)[0]).toMatchObject({ status: "ended", outcome: "failed" });
+      expect(resumed).toBe(true);
+      expect(JSON.stringify(completed.messages)).toContain("already ended");
       const child = f.runtime.journal.loadProjection(children[0].sessionId).view;
-      expect(Object.values(child.deliveries).map((row) => row.outcome)).toEqual(["failed", "handled"]);
-      expect(Object.keys(child.turns)).toHaveLength(1);
-      expect(childPrompts).toHaveLength(1);
-      expect(childPrompts[0]).toContain("second assignment");
-      expect(childPrompts[0]).not.toContain("first assignment");
-      expect(childPrompts[0].includes("startup failure")).toBe(forkTurns === "all");
+      expect(child.session.status).toBe("ended");
+      expect(Object.values(child.deliveries).map((row) => row.outcome)).toEqual(["failed"]);
+      expect(Object.keys(child.turns)).toHaveLength(0);
+      expect(childPrompts).toHaveLength(0);
       const stream = f.runtime.openDelegatedTaskStream(id, Object.values(view.tasks)[0].taskId);
-      expect(stream.frame.status).toBe("completed");
+      expect(stream.frame.status).toBe("failed");
       expect(JSON.stringify(stream.frame.messages)).not.toContain("startup failure");
-      expect(stream.frame.messages[0]).toMatchObject({
-        role: "user",
-        parts: [{ type: "text", text: "second assignment" }],
-      });
+      expect(JSON.stringify(stream.frame.messages)).not.toContain("second assignment");
       f.runtime.closeDelegatedTaskStream(stream.subscriptionId);
       expect(f.options.reportTaskError).not.toHaveBeenCalled();
     },
@@ -2083,6 +2164,13 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     ).toBe(false);
     const taskId = Object.keys(parentView.tasks)[0]!;
     const stream = f.runtime.openDelegatedTaskStream(f.sessionSnapshot.id, taskId);
+    expect(stream.frame.messages.find((message) => message.id === firstChildTurnId)?.metadata).toMatchObject({
+      runId: firstChildTurnId,
+      providerId: "provider",
+      status: "completed",
+      startedAt: expect.any(String),
+      durationMs: expect.any(Number),
+    });
     expect(JSON.stringify(stream.frame.messages)).not.toContain("<agent_assignment");
     expect(stream.frame.messages.flatMap((message) => message.parts.map((part) => part.type))).toContain(
       "tool-apply_patch",
@@ -2213,6 +2301,10 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const openBinding = () =>
       frames.flatMap((frame) => frame.interactionBindings).find((binding) => binding.status === "open");
     await expect.poll(openBinding, { timeout: 8000 }).toBeDefined();
+    expect(frames.at(-1)?.messages.at(-1)?.metadata).toMatchObject({
+      status: "streaming",
+      startedAt: expect.any(String),
+    });
     const sourceBinding = openBinding()!;
     const childSessionId = opened!.frame.childSessionId;
     expect(sourceBinding).toMatchObject({ sourceSessionId: childSessionId, status: "open" });
@@ -2800,6 +2892,50 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(nextPrompt).toContain('runtime_context type=\\"workspace_changes\\"');
     expect(nextPrompt).toContain("first.txt");
     expect(nextPrompt).toContain("second.txt");
+  });
+
+  it("a follow-up releases a long bash wait and can use the same process without relaunching", async () => {
+    const prompts: string[] = [];
+    const f = await fixture(async (request) => {
+      const prompt = JSON.stringify(request.options.prompt);
+      prompts.push(prompt);
+      if (prompts.length === 1)
+        return reply([
+          {
+            type: "tool-call",
+            toolName: "bash",
+            toolCallId: "open",
+            input: JSON.stringify({ command: "touch ready && cat", tty: true, yield_time_ms: 30_000 }),
+          },
+        ]);
+      if (prompts.length === 2) {
+        const sessionId = Number(prompt.match(/Process running with session ID (\d+)/u)?.[1]);
+        return reply([
+          {
+            type: "tool-call",
+            toolName: "bash",
+            toolCallId: "continue",
+            input: JSON.stringify({ session_id: sessionId, stdin: "same-process\n\u0004", yield_time_ms: 1000 }),
+          },
+        ]);
+      }
+      return reply(text());
+    });
+    const { id, workspace } = f.sessionSnapshot;
+    await f.runtime.send(id, user("open terminal"), randomUUID());
+    await expect.poll(() => existsSync(join(workspace, "ready")), { timeout: 3000 }).toBe(true);
+    await f.runtime.submitRunInput(id, f.runtime.get(id).turnId!, user("continue now"), randomUUID(), "follow-up");
+    await expect.poll(() => prompts.length, { timeout: 3000 }).toBe(3);
+    const completed = await done(f.runtime, id);
+    expect(completed.status).toBe("idle");
+    expect(prompts[1]).toContain("continue now");
+    expect(prompts[1]).toContain("Process running with session ID");
+    expect(
+      completed.messages.flatMap((m) => m.parts).find((part) => isToolUIPart(part) && part.toolCallId === "continue"),
+    ).toMatchObject({
+      state: "output-available",
+      output: { data: { exit_code: 0, output: expect.stringContaining("same-process") } },
+    });
   });
 
   it("closes a retained PTY with its owning Turn and never exposes the stale handle", async () => {

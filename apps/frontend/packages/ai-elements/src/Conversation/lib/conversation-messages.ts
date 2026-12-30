@@ -1,4 +1,4 @@
-import { validateUIMessages } from "ai";
+import { validateUIMessages } from "ai/ui";
 
 import { chatDataPartSchemas, chatMessageMetadataSchema, type ChatUIMessage } from "./chat-message";
 import { type ConversationMessage } from "./product";

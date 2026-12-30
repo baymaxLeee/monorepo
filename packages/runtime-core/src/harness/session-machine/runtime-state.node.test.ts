@@ -3,8 +3,10 @@ import test from "node:test";
 
 import { canonicalDigest } from "#protocol/canonical.js";
 import { emptySessionView, foldLine, type SessionView } from "#protocol/session-projection/index.js";
+import { taskStatus } from "#protocol/session-projection/selectors.js";
 
 import { SessionCommands } from "../../execution/session-commands.js";
+import { replaySessionCommits } from "../../hosts/fenced/session-lines.js";
 import { canonicalApprovalRequest, admitAndSettleResponse } from "../hitl/responses.js";
 import type { commitOf } from "./commit.js";
 import { toCommitLine, toRuntimeSessionCommit, transition, type Transition } from "./commit.js";
@@ -171,7 +173,7 @@ test("ordinary text and file steering joins the active logical Turn", () => {
   ]);
 });
 
-test("a spawned agent remains persistent but prevents normal parent completion until its assignment idles", () => {
+function spawnedAgent() {
   const view = emptySessionView();
   applyFacts(view, [
     { data: {}, type: "session.started" },
@@ -215,6 +217,34 @@ test("a spawned agent remains persistent but prevents normal parent completion u
     }),
   );
 
+  return view;
+}
+
+test("a recorded assignment outcome replays intact while new unsuccessful assignments end their actor", () => {
+  for (const result of [
+    { outcome: "cancelled", reason: "turn-cancelled" },
+    { outcome: "failed", error: { code: "CHILD_FAILED", message: "child failed" } },
+  ] as const) {
+    const view = spawnedAgent();
+    const commit = toRuntimeSessionCommit(transition([{ type: "task.idled", data: { taskId: "task-1", ...result } }]), {
+      at,
+      commitId: "assignment",
+    });
+    const restored = replaySessionCommits(
+      "parent",
+      view,
+      [{ position: view.position, digest: commit.digest, line_json: commit.line }],
+      view.position + 1,
+    );
+    assert.equal(restored.tasks["task-1"]?.outcome, result.outcome);
+    assert.equal(taskStatus(restored.tasks["task-1"]!), "ended");
+    const change = completeTaskAssignment(view, { taskId: "task-1", deliveryId: "result-1", result });
+    assert.deepEqual(change.events[0], { type: "task.ended", data: { taskId: "task-1", ...result } });
+  }
+});
+
+test("a spawned agent remains persistent but prevents normal parent completion until its assignment idles", () => {
+  const view = spawnedAgent();
   assert.equal(view.calls["call-1"]?.status, "settled");
   assert.equal(view.calls["call-1"]?.taskId, "task-1");
   assert.equal(view.tasks["task-1"]?.status, "running");

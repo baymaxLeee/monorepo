@@ -7,9 +7,16 @@ import type {
   SessionPredecessor,
   TraceContext,
 } from "#protocol/session-events/families/session.js";
-import { activeTurn, isAgentMailboxMessage, isTurnFollowUp, openWork } from "#protocol/session-projection/selectors.js";
+import {
+  activeTurn,
+  isAgentMailboxMessage,
+  isProgramCall,
+  isTurnFollowUp,
+  openWork,
+} from "#protocol/session-projection/selectors.js";
 import type { SessionView } from "#protocol/session-projection/tables.js";
 
+import { callStarted } from "../call-facts.js";
 import { settleApprovals } from "../hitl/approvals.js";
 import { closeUnder, supersede } from "./cascade.js";
 import { fact, transition, type Transition } from "./commit.js";
@@ -257,16 +264,49 @@ export function steer(
   const work = deliveries.length ? openWork(view, { turnId: input.turnId }) : { contextChanges: [], modelRuns: [] };
   const cancelledChanges = new Set(work.contextChanges.map((change) => change.changeId));
   const generation = work.modelRuns.filter((run) => "turnId" in run.owner);
+  // Only a program that has already committed a VM cursor can keep working.
+  // An unstarted sibling still belongs to the superseded model response.
+  const keep = new Set<string>();
+  const background: Fact[] = [];
+  if (deliveries.length) {
+    for (const id of input.callIds) {
+      const call = view.calls[id];
+      if (!call || !isProgramCall(call)) continue;
+      const batch = Object.values(view.calls).filter(
+        (child) => "callId" in child.owner && child.owner.callId === id && child.program,
+      );
+      if (!batch.some((child) => child.program?.cursorDigest)) continue;
+      if (!call.taskId) {
+        if (input.interactionIds.length) continue;
+        const taskId = canonicalDigest({ turnId: input.turnId, callId: id });
+        background.push(
+          fact("task.started", { taskId, name: call.capability.name, kind: "tool", startedBy: { callId: id } }),
+          callStarted(id, { taskId }),
+        );
+      }
+      keep.add(id);
+      for (const child of batch) {
+        if (
+          !input.interactionIds.some((key) => {
+            const subject = view.interactions[key]?.subject;
+            return subject && "callId" in subject && subject.callId === child.callId;
+          })
+        )
+          keep.add(child.callId);
+      }
+    }
+  }
   const closing = supersede(
     view,
     (ref) =>
       (ref.family === "contextChange" && cancelledChanges.has(ref.id)) ||
       (ref.family === "interaction" && !withdrawn.has(ref.id) && input.interactionIds.includes(ref.id)) ||
-      (ref.family === "call" && !denied.has(ref.id) && input.callIds.includes(ref.id)),
+      (ref.family === "call" && !denied.has(ref.id) && !keep.has(ref.id) && input.callIds.includes(ref.id)),
     "steered",
   );
   return transition([
     ...approvals,
+    ...background,
     ...closing,
     ...generation.map(({ modelRunId }) =>
       fact("model.settled", { modelRunId, outcome: "interrupted", finishReason: "steered" }),

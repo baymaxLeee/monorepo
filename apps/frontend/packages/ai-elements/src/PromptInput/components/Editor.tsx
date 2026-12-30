@@ -255,7 +255,9 @@ const PromptInputEditor = forwardRef<PromptInputRef, PromptInputProps>((props, r
           event.currentTarget.value = "";
         }}
       />
-      <InputGroup className={`h-auto min-h-24 flex-col overflow-hidden rounded-3xl ${composerSurfaceClassName}`}>
+      <InputGroup
+        className={`h-auto min-h-24 flex-col overflow-hidden rounded-3xl border-border/70 bg-card shadow-lg shadow-foreground/[0.04] dark:bg-muted/45 ${composerSurfaceClassName}`}
+      >
         {props.headerRender ? (
           <div data-slot="prompt-input-header" className="w-full border-b px-4 py-0.5">
             {props.headerRender(api)}

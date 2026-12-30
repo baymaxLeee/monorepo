@@ -167,11 +167,15 @@ export class ActiveTurn implements SessionHostPorts {
   ): Promise<ContextProjectionBinding> {
     const source = view ?? (await this.session.load()).view;
     const { instructions, remoteCompaction } = this.host.currentModel;
+    const [toolCatalogDigest, workspaceDigest] = await Promise.all([
+      catalogDigest ?? this.#catalog.project(source, before).then((projection) => projection.digest),
+      this.host.workspaceDigest(),
+    ]);
     return {
       historyRevision: source.position,
       historyDigest: sessionModelHistoryDigest(source),
-      toolCatalogDigest: catalogDigest ?? (await this.#catalog.project(source, before)).digest,
-      workspaceDigest: await this.host.workspaceDigest(),
+      toolCatalogDigest,
+      workspaceDigest,
       instructionDigest: canonicalDigest(instructions),
       compactorVersion: RUNTIME_CONTEXT_PROJECTION_VERSION,
       remoteBinding: remoteCompaction?.binding ?? null,
@@ -211,13 +215,19 @@ export class ActiveTurn implements SessionHostPorts {
   async bindExecution(turnId: string, view: Readonly<SessionView>, callId?: string): Promise<SessionExecutionBinding> {
     if (turnId !== this.owner.turnId) throw new Error("Physical attempt changed Turn identity");
     const revision = callId ? callPolicySettingsRevision(view, callId) : this.host.currentModel.settingsRevision;
-    const environment = await this.host.environment(revision);
+    const [environment, catalogRevision, workspaceGeneration] = await Promise.all([
+      this.host.environment(revision),
+      callId
+        ? view.calls[callId]!.catalogRevision
+        : this.#catalog.project(view).then((projection) => projection.digest),
+      this.host.workspaceDigest(),
+    ]);
     const { authorizationMode } = environment.permissions;
     return {
-      catalogRevision: callId ? view.calls[callId]!.catalogRevision : (await this.#catalog.project(view)).digest,
+      catalogRevision,
       policyRevision: executionPolicyRevision(this.host.frozenSettings, authorizationMode),
       sandboxProfile: permissionProfileIdForAuthorizationMode(authorizationMode),
-      workspaceGeneration: await this.host.workspaceDigest(),
+      workspaceGeneration,
       authorizationMode,
       environment,
     };
@@ -234,13 +244,18 @@ export class ActiveTurn implements SessionHostPorts {
     const stepNumber = action.type === "resume-model" ? previous?.ordinal : action.stepNumber;
     if (stepNumber === undefined) throw new Error("Cannot resume a missing ModelRun");
     const revision = previous?.settingsRevision ?? scope.currentSettingsRevision;
-    if (this.host.currentModel.settingsRevision !== revision) await this.host.prepareModel(revision, signal);
+    const before = previous?.introducedAt ?? view.position;
+    // The immutable tool projection is independent of provider preparation.
+    // Instruction and permission bindings must use the newly prepared model.
+    const [catalog] = await Promise.all([
+      this.#catalog.project(view, before),
+      this.host.currentModel.settingsRevision !== revision ? this.host.prepareModel(revision, signal) : undefined,
+    ]);
     const current = this.host.currentModel;
     if (current.settingsRevision !== revision || (previous?.modelId && previous.modelId !== current.modelId))
       throw new Error("Provider does not match the captured ModelRun settings");
     await this.executionPlane.activateAuthorizationMode(current.authorizationMode);
-    const before = previous?.introducedAt ?? view.position;
-    const catalog = await this.#catalog.project(view, before);
+
     const generation = await this.#boundary(before, view, catalog.digest);
     signal.throwIfAborted();
     return prepareModelCall({

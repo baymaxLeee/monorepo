@@ -9,8 +9,8 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@repo/
 import { cn } from "@repo/shared";
 import type { UIMessage } from "ai";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
-import type { ComponentProps, HTMLAttributes, ReactElement } from "react";
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import type { ComponentProps, HTMLAttributes } from "react";
+import { createContext, useContext } from "react";
 
 export type MessageProps = HTMLAttributes<HTMLDivElement> & {
   from: UIMessage["role"];
@@ -33,7 +33,13 @@ export function MessageContent({ children, className, ...props }: MessageContent
   return role === "user" ? (
     <MessageBody>
       <Bubble align="end" variant="muted" className="max-w-full">
-        <BubbleContent className={cn("type-copy", className)} {...props}>
+        <BubbleContent
+          className={cn(
+            "type-copy rounded-3xl border-0 bg-link/[0.08]! px-4 py-2.5 leading-6 text-foreground dark:bg-link/15!",
+            className,
+          )}
+          {...props}
+        >
           {children}
         </BubbleContent>
       </Bubble>
@@ -83,147 +89,41 @@ export function MessageAction({
   );
 }
 
-type MessageBranchContextValue = {
+type MessageBranchProps = {
   currentBranch: number;
   totalBranches: number;
-  goToPrevious: () => void;
-  goToNext: () => void;
-  branches: ReactElement[];
-  setBranches: (branches: ReactElement[]) => void;
+  disabled: boolean;
+  onBranchChange: (branchIndex: number) => void;
 };
 
-const MessageBranchContext = createContext<MessageBranchContextValue | null>(null);
-
-function useMessageBranch() {
-  const context = useContext(MessageBranchContext);
-  if (!context) {
-    throw new Error("MessageBranch components must be used within MessageBranch");
-  }
-  return context;
-}
-
-export type MessageBranchProps = HTMLAttributes<HTMLDivElement> & {
-  defaultBranch?: number;
-  currentBranch?: number;
-  totalBranches?: number;
-  onBranchChange?: (branchIndex: number) => void;
-};
-
-export function MessageBranch({
-  defaultBranch = 0,
-  currentBranch: controlledBranch,
-  totalBranches: controlledTotalBranches,
-  onBranchChange,
-  className,
-  ...props
-}: MessageBranchProps) {
-  const [uncontrolledBranch, setUncontrolledBranch] = useState(defaultBranch);
-  const currentBranch = controlledBranch ?? uncontrolledBranch;
-  const [branches, setBranches] = useState<ReactElement[]>([]);
-  const totalBranches = controlledTotalBranches ?? branches.length;
-  const changeBranch = useCallback(
-    (next: number) => {
-      if (controlledBranch === undefined) setUncontrolledBranch(next);
-      onBranchChange?.(next);
-    },
-    [controlledBranch, onBranchChange],
-  );
-  const goToPrevious = useCallback(
-    () => changeBranch(currentBranch > 0 ? currentBranch - 1 : totalBranches - 1),
-    [changeBranch, currentBranch, totalBranches],
-  );
-  const goToNext = useCallback(
-    () => changeBranch(currentBranch < totalBranches - 1 ? currentBranch + 1 : 0),
-    [changeBranch, currentBranch, totalBranches],
-  );
-  const value = useMemo(
-    () => ({ branches, currentBranch, goToNext, goToPrevious, setBranches, totalBranches }),
-    [branches, currentBranch, goToNext, goToPrevious, totalBranches],
-  );
+export function MessageBranch({ currentBranch, totalBranches, disabled, onBranchChange }: MessageBranchProps) {
+  if (totalBranches <= 1) return null;
   return (
-    <MessageBranchContext.Provider value={value}>
-      <div className={cn("grid w-full gap-2 [&>div]:pb-0", className)} {...props} />
-    </MessageBranchContext.Provider>
-  );
-}
-
-export type MessageBranchContentProps = HTMLAttributes<HTMLDivElement>;
-
-export function MessageBranchContent({ children, ...props }: MessageBranchContentProps) {
-  const { branches, currentBranch, setBranches } = useMessageBranch();
-  const childrenArray = useMemo(() => (Array.isArray(children) ? children : [children]) as ReactElement[], [children]);
-  useEffect(() => {
-    if (branches.length !== childrenArray.length) {
-      setBranches(childrenArray);
-    }
-  }, [branches.length, childrenArray, setBranches]);
-  return childrenArray.map((branch, index) => (
-    <div
-      className={cn("grid gap-2 overflow-hidden [&>div]:pb-0", index === currentBranch ? "block" : "hidden")}
-      key={branch.key ?? index}
-      {...props}
-    >
-      {branch}
+    <div role="group" aria-label="消息候选" className="flex w-fit shrink-0 items-center gap-1">
+      <Button
+        aria-label="上一个分支"
+        disabled={disabled}
+        onClick={() => onBranchChange((currentBranch + totalBranches - 1) % totalBranches)}
+        size="icon-sm"
+        type="button"
+        variant="ghost"
+      >
+        <ChevronLeftIcon size={14} />
+      </Button>
+      <span className="px-1 text-xs text-muted-foreground">
+        {currentBranch + 1} / {totalBranches}
+      </span>
+      <Button
+        aria-label="下一个分支"
+        disabled={disabled}
+        onClick={() => onBranchChange((currentBranch + 1) % totalBranches)}
+        size="icon-sm"
+        type="button"
+        variant="ghost"
+      >
+        <ChevronRightIcon size={14} />
+      </Button>
     </div>
-  ));
-}
-
-export type MessageBranchSelectorProps = ComponentProps<"div">;
-
-export function MessageBranchSelector({ className, ...props }: MessageBranchSelectorProps) {
-  const { totalBranches } = useMessageBranch();
-  if (totalBranches <= 1) {
-    return null;
-  }
-  return <div className={cn("flex items-center gap-1", className)} {...props} />;
-}
-
-export type MessageBranchPreviousProps = ComponentProps<typeof Button>;
-
-export function MessageBranchPrevious({ children, ...props }: MessageBranchPreviousProps) {
-  const { goToPrevious, totalBranches } = useMessageBranch();
-  return (
-    <Button
-      aria-label="上一个分支"
-      disabled={totalBranches <= 1}
-      onClick={goToPrevious}
-      size="icon-sm"
-      type="button"
-      variant="ghost"
-      {...props}
-    >
-      {children ?? <ChevronLeftIcon size={14} />}
-    </Button>
-  );
-}
-
-export type MessageBranchNextProps = ComponentProps<typeof Button>;
-
-export function MessageBranchNext({ children, ...props }: MessageBranchNextProps) {
-  const { goToNext, totalBranches } = useMessageBranch();
-  return (
-    <Button
-      aria-label="下一个分支"
-      disabled={totalBranches <= 1}
-      onClick={goToNext}
-      size="icon-sm"
-      type="button"
-      variant="ghost"
-      {...props}
-    >
-      {children ?? <ChevronRightIcon size={14} />}
-    </Button>
-  );
-}
-
-export type MessageBranchPageProps = HTMLAttributes<HTMLSpanElement>;
-
-export function MessageBranchPage({ className, ...props }: MessageBranchPageProps) {
-  const { currentBranch, totalBranches } = useMessageBranch();
-  return (
-    <span className={cn("px-1 text-xs text-muted-foreground", className)} {...props}>
-      {currentBranch + 1} / {totalBranches}
-    </span>
   );
 }
 

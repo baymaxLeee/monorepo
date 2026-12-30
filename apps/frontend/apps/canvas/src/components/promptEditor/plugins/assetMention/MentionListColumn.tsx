@@ -1,5 +1,4 @@
-import { Tooltip, TooltipContent, TooltipTrigger, Button } from "@repo/design-system";
-import { ChevronDown } from "lucide-react";
+import { Tooltip, TooltipContent, TooltipTrigger, Button, DisclosureChevron } from "@repo/design-system";
 import { Fragment, type Ref } from "react";
 
 import { HIDDEN_SCROLLBAR_CLASS, HIDDEN_SCROLLBAR_STYLE } from "@/hooks/useHorizontalScrollFade";
@@ -26,20 +25,6 @@ function HighlightText({ text, query }: { text: string; query: string }) {
         );
       })}
     </>
-  );
-}
-
-function ChevronIcon({ expanded, section = false }: { expanded: boolean; section?: boolean }) {
-  return (
-    <ChevronDown
-      aria-hidden
-      className="shrink-0 transition-transform"
-      size={16}
-      strokeWidth={1.5}
-      style={{
-        transform: section ? (expanded ? "rotate(180deg)" : undefined) : expanded ? undefined : "rotate(-90deg)",
-      }}
-    />
   );
 }
 
@@ -102,7 +87,7 @@ export function MentionListColumn({
         onMouseEnter={(event) => onHover(node, event.currentTarget)}
         type="button"
       >
-        {group ? <ChevronIcon expanded={expanded} /> : null}
+        {group ? <DisclosureChevron expanded={expanded} className="size-4" /> : null}
         <span
           className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-[8px] bg-muted ${
             group ? "h-6 w-6" : "h-8 w-8"
@@ -164,7 +149,7 @@ export function MentionListColumn({
                     type="button"
                   >
                     <span>{section.Label}</span>
-                    <ChevronIcon expanded={sectionExpanded} section />
+                    <DisclosureChevron expanded={sectionExpanded} className="size-4" />
                   </Button>
                 </li>
                 {sectionExpanded

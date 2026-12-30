@@ -1,6 +1,6 @@
 import { Message, MessageContent } from "@repo/ai-elements";
 import type * as AiElements from "@repo/ai-elements";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 
 import type { ChatUIMessage } from "../lib/chat-message";
@@ -190,7 +190,8 @@ test("assistant content uses the shared message body without an extra layout wra
   expect(body?.firstElementChild).toBe(screen.getByTestId("content"));
 });
 
-test("branch controls do not render hidden placeholder trees for every candidate", () => {
+test("branch selection wraps and remains controlled by the selected conversation leaf", async () => {
+  const onSelectBranch = vi.fn(async () => {});
   const message: ChatUIMessage = { id: "reply", role: "assistant", parts: [{ type: "text", text: "answer" }] };
   render(
     <ChatMessageView
@@ -207,10 +208,18 @@ test("branch controls do not render hidden placeholder trees for every candidate
           { message_id: "reply-3", leaf_message_id: "reply-3", role: "assistant", created_at: "2026-01-03" },
         ],
       }}
-      onSelectBranch={vi.fn()}
+      onSelectBranch={onSelectBranch}
     />,
   );
 
   const selector = screen.getByLabelText("消息候选");
-  expect(selector.parentElement?.querySelectorAll("span")).toHaveLength(1);
+  expect(selector.querySelectorAll("span")).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "上一个分支" }));
+  expect(onSelectBranch).toHaveBeenCalledWith("reply-3");
+  const next = screen.getByRole("button", { name: "下一个分支" });
+  expect(next.matches(":disabled, [aria-disabled=true]")).toBe(true);
+  await waitFor(() => expect(next.matches(":disabled, [aria-disabled=true]")).toBe(false));
+  expect(screen.getByText("1 / 3")).toBeTruthy();
+  fireEvent.click(next);
+  await waitFor(() => expect(onSelectBranch).toHaveBeenLastCalledWith("reply-2"));
 });

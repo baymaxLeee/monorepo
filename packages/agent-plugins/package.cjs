@@ -5,6 +5,7 @@ const { readPlugin, validateName } = require("./portable.cjs");
 
 const distribution = z.strictObject({ clis: z.array(z.unknown()).optional() });
 const httpContract = z.strictObject({
+  skills: z.literal(true).optional(),
   tools: z.array(z.unknown()).min(1),
   requiredBindings: z.array(z.string()).optional(),
   optionalBindings: z.array(z.string()).optional(),

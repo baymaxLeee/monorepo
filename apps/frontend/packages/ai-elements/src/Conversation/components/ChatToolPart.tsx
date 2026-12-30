@@ -1,7 +1,6 @@
-import { Tool, ToolContent, ToolHeader, ToolJsonBlock } from "@repo/ai-elements";
+import { Tool, ToolContent, ToolHeader, ToolInput, ToolOutput } from "@repo/ai-elements";
 import { Skeleton } from "@repo/design-system";
-import { getToolName, type UIMessage } from "ai";
-import type { ReactNode } from "react";
+import { getToolName, type UIMessage } from "ai/ui";
 import { z } from "zod";
 
 import type {
@@ -12,15 +11,16 @@ import type {
 import { parseAskUserInput } from "../lib/ask-user";
 import { isClientTool, toolSettled, toolUiKind } from "../lib/conversation-messages";
 import { parseToolOutcome } from "../lib/tool-outcome";
+import { searchResultKind, readMCPAppView, toolIcon, toolTitle } from "../lib/tool-presentation";
 import { AskUserAnsweredCard } from "./AskUserAnsweredCard";
 import { AskUserToolCard } from "./AskUserToolCard";
 import type { MessageFileHost } from "./ChatFileLink";
-import { ChatSearchResults, searchResultKind } from "./ChatSearchResults";
+import { ChatSearchResults } from "./ChatSearchResults";
 import { ChatSubagents } from "./ChatSubagents";
 import { ChatTerminalTool } from "./ChatTerminalTool";
-import { MCPAppView, readMCPAppView } from "./MCPAppView";
+import { MCPAppView } from "./MCPAppView";
 import { MCPToolProgress, readMCPProgress } from "./MCPToolProgress";
-import { useToolDisclosure } from "./useToolDisclosure";
+import { hasToolDetails, needsAnswer, toolStatus } from "./tool-groups";
 
 const stepProgress = z.object({
   progress: z.number().int().nonnegative(),
@@ -28,6 +28,7 @@ const stepProgress = z.object({
 });
 
 export function ChatToolPart({
+  nested,
   part,
   conversationId,
   delegatedParentSessionId,
@@ -36,6 +37,7 @@ export function ChatToolPart({
   interactionResponseState = "idle",
   interactionController,
 }: {
+  nested?: boolean;
   part: Extract<UIMessage["parts"][number], { toolCallId: string }>;
   conversationId?: string;
   delegatedParentSessionId?: string;
@@ -45,28 +47,25 @@ export function ChatToolPart({
   interactionController?: InteractionResponseController;
 }) {
   const toolName = getToolName(part);
-  const interactionBinding =
-    part.state === "approval-requested"
-      ? interactionBindings.find((binding) => binding.interactionId === part.approval.id)
-      : interactionBindings.length === 1
-        ? interactionBindings[0]
-        : undefined;
   const kind = toolUiKind(part);
-  const input = "input" in part ? part.input : undefined;
+  const { input, output } = part;
   const rawInput = "rawInput" in part ? compactRawInput(part.rawInput) : undefined;
-  const output = "output" in part ? part.output : undefined;
-  const errorText = userFacingToolError(
-    "errorText" in part && typeof part.errorText === "string" ? part.errorText : undefined,
-  );
+  const errorText = userFacingToolError(part.errorText);
 
   if (part.state === "approval-requested") {
     const responseSettled = interactionResponseState !== "idle";
     return (
-      <ChatToolDisclosure part={part} settled={responseSettled}>
+      <Tool
+        nested={nested}
+        defaultOpen={!responseSettled}
+        key={part.approval.id + (responseSettled ? ":settled" : ":open")}
+      >
         <ToolHeader
+          nested={nested}
           type={part.type}
           title={part.title}
           toolName={part.type === "dynamic-tool" ? toolName : undefined}
+          disabled={responseSettled}
           statusLabel={
             interactionResponseState === "submitting"
               ? "提交中"
@@ -83,14 +82,15 @@ export function ChatToolPart({
             </p>
           )}
         </ToolContent>
-      </ChatToolDisclosure>
+      </Tool>
     );
   }
 
   if (part.state === "approval-responded" || part.state === "output-denied") {
     return (
-      <ChatToolDisclosure part={part}>
+      <Tool nested={nested}>
         <ToolHeader
+          nested={nested}
           type={part.type}
           title={part.title}
           toolName={part.type === "dynamic-tool" ? toolName : undefined}
@@ -110,16 +110,19 @@ export function ChatToolPart({
             <p className="text-sm text-muted-foreground">{part.approval.reason}</p>
           )}
         </ToolContent>
-      </ChatToolDisclosure>
+      </Tool>
     );
   }
 
   const searchKind = searchResultKind(part.toolMetadata?.agent);
-  if (searchKind) return <ChatSearchResults part={part} kind={searchKind} />;
+  if (searchKind) return <ChatSearchResults nested={nested} part={part} kind={searchKind} />;
 
   if (kind === "terminal") {
     return (
       <ChatTerminalTool
+        toolName={toolName}
+        title={part.title}
+        nested={nested}
         state={part.state}
         input={input}
         output={output}
@@ -132,6 +135,7 @@ export function ChatToolPart({
   if (kind === "subagent") {
     return (
       <ChatSubagents
+        nested={nested}
         errorText={errorText}
         fileHost={fileHost}
         conversationId={conversationId}
@@ -156,13 +160,18 @@ export function ChatToolPart({
     kind === "ask-user" && toolName === "ask_user" && !part.providerExecuted && isClientTool(part)
       ? parseAskUserInput(input)
       : null;
+  const interactionBinding = interactionBindings.length === 1 ? interactionBindings[0] : undefined;
+  const pendingAnswer = needsAnswer(part);
+  const awaiting = pendingAnswer && interactionResponseState === "idle";
   const hasError = part.state === "output-error" || outputErrorReason !== null;
   return (
     <>
       {app && <MCPAppView key={part.toolCallId} view={app} />}
-      <ChatToolDisclosure part={part} settled={askUserInput !== null && interactionResponseState !== "idle"}>
+      <Tool nested={nested} defaultOpen={awaiting} key={awaiting ? "awaiting" : "call"}>
         <ToolHeader
-          title={part.title}
+          nested={nested}
+          icon={toolIcon(part)}
+          title={toolTitle(part)}
           statusLabel={
             step
               ? step.message
@@ -176,50 +185,53 @@ export function ChatToolPart({
                       : "等待回答"
                   : undefined
           }
-          preliminary={!hasError && part.state === "output-available" && part.preliminary}
+          disabled={!hasToolDetails(part) || (pendingAnswer && !awaiting)}
           type={part.type}
           toolName={part.type === "dynamic-tool" ? toolName : undefined}
-          state={hasError ? "output-error" : part.state}
+          state={toolStatus(part)}
         />
+        {step ? (
+          <div role="status" className="ml-6 text-compact text-muted-foreground tabular-nums">
+            第 {step.progress + 1} 步
+          </div>
+        ) : (
+          progress && <MCPToolProgress {...progress} />
+        )}
         <ToolContent>
-          {part.state === "input-available" &&
-          askUserInput &&
-          interactionResponseState !== "idle" ? null : part.state === "input-available" &&
+          {awaiting &&
             askUserInput &&
-            interactionBinding &&
-            interactionController?.canSubmit(interactionBinding) ? (
-            <AskUserToolCard
-              input={askUserInput}
-              onSubmit={(answer) => void interactionController.submit(interactionBinding, { data: answer })}
-            />
-          ) : part.state === "input-available" && askUserInput && !interactionBinding ? (
-            <AskUserBindingSkeleton />
-          ) : part.state === "input-available" && askUserInput ? (
-            <p className="text-sm text-muted-foreground">当前客户端缺少此问题的有效响应绑定。</p>
-          ) : null}
-          {kind === "ask-user" && part.state === "output-available" && askUserInput ? (
+            (!interactionBinding ? (
+              <AskUserBindingSkeleton />
+            ) : interactionController?.canSubmit(interactionBinding) ? (
+              <AskUserToolCard
+                input={askUserInput}
+                onSubmit={(answer) => void interactionController.submit(interactionBinding, { data: answer })}
+              />
+            ) : (
+              <p className="text-sm text-muted-foreground">当前客户端缺少此问题的有效响应绑定。</p>
+            ))}
+          {part.state === "output-available" && askUserInput && (
             <AskUserAnsweredCard input={askUserInput} output={output} />
-          ) : null}
-          {hasError ? (
-            <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs leading-relaxed text-destructive">
-              {errorText?.trim() || outputErrorReason || "工具调用失败，未返回错误详情。"}
-            </div>
-          ) : null}
-          {step ? (
-            <div role="status" className="text-compact text-muted-foreground tabular-nums">
-              第 {step.progress + 1} 步 · {step.message}
-            </div>
-          ) : progress ? (
-            <MCPToolProgress {...progress} />
-          ) : kind === "ask-user" ? null : (
+          )}
+          {kind === "ask-user" && !hasError ? null : (
             <>
-              {input !== undefined ? <ToolJsonBlock value={input} /> : null}
-              {input === undefined && rawInput !== undefined ? <ToolJsonBlock value={{ rawInput }} /> : null}
-              {output !== undefined ? <ToolJsonBlock value={app ? app.resultFields : output} /> : null}
+              <ToolInput input={input ?? (rawInput === undefined ? undefined : { rawInput })} />
+              <ToolOutput
+                output={
+                  step || progress || (hasError && outcome?.status !== "partial")
+                    ? undefined
+                    : app
+                      ? app.resultFields
+                      : output
+                }
+                errorText={
+                  hasError ? errorText?.trim() || outputErrorReason || "工具调用失败，未返回错误详情。" : undefined
+                }
+              />
             </>
           )}
         </ToolContent>
-      </ChatToolDisclosure>
+      </Tool>
     </>
   );
 }
@@ -249,21 +261,6 @@ function userFacingToolError(errorText: string | undefined) {
     return "工具参数不符合约定，已阻止执行；模型会收到校验结果并可重新提交。";
   }
   return errorText;
-}
-
-type ChatToolPartValue = Extract<UIMessage["parts"][number], { toolCallId: string }>;
-
-function ChatToolDisclosure({
-  part,
-  children,
-  settled = false,
-}: {
-  part: ChatToolPartValue;
-  children: ReactNode;
-  settled?: boolean;
-}) {
-  const disclosure = useToolDisclosure(settled || toolSettled(part));
-  return <Tool {...disclosure}>{children}</Tool>;
 }
 
 function compactRawInput(rawInput: unknown) {

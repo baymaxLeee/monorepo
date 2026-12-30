@@ -8,6 +8,7 @@ import type { ErrorInfo } from "../../protocol/session-events/envelope.js";
 import {
   activeTurn,
   isTaskMessage,
+  isTurnFollowUp,
   openInteractions,
   subjectTurn,
 } from "../../protocol/session-projection/selectors.js";
@@ -92,13 +93,22 @@ export function driveKernel(view: Readonly<SessionView>): SessionAction {
       const call = view.calls[row.subject.callId];
       return call !== undefined && call.status !== "settled" && subjectTurn(view, row) === turnId;
     });
+  // Give a newly consumed follow-up one model step ahead of the saved VM.
+  // Resuming that step after a restart must make the same decision.
+  const yieldPrograms =
+    !steering.length &&
+    local.some((call) => call.taskId && view.tasks[call.taskId]?.kind === "tool") &&
+    (latest?.status !== "settled" ||
+      Object.values(view.deliveries).some(
+        (row) => isTurnFollowUp(row.source, turnId) && (row.consumedAt ?? -1) > latest.introducedAt,
+      ));
   const next = decideNext({
     pendingInput: steering.length > 0,
     hasApprovedCall,
     awaitsProvider,
     blocked: interactions.length > 0,
     budgetBlocked: interactions.some((row) => row.request.kind === "budget"),
-    hasLocalWork: local.length > 0,
+    hasLocalWork: local.length > 0 && !yieldPrograms,
     canReceiveMail: mailbox.length > 0 && (!latest || latest.status === "settled"),
   });
   switch (next) {

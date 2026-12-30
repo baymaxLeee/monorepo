@@ -139,7 +139,7 @@ test("Desktop reconnect preserves the last visible child and ignores a stale ini
     await opened.promise;
     expect(child()?.frame).toBe(first);
     for (const [cursor, status] of [
-      [5, "failed"],
+      [5, "completed"],
       [6, "working"],
       [7, "completed"],
     ] as const) {
@@ -215,22 +215,25 @@ test("Desktop child stream closes a subscription when abort wins the open race",
   expect(bridge.closeDelegatedTaskStream).toHaveBeenCalledWith("subscription");
 });
 
-test("Desktop child stream closes immediately after an ended initial frame", async () => {
-  const bridge = {
-    subscribe: vi.fn(() => vi.fn()),
-    openDelegatedTaskStream: vi.fn(async () => ({ subscriptionId: "subscription", frame: frame(4, "ended") })),
-    closeDelegatedTaskStream: vi.fn(async () => {}),
-  };
-  await followDelegatedTaskStream(
-    { kind: "local", bridge },
-    "conversation",
-    "task",
-    undefined,
-    vi.fn(),
-    new AbortController().signal,
-  );
-  expect(bridge.closeDelegatedTaskStream).toHaveBeenCalledWith("subscription");
-});
+test.each(["ended", "failed", "cancelled"] as const)(
+  "Desktop child stream closes immediately on an initial %s frame",
+  async (status) => {
+    const bridge = {
+      subscribe: vi.fn(() => vi.fn()),
+      openDelegatedTaskStream: vi.fn(async () => ({ subscriptionId: "subscription", frame: frame(4, status) })),
+      closeDelegatedTaskStream: vi.fn(async () => {}),
+    };
+    await followDelegatedTaskStream(
+      { kind: "local", bridge },
+      "conversation",
+      "task",
+      undefined,
+      vi.fn(),
+      new AbortController().signal,
+    );
+    expect(bridge.closeDelegatedTaskStream).toHaveBeenCalledWith("subscription");
+  },
+);
 
 test("a failed cloud connection stays stopped until one tree retry and then exposes its first frame", async () => {
   authFetch.mockReset();

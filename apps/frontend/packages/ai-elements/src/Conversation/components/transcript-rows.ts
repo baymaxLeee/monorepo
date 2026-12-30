@@ -1,92 +1,105 @@
-import { isToolUIPart } from "ai";
+import { isToolUIPart } from "ai/ui";
 
 import type { ChatUIMessage } from "../lib/chat-message";
-import { turnParts } from "./turn-parts";
+import { messageBlocks } from "./message-blocks";
+import { displayBlocks, type DisplayBlock } from "./tool-groups";
 
 type MessageRow = {
   kind: "message";
   key: string;
   message: ChatUIMessage;
-  partIndex?: number;
-  expanded?: boolean;
+  block?: DisplayBlock;
+  insideGroup?: boolean;
   pending: boolean;
   showHeader: boolean;
   showFooter: boolean;
-  turnStart: boolean;
 };
 
 export type TranscriptRow =
   | MessageRow
-  | { kind: "loading"; key: string; turnStart?: boolean }
-  | { kind: "empty"; key: string; turnStart?: boolean }
-  | { kind: "pending"; key: string; turnStart?: boolean }
-  | { kind: "footer"; key: string; turnStart?: boolean };
+  | { kind: "loading"; key: string }
+  | { kind: "empty"; key: string }
+  | { kind: "pending"; key: string }
+  | { kind: "footer"; key: string };
 
-function isPendingAssistantMessage(message: ChatUIMessage | undefined) {
-  if (message?.role !== "assistant") return false;
-  return message.parts.every((part) => {
-    if (part.type === "text" || part.type === "reasoning") return !part.text.trim();
-    return part.type === "step-start";
-  });
-}
-
-function partRowKey(message: ChatUIMessage, index: number) {
+export function partRowKey(message: ChatUIMessage, index: number) {
   const part = message.parts[index];
   if (!part) return `${message.id}:empty:${index}`;
   if (isToolUIPart(part)) return `${message.id}:tool:${part.toolCallId}`;
-  if (part.type === "reasoning" && part.id) return `${message.id}:reasoning:${part.id}`;
   return `${message.id}:${part.type}:${index}`;
 }
 
-function messageRows(
+export function messageRows(
   message: ChatUIMessage,
   previous: ChatUIMessage | undefined,
-  pending: boolean,
-  opened?: ReadonlySet<string>,
+  active: boolean,
+  opened?: ReadonlyMap<string, boolean>,
 ): MessageRow[] {
-  if (pending || message.role !== "assistant") {
+  const assistant = message.role === "assistant";
+  const status = message.metadata?.status;
+  const live =
+    active && assistant && !message.metadata?.fork && !message.metadata?.notice && (!status || status === "streaming");
+  const replyKey = assistant && previous?.role === "user" ? `reply:${previous.id}` : undefined;
+  // Reuse the submission row through the first reasoning deltas. Neither
+  // their text nor their number changes the content or identity of the row.
+  const pending =
+    live &&
+    message.parts.every(
+      (part) => part.type === "step-start" || part.type === "reasoning" || (part.type === "text" && !part.text.trim()),
+    );
+  if (pending || !assistant) {
     return [
       {
         kind: "message",
-        key:
-          previous?.role === "user" && message.role === "assistant" ? `reply:${previous.id}` : `message:${message.id}`,
+        key: replyKey ?? `message:${message.id}`,
         message,
         pending,
         showHeader: true,
         showFooter: true,
-        turnStart: true,
       },
     ];
   }
-  const { visible, summary } = turnParts(message);
-  const expanded = opened?.has(message.id) ?? false;
-  const parts = (expanded || !summary ? visible : summary).flatMap((part, index) => (part ? [index] : []));
-  // Keep the disclosure and the answer on separate, stable measured rows.
-  // Reusing the answer's row for a tool briefly shrinks the scroll range.
-  if (summary || !parts.length) parts.unshift(-1);
-  return parts.map((partIndex, rowIndex) => ({
-    kind: "message",
-    key:
-      rowIndex === 0 && previous?.role === "user"
-        ? `reply:${previous.id}`
-        : rowIndex === 0 && summary
-          ? `turn:${message.id}`
-          : partRowKey(message, partIndex),
-    message,
-    partIndex,
-    expanded,
-    pending: false,
-    showHeader: rowIndex === 0,
-    showFooter: rowIndex === parts.length - 1,
-    turnStart: rowIndex === 0,
-  }));
+  const layout = messageBlocks(message);
+  const { nested } = layout;
+  const parts = displayBlocks(layout, opened);
+  // After commentary, only a live trailing reasoning part can add a status.
+  // A subsequent tool or answer takes precedence even if the old part is still streaming.
+  const tail = message.parts.at(-1);
+  const first = parts[0];
+  const collapsed = typeof first === "object" && first.kind === "turn" && !first.open;
+  const thinking = live && !collapsed && tail?.type === "reasoning" && tail.state === "streaming";
+  if (!parts.length && !thinking) parts.push(-1);
+  const rows = parts.map<MessageRow>((block, rowIndex) => {
+    const next = parts[rowIndex + 1];
+    return {
+      kind: "message",
+      insideGroup: typeof block === "number" && nested.has(block) && typeof next === "number" && nested.has(next),
+      key: rowIndex === 0 && replyKey ? replyKey : typeof block === "number" ? partRowKey(message, block) : block.id,
+      block,
+      message,
+      pending: false,
+      showHeader: rowIndex === 0,
+      showFooter: !thinking && rowIndex === parts.length - 1,
+    };
+  });
+  if (thinking) {
+    rows.push({
+      kind: "message",
+      key: `${message.id}:thinking`,
+      message,
+      pending: true,
+      showHeader: !rows.length,
+      showFooter: true,
+    });
+  }
+  return rows;
 }
 
 // The SDK replaces the live tail. Older query pages and the settled prefix
 // are immutable. Rebuild their rows on replacement, including edits and forks.
 export function createTranscriptIndex() {
   let previousHistory: readonly ChatUIMessage[] | undefined;
-  let previousOpened: ReadonlySet<string> | undefined;
+  let previousOpened: ReadonlyMap<string, boolean> | undefined;
   let previousPrefix: ChatUIMessage[] = [];
   let prefix: MessageRow[] = [];
   let keys: string[] = [];
@@ -100,7 +113,7 @@ export function createTranscriptIndex() {
       loading,
       footer,
       opened,
-    }: { busy: boolean; loading: boolean; footer: boolean; opened?: ReadonlySet<string> },
+    }: { busy: boolean; loading: boolean; footer: boolean; opened?: ReadonlyMap<string, boolean> },
   ) => {
     const prefixChanged =
       history !== previousHistory ||
@@ -116,9 +129,7 @@ export function createTranscriptIndex() {
     }
 
     const last = messages.at(-1);
-    const tail: TranscriptRow[] = last
-      ? messageRows(last, previousPrefix.at(-1) ?? history.at(-1), busy && isPendingAssistantMessage(last), opened)
-      : [];
+    const tail: TranscriptRow[] = last ? messageRows(last, previousPrefix.at(-1) ?? history.at(-1), busy, opened) : [];
     if (!prefix.length && !last) {
       tail.push(loading ? { kind: "loading", key: "loading" } : { kind: "empty", key: "empty" });
     } else {

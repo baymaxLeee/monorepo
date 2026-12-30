@@ -1,5 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 
+import type { SkillReference } from "@repo/runtime-core";
+
 import type { MountedExtension } from "./extension.js";
 import { loadMcpServer, mcpToolName } from "./mcp.js";
 import { hostedPackage } from "./package.js";
@@ -58,6 +60,17 @@ export function preparePlugins(
       names.add(name);
     }
     const inventory = extension?.inventory ?? hostedPackage(plugin);
+    const clients = new Map<string, ReturnType<typeof loadMcpServer>>();
+    const client = (server: (typeof servers)[number]) => {
+      signal.throwIfAborted();
+      const existing = clients.get(server.server.name);
+      if (existing) return existing;
+      const contribution = loadMcpServer(server, { signal }, options);
+      if (contribution.dispose) resources.defer(contribution.dispose);
+      clients.set(server.server.name, contribution);
+      return contribution;
+    };
+    const withSkills = servers.filter(({ server }) => server.skills);
     let opened: ReturnType<MountedExtension["bind"]> | undefined;
     return {
       inventory,
@@ -66,15 +79,20 @@ export function preparePlugins(
       instructions: extension?.instructions ?? "",
       programInstructions: extension?.programInstructions,
       skills: extension ? pluginSkills(extension) : [],
+      discoverSkills: withSkills.length
+        ? async (caller?: AbortSignal) =>
+            (await Promise.all(withSkills.map((server) => client(server).listSkills(caller)))).flat()
+        : undefined,
+      bindSkill(ref: SkillReference) {
+        const server = withSkills.find(({ server }) => ref.name.startsWith(plugin.id + ":" + server.name + ":"));
+        if (!server) throw new Error("Skill is outside the authorized MCP release");
+        return client(server).bindSkill(ref);
+      },
       open() {
         signal.throwIfAborted();
         if (opened) return opened;
         const declarations = extension?.bind(resources, signal, resolved.activation) ?? { manifests: [] };
-        for (const server of servers) {
-          const contribution = loadMcpServer(server, { signal }, options);
-          if (contribution.dispose) resources.defer(contribution.dispose);
-          declarations.manifests.push(...contribution.manifests);
-        }
+        for (const server of servers) declarations.manifests.push(...client(server).manifests);
         opened = declarations;
         return opened;
       },

@@ -1,4 +1,4 @@
-import { getToolName, isToolUIPart } from "ai";
+import { getToolName, isToolUIPart } from "ai/ui";
 
 import type { ChatUIMessage } from "./chat-message";
 import {

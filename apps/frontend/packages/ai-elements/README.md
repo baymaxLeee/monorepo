@@ -9,9 +9,9 @@ Run from the repository root:
 ```bash
 just ai-add --help
 just ai-add @ai-elements/message --dry-run
-just ai-add @ai-elements/reasoning --view reasoning.tsx
+just ai-add @ai-elements/tool --view tool.tsx
 just ai-add @ai-elements/message --diff
-just ai-add @ai-elements/message @ai-elements/reasoning
+just ai-add @ai-elements/message @ai-elements/tool
 ```
 
 Both UI packages use the official CLI directly: `"ui:add": "shadcn add"`.

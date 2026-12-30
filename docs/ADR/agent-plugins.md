@@ -283,6 +283,8 @@ flowchart LR
 
 随包 Skill 只向模型公布限定名和描述，命中后由 `load_skill` 读取正文。工作区内容和包内内容共用同一加载入口，包内名称采用 `name@builtin:skill`。同轮可加载不同技能，每个名称与修订只加载一次。`read_skill_file` 按已加载技能和清单相对路径读取，拒绝跨目录、链接和未声明路径。修改指南不会直接授予执行权限。
 
+HTTP MCP 服务可在 `extensions["com.comer"]` 声明 `skills: true`。只有当前授权允许且服务声明资源和 `io.modelcontextprotocol/skills` 扩展时，`load_plugin` 才分页调用 `skills/list`。成功回执冻结服务限定名、描述和清单摘要。接管时按已提交回执重建目录，不重新发现。读取正文和参考文件前，[技能读取器](../../packages/agent-plugins/src/mcp-skills.ts)重新核验授权、`skills/get` 的清单修订及声明路径，通过 `resources/read` 读取对应资源，校验 URI、长度、摘要、UTF-8 和技能头部。单个文本资源上限为 512 KiB。技能内容不授予工具权限。
+
 ## 本地持久化与安全边界
 
 [本机宿主](../../packages/runtime-local/src/runtime-worker.ts) 只装载随包发布的能力。客户端不能指定插件、执行路径或连接凭据。worker 不扫描用户目录。云端专用插件不进入客户端构建。

@@ -1,6 +1,6 @@
 import { type Chat, useChat } from "@ai-sdk/react";
 import { replaceEqualDeep } from "@tanstack/react-query";
-import { isToolUIPart } from "ai";
+import { isToolUIPart } from "ai/ui";
 import { type ComponentProps, type Ref, memo, useDeferredValue, useEffect, useMemo, useRef } from "react";
 
 import type { ChatUIMessage } from "../lib/chat-message";

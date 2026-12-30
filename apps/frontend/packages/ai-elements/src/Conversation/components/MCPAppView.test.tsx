@@ -4,7 +4,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, expect, test, vi } from "vitest";
 
 import { createMCPAppContext, MCPAppContext } from "../lib/mcp-app-context";
-import { MCPAppComposer, MCPAppView, readMCPAppView } from "./MCPAppView";
+import { readMCPAppView } from "../lib/tool-presentation";
+import { MCPAppComposer, MCPAppView } from "./MCPAppView";
 
 let handlers: MCPAppBridgeHandlers;
 vi.mock("@ai-sdk/react", () => ({

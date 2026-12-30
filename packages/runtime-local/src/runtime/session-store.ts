@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 
 import {
+  projectActiveTurn,
   turnInputs,
   turnNotice,
   projectRuntimeUserParts,
@@ -245,17 +246,16 @@ export class LocalSessionStore {
   snapshot(id: string, view = this.journal.loadProjection(id).view): LocalSessionSnapshot {
     const host = this.sessionDetails(id, view);
     const settings = this.journal.settings(id);
-    const allTurns = Object.values(view.turns).sort((a, b) => a.introducedAt - b.introducedAt);
     const turns = selectedTurns(view);
     const messages = projectSessionUIMessages(view, {
       providerForRevision: (revision) => this.journal.settings(id, revision).providerId,
       resolveUserFileUrl: (part) => (part.ref ? pathToFileURL(part.ref).href : undefined),
     });
-    const active = allTurns.findLast((turn) => turn.status === "running");
+    const state = projectActiveTurn(view);
+    const active = state.status === "idle" ? undefined : state;
     const latest = turns.at(-1);
     const notice = latest && turnNotice(latest);
-    const waiting =
-      active && Object.values(view.interactions).some((entry) => entry.status === "open" && "callId" in entry.subject);
+    const waiting = active?.waitingOn?.some((kind) => kind !== "tasks");
     const status: LocalSessionSnapshot["status"] = active
       ? waiting
         ? "waiting"
@@ -276,7 +276,7 @@ export class LocalSessionStore {
       reasoningEffort: (settings.reasoningEffort ?? "none") as LocalSessionSnapshot["reasoningEffort"],
       authorizationMode: settings.authorizationMode,
       status,
-      turnId: active?.turnId ?? latest?.turnId ?? null,
+      turnId: projectedTurnId ?? null,
       error: notice?.level === "error" ? notice.message : null,
       updatedAt: host.updatedAt,
       pendingInputs: projectPendingInputs(view, projectedTurnId),

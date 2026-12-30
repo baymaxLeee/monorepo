@@ -3,44 +3,40 @@ import { Skeleton } from "@repo/design-system";
 import { lazy, memo, Suspense, useMemo } from "react";
 
 import { parseTapResults } from "../lib/tap-results";
-import { parseToolOutcome, toolOutcomePayload } from "../lib/tool-outcome";
+import { terminalCommand, terminalAction, terminalResult } from "../lib/tool-presentation";
 
 const Terminal = lazy(() => import("@repo/ai-elements/terminal").then((module) => ({ default: module.Terminal })));
 
 export function ChatTerminalTool({
+  nested,
+  toolName,
+  title,
   input,
   output,
   errorText,
   running,
   state,
 }: {
+  nested?: boolean;
+  toolName?: string;
+  title?: string;
   input: unknown;
   output: unknown;
   errorText?: string;
   running: boolean;
   state?: ToolHeaderProps["state"];
 }) {
-  const args = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
-  const outcome = parseToolOutcome(output);
-  const payload = outcome ? toolOutcomePayload(outcome) : output;
-  const result = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
-  const exitCode = result.exit_code;
-  const stdout = typeof result.output === "string" ? result.output : "";
-  const failure = errorText ?? (outcome?.ok === false ? outcome.error.message : undefined);
+  const result = terminalResult(output);
   return (
     <TerminalContent
-      command={
-        typeof args.command === "string"
-          ? args.command
-          : typeof args.session_id === "number"
-            ? `终端 ${args.session_id}`
-            : "运行命令"
-      }
-      stdout={stdout}
-      failure={failure}
+      {...result}
+      nested={nested}
+      toolName={toolName}
+      title={title}
+      command={terminalCommand(input)}
+      failure={errorText ?? result.failure}
       running={running}
       state={state}
-      exitCode={typeof exitCode === "number" ? exitCode : undefined}
     />
   );
 }
@@ -49,19 +45,28 @@ export function ChatTerminalTool({
 // terminal independent of subsequent assistant text chunks.
 const TerminalContent = memo(function TerminalContent({
   command,
+  nested,
+  toolName,
+  title,
   stdout,
   failure,
   running,
   state,
   exitCode,
+  backgrounded,
 }: {
   command: string;
+  nested?: boolean;
+  toolName?: string;
+  title?: string;
   stdout: string;
   failure?: string;
   running: boolean;
   state?: ToolHeaderProps["state"];
   exitCode?: number;
+  backgrounded: boolean;
 }) {
+  const action = terminalAction(command, title);
   const suites = useMemo(() => (!running ? parseTapResults(stdout) : null), [stdout, running]);
   const output = useMemo(() => [stdout, failure].filter(Boolean).join("\n"), [stdout, failure]);
   return (
@@ -69,12 +74,17 @@ const TerminalContent = memo(function TerminalContent({
       {suites && <TestResults suites={suites} />}
       <Suspense fallback={<Skeleton className="h-5 w-48" />}>
         <Terminal
+          nested={nested}
+          toolName={toolName}
           command={command}
+          commandLabel={action.title}
+          icon={action.icon}
           output={output}
           isStreaming={running}
           state={state}
           failed={failure !== undefined || (exitCode !== undefined && exitCode !== 0)}
           exitCode={exitCode}
+          backgrounded={backgrounded}
         />
       </Suspense>
     </>

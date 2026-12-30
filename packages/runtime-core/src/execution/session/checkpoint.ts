@@ -20,7 +20,7 @@ export interface PersistedTurnRecoverySnapshot {
   };
 }
 
-export const RUNTIME_CONTEXT_PROJECTION_VERSION = "runtime-context-projection-v9";
+export const RUNTIME_CONTEXT_PROJECTION_VERSION = "runtime-context-projection-v10";
 
 export interface ContextProjectionBinding {
   readonly historyRevision: number;

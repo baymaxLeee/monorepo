@@ -1,4 +1,5 @@
 // Keep each call in the scheduler until its final receipt is committed.
+import { isDispatchableCall } from "#protocol/session-projection/selectors.js";
 import type { SessionView } from "#protocol/session-projection/tables.js";
 
 import type {
@@ -39,7 +40,7 @@ export async function executeCalls(
           const view = await options.loadView();
           admission.throwIfAborted();
           const call = view.calls[callId];
-          if (call?.status !== "requested") throw new Error("Tool admission requires a requested Call");
+          if (!call || !isDispatchableCall(call)) throw new Error("Tool admission requires a dispatchable Call");
           const execution = await options.bindExecution(turnId, view, callId);
           const plan = await options.plan(callId, { ...scope, view }, execution);
           admission.throwIfAborted();

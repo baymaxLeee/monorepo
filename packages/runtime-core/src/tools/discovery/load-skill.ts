@@ -19,10 +19,13 @@ export type SkillFileResource =
       url: string;
     };
 
-export interface SkillSourceEntry extends SkillListing {
+export interface SkillReference extends SkillListing {
   revision: string;
-  loadBody: () => Promise<string>;
-  loadFile?: (path: string) => Promise<SkillFileResource>;
+}
+
+export interface SkillSourceEntry extends SkillReference {
+  loadBody: (signal?: AbortSignal) => Promise<string>;
+  loadFile?: (path: string, signal?: AbortSignal) => Promise<SkillFileResource>;
 }
 
 /** Per-run skill source: L1 listings plus host-owned, on-demand immutable loaders. */
@@ -76,7 +79,10 @@ export function createSkillCatalog(source: SkillSource, lifetime: AbortSignal) {
   const loaded = committedSkills(source.history, inventory);
   if (source.activeSkillName && inventory.has(source.activeSkillName)) loaded.add(source.activeSkillName);
   const pending = new Set<string>();
-  return function resolveSkills(names: readonly string[]): {
+  return function resolveSkills(
+    names: readonly string[],
+    discovered: readonly SkillSourceEntry[] = [],
+  ): {
     manifests: AgentToolManifest[];
     skills: SkillListing[];
   } {
@@ -85,6 +91,10 @@ export function createSkillCatalog(source: SkillSource, lifetime: AbortSignal) {
       const entry = inventory.get(name);
       if (!entry) throw new Error("Undeclared skill: " + name);
       skills.set(name, entry);
+    }
+    for (const entry of discovered) {
+      if (skills.has(entry.name)) throw new Error("duplicate advertised skill name: " + entry.name);
+      skills.set(entry.name, entry);
     }
     if (!skills.size) return { manifests: [], skills: [] };
     const manifests: AgentToolManifest[] = [];
@@ -117,7 +127,7 @@ export function createSkillCatalog(source: SkillSource, lifetime: AbortSignal) {
           }
           pending.add(name);
           try {
-            const instructions = await loader.loadBody();
+            const instructions = await loader.loadBody(abortSignal);
             lifetime.throwIfAborted();
             abortSignal?.throwIfAborted();
             if (!instructions.trim()) throw new Error("Empty Skill: " + name);
@@ -200,7 +210,7 @@ export function createSkillCatalog(source: SkillSource, lifetime: AbortSignal) {
               source: "skill",
             });
           }
-          const file = await loader(path);
+          const file = await loader(path, abortSignal);
           lifetime.throwIfAborted();
           abortSignal?.throwIfAborted();
           return { name, path, ...file };

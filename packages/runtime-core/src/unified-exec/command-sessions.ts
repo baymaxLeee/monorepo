@@ -108,6 +108,15 @@ export class CommandSessions {
   private readonly pending = new Set<Promise<void>>();
   private readonly entries = new Map<number, Entry>();
 
+  #steering = new AbortController();
+
+  // Wake only the current output wait. The process, stdin and review lifetime
+  // remain bound to the same owner and launch permit.
+  setSteeringPending(pending: boolean) {
+    if (pending) this.#steering.abort();
+    else if (this.#steering.signal.aborted) this.#steering = new AbortController();
+  }
+
   private entry(id: number) {
     const entry = this.entries.get(id);
     if (!entry) throw new Error(`Unknown process session ${id}`);
@@ -254,8 +263,16 @@ export class CommandSessions {
         await entry.write(chars, requestId);
       }
       const waitSignal = signal ? AbortSignal.any([timer.signal, signal]) : timer.signal;
+      const steering = this.#steering.signal;
+      const outputWait = AbortSignal.any([waitSignal, steering]);
       do {
-        await Promise.race([entry.done, delay(yieldMs, undefined, { signal: waitSignal })]);
+        if (!steering.aborted) {
+          try {
+            await Promise.race([entry.done, delay(yieldMs, undefined, { signal: outputWait })]);
+          } catch (error) {
+            if (!steering.aborted || waitSignal.aborted) throw error;
+          }
+        }
         if (!entry.network?.pending.size) break;
         await abortable(
           Promise.allSettled([...entry.network.pending]).then(() => undefined),

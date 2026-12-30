@@ -1,7 +1,7 @@
 import { useChat } from "@ai-sdk/react";
 import { createChat } from "@shadcn/helpers/ai-sdk";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { lastAssistantMessageIsCompleteWithApprovalResponses } from "ai";
+import { lastAssistantMessageIsCompleteWithApprovalResponses } from "ai/ui";
 import { expect, test } from "vitest";
 
 test("official fixture transport drives real SDK approval denial and continuation", async () => {

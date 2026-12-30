@@ -17,21 +17,13 @@ export interface TaskStartedData {
 /** How one task assignment completed, or how the task actor finally ended. */
 export type TaskOutcome = "completed" | "failed" | "cancelled";
 
-/** The payload of `task.idled`: the current assignment completed, but the task remains addressable. */
-export interface TaskIdledData {
-  readonly taskId: string;
-  readonly outcome: TaskOutcome;
-  readonly reason?: string;
-  readonly error?: ErrorInfo;
-}
-
 /** The payload of `task.resumed`: a later Call assigned more work to the same task actor. */
 export interface TaskResumedData {
   readonly taskId: string;
 }
 
-/** The payload of `task.ended`: a task ends, with its outcome. */
-export interface TaskEndedData {
+/** Assignment and actor outcomes share one immutable journal payload. */
+export interface TaskOutcomeData {
   readonly taskId: string;
   readonly outcome: TaskOutcome;
   /** Open: why a task was cancelled, such as `task-cancel`, `turn-cancelled`, or `session-ended`. */
@@ -42,41 +34,30 @@ export interface TaskEndedData {
 /** The fact that introduces a task. */
 export type TaskStarted = Envelope<"task.started", TaskStartedData>;
 /** A task completed one assignment and may accept another. */
-export type TaskIdled = Envelope<"task.idled", TaskIdledData>;
+export type TaskIdled = Envelope<"task.idled", TaskOutcomeData>;
 /** An idle task accepted another assignment. */
 export type TaskResumed = Envelope<"task.resumed", TaskResumedData>;
 /** A task ends once; individual calls it serves settle separately with `call.settled`. */
-export type TaskEnded = Envelope<"task.ended", TaskEndedData>;
+export type TaskEnded = Envelope<"task.ended", TaskOutcomeData>;
 /** Any fact in the `task` family. */
 export type TaskFact = TaskStarted | TaskIdled | TaskResumed | TaskEnded;
 
+const taskOutcome = conforming<TaskOutcomeData>()(
+  z.strictObject({
+    error: errorInfo.optional(),
+    outcome: z.enum(TASK_OUTCOMES),
+    reason: z.string().optional(),
+    taskId: id,
+  }),
+);
+
 export const taskSchemas = {
-  "task.idled": envelopeOf(
-    "task.idled",
-    conforming<TaskIdledData>()(
-      z.strictObject({
-        error: errorInfo.optional(),
-        outcome: z.enum(TASK_OUTCOMES),
-        reason: z.string().optional(),
-        taskId: id,
-      }),
-    ),
-  ),
+  "task.idled": envelopeOf("task.idled", taskOutcome),
+  "task.ended": envelopeOf("task.ended", taskOutcome),
   "task.resumed": envelopeOf(
     "task.resumed",
     conforming<TaskResumedData>()(
       z.strictObject({
-        taskId: id,
-      }),
-    ),
-  ),
-  "task.ended": envelopeOf(
-    "task.ended",
-    conforming<TaskEndedData>()(
-      z.strictObject({
-        error: errorInfo.optional(),
-        outcome: z.enum(TASK_OUTCOMES),
-        reason: z.string().optional(),
         taskId: id,
       }),
     ),

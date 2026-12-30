@@ -12,6 +12,7 @@ ENV npm_config_registry=${NPM_CONFIG_REGISTRY}
 WORKDIR /app
 RUN corepack enable
 COPY package.json ./package.json
+COPY patches ./patches
 COPY pnpm-workspace.yaml pnpm-lock.yaml .pnpmfile.mjs ./
 COPY apps/backend/package.json ./apps/backend/package.json
 COPY apps/backend/libs/inner-api-ts/package.json ./apps/backend/libs/inner-api-ts/package.json
@@ -42,6 +43,7 @@ RUN corepack enable
 COPY --from=docker /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=kubectl /bin/kubectl /usr/local/bin/kubectl
 COPY package.json ./package.json
+COPY patches ./patches
 COPY pnpm-workspace.yaml pnpm-lock.yaml .pnpmfile.mjs ./
 COPY apps/backend/package.json ./apps/backend/package.json
 COPY apps/backend/libs/inner-api-ts/package.json ./apps/backend/libs/inner-api-ts/package.json

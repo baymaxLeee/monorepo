@@ -53,9 +53,12 @@ export function MessageTable(props: ComponentProps<typeof defaultComponents.tabl
   );
   return (
     <Dialog>
-      <div data-streamdown="table-wrapper" className="my-4 min-w-0 [&>[data-streamdown=table-wrapper]]:my-0">
+      <div
+        data-streamdown="table-wrapper"
+        className="group/table relative my-4 min-w-0 [&>[data-streamdown=table-wrapper]]:my-0"
+      >
         {(copy || download || fullscreen) && (
-          <div className="mb-2 flex items-center justify-end gap-1">
+          <div className="mb-2 flex items-center justify-end gap-1 rounded-lg bg-background text-muted-foreground transition-opacity pointer-fine:absolute pointer-fine:right-0 pointer-fine:bottom-full pointer-fine:mb-0 pointer-fine:opacity-0 pointer-fine:group-hover/table:opacity-100 pointer-fine:group-focus-within/table:opacity-100">
             {actions}
             {fullscreen && (
               <Tooltip>

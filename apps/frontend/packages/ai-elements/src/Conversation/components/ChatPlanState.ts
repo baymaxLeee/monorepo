@@ -1,5 +1,5 @@
 import type { WorkflowStatus } from "@repo/ai-elements";
-import { getToolName, isToolUIPart, type UIMessage } from "ai";
+import { getToolName, isToolUIPart, type UIMessage } from "ai/ui";
 import { z } from "zod";
 
 import type { ChatUIMessage } from "../lib/chat-message";
@@ -112,18 +112,14 @@ export function projectActiveTodoList(messages: ChatUIMessage[]): ActiveTodoList
   return null;
 }
 
-// The row index and the rendered body share one projection per SDK parts array.
-type VisibleParts = (ChatUIMessage["parts"][number] | null)[];
-const visiblePartsCache = new WeakMap<ChatUIMessage["parts"], VisibleParts>();
-
 // Plan progress lives in the active composer surface. Approval and failure
 // states remain in the transcript because they require user action or diagnosis.
-export function visibleMessageParts(parts: ChatUIMessage["parts"]): VisibleParts {
-  const cached = visiblePartsCache.get(parts);
-  if (cached) return cached;
-  const visible = parts.map((part) => {
-    // Sources and files are positioned by the message body, outside the tool log.
+export function visibleMessageParts(parts: ChatUIMessage["parts"]) {
+  return parts.map((part) => {
+    // Reasoning is a transient activity, never transcript content. Sources
+    // and files are positioned by the message body, outside the tool log.
     if (
+      part.type === "reasoning" ||
       part.type === "source-url" ||
       part.type === "source-document" ||
       part.type === "data-file" ||
@@ -132,8 +128,7 @@ export function visibleMessageParts(parts: ChatUIMessage["parts"]): VisibleParts
       return null;
     // ReactChatState pushes its working message before it starts publishing
     // shallow snapshots. Keep memo comparisons independent of live mutations.
-    if (!isToolUIPart(part))
-      return (part.type === "text" || part.type === "reasoning") && part.state === "streaming" ? { ...part } : part;
+    if (!isToolUIPart(part)) return part.type === "text" && part.state === "streaming" ? { ...part } : part;
     if (
       toolUiKind(part) === "todo-list" &&
       (part.state === "input-streaming" ||
@@ -143,6 +138,4 @@ export function visibleMessageParts(parts: ChatUIMessage["parts"]): VisibleParts
       return null;
     return toolSettled(part) ? part : { ...part };
   });
-  visiblePartsCache.set(parts, visible);
-  return visible;
 }

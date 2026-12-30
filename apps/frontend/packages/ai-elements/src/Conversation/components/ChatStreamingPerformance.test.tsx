@@ -1,13 +1,14 @@
 import type * as ChatElements from "@repo/ai-elements";
 import type * as AiElements from "@repo/ai-elements/message-response";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { beforeEach, expect, test, vi } from "vitest";
 
 import type { ChatUIMessage } from "../lib/chat-message";
 import type * as TapParser from "../lib/tap-results";
-import { ChatMessageView, type ChatMessageViewProps } from "./ChatMessageView";
+import { ChatMessageRow, ChatMessageView, type ChatMessageViewProps } from "./ChatMessageView";
 import { ChatTerminalTool } from "./ChatTerminalTool";
+import { useStreamingText } from "./useStreamingText";
 
 const work = vi.hoisted(() => ({ parseBlock: vi.fn(), parseTap: vi.fn(), terminal: vi.fn(), row: vi.fn() }));
 vi.mock("@repo/ai-elements", async (original) => {
@@ -50,6 +51,7 @@ vi.mock("@repo/ai-elements/terminal", () => ({
   },
 }));
 
+const toggle = vi.fn();
 const props: Omit<ChatMessageViewProps, "message"> = {
   conversationId: "conversation",
   streaming: true,
@@ -64,7 +66,9 @@ function message(text: string, parts: ChatUIMessage["parts"] = []): ChatUIMessag
 beforeEach(() => vi.clearAllMocks());
 
 test("virtual rows skip unrelated deltas but pick up edits, late sources and header changes", () => {
-  const row = (turn: ChatUIMessage) => <ChatMessageView {...props} message={turn} partIndex={0} showFooter={false} />;
+  const row = (turn: ChatUIMessage) => (
+    <ChatMessageRow {...props} message={turn} onToggleBlock={toggle} block={0} showFooter={false} />
+  );
   const completed = { type: "text", text: "根据[文档](https://example.com/doc)。", state: "done" } as const;
   const view = render(row(message("输出", [completed])));
   work.row.mockClear();
@@ -111,7 +115,9 @@ test("late sources update an existing link without reparsing completed Markdown"
 });
 
 test("a virtual text row resolves late files and updates the target without reparsing its completed block", () => {
-  const row = (turn: ChatUIMessage) => <ChatMessageView {...props} message={turn} partIndex={0} showFooter={false} />;
+  const row = (turn: ChatUIMessage) => (
+    <ChatMessageRow {...props} message={turn} onToggleBlock={toggle} block={0} showFooter={false} />
+  );
   const completed = { type: "text", text: "请看[报告](report.md)。", state: "done" } as const;
   const id = "f".repeat(32);
   const file = {
@@ -260,4 +266,28 @@ test("late native citations update their existing block without remounting the M
   expect(screen.getByText("第一段。")).toBe(firstParagraph);
   expect(screen.getByRole("link", { name: "引用：证据" })).toBeTruthy();
   expect(work.parseBlock).toHaveBeenCalledTimes(1);
+});
+
+test("a streaming burst keeps its clock, preserves emoji and flushes on completion", () => {
+  vi.useFakeTimers();
+  try {
+    const view = renderHook(({ text, streaming }) => useStreamingText(text, streaming), {
+      initialProps: { text: "开始", streaming: true },
+    });
+    const burst = "开始啦🚀" + "连续追加".repeat(5);
+    view.rerender({ text: burst, streaming: true });
+    act(() => {
+      vi.advanceTimersByTime(40);
+    });
+    view.rerender({ text: burst + "！", streaming: true });
+    act(() => {
+      vi.advanceTimersByTime(20);
+    });
+    expect(view.result.current).toBe("开始啦🚀");
+    view.rerender({ text: burst + "！", streaming: false });
+    expect(view.result.current).toBe(burst + "！");
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
 });

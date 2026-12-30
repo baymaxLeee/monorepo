@@ -7,7 +7,7 @@ import { callTurn } from "../../protocol/session-projection/selectors.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
 import { defineAgentTool, toolPolicyFromMetadata } from "../core/manifest.js";
 import { toolOutcomeData, ToolBlockedError } from "../core/outcome.js";
-import type { SkillListing } from "./load-skill.js";
+import type { SkillListing, SkillReference } from "./load-skill.js";
 
 /** Only authorized, public metadata crosses the discovery boundary. */
 export interface PluginListing {
@@ -17,9 +17,16 @@ export interface PluginListing {
   instructions: string;
   tools: readonly string[];
   skills: readonly SkillListing[];
+  discoverSkills?(signal?: AbortSignal): Promise<readonly SkillReference[]>;
 }
 
-const activation = z.object({ id: z.string().min(1), digest: z.string().min(1) });
+const activation = z.object({
+  id: z.string().min(1),
+  digest: z.string().min(1),
+  skills: z.array(
+    z.object({ name: z.string().min(1), description: z.string(), revision: z.string().min(1).optional() }),
+  ),
+});
 
 /** A host extension has lost its execution capability for the rest of the Turn. */
 export class PluginUnavailableError extends ToolBlockedError {
@@ -57,7 +64,7 @@ export function createPluginDiscovery(plugins: readonly PluginListing[], signal:
           digest: entry.digest,
           instructions: entry.instructions,
           tools: entry.tools,
-          skills: entry.skills,
+          skills: entry.discoverSkills ? [...entry.skills, ...(await entry.discoverSkills(abortSignal))] : entry.skills,
         };
       },
     }),
@@ -84,16 +91,21 @@ export function createPluginDiscovery(plugins: readonly PluginListing[], signal:
     /** Reconstruct the issuing catalog, including terminal failures of nested calls. */
     project(view?: SessionView, before = 0) {
       const selected = new Set<string>();
+      const discovered = new Map<string, SkillReference[]>();
       const unavailable = new Set<string>();
       const turnId = view?.selection === undefined ? view?.session.latestTurnId : view.selection?.turnId;
-      if (!view || !turnId) return { selected, unavailable };
+      if (!view || !turnId) return { selected, unavailable, discovered };
       for (const call of Object.values(view.calls)) {
         if (call.closedAt === undefined || call.closedAt >= before) continue;
         if (call.capability.name === manifest.name && call.outcome === "completed") {
           if (callTurn(view, call) !== turnId) continue;
-          const { id, digest } = activation.parse(toolOutcomeData(call.output));
+          const { id, digest, skills } = activation.parse(toolOutcomeData(call.output));
           if (entries.get(id)?.digest !== digest) throw new Error("Mismatched plugin activation receipt");
           selected.add(id);
+          const refs = skills.flatMap(({ name, description, revision }) =>
+            revision ? [{ name, description, revision }] : [],
+          );
+          if (entries.get(id)?.discoverSkills) discovered.set(id, refs);
         } else if (call.outcome === "failed" && call.error?.code === PluginUnavailableError.code) {
           // Trust the issued policy, never an ID supplied in a tool's response.
           const policy = toolPolicyFromMetadata(call.capability.metadata);
@@ -106,7 +118,7 @@ export function createPluginDiscovery(plugins: readonly PluginListing[], signal:
             unavailable.add(policy.pluginId);
         }
       }
-      return { selected, unavailable };
+      return { selected, unavailable, discovered };
     },
   };
 }

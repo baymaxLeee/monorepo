@@ -25,6 +25,7 @@ import {
 import { canonicalDigest } from "../../protocol/canonical.js";
 import type { DeliveryAdmittedData } from "../../protocol/session-events/families/delivery.js";
 import type { SessionView } from "../../protocol/session-projection/tables.js";
+import { projectActiveTurn } from "./turn-state.js";
 
 export interface RuntimeSessionTransitionInput {
   readonly programCursor?: ProgramCursor;
@@ -79,6 +80,10 @@ export class RuntimeSession {
 
   load(beforePosition?: number): Promise<RuntimeSessionRead<SessionView>> {
     return this.journal.load(this.sessionId, beforePosition);
+  }
+
+  async getTurnState() {
+    return projectActiveTurn((await this.load()).view);
   }
 
   streamJournal(fromPosition: number, signal?: AbortSignal) {

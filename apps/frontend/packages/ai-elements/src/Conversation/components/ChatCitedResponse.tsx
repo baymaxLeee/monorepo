@@ -16,6 +16,7 @@ import { resolveFileReference } from "../lib/message-files";
 import { reportImages } from "../lib/report-images";
 import { workspaceFileDisplayPath } from "../lib/workspace-file-path";
 import { PublishedFileLink, type FileActions } from "./ChatFileLink";
+import { useStreamingText } from "./useStreamingText";
 
 type CitationContextValue = FileActions & {
   citations: Citation[];
@@ -80,7 +81,12 @@ function CitationLink({ href, children }: { href?: string; children?: ReactNode 
       {children}
     </InlineCitation>
   ) : (
-    <a href={href} target="_blank" rel="noreferrer">
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      className="text-link underline-offset-4 hover:underline focus-visible:underline"
+    >
       {children}
     </a>
   );
@@ -157,6 +163,8 @@ export function ChatCitedResponse({
   onOpenWorkspaceFile,
   workspaceRoot,
 }: Omit<CitationContextValue, "citations"> & { text: string; streaming: boolean; citations?: Citation[] }) {
+  const visibleText = useStreamingText(text, streaming && !citations.length && !files?.items.length);
+  const showCaret = streaming && visibleText.length > 0;
   const contextRef = useRef<CitationContextValue | undefined>(undefined);
   contextRef.current = replaceEqualDeep(contextRef.current, {
     citations,
@@ -180,13 +188,14 @@ export function ChatCitedResponse({
   return (
     <CitationContext value={contextRef.current}>
       <MessageResponse
-        isAnimating={streaming}
+        caret={showCaret ? "block" : undefined}
+        isAnimating={showCaret}
         components={citationComponents}
         rehypePlugins={conversationRehypePlugins}
         remend={fileRemendOptions}
         citations={citations}
       >
-        {text}
+        {visibleText}
       </MessageResponse>
       {unpositionedCitations.length ? (
         <span className="mt-1 flex flex-wrap gap-1" aria-label="此文本的引用">

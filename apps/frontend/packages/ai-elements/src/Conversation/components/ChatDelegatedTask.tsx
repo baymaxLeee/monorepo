@@ -1,6 +1,7 @@
-import { Subagent, SubagentContent, SubagentHeader } from "@repo/ai-elements";
+import { Tool, ToolContent, ToolHeader } from "@repo/ai-elements";
 import { Button } from "@repo/design-system";
 import { replaceEqualDeep } from "@tanstack/react-query";
+import { UsersIcon } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import type { ChildStreamSnapshot } from "../lib/agent-tree-stream";
@@ -11,15 +12,15 @@ import { ChatMessageView } from "./ChatMessageView";
 import { isExecutionRequest } from "./SessionApproval";
 
 const taskStates = {
-  dispatched: { status: "pending", statusLabel: "已派发" },
-  working: { status: "running", statusLabel: "运行中" },
-  waiting: { status: "pending", statusLabel: "等待批准" },
-  completed: { status: "completed", statusLabel: "已完成" },
-  cancelled: { status: "cancelled", statusLabel: "已取消" },
-  failed: { status: "failed", statusLabel: "失败" },
-  disconnected: { status: "failed", statusLabel: "连接中断" },
-  offline: { status: "failed", statusLabel: "连接中断" },
-  ended: { statusLabel: "已结束" },
+  dispatched: { state: "input-streaming", statusLabel: "已派发" },
+  working: { state: "input-available", statusLabel: "运行中" },
+  waiting: { state: "approval-requested", statusLabel: "等待批准" },
+  completed: { state: "output-available", statusLabel: "已完成" },
+  cancelled: { state: "output-denied", statusLabel: "已取消" },
+  failed: { state: "output-error", statusLabel: "失败" },
+  disconnected: { state: "output-error", statusLabel: "连接中断" },
+  offline: { state: "output-error", statusLabel: "连接中断" },
+  ended: { state: "output-available", statusLabel: "已结束" },
 } as const;
 
 function taskState(child: ChildStreamSnapshot | undefined, cloudError?: string) {
@@ -69,8 +70,7 @@ function ChildTranscript({
       key={message.id}
       {...fileHost}
       message={message}
-      showHeader={false}
-      showFooter={false}
+      readOnly
       conversationId={conversationId}
       delegatedParentSessionId={childSessionId}
       streaming={message.metadata?.status === "streaming"}
@@ -100,12 +100,18 @@ export function ChatDelegatedTask({ name, message, ...task }: TaskIdentity & { n
   const open =
     expanded ?? (phase === "working" || phase === "waiting" || phase === "disconnected" || phase === "failed");
   return (
-    <Subagent open={open} onOpenChange={setExpanded}>
-      <SubagentHeader name={name} {...taskStates[phase]} />
-      <SubagentContent className="text-foreground" onFocusCapture={() => setExpanded(true)}>
+    <Tool open={open} onOpenChange={setExpanded}>
+      <ToolHeader
+        icon={UsersIcon}
+        type="tool-spawn_agent"
+        title={name}
+        aria-label={name + " · " + taskStates[phase].statusLabel}
+        {...taskStates[phase]}
+      />
+      <ToolContent className="space-y-3 text-foreground" onFocusCapture={() => setExpanded(true)}>
         {open && <ChildTranscript {...task} assignment={message} />}
         {open && phase === "disconnected" && <ConnectionError {...task} />}
-      </SubagentContent>
-    </Subagent>
+      </ToolContent>
+    </Tool>
   );
 }

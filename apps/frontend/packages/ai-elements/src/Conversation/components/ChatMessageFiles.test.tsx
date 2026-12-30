@@ -1,13 +1,13 @@
 import * as chatApi from "@repo/api/chat";
 import { fireEvent, screen, within } from "@testing-library/react";
-import { readUIMessageStream, type UIMessageChunk } from "ai";
+import { readUIMessageStream, type UIMessageChunk } from "ai/ui";
 import { afterEach, expect, test, vi } from "vitest";
 
 import type { ChatUIMessage } from "../lib/chat-message";
 import { useChatStore } from "../store/useChatStore";
 import { renderConversation as render } from "../test/render";
 import { ChatImagePreview } from "./ChatImagePreview";
-import { ChatMessageView, type ChatMessageViewProps } from "./ChatMessageView";
+import { ChatMessageRow, ChatMessageView, type ChatMessageRowProps } from "./ChatMessageView";
 import { createTranscriptIndex } from "./transcript-rows";
 
 afterEach(() => {
@@ -34,9 +34,11 @@ function file(path: string, id: string, mediaType = "text/markdown") {
 }
 
 const text = (value: string) => ({ type: "text" as const, text: value });
-function reply(parts: ChatUIMessage["parts"], props: Partial<ChatMessageViewProps> = {}) {
+function reply(parts: ChatUIMessage["parts"], props: Partial<ChatMessageRowProps> = {}) {
+  const View = props.block === undefined ? ChatMessageView : ChatMessageRow;
   return (
-    <ChatMessageView
+    <View
+      onToggleBlock={vi.fn()}
       conversationId="conversation"
       message={{
         id: "turn",
@@ -78,12 +80,12 @@ test.each(["local", "cloud"])(
       : { onOpenFile: vi.fn(), workspaceRoot: "/workspace/work" };
     const { container } = render(reply(parts, props));
     const labels = () => screen.queryAllByRole("button", { name: /^打开文件/ }).map((b) => b.textContent);
-    expect(labels()).toEqual(["英文弹层", "中文对照", "下拉框", "中文弹层", "运行记录"]);
+    expect(labels()).toEqual(["初始状态", "英文弹层", "中文对照", "下拉框", "中文弹层", "运行记录"]);
     const first = screen.getByRole("button", { name: "打开文件 英文弹层" });
     expect(first.closest("p")?.textContent).toContain("关闭按钮错译");
     expect(first.querySelector(".lucide-file-image")).toBeTruthy();
     expect(screen.getByRole("button", { name: "打开文件 中文弹层" }).closest("p")?.textContent).toContain("占位符重复");
-    const more = screen.getByRole("button", { name: /其他图片.*4/ });
+    const more = screen.getByRole("button", { name: /其他图片.*3/ });
     expect(more.compareDocumentPosition(screen.getByText("运行记录")) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
     expect(read).not.toHaveBeenCalled();
     expect(delivery).not.toHaveBeenCalled();
@@ -92,14 +94,14 @@ test.each(["local", "cloud"])(
     fireEvent.click(first);
     expect(useChatStore.getState().imagePreview.index).toBe(7);
     fireEvent.click(more);
-    expect(labels().slice(5)).toEqual(["a.png", "c.png", "d.png", "e.png"]);
+    expect(labels().slice(6)).toEqual(["c.png", "d.png", "e.png"]);
     fireEvent.click(screen.getByRole("button", { name: "打开文件 c.png" }));
     expect(useChatStore.getState().imagePreview.index).toBe(2);
     expect(screen.getByRole("button", { name: "打开文件 c.png" }).querySelector(".lucide-file-image")).toBeTruthy();
   },
 );
 
-test.each(["cloud", "local"])("the same Markdown opens inline on %s and missing files wait for the summary", (host) => {
+test.each(["cloud", "local"])("the same Markdown stays inline on %s throughout the turn", (host) => {
   const cloud = host === "cloud";
   const root = cloud ? "/workspace/work/" : "";
   const doc = file(root + "reports/check.md", "d");
@@ -129,16 +131,16 @@ test.each(["cloud", "local"])("the same Markdown opens inline on %s and missing 
   view.rerender(reply(parts, { ...hostProps, message: { id: "turn", role: "assistant", parts } }));
   expect(screen.queryByText("log.txt")).toBeNull();
   view.rerender(reply(parts, hostProps));
-  expect(links().map((button) => button.textContent)).toEqual(["检查报告", "页面", "log.txt"]);
+  expect(links().map((button) => button.textContent)).toEqual(["日志", "检查报告", "页面"]);
   expect(view.container.querySelector("a, img")).toBeNull();
-  fireEvent.click(links()[2]);
-  expect(open).toHaveBeenCalledWith(cloud ? other.id : other.data.workspace_path);
   fireEvent.click(links()[0]);
+  expect(open).toHaveBeenCalledWith(cloud ? other.id : other.data.workspace_path);
+  fireEvent.click(links()[1]);
   expect(open).toHaveBeenLastCalledWith(cloud ? doc.id : doc.data.workspace_path, {
     path: doc.data.workspace_path,
     images: [expect.objectContaining({ file_id: shot.id })],
   });
-  fireEvent.click(links()[1]);
+  fireEvent.click(links()[2]);
   expect(useChatStore.getState().imagePreview.images).toMatchObject([{ fileId: shot.id }]);
 });
 
@@ -172,7 +174,7 @@ test("a cloud relative link must resolve within the published working directory"
   expect(open.mock.calls).toEqual([[second.id], [first.id]]);
 });
 
-test("a file linked only in a folded step stays available, including turns with no final prose", () => {
+test("a file linked only in intermediate prose stays inline exactly once", () => {
   const onOpenFile = vi.fn();
   const parts: ChatUIMessage["parts"] = [
     text("准备写入 [进度文件](/workspace/work/tool_test/tool_test_report.md)"),
@@ -182,14 +184,10 @@ test("a file linked only in a folded step stays available, including turns with 
   render(
     reply(parts, { onOpenFile, message: { id: "reply", role: "assistant", metadata: { status: "completed" }, parts } }),
   );
-  const toggle = screen.getByRole("button", { name: /执行过程/ });
-  expect(screen.queryByText(/准备写入/)).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "打开文件 tool_test_report.md" }));
-  expect(onOpenFile).toHaveBeenCalledWith(report.id);
-  fireEvent.click(toggle);
   expect(screen.getByText(/准备写入/)).toBeTruthy();
-  expect(screen.getByRole("button", { name: "打开文件 进度文件" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "打开文件 tool_test_report.md" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "打开文件 进度文件" }));
+  expect(onOpenFile).toHaveBeenCalledWith(report.id);
+  expect(screen.queryByRole("button", { name: "打开文件 tool_test_report.md" })).toBeNull();
 });
 
 test("an imported file-only answer renders in the virtual transcript without an active run", () => {
@@ -203,7 +201,7 @@ test("an imported file-only answer renders in the virtual transcript without an 
   const rows = createTranscriptIndex()([], [message], { busy: false, loading: false, footer: false });
   const row = rows.at(0);
   if (!row || row.kind !== "message") throw new Error("Missing answer");
-  render(reply(message.parts, { message, partIndex: row.partIndex, onOpenFile }));
+  render(reply(message.parts, { message, block: row.block, onOpenFile }));
   fireEvent.click(screen.getByRole("button", { name: "打开文件 tool_test_report.md" }));
   expect(onOpenFile).toHaveBeenCalledWith(report.id);
 });
@@ -589,11 +587,11 @@ test("virtualization skips metadata rows and accounts for links in unmounted par
     footer: false,
   });
   expect(rows.count).toBe(2);
-  expect(rows.at(0)).toMatchObject({ partIndex: 1, showFooter: false });
-  expect(rows.at(1)).toMatchObject({ partIndex: 3, showFooter: true });
-  const view = render(reply(parts, { onOpenFile: vi.fn(), partIndex: 3 }));
+  expect(rows.at(0)).toMatchObject({ block: 1, showFooter: false });
+  expect(rows.at(1)).toMatchObject({ block: 3, showFooter: true });
+  const view = render(reply(parts, { onOpenFile: vi.fn(), block: 3 }));
   expect(screen.getAllByRole("button", { name: /^打开文件/ }).map((b) => b.textContent)).toEqual(["animation.mp4"]);
-  view.rerender(reply(parts, { onOpenFile: vi.fn(), partIndex: 1, showFooter: false }));
+  view.rerender(reply(parts, { onOpenFile: vi.fn(), block: 1, showFooter: false }));
   expect(screen.getAllByRole("button", { name: /^打开文件/ }).map((b) => b.textContent)).toEqual(["报告"]);
   view.rerender(reply([video, text("其他内容")], { onOpenFile: vi.fn() }));
   expect(screen.getAllByRole("button", { name: /^打开文件/ }).map((b) => b.textContent)).toEqual(["animation.mp4"]);
@@ -631,7 +629,7 @@ test("a streamed code label never opens a matching file before the destination a
   expect(screen.getByRole("link", { name: "doc.md" }).getAttribute("href")).toBe("https://example.com/doc.md");
   view.rerender(reply([doc, text("先看 `doc.md`，另见 [`doc.md`]")], { streaming: true, onOpenFile }));
   expect(view.container.querySelectorAll("p button")).toHaveLength(1);
-  view.rerender(reply([doc, text("先看 [`doc.md`]")], { onOpenFile, partIndex: 1, showFooter: true }));
+  view.rerender(reply([doc, text("先看 [`doc.md`]")], { onOpenFile, block: 1, showFooter: true }));
   fireEvent.click(screen.getByRole("button", { name: "打开文件 doc.md" }));
   expect(onOpenFile).toHaveBeenCalledExactlyOnceWith(doc.id);
 });
@@ -678,8 +676,8 @@ test("a partly successful image tool exposes its failure alongside the published
       text("[封面](composition.png)"),
     ]),
   );
-  fireEvent.click(screen.getByRole("button", { name: /执行过程/ }));
-  const tool = await screen.findByRole("button", { name: /generate_images.*部分成功/ });
+  expect(screen.queryByRole("button", { name: /执行过程/ })).toBeNull();
+  const tool = await screen.findByRole("button", { name: /生成图片.*部分成功/ });
   fireEvent.click(tool);
   expect(screen.getByText("已发布 1/2 张图片")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "打开文件 封面" }));
@@ -707,7 +705,7 @@ test("a requested screenshot opens inline while the next browser action is runni
   expect(useChatStore.getState().imagePreview.index).toBe(1);
 });
 
-test("a folded browser capture stays in the final reply and accompanies both published and shell reports", () => {
+test("a browser capture stays in the final reply and accompanies both published and shell reports", async () => {
   const shot = file("screenshots/shot.png", "a", "image/png");
   const page = file("reports/results.html", "b", "text/html");
   const onOpenWorkspaceFile = vi.fn();
@@ -733,7 +731,7 @@ test("a folded browser capture stays in the final reply and accompanies both pub
       message: { id: "turn", role: "assistant", metadata: { status: "completed" }, parts },
     }),
   );
-  expect(screen.getByRole("button", { name: /执行过程/ })).toBeTruthy();
+  expect((await screen.findByRole("button", { name: /截取网页/ })).getAttribute("aria-expanded")).toBe("false");
   expect(container.querySelector("img")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /其他图片.*1/ }));
   fireEvent.click(screen.getByRole("button", { name: "打开文件 shot.png" }));

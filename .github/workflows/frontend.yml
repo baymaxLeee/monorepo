@@ -10,6 +10,7 @@ on:
       - "package.json"
       - "pnpm-workspace.yaml"
       - "pnpm-lock.yaml"
+      - "patches/**"
       - ".pnpmfile.mjs"
       - "turbo.json"
       - "mise.toml"

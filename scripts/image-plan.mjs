@@ -135,7 +135,10 @@ function affectedByFile(file) {
   if (["apps/backend/pyproject.toml", "apps/backend/uv.lock"].includes(file)) add(selected, pythonServices);
   if (file === "apps/backend/.dockerignore") add(selected, pythonServices);
   if (file === "apps/backend/package.json") add(selected, nodeServices);
-  if (["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".pnpmfile.mjs"].includes(file)) {
+  if (
+    matches(file, "patches") ||
+    ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".pnpmfile.mjs"].includes(file)
+  ) {
     add(selected, [...nodeServices, "web"]);
   }
 

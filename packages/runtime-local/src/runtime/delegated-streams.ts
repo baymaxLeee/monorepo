@@ -36,22 +36,29 @@ export class DelegatedStreams {
     const subscriptionId = randomUUID();
     const controller = new AbortController();
     const stored = this.store.has(childSessionId);
-    const initialFrame = projectDelegatedTaskStreamFrame(
-      childSessionId,
-      stored ? this.journal.loadProjection(childSessionId) : null,
-    );
-    if (initialFrame.status === "ended") return { subscriptionId, frame: initialFrame };
+    const initial = stored ? this.journal.loadProjection(childSessionId) : null;
+    const providers = new Map<number, string>();
+    const providerForRevision = (revision: number) => {
+      const cached = providers.get(revision);
+      if (cached !== undefined) return cached;
+      const { providerId } = this.journal.settings(childSessionId, revision);
+      providers.set(revision, providerId);
+      return providerId;
+    };
+    const initialFrame = projectDelegatedTaskStreamFrame(childSessionId, initial, providerForRevision);
+    if (initial?.view.session.status === "ended") return { subscriptionId, frame: initialFrame };
     const done = (async () => {
       try {
         for await (const _line of this.journal.subscribe(childSessionId, initialFrame.cursor, controller.signal)) {
           if (controller.signal.aborted) break;
-          const frame = projectDelegatedTaskStreamFrame(childSessionId, this.journal.loadProjection(childSessionId));
+          const projection = this.journal.loadProjection(childSessionId);
+          const frame = projectDelegatedTaskStreamFrame(childSessionId, projection, providerForRevision);
           this.options.emit({
             type: "delegated-task-stream",
             subscriptionId,
             frame,
           });
-          if (frame.status === "ended") break;
+          if (projection.view.session.status === "ended") break;
         }
       } catch (error) {
         if (!controller.signal.aborted)

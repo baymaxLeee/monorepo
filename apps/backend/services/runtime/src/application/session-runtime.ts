@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { ReasoningEffort } from "@repo/platform-client";
 import {
   finalizeSessionTree,
+  projectActiveTurn,
   projectSessionInteractionBindings,
   projectSessionUIMessages,
   RuntimeInteractionResponseStaleError,
@@ -322,10 +323,8 @@ export function createSessions(store: SessionStore, files: SessionFiles) {
       store.latestAttempt(sessionId),
     ]);
     const messages = await listMessages(sessionId, projection.view);
-    const activeTurn = projection.view.session.latestTurnId
-      ? projection.view.turns[projection.view.session.latestTurnId]
-      : undefined;
-    const active = activeTurn?.status === "running" ? activeTurn.turnId : null;
+    const turn = projectActiveTurn(projection.view);
+    const active = turn.status === "idle" ? null : turn.turnId;
     const attempt = latestAttempt[0]?.turnId === active ? latestAttempt[0] : null;
     return {
       ...toSession(row),

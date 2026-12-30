@@ -123,12 +123,14 @@ export function completeTaskAssignment(
   );
   const callId = child?.deliveries?.at(-1)?.callId ?? task.startedBy.callId;
   return transition([
-    fact("task.idled", {
-      taskId: task.taskId,
-      outcome: result.outcome,
-      ...(result.outcome === "failed" ? { error: result.error } : {}),
-      ...(result.outcome === "cancelled" ? { reason: result.reason } : {}),
-    }),
+    completedAgent
+      ? fact("task.idled", { taskId: task.taskId, outcome: "completed" })
+      : fact("task.ended", {
+          taskId: task.taskId,
+          outcome: result.outcome,
+          ...(result.outcome === "failed" ? { error: result.error } : {}),
+          ...(result.outcome === "cancelled" ? { reason: result.reason } : {}),
+        }),
     // Successful workers report prose through send_message themselves.
     // Completion is activity, never a second copy of the child's final text.
     ...(completedAgent && !publications?.length

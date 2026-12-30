@@ -1,33 +1,16 @@
-import { Badge } from "@repo/design-system/shadcn/badge";
-import { CodeBlock, CodeBlockContent } from "@repo/design-system/shadcn/code-block";
-import {
-  Trace,
-  TraceCollapsible,
-  TraceCollapsibleContent,
-  TraceCollapsibleTrigger,
-  TraceDescription,
-  TraceIcon,
-  TraceTitle,
-} from "@repo/design-system/shadcn/trace";
+// Copyright 2026 Vercel, Inc. and contributors. Apache-2.0, see NOTICE.
+// Template ToolGroup, ToolCallItem and ToolPayload with the SDK's native states.
+import { DisclosureChevron } from "@repo/design-system";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@repo/design-system/shadcn/collapsible";
 import { cn } from "@repo/shared";
 import type { DynamicToolUIPart, ToolUIPart } from "ai";
-import { CheckCircleIcon, CircleIcon, ClockIcon, WrenchIcon, XCircleIcon } from "lucide-react";
-import { isValidElement, type ComponentProps, type ReactNode, useState } from "react";
+import { ClockIcon, WrenchIcon, type LucideIcon } from "lucide-react";
+import { isValidElement, type ComponentProps, type ReactNode } from "react";
 
-import { SessionTraceLine } from "./session-trace-line";
-
-export type ToolState =
-  | "approval-requested"
-  | "approval-responded"
-  | "input-available"
-  | "input-streaming"
-  | "output-available"
-  | "output-denied"
-  | "output-error"
-  | (string & {});
 export type ToolPart = ToolUIPart | DynamicToolUIPart;
+export type ToolState = ToolPart["state"];
 
-const STATUS_LABELS: Record<string, string> = {
+const statusLabels = {
   "approval-requested": "等待授权",
   "approval-responded": "已回应",
   "input-available": "执行中",
@@ -35,170 +18,191 @@ const STATUS_LABELS: Record<string, string> = {
   "output-available": "已完成",
   "output-denied": "已拒绝",
   "output-error": "失败",
+} satisfies Record<ToolState, string>;
+
+export type ToolProps = ComponentProps<typeof Collapsible> & { nested?: boolean };
+
+export function Tool({ className, nested, ...props }: ToolProps) {
+  return (
+    <Collapsible
+      className={cn("not-prose min-w-0 text-sm", nested && "ml-2 border-l border-border/80 py-0.5 pl-4", className)}
+      {...props}
+    />
+  );
+}
+
+type ToolSummary = {
+  icon?: LucideIcon;
+  nested?: boolean;
+  title?: string;
+  state: ToolState;
+  statusLabel?: string;
+  statusDetail?: string;
 };
 
-function statusIcon(status: ToolState): ReactNode {
-  switch (status) {
-    case "approval-requested":
-      return <ClockIcon className="size-4 text-muted-foreground" />;
-    case "approval-responded":
-      return <CheckCircleIcon className="size-4 text-muted-foreground" />;
-    case "input-available":
-      return <ClockIcon className="size-4 motion-safe:animate-pulse" />;
-    case "input-streaming":
-      return <CircleIcon className="size-4" />;
-    case "output-available":
-      return <CheckCircleIcon className="size-4 text-success-foreground" />;
-    case "output-denied":
-      return <XCircleIcon className="size-4 text-warning-foreground" />;
-    case "output-error":
-      return <XCircleIcon className="size-4 text-destructive" />;
-    default:
-      return <CircleIcon className="size-4" />;
+export type ToolHeaderProps = Omit<ComponentProps<typeof CollapsibleTrigger>, "type" | "render"> &
+  ToolSummary & {
+    type: ToolPart["type"];
+    toolName?: string;
+    preliminary?: boolean;
+  };
+
+export function ToolHeader({
+  type,
+  toolName,
+  icon,
+  nested,
+  title,
+  state,
+  preliminary,
+  statusLabel,
+  statusDetail,
+  ...props
+}: ToolHeaderProps) {
+  return (
+    <CollapsibleTrigger
+      {...props}
+      render={
+        <ToolButton
+          toolName={type === "dynamic-tool" ? toolName : type.slice("tool-".length)}
+          icon={icon}
+          nested={nested}
+          title={title}
+          state={preliminary ? "input-available" : state}
+          statusLabel={statusLabel}
+          statusDetail={statusDetail}
+        />
+      }
+    />
+  );
+}
+
+export function ToolButton({
+  nested,
+  toolName: name,
+  icon: Icon = WrenchIcon,
+  duration,
+  issue,
+  title,
+  state: status,
+  statusLabel,
+  statusDetail,
+  disabled,
+  className,
+  ...props
+}: ComponentProps<"button"> & ToolSummary & { toolName?: string; duration?: ReactNode; issue?: string }) {
+  const failed = status === "output-error" || status === "output-denied";
+  const running = status === "input-available" || status === "input-streaming";
+  const showStatus = (failed && !issue) || status === "approval-requested" || !!statusLabel;
+  const label = title || name;
+  const ActivityIcon = status === "approval-requested" ? ClockIcon : Icon;
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      className={cn(
+        "flex max-w-full min-w-0 items-center gap-2 rounded-sm py-0.5 text-left text-sm leading-6 text-muted-foreground transition-colors enabled:cursor-pointer enabled:hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-default pointer-coarse:min-h-11",
+        className,
+      )}
+      {...props}
+    >
+      <ActivityIcon
+        aria-hidden="true"
+        strokeWidth={1.7}
+        className={cn("size-4 shrink-0", running && "motion-safe:animate-pulse")}
+      />
+      {duration && <span className="shrink-0 tabular-nums">{duration}</span>}
+      {nested && name && label !== name.replace(/[_-]+/gu, " ") && (
+        <span className="sr-only">{name.replace(/[_-]+/gu, " ")}</span>
+      )}
+      <span className={cn("min-w-0 truncate", running && "shimmer motion-reduce:shimmer-none")} title={label}>
+        {label}
+      </span>
+      {(!failed || !issue) && (
+        <span
+          title={statusLabel}
+          className={cn(
+            "text-xs tabular-nums",
+            statusLabel && !failed ? "min-w-0 truncate" : "shrink-0 whitespace-nowrap",
+            failed && "text-destructive",
+            !showStatus && "sr-only",
+          )}
+        >
+          {statusLabel ?? statusLabels[status]}
+          {failed && statusDetail}
+        </span>
+      )}
+      {issue && <span className="shrink-0 whitespace-nowrap text-xs text-destructive">{issue}</span>}
+      {!failed && statusDetail && <span className="shrink-0 text-xs tabular-nums">{statusDetail}</span>}
+      {!disabled && <DisclosureChevron className="-ml-1" expanded={props["aria-expanded"]} />}
+    </button>
+  );
+}
+
+export type ToolContentProps = ComponentProps<typeof CollapsibleContent>;
+export function ToolContent({ className, ...props }: ToolContentProps) {
+  return (
+    <CollapsibleContent
+      className={cn("ml-2 min-w-0 space-y-1.5 border-l border-border/40 pt-1 pb-2 pl-3", className)}
+      {...props}
+    />
+  );
+}
+
+function formatPayload(value: unknown): string {
+  if (typeof value === "string") return value;
+  try {
+    return JSON.stringify(value, null, 2) ?? String(value);
+  } catch {
+    return String(value);
   }
 }
 
-export function getToolStatusBadge(status: ToolState) {
-  return (
-    <Badge className="gap-1.5 rounded-full text-xs" variant="secondary">
-      {statusIcon(status)}
-      {STATUS_LABELS[status] ?? status}
-    </Badge>
-  );
-}
-
-export type ToolProps = Omit<ComponentProps<typeof TraceCollapsible>, "defaultOpen" | "onOpenChange" | "open"> & {
-  defaultOpen?: boolean;
-  onOpenChange?: (open: boolean) => void;
-  open?: boolean;
-};
-
-export function Tool({ className, defaultOpen = false, onOpenChange, open, ...props }: ToolProps) {
-  const [userOpen, setUserOpen] = useState<boolean>();
-  const isOpen = open ?? userOpen ?? defaultOpen;
-  const setIsOpen = (next: boolean) => {
-    setUserOpen(next);
-    onOpenChange?.(next);
-  };
-  return (
-    <Trace className="not-prose">
-      <TraceCollapsible className={className} open={isOpen} onOpenChange={setIsOpen} {...props} />
-    </Trace>
-  );
-}
-
-export type ToolHeaderProps = Omit<ComponentProps<typeof TraceCollapsibleTrigger>, "type"> & {
-  title?: string;
-  type: ToolPart["type"];
-  state: ToolState;
-  preliminary?: boolean;
-  icon?: ReactNode;
-  statusLabel?: string;
-  statusDetail?: string;
-  toolName?: string;
-};
-
-export function ToolHeader({
-  className,
-  title,
-  type,
-  state,
-  preliminary,
-  icon,
-  statusLabel,
-  statusDetail,
-  toolName,
-  children,
-  ...props
-}: ToolHeaderProps) {
-  const derivedName = type === "dynamic-tool" ? toolName : type.split("-").slice(1).join("-");
-  const running =
-    preliminary || state === "input-streaming" || state === "input-available" || state === "approval-responded";
-  const failed = state === "output-error";
-  const status = failed
-    ? "error"
-    : state === "output-denied"
-      ? "cancelled"
-      : running
-        ? "running"
-        : state === "output-available"
-          ? "completed"
-          : state === "approval-requested"
-            ? "pending"
-            : undefined;
-  return (
-    <TraceCollapsibleTrigger className={className} {...props}>
-      {children ?? (
-        <SessionTraceLine status={status}>
-          <TraceIcon>{icon ?? <WrenchIcon />}</TraceIcon>
-          <TraceTitle title={title}>{title ?? derivedName}</TraceTitle>
-          <TraceDescription className="text-current">
-            {statusLabel ?? (preliminary ? "执行中" : (STATUS_LABELS[state] ?? state))}
-            {statusDetail}
-          </TraceDescription>
-        </SessionTraceLine>
-      )}
-    </TraceCollapsibleTrigger>
-  );
-}
-
-export type ToolContentProps = ComponentProps<typeof TraceCollapsibleContent>;
-
-export function ToolContent({ className, ...props }: ToolContentProps) {
-  return <TraceCollapsibleContent className={cn("space-y-4", className)} {...props} />;
-}
-
-export type ToolJsonBlockProps = ComponentProps<"pre"> & {
-  value: unknown;
-};
-
+export type ToolJsonBlockProps = ComponentProps<"pre"> & { value: unknown };
 export function ToolJsonBlock({ className, value, ...props }: ToolJsonBlockProps) {
   return (
-    <CodeBlock size="sm">
-      <CodeBlockContent wrap className={className} {...props}>
-        {typeof value === "string" ? value : (JSON.stringify(value, null, 2) ?? "")}
-      </CodeBlockContent>
-    </CodeBlock>
+    <pre
+      className={cn(
+        "max-h-56 overflow-auto rounded bg-muted/30 p-2 font-mono text-[11px] leading-5 whitespace-pre-wrap text-muted-foreground wrap-anywhere",
+        className,
+      )}
+      {...props}
+    >
+      {formatPayload(value)}
+    </pre>
+  );
+}
+
+function ToolPayload({ label, value, error }: { label: string; value: unknown; error?: boolean }) {
+  if (value === undefined) return null;
+  const text = formatPayload(value);
+  return (
+    <div className="space-y-1">
+      <p className="text-[11px] text-muted-foreground">{label}</p>
+      <ToolJsonBlock
+        className={error ? "bg-destructive/10 text-destructive" : undefined}
+        value={text.length > 4000 ? text.slice(0, 4000) + "\n…" : text}
+      />
+    </div>
   );
 }
 
 export type ToolInputProps = ComponentProps<"div"> & { input: ToolPart["input"] };
-
-export function ToolInput({ className, input, ...props }: ToolInputProps) {
-  return (
-    <div className={cn("space-y-2 overflow-hidden", className)} {...props}>
-      <h4 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">输入参数</h4>
-      <ToolJsonBlock value={input} />
+export function ToolInput({ input, ...props }: ToolInputProps) {
+  return input === undefined ? null : (
+    <div {...props}>
+      <ToolPayload label="输入参数" value={input} />
     </div>
   );
 }
 
-export type ToolOutputProps = ComponentProps<"div"> & {
-  output: ToolPart["output"];
-  errorText: ToolPart["errorText"];
-};
-
-export function ToolOutput({ className, output, errorText, ...props }: ToolOutputProps) {
-  if (output == null && !errorText) {
-    return null;
-  }
-  const renderedOutput = isValidElement(output) ? output : <ToolJsonBlock value={output} />;
+export type ToolOutputProps = ComponentProps<"div"> & { output: ToolPart["output"]; errorText?: ToolPart["errorText"] };
+export function ToolOutput({ output, errorText, ...props }: ToolOutputProps) {
+  if (output === undefined && !errorText) return null;
   return (
-    <div className={cn("space-y-2", className)} {...props}>
-      <h4 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-        {errorText ? "失败" : "执行结果"}
-      </h4>
-      <div
-        className={cn(
-          "overflow-x-auto rounded-md text-xs [&_table]:w-full",
-          errorText && "bg-destructive/10 text-destructive",
-        )}
-      >
-        {errorText ? <div className="p-2">{errorText}</div> : null}
-        {renderedOutput}
-      </div>
+    <div {...props}>
+      {errorText && <ToolPayload label="错误" error value={errorText} />}
+      {isValidElement(output) ? output : <ToolPayload label="执行结果" value={output} />}
     </div>
   );
 }
-
-export const getStatusBadge = getToolStatusBadge;

@@ -41,13 +41,13 @@ test("plan snapshots stay out of the transcript while plan failures remain visib
   const view = renderTranscript(transcript([first], "streaming"));
   expect(await screen.findByText("需求已记录")).toBeTruthy();
   expect(screen.queryByText("核对需求")).toBeNull();
-  expect(screen.queryByRole("button", { name: /update_plan/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /更新计划/ })).toBeNull();
   const failed: ChatUIMessage = {
     ...first,
     parts: [...first.parts, { ...next, state: "output-error", input: {}, errorText: "更新清单失败" }],
   };
   view.rerender(transcript([failed], "ready"));
-  const failedTool = await screen.findByRole("button", { name: /update_plan/ });
+  const failedTool = await screen.findByRole("button", { name: /更新计划/ });
   expect(failedTool.getAttribute("aria-expanded")).toBe("false");
   expect(screen.queryByText("更新清单失败")).toBeNull();
   fireEvent.click(failedTool);
@@ -161,7 +161,16 @@ test("submission keeps the same pending indicator until assistant content arrive
   const replyRow = pending.closest("[data-index]");
   view.rerender(transcript([user, assistant], "streaming"));
   expect(screen.getByRole("status")).toBe(pending);
-  expect(screen.queryByText(/^思考中/)).toBeNull();
+  expect(pending.textContent).toBe("正在思考");
+  expect(pending.querySelector("svg")).toBeNull();
+  view.rerender(
+    transcript(
+      [user, { ...assistant, parts: [{ type: "reasoning", text: "推理内容", state: "streaming" }] }],
+      "streaming",
+    ),
+  );
+  expect(screen.getByRole("status")).toBe(pending);
+  expect(screen.queryByText("推理内容")).toBeNull();
   view.rerender(
     transcript(
       [user, { ...assistant, parts: [{ type: "text", text: "first delta", state: "streaming" }] }],
@@ -170,6 +179,51 @@ test("submission keeps the same pending indicator until assistant content arrive
   );
   expect(screen.queryByRole("status")).toBeNull();
   expect(replyRow?.contains(screen.getByText("first delta"))).toBe(true);
+});
+
+test("thinking is one transient status after progress, never a disclosure or a historical row", async () => {
+  const progress = { type: "text", text: "我先检查这三个判断。", state: "done" } as const;
+  const reasoning = { type: "reasoning", text: "未公开的推理", state: "streaming" } as const;
+  const transcript = (
+    parts: ChatUIMessage["parts"],
+    status: "streaming" | "completed" | "cancelled" | "failed" = "streaming",
+  ) => (
+    <ChatTranscript
+      conversationId="chat"
+      loading={false}
+      branches={[]}
+      messages={[{ id: "reply", role: "assistant", parts, metadata: { status } }]}
+      status={status === "streaming" ? status : "ready"}
+    />
+  );
+  const steps = [progress, { type: "step-start" } as const, reasoning];
+  const view = renderTranscript(transcript(steps));
+  const thinking = screen.getByRole("status");
+  expect(thinking.textContent).toBe("正在思考");
+  expect(thinking.closest("button, [aria-expanded]")).toBeNull();
+  expect(
+    screen.getByText(progress.text).compareDocumentPosition(thinking) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(view.container.textContent).not.toContain(reasoning.text);
+  view.rerender(transcript([progress, { ...reasoning, state: "done" }]));
+  expect(screen.queryByText("正在思考")).toBeNull();
+  const command = {
+    type: "tool-read_file",
+    toolCallId: "read",
+    input: { path: "a.txt" },
+    state: "input-available",
+  } as const;
+  view.rerender(transcript([...steps, command]));
+  expect(await screen.findByRole("button", { name: /读取 a.txt/ })).toBeTruthy();
+  expect(screen.queryByText("正在思考")).toBeNull();
+  view.rerender(transcript([...steps, { type: "text", text: "已完成核对。", state: "streaming" }]));
+  expect(screen.getByText("已完成核对。")).toBeTruthy();
+  expect(view.container.textContent).not.toMatch(/未公开的推理|思考/);
+  for (const status of ["completed", "failed", "cancelled"] as const) {
+    view.rerender(transcript(steps, status));
+    expect(view.container.textContent).not.toMatch(/未公开的推理|思考/);
+    expect(view.container.querySelectorAll("[data-message-id=reply]")).toHaveLength(1);
+  }
 });
 
 test("an initially published SDK part can advance while another tool streams in the same reply", async () => {
@@ -196,11 +250,14 @@ test("an initially published SDK part can advance while another tool streams in 
   // The SDK initially pushes its working message and snapshots subsequent replacements.
   const first = call("甲", 0);
   const view = renderTranscript(transcript(first));
-  const trigger = await screen.findByRole("button", { name: /甲.*执行中/ });
+  await screen.findByRole("button", { name: /甲.*执行中/ });
   expect(screen.getByText("0 / 3")).toBeTruthy();
   first.output = call("甲", 1).output;
   const second = call("乙", 2);
   view.rerender(transcript({ ...first }, second));
+  const group = screen.getByRole("button", { name: /乙 · 2 项操作.*2 项执行中/ });
+  fireEvent.click(group);
+  const trigger = await screen.findByRole("button", { name: /甲.*执行中/ });
   expect(screen.getByText("1 / 3")).toBeTruthy();
   expect(screen.getByText("2 / 3")).toBeTruthy();
   first.output = call("甲", 3).output;
@@ -211,7 +268,7 @@ test("an initially published SDK part can advance while another tool streams in 
     transcript({ ...first, preliminary: false, output: { ok: true, status: "completed", data: {} } }, { ...second }),
   );
   expect(screen.getByRole("button", { name: /甲.*已完成/ })).toBe(trigger);
-  expect(screen.getByRole("button", { name: /乙.*执行中/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /乙\s*执行中/ })).toBeTruthy();
   expect(screen.getByText("2 / 3")).toBeTruthy();
 });
 
@@ -415,7 +472,7 @@ test("the active reply only shows screenshots referenced in prose until the comp
   expect(links()).toEqual(["界面证据", "screenshot-b.png"]);
 });
 
-test("a settled turn folds its intermediate steps, keeping all final text and one duration", async () => {
+test("a turn keeps its prose and tool rows stable through settlement, with one duration", async () => {
   function transcript(status: "streaming" | "failed" | "cancelled" | "completed") {
     const message: ChatUIMessage = {
       id: "reply",
@@ -452,39 +509,104 @@ test("a settled turn folds its intermediate steps, keeping all final text and on
   const view = renderTranscript(transcript("streaming"));
   expect(screen.queryByRole("button", { name: /执行过程/ })).toBeNull();
   expect(screen.getByText("先查看目录")).toBeTruthy();
-  for (const status of ["failed", "cancelled"] as const) {
+  const toggle = await screen.findByRole("button", { name: /pwd.*已完成/ });
+  const finalAnswer = screen.getByText("整理完毕");
+  for (const status of ["failed", "cancelled", "completed"] as const) {
     view.rerender(transcript(status));
-    const disclosure = screen.getByRole("button", { name: /执行过程/ });
-    expect(disclosure.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByText("先查看目录")).toBeNull();
-    expect(screen.getByText("整理完毕")).toBeTruthy();
-    const notice = screen.getByText(status === "failed" ? /本次生成失败/ : /本次生成已停止/);
-    fireEvent.click(disclosure);
+    expect(screen.queryByRole("button", { name: /执行过程/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /pwd.*已完成/ })).toBe(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(screen.getByText("先查看目录")).toBeTruthy();
-    expect(notice.isConnected).toBe(true);
-    fireEvent.click(disclosure);
+    expect(screen.getByText("接下来整理资料")).toBeTruthy();
+    expect(screen.getByText("整理完毕")).toBe(finalAnswer);
+    expect(screen.getByText("这是总结")).toBeTruthy();
+    if (status !== "completed") {
+      expect(screen.getByText(status === "failed" ? /本次生成失败/ : /本次生成已停止/)).toBeTruthy();
+    }
   }
-  view.rerender(transcript("completed"));
-  const toggle = await screen.findByRole("button", { name: /执行过程/ });
-  expect(toggle.getAttribute("aria-expanded")).toBe("false");
   expect(screen.getAllByText(/用时 1 分 5 秒/)).toHaveLength(1);
   expect(screen.getByText("整理资料")).toBeTruthy();
-  const finalAnswer = screen.getByText("整理完毕");
-  expect(screen.getByText("这是总结")).toBeTruthy();
-  expect(screen.queryByText("先查看目录")).toBeNull();
-  expect(screen.queryByText("接下来整理资料")).toBeNull();
-  expect(screen.queryByText("pwd")).toBeNull();
   fireEvent.click(toggle);
   expect(toggle.getAttribute("aria-expanded")).toBe("true");
-  // The measured answer must not be replaced by a shorter tool row and then
-  // regrow on collapse. That clamps a reader near the end to the bottom.
   expect(screen.getByText("整理完毕")).toBe(finalAnswer);
-  expect(await screen.findByRole("button", { name: /pwd.*已完成/ })).toBeTruthy();
-  expect(screen.getByText("先查看目录")).toBeTruthy();
-  expect(screen.getByText("接下来整理资料")).toBeTruthy();
   fireEvent.click(toggle);
-  expect(screen.queryByText("先查看目录")).toBeNull();
   expect(screen.getByText("整理完毕")).toBe(finalAnswer);
+});
+
+test("steering and subagents split the tool list but keep a single turn clock and disclosure through replay", async () => {
+  const step = (id: string): ChatUIMessage["parts"] => [
+    { type: "step-start" },
+    { type: "reasoning", text: "摘要" + id, state: "done" },
+    { type: "text", text: "进度" + id },
+    ...[1, 2].map((n) => ({
+      type: "tool-fetch" as const,
+      toolCallId: id + n,
+      input: {},
+      state: "output-available" as const,
+      output: "ok",
+    })),
+  ];
+  const startedAt = new Date(Date.now() - 102_000).toISOString();
+  const transcript = (stage: "initial" | "steered" | "done") => {
+    const parts = step("A");
+    if (stage !== "initial") {
+      parts.push(
+        { type: "steering-message", id: "steer", parts: [{ type: "text", text: "再检查一次" }] },
+        ...step("B"),
+        ...["A", "B", "C"].map((id) => ({
+          type: "tool-spawn_agent" as const,
+          toolCallId: "spawn-" + id,
+          input: { task_name: "verify-" + id },
+          state: "input-available" as const,
+          toolMetadata: { agent: { uiKind: "subagent" as const } },
+        })),
+        ...step("C"),
+      );
+    }
+    if (stage === "steered") parts.push({ type: "reasoning", text: "合并结果", state: "streaming" });
+    if (stage === "done") parts.push({ type: "step-start" }, { type: "text", text: "复核结果" });
+    const message: ChatUIMessage = {
+      id: "reply",
+      role: "assistant",
+      parts,
+      metadata: stage === "done" ? { status: "completed", durationMs: 102_000 } : { status: "streaming", startedAt },
+    };
+    return (
+      <ChatTranscript
+        conversationId="chat"
+        messages={[message]}
+        status={stage === "done" ? "ready" : "streaming"}
+        loading={false}
+        branches={[]}
+      />
+    );
+  };
+  const view = renderTranscript(transcript("initial"));
+  const turn = await screen.findByRole("button", { name: /处理中，已用时/ });
+  fireEvent.click(turn);
+  view.rerender(transcript("steered"));
+  expect(screen.getAllByRole("button", { name: /处理中/ })).toEqual([turn]);
+  expect(screen.queryByText("正在思考")).toBeNull();
+  const input = screen.getByText("再检查一次");
+  expect(screen.queryByText(/进度/)).toBeNull();
+  fireEvent.click(turn);
+  expect(screen.getByText("进度A").compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(input.compareDocumentPosition(screen.getByText("进度B")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: /fetch · 2 次调用/ })).toHaveLength(3);
+  expect(screen.getAllByRole("button", { name: /处理中/ })).toEqual([turn]);
+  expect(screen.getByText("正在思考")).toBeTruthy();
+  expect(view.container.textContent).not.toMatch(/思考记录|合并结果|摘要[A-Z]/);
+  view.rerender(transcript("done"));
+  expect(screen.queryByText("正在思考")).toBeNull();
+  expect(screen.getByRole("button", { name: "用时 1 分 42 秒" })).toBe(turn);
+  expect(screen.queryByRole("button", { name: "查看处理过程" })).toBeNull();
+  expect(screen.getByText("复核结果")).toBeTruthy();
+  view.unmount();
+  renderTranscript(transcript("done"));
+  expect(screen.getByRole("button", { name: "用时 1 分 42 秒" }).getAttribute("aria-expanded")).toBe("false");
+  expect(screen.getByText("再检查一次")).toBeTruthy();
+  expect(screen.getByText("复核结果")).toBeTruthy();
+  expect(screen.queryByText(/进度/)).toBeNull();
 });
 
 test("a tool-heavy reply mounts only the visible virtual rows even when expanded", async () => {
@@ -511,12 +633,13 @@ test("a tool-heavy reply mounts only the visible virtual rows even when expanded
     />,
   );
 
-  const toggle = await screen.findByRole("button", { name: /执行过程/ });
-  expect(screen.queryByRole("button", { name: /read_0/ })).toBeNull();
-  fireEvent.click(toggle);
-  expect(await screen.findByRole("button", { name: /read_0/ })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /read 0/ })).toBeNull();
+  const group = await screen.findByRole("button", { name: /read 99 · 100 项操作/ });
+  expect(group.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(group);
+  expect(await screen.findByRole("button", { name: /read 0/ })).toBeTruthy();
   expect(view.container.querySelectorAll("[data-index]").length).toBeLessThan(20);
-  expect(screen.queryByRole("button", { name: /read_99/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /read 99\s*已完成/ })).toBeNull();
 });
 
 test("text deltas do not revisit settled message parts and a replaced prefix still updates", () => {

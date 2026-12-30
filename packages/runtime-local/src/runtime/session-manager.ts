@@ -209,13 +209,18 @@ export class LocalSessionManager {
     for (const { id, deleted } of entries) {
       if (deleted) continue;
       queueMicrotask(() => {
-        if (this.closed) return;
-        for (const task of Object.values(this.journal.loadProjection(id).view.tasks)) {
-          if (task.kind === "agent") this.scheduleTask(id, task.taskId);
-        }
-        void this.wakeSession(id).catch((error) => this.reportSessionError(id, "recover", error));
+        void this.recoverSession(id).catch((error) => this.reportSessionError(id, "recover", error));
       });
     }
+  }
+
+  private async recoverSession(id: string) {
+    if (this.closed) return;
+    const { view } = this.journal.loadProjection(id);
+    for (const task of Object.values(view.tasks)) {
+      if (task.kind === "agent") this.scheduleTask(id, task.taskId);
+    }
+    await this.wakeSession(id);
   }
 
   private reportSessionError(id: string, operation: "recover" | "release", error: unknown) {

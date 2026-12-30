@@ -122,7 +122,7 @@ Cloud 的 `session_turn_sandbox_executions` 区分进程执行权和环境存续
 
 [Turn 准入](../../packages/runtime-core/src/execution/session/program.ts)前，宿主发现模型与所选配置不符、能力请求被明确拒绝、能力快照不符合契约或已选本地插件缺失、无效时，返回 [`TurnPreparationRejectedError`](../../packages/runtime-core/src/execution/session/owner-boot.ts)。仅对父级委派的输入，在读取的 journal 位置未变化时，将本次待启动的父级投递一并写为 `delivery.settled` 失败，只记录可公开的原因，不创建 Turn 或 attempt。位置变化时重新读取，服从已经提交的启动或中断。配置冲突、网络故障和服务暂不可用沿用瞬时故障恢复路径。
 
-[控制器](../../packages/runtime-core/src/agent/control.ts)从子会话最新的委派投递恢复结果。父级尚未得知启动失败时已接收的 `send_message` 随原委派失败，不会单独启动工作。即使在子端落账后崩溃，恢复时也只对仍在运行且最新投递匹配的父任务提交一次空闲状态和失败通知。随后可由 `followup_task` 在同一子会话启动新工作。
+[控制器](../../packages/runtime-core/src/agent/control.ts)从子会话最新的委派投递恢复结果。父级尚未得知启动失败时已接收的 `send_message` 随原委派失败，不会单独启动工作。即使在子端落账后崩溃，恢复时也只对仍在运行且最新投递匹配的父任务提交一次结束状态和失败通知。失败或取消后关闭对应子会话树，只有成功的空闲任务允许 `followup_task`。
 
 `wait_agent` 只订阅本会话的 journal。父 Turn 取消后仍在运行的直接子任务也在观察范围内。等待从发出调用的 ModelRun 起点补读采样期间的完成事件，静默完成也能唤醒等待。已入队的协作消息、发给当前 Turn 的追加输入和等待期间新到的此类消息都能唤醒等待。排到下一轮的用户消息保留在队列中，其他分支释放名额不会唤醒本会话。唤醒、超时或取消均释放订阅与定时器。
 

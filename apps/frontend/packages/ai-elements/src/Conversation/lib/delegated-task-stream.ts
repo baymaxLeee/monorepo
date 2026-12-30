@@ -79,6 +79,10 @@ export async function followCloudAgentTree(
   }
 }
 
+function taskEnded(frame: DelegatedTaskStreamFrame) {
+  return frame.status === "failed" || frame.status === "cancelled" || frame.status === "ended";
+}
+
 export async function followDelegatedTaskStream(
   host: LocalDelegatedTaskStreamHost,
   conversationId: string,
@@ -103,7 +107,7 @@ export async function followDelegatedTaskStream(
       }
       const frame = event.frame as DelegatedTaskStreamFrame;
       onFrame(frame);
-      if (frame.status === "ended") {
+      if (taskEnded(frame)) {
         terminal = true;
         finish?.();
       }
@@ -117,7 +121,7 @@ export async function followDelegatedTaskStream(
     const initial = opened.frame as DelegatedTaskStreamFrame;
     if (signal.aborted) return;
     onFrame(initial);
-    terminal = initial.status === "ended";
+    terminal = taskEnded(initial);
     for (const event of pending) receive(event);
     pending.length = 0;
     await new Promise<void>((resolve) => {

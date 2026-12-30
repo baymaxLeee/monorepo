@@ -32,7 +32,11 @@ Call
 
 ### Call 与冻结计划
 
-[Code Mode](agent-plugins.md#共享-code-mode) 的父 Call 推进程序。每个实际操作以父 Call 为 owner，通过同一条执行链取得权限、记录结果。目录和模型设置沿 owner 链追溯到签发的 ModelRun。程序中的独立只读操作可以成批提出，变更动作按顺序执行。程序排在同轮后续调用之前，审批和取消作用于实际操作。
+[Code Mode](agent-plugins.md#共享-code-mode) 的父 Call 推进程序。每个实际操作以父 Call 为 owner，通过同一条执行链取得权限、记录结果。目录和模型设置沿 owner 链追溯到签发的 ModelRun。程序中的独立只读操作可以成批提出，变更动作按顺序执行。正常调度时程序排在同轮后续调用之前，审批和取消作用于实际操作。
+
+同轮补充到达时，[命令会话](../../packages/runtime-core/src/unified-exec/command-sessions.ts)唤醒本次输出等待，保留进程、输入句柄和网络授权。已提交 VM 游标且没有阻塞交互的程序在批次边界转为工具 Task。消费补充、挂接 Task 和记录 Call 启动同次提交。模型先收到稳定的后台回执并处理补充，随后从已保存的位置继续。程序终结、Call 结算和结果入箱同次提交，后续重放仍只读取一次结果。工具 Task 不占委派名额，不出现在子 Agent 目录中。排队到下一轮的输入不会唤醒输出等待。
+
+[模型回执预算](../../packages/runtime-core/src/execution/tool-port/output-budget.ts)在 `toModelOutput` 之后生效。普通工具和程序的文本、JSON 和错误默认最多 100,000 个 UTF-8 字节，超限保留首尾和省略提示。混合内容保留非文本项。技能正文遵守技能加载器的读取边界。原始工具结果继续用于界面、文件和审计。
 
 Call 固定 `callId`、owner、tool 名称、canonical input/digest、catalog revision 和 execution owner。输入或工具改变必须产生新 Call。
 

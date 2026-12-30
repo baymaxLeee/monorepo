@@ -1,13 +1,14 @@
-import { Button, Spinner } from "@repo/design-system";
+import { Button } from "@repo/design-system";
 import { cn } from "@repo/shared";
 import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
+import { ArrowDownIcon } from "lucide-react";
 import { type ReactNode, type Ref, memo, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useTranscriptHistory, type TranscriptPage } from "../hooks/useTranscriptHistory";
 import type { ChatUIMessage } from "../lib/chat-message";
-import { ChatMessageView, type ChatMessageViewProps } from "./ChatMessageView";
+import { ChatMessageRow, ThinkingStatus, type ChatMessageRowProps, type ChatMessageViewProps } from "./ChatMessageView";
+import { useExpandedBlocks } from "./message-blocks";
 import { createTranscriptIndex, type TranscriptRow } from "./transcript-rows";
-import { useExpandedTurns } from "./turn-parts";
 
 export type ChatTranscriptHandle = { scrollToEnd: () => void };
 
@@ -41,15 +42,6 @@ type ChatTranscriptProps = Pick<
   footer?: ReactNode;
 };
 
-function ThinkingStatus() {
-  return (
-    <div className="flex items-center gap-2 py-2 text-sm text-muted-foreground" role="status" aria-live="polite">
-      <Spinner aria-hidden="true" />
-      正在思考…
-    </div>
-  );
-}
-
 function EmptyState({ title, description }: { title: string; description: string }) {
   return (
     <div className="flex size-full flex-col items-center justify-center gap-3 p-8 text-center">
@@ -68,7 +60,7 @@ const VirtualTranscriptRow = memo(function VirtualTranscriptRow({
   measureElement,
   footer,
   ...messageProps
-}: Omit<ChatMessageViewProps, "message" | "partIndex" | "showHeader" | "showFooter"> & {
+}: Omit<ChatMessageRowProps, "message" | "block" | "insideGroup" | "showHeader" | "showFooter"> & {
   row: TranscriptRow;
   index: number;
   measureElement: Ref<HTMLDivElement>;
@@ -80,26 +72,25 @@ const VirtualTranscriptRow = memo(function VirtualTranscriptRow({
       data-index={index}
       data-message-id={row.kind === "message" ? row.message.id : undefined}
       className={cn(
-        "absolute top-0 left-0 w-full px-4 pb-3",
-        row.turnStart && (row.kind === "message" && row.message.role === "assistant" ? "pt-1" : "pt-4"),
+        "absolute top-0 left-0 w-full px-4",
+        (row.kind !== "message" || row.showFooter) && "pb-3",
+        row.kind === "message" && row.showHeader && (row.message.role === "assistant" ? "pt-2" : "pt-6"),
       )}
     >
       {row.kind === "loading" ? (
         <EmptyState title="加载中" description="正在读取会话..." />
       ) : row.kind === "empty" ? (
         <EmptyState title="开始对话" description="输入你的问题，或粘贴、拖入文件开始。" />
-      ) : row.kind === "pending" ? (
-        <ThinkingStatus />
       ) : row.kind === "footer" ? (
         footer
-      ) : row.pending ? (
+      ) : row.kind === "pending" || row.pending ? (
         <ThinkingStatus />
       ) : (
-        <ChatMessageView
+        <ChatMessageRow
           {...messageProps}
           message={row.message}
-          partIndex={row.partIndex}
-          expanded={row.expanded}
+          block={row.block}
+          insideGroup={row.insideGroup}
           showHeader={row.showHeader}
           showFooter={row.showFooter}
         />
@@ -131,7 +122,7 @@ export const ChatTranscript = memo(function ChatTranscript({
     [branches, history.branches],
   );
   const projectRows = useMemo(() => createTranscriptIndex(), []);
-  const { opened, toggle } = useExpandedTurns(conversationId);
+  const { opened, toggle } = useExpandedBlocks(conversationId);
   const showPending = busy && !runtimeFeedback;
   const rows = useMemo(
     () => projectRows(history.messages, messages, { busy: showPending, loading, footer: Boolean(footer), opened }),
@@ -226,7 +217,7 @@ export const ChatTranscript = memo(function ChatTranscript({
                 row={row}
                 footer={row.kind === "footer" ? footer : undefined}
                 {...messageProps}
-                onToggleTurn={toggle}
+                onToggleBlock={toggle}
                 conversationId={conversationId}
                 failureInComposer={
                   runtimeFeedback === "failure" &&
@@ -271,13 +262,13 @@ export const ChatTranscript = memo(function ChatTranscript({
       {!atEnd && (
         <Button
           type="button"
-          size="sm"
-          variant="secondary"
-          className="absolute bottom-1 left-1/2 -translate-x-1/2 rounded-full"
+          size="icon-sm"
+          variant="outline"
+          className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full shadow-sm"
           aria-label="回到底部"
           onClick={() => virtualizer.scrollToEnd({ behavior: "smooth" })}
         >
-          回到底部
+          <ArrowDownIcon className="size-4" />
         </Button>
       )}
     </div>

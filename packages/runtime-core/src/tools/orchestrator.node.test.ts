@@ -1494,6 +1494,7 @@ async function probe(names: string[], freeze?: string, cancel = false) {
                   options.abortSignal?.throwIfAborted();
                 }
                 trace.push("done:" + options.toolCallId);
+                if (name === "large_text") return "start-" + "记录".repeat(25_000) + "-end";
                 if (name === "invalid_number") return { rating: NaN };
                 if (name === "bigint") return { rating: 7n };
                 return "ok";
@@ -1677,4 +1678,17 @@ test("unserializable tool results fail before completing the host receipt", asyn
   const { store, end } = await probe(["invalid_model"]);
   assert.equal(store.records.get("invalid_model0")?.state, "completed");
   assert.equal(end.calls.invalid_model0?.modelOutput?.type, "error-text");
+});
+
+test("the model replays the bounded UTF-8 receipt while the original tool result stays intact", async () => {
+  const { end } = await probe(["large_text"]);
+  const call = end.calls.large_text0!;
+  assert.ok(JSON.stringify(call.output).includes("记录".repeat(25_000)));
+  assert.ok(Buffer.byteLength(JSON.stringify(call.output)) > 150_000);
+  assert.equal(call.modelOutput?.type, "text");
+  assert.ok(Buffer.byteLength(call.modelOutput.value) <= 100_000);
+  assert.match(call.modelOutput.value, /start-[\s\S]*\[truncated\][\s\S]*-end/);
+  const messages = JSON.stringify(await projectSessionModelMessages(end));
+  assert.match(messages, /\[truncated\]/);
+  assert.equal(messages.split("start-").length, 2);
 });

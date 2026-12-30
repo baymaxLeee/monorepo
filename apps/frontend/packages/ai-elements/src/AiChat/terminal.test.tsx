@@ -4,9 +4,8 @@ import { expect, test, vi } from "vitest";
 import { ChatTerminalTool } from "../Conversation/components/ChatTerminalTool";
 import { Terminal } from "./terminal";
 
-vi.mock("@repo/design-system/use-highlighted-code", () => ({
-  useHighlightedCode: (text: string) => text.split("\n"),
-}));
+const highlight = vi.hoisted(() => vi.fn((text: string) => text.split("\n")));
+vi.mock("@repo/design-system/use-highlighted-code", () => ({ useHighlightedCode: highlight }));
 
 test("bash streams a compact status by default, with command and logs available on demand", () => {
   const command = "bash report.sh\necho finished";
@@ -18,9 +17,10 @@ test("bash streams a compact status by default, with command and logs available 
   expect(trigger.getAttribute("aria-expanded")).toBe("false");
   expect(screen.queryByText("日志 1")).toBeNull();
   rerender(view("日志 1\n日志 2", true));
-  expect(trigger.getAttribute("aria-expanded")).toBe("true");
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  expect(highlight).not.toHaveBeenCalled();
   fireEvent.click(trigger);
-  fireEvent.click(trigger);
+  expect(highlight).toHaveBeenCalledWith("日志 1\n日志 2", "ansi");
   expect(isInaccessible(screen.getByText("日志 2"))).toBe(false);
   expect(trigger.textContent).toContain(command);
   rerender(view("日志 1\n日志 2\n日志 3", false));
@@ -90,10 +90,10 @@ test("streaming follows the tail only until the reader scrolls back, then resume
   expect(screen.getByText("log 83")).toBeTruthy();
 });
 
-test("a bash call opens while running and closes on completion", async () => {
+test("a bash call stays compact through completion", async () => {
   const view = render(<ChatTerminalTool input={{ command: "test" }} output={{ output: "running" }} running />);
   const trigger = await screen.findByRole("button", { name: /test.*执行中/ });
-  expect(trigger.getAttribute("aria-expanded")).toBe("true");
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
 
   view.rerender(
     <ChatTerminalTool input={{ command: "test" }} output={{ output: "done", exit_code: 0 }} running={false} />,
@@ -123,4 +123,9 @@ test("tool failure shows the reason and only reports an exit code supplied by th
     />,
   );
   expect(trigger.textContent).toContain("退出码 17");
+});
+
+test("nested terminal calls retain the actual tool name", async () => {
+  render(<ChatTerminalTool toolName="write_stdin" nested input={{ command: "input" }} output={undefined} running />);
+  expect(await screen.findByRole("button", { name: /write stdin.*执行中/ })).toBeTruthy();
 });

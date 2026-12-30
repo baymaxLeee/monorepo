@@ -19,40 +19,55 @@ export class PluginManager {
     const handles = new AsyncDisposableStack();
     acquired.defer(() => handles.disposeAsync());
     const packages = preparePlugins(snapshot, context, handles, signal, this.options);
-    const listings = packages.map(({ inventory: { id, description }, digest, instructions, tools, skills }) => ({
-      id,
-      description,
-      digest,
-      instructions,
-      tools,
-      skills: skills.map(({ name, description }) => ({ name, description })),
-    }));
+    const listings = packages.map(
+      ({ inventory: { id, description }, digest, instructions, tools, skills, discoverSkills }) => ({
+        id,
+        description,
+        digest,
+        instructions,
+        tools,
+        discoverSkills,
+        skills: skills.map(({ name, description }) => ({ name, description })),
+      }),
+    );
     const discovery = createPluginDiscovery(listings, signal);
     const workspace = context.skillSource?.skills ?? [];
     const skills = [...workspace, ...packages.flatMap((item) => item.skills)];
-    const resolveSkills = createSkillCatalog({ ...context.skillSource, skills }, signal);
+    const history = context.skillSource?.history?.view;
+    const restored = discovery.project(history, history?.position);
+    const historical = packages.flatMap(
+      (entry) => restored.discovered.get(entry.inventory.id)?.map(entry.bindSkill) ?? [],
+    );
+    const resolveSkills = createSkillCatalog({ ...context.skillSource, skills: [...skills, ...historical] }, signal);
     const active = context.skillSource?.activeSkillName;
     const selectedSkill = skills.find((skill) => skill.name === active);
     const explicit = packages.find((entry) => entry.skills.some((skill) => skill.name === active));
     const scopes = new Map<string, ReturnType<ResolvedPluginSet["project"]>>();
     // Scope reconstruction also runs at the issuer's original position for retries and approval recovery.
     function project(view?: SessionView, before = 0) {
-      const { selected, unavailable } = discovery.project(view, before);
+      const { selected, unavailable, discovered } = discovery.project(view, before);
       if (explicit) selected.add(explicit.inventory.id);
       const enabled = packages.filter((entry) => selected.has(entry.inventory.id));
       const blocked = [...unavailable].sort();
-      const key = JSON.stringify([enabled.map((entry) => entry.inventory.id), blocked]);
+      const key = JSON.stringify([enabled.map((entry) => entry.inventory.id), blocked, [...discovered]]);
       const cached = scopes.get(key);
       if (cached) return cached;
       const catalog = resolveSkills(
         [...workspace, ...enabled.flatMap((entry) => entry.skills)].map((skill) => skill.name),
+        enabled.flatMap((entry) => discovered.get(entry.inventory.id)?.map(entry.bindSkill) ?? []),
       );
-      const available = unavailable.size
-        ? createPluginDiscovery(
-            listings.filter((item) => !unavailable.has(item.id)),
-            signal,
-          )
-        : discovery;
+      const available =
+        unavailable.size || discovered.size
+          ? createPluginDiscovery(
+              listings
+                .filter((item) => !unavailable.has(item.id))
+                .map((item) => {
+                  const refs = discovered.get(item.id);
+                  return refs ? { ...item, discoverSkills: async () => refs } : item;
+                }),
+              signal,
+            )
+          : discovery;
       const accessible = enabled.filter((entry) => !unavailable.has(entry.inventory.id));
       const programInstructions = accessible.flatMap((entry) =>
         entry.programInstructions ? [entry.programInstructions] : [],

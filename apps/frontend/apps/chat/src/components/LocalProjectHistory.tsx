@@ -1,6 +1,6 @@
-import { Button } from "@repo/design-system";
+import { Button, DisclosureChevron } from "@repo/design-system";
 import type { DesktopBridge, LocalSessionSummary, SessionListQuery } from "@repo/shared/desktop";
-import { ChevronDownIcon, FolderClosedIcon, FolderOpenIcon } from "lucide-react";
+import { FolderClosedIcon, FolderOpenIcon } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 
 import { localSessionQueries } from "../hooks/localHistoryQueries";
@@ -13,6 +13,7 @@ export interface ProjectHistoryItem extends ConversationHistoryItem {
 }
 
 const PROJECT_PAGE_SIZE = 40;
+
 type ProjectProps = {
   bridge: DesktopBridge;
   toItem: (sessionSnapshot: LocalSessionSummary) => ProjectHistoryItem;
@@ -51,6 +52,7 @@ function ProjectGroup({
       >
         <Folder strokeWidth={1.6} className="size-4 shrink-0" aria-hidden="true" />
         <span className="truncate">{name}</span>
+        <DisclosureChevron expanded={expanded} className="size-3 text-muted-foreground" />
       </Button>
       {expanded && (
         <div className="mb-2 pl-6">
@@ -92,15 +94,12 @@ export function LocalProjectHistory({
       <Button
         variant="ghost"
         size="sm"
-        className="group mb-0.5 h-8 w-full justify-start gap-1 border-0 px-2 type-caption text-xs text-muted-foreground aria-expanded:bg-transparent aria-expanded:text-muted-foreground aria-expanded:hover:bg-sidebar-accent"
+        className="mb-0.5 h-8 w-full justify-start gap-1 border-0 px-2 type-caption text-xs text-muted-foreground aria-expanded:bg-transparent aria-expanded:text-muted-foreground aria-expanded:hover:bg-sidebar-accent"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        项目{" "}
-        <ChevronDownIcon
-          className={`size-3 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 ${open ? "" : "-rotate-90"}`}
-          aria-hidden="true"
-        />
+        项目
+        <DisclosureChevron expanded={open} className="size-3" />
       </Button>
       <div hidden={!open}>
         {error && (

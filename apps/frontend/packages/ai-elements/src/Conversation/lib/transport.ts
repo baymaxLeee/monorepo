@@ -1,6 +1,6 @@
 import { authFetch, conversationStreamUrl } from "@repo/api";
 import { randomId } from "@repo/shared";
-import { DefaultChatTransport, type UIMessage } from "ai";
+import { DefaultChatTransport, type UIMessage } from "ai/ui";
 export function createConversationTransport<MESSAGE extends UIMessage>(
   conversationId: string,
   options: { product: "chat" | "canvas"; fetch?: typeof fetch; getExpectedRevision?: () => number | undefined },

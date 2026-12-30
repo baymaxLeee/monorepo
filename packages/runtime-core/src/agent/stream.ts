@@ -4,7 +4,6 @@ import {
   projectSessionUIMessages,
   type RuntimeInteractionPresentationBinding,
   type RuntimeUIMessage,
-  type SessionUIMessageProjectionOptions,
 } from "../hosts/runtime/ui-message.js";
 import type { TaskOutcome } from "../protocol/session-events/families/task.js";
 import type { SessionView } from "../protocol/session-projection/tables.js";
@@ -31,7 +30,7 @@ export function delegatedTaskChildSessionId(parent: SessionView, taskId: string)
 export function projectDelegatedTaskStreamFrame(
   childSessionId: string,
   child: RuntimeSessionProjection<SessionView> | null,
-  options: SessionUIMessageProjectionOptions = {},
+  providerForRevision: (revision: number) => string | undefined,
 ): DelegatedTaskStreamFrame {
   if (!child || child.view.session.status === "new")
     return { childSessionId, cursor: child?.position ?? 0, status: "working", messages: [], interactionBindings: [] };
@@ -40,8 +39,13 @@ export function projectDelegatedTaskStreamFrame(
   return {
     childSessionId,
     cursor: child.position,
-    status: view.session.status === "ended" ? "ended" : (completion?.outcome ?? "working"),
-    messages: projectSessionUIMessages(view, options),
+    status:
+      completion?.outcome === "failed" || completion?.outcome === "cancelled"
+        ? completion.outcome
+        : view.session.status === "ended"
+          ? "ended"
+          : (completion?.outcome ?? "working"),
+    messages: projectSessionUIMessages(view, { providerForRevision }),
     interactionBindings: projectSessionInteractionBindings(childSessionId, view),
   };
 }

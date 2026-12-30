@@ -5,7 +5,7 @@ import { getConversation, type InteractionPresentationBinding } from "@repo/api/
 import type * as DesignSystem from "@repo/design-system";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render as renderUI, screen, waitFor } from "@testing-library/react";
-import { isToolUIPart, type UIMessage } from "ai";
+import { isToolUIPart, type UIMessage } from "ai/ui";
 import type { ReactElement } from "react";
 import { Suspense, type ReactNode } from "react";
 import { flushSync } from "react-dom";
@@ -13,7 +13,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import type { ChatComposerControlsProps } from "../../components/ChatComposerControls";
-import type { ChatMessageViewProps } from "../../components/ChatMessageView";
+import type * as MessageView from "../../components/ChatMessageView";
 import { ChatToolPart } from "../../components/ChatToolPart";
 import type * as ConversationModule from "../../hooks/useConversationChat";
 import type { InteractionResponseController } from "../../hooks/useInteractionResponseController";
@@ -28,7 +28,7 @@ const state = vi.hoisted(() => ({
   listeners: new Set<() => void>(),
   messageRenders: [] as string[],
   sendMessage: vi.fn(),
-  editMessage: undefined as ChatMessageViewProps["onEditMessage"],
+  editMessage: undefined as MessageView.ChatMessageViewProps["onEditMessage"],
   setMessages: vi.fn(),
   stop: vi.fn(),
   resumeStream: vi.fn(),
@@ -150,8 +150,9 @@ vi.mock("@repo/design-system", async (original) => ({
   Spinner: () => null,
   toast: { add: vi.fn() },
 }));
-vi.mock("../../components/ChatMessageView", () => ({
-  ChatMessageView: ({
+vi.mock("../../components/ChatMessageView", async (original) => ({
+  ...(await original<typeof MessageView>()),
+  ChatMessageRow: ({
     message,
     interactionController,
     busy,
@@ -160,7 +161,7 @@ vi.mock("../../components/ChatMessageView", () => ({
     message: UIMessage;
     interactionController?: InteractionResponseController;
     busy: boolean;
-    onEditMessage: ChatMessageViewProps["onEditMessage"];
+    onEditMessage: MessageView.ChatMessageViewProps["onEditMessage"];
   }) => {
     state.editMessage = onEditMessage;
     state.messageRenders.push(message.id);
@@ -523,7 +524,7 @@ test.each([
     expect(screen.queryByRole("status", { name: "正在加载问题" })).toBeNull();
     expect(
       screen
-        .getByRole("button", { name: call === "ask" ? /ask_user\s*已回答/ : /bash\s*已处理/ })
+        .getByRole("button", { name: call === "ask" ? /询问用户\s*已回答/ : /bash\s*已处理/ })
         .getAttribute("aria-expanded"),
     ).toBe("false");
     expect(screen.queryByText("当前客户端不能处理此工具授权。")).toBeNull();

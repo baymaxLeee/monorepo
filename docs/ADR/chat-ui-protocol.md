@@ -6,7 +6,7 @@ Chat 和 Desktop 共用 AI SDK 的 UIMessage、transport 和工具状态。Chat 
 
 ## 1. 决策与目标
 
-采用 AI SDK 原生 `UIMessage`、`UIMessageChunk`、`DefaultChatTransport`、 `Chat/useChat` 与工具调用状态机。AI Elements/shadcn 负责呈现；Chat service 校验身份和资源权限，将产品会话映射到 Runtime Session。应用扩展只表达官方类型没有表达的业务语义。
+采用 AI SDK 原生 `UIMessage`、`UIMessageChunk`、`DefaultChatTransport`、 `Chat/useChat` 与工具调用状态机。AI Elements/shadcn 负责呈现；Chat service 校验身份和资源权限，将产品会话映射到 Runtime Session。浏览器端的传输、消息校验和 part 识别统一从 `ai/ui` 引入。应用扩展只表达官方类型没有表达的业务语义。
 
 “能力完整”具体指：每一种相关原生 part 都有明确的接收、校验、存储、重放、模型投影及 UI 处理规则；每一种用户操作都有明确的请求语义和失败恢复路径。它不要求每种 part 都显示卡片，也不要求每个模型提供所有多模态能力。
 
@@ -99,7 +99,7 @@ flowchart LR
 | 原生内容 | 终态处理 |
 | --- | --- |
 | `text` | Markdown 正文、逐 part streaming 状态、citations 与 provider metadata 完整保留 |
-| `reasoning` | 可折叠展示 provider 实际提供的可呈现内容，不从 opaque metadata 推导推理文本 |
+| `reasoning` | 保留原生 part，消息列表不渲染推理文本。仅活动消息末尾的流式推理显示不可展开的「正在思考」，与首段输出前的等待提示共用一行样式 |
 | `reasoning-file` | 作为推理附件单独展示，复用受权文件预览，不冒充最终交付物 |
 | `tool-<name>` / `dynamic-tool` | SDK 归并输入和结果；统一完整状态展示；业务卡是其呈现方式 |
 | `file` | 规范文件引用，区分用户输入、模型直接输出与工具产物；规则见第 9 节 |
@@ -111,7 +111,11 @@ flowchart LR
 
 `text-start/delta/end`、`reasoning-start/delta/end`、工具输入/输出 chunk、 `start-step/finish-step`、`start/finish`、`error/abort`、`message-metadata` 是流事件；由 SDK 归并为消息和状态，不能要求每个事件都落成一个持久化 part。SSE 的 `[DONE]` 是传输结束标记，不是业务成功证明。
 
-App 和 Web 的主会话在 `metadata.status` 为 `completed`、`failed` 或 `cancelled` 且工具均已结束时收起 Turn 的中间过程。失败或停止提示独立于过程显示。保留最后一个步骤、工具调用或轮内补充之后的全部正文，以及独立的交付文件。文件按最终正文匹配，展开和收起过程不影响总结里的文件。用时来自 `metadata.durationMs`。展开沿用原始 parts 顺序和调用身份。开关只改变视图，不写回消息或触发续跑。
+App、Web 和子会话共用[消息分组](../../apps/frontend/packages/ai-elements/src/Conversation/components/tool-groups.ts)。同一条 assistant 消息内，正文、补充消息和子任务分隔工具组。相邻调用跨过推理和步骤标记合并。推理状态随正文、工具、终止或过程收起而消失，历史回放不显示。单次调用直接显示动作和目标。终端优先显示 SDK 提供的标题，完整命令保留在详情里。同类调用显示次数，重复路径只在标题中合并。混合操作优先显示待处理项或正在执行的动作，其次显示实际检索目标或网页，最后才选最近的动作。每个调用按原有 toolCallId 保留参数、状态和回执。
+
+每条助手消息至多有一个过程标题和一处计时，只有本轮顶层能创建它。整轮过程、每组操作和单次详情可以分别展开。只有同一原生 step 内确实发起工具的前置说明才归入过程。执行中保留说明正文，完成且后面有答复时默认收起过程，单独成段的结论、带引用或文件链接的正文、补充消息、交互式 MCP App 和子会话留在外面。失败或停止提示始终可见。工具组保留失败和拒绝数，单条命令失败时可显示退出码。用时取运行时的 durationMs，进行中的计时只由 startedAt 推导。
+
+[会话视图](../../apps/frontend/packages/ai-elements/src/Conversation/components/message-blocks.ts)按消息保存整轮过程的开关，每个工具组另用首个调用区分。补充消息保留在原位置，不启动新计时，也不重置手动开关。流式更新、重连与历史使用同一投影，展开状态只在当前视图内生效。新审批或问题按其身份自动展开所在过程和工具组，审批提交仍由根输入区负责。[消息测试](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatMessageView.test.tsx)覆盖混合操作、独立答复、失败和新请求。[会话测试](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatTranscript.test.tsx)覆盖补充前后的计时、折叠和历史回放。
 
 渲染器对原生联合类型做穷尽处理。`custom`、`step-start` 的“不展示”是明确规则；不能通过默认 `return null` 隐藏新增的文件、工具或引用类型。需要诊断的信息进入按需展开的界面，不默认倾倒 provider metadata。
 
@@ -205,9 +209,9 @@ Chat 按 `toolMetadata.agent.source` 识别 MCP，在同一工具行展示 runni
 
 应用 ToolOutcome 承载业务数据和 `partial`、`blocked`、`failed` 等结果，`toModelOutput` 控制给模型的表示。对于 `partial`，Call 保持失败终态，流、重连和历史用非 preliminary 的 `output-available` 同时保留可用结果与失败原因。不能用 ToolOutcome 吞掉 Abort、审批拒绝或原生输入错误，也不能把 SDK `toolSearch` 的原生协议结果套入业务 envelope。
 
-委派工具共享 `uiKind: subagent`。`spawn_agent` 的 terminal tool output 返回 taskId、childSessionId 与 durable acceptance 状态。Subagent 卡片通过 root 授权的会话树订阅读取各 ChildSession 的独立游标，复用主消息 renderer，持续展示多个 child Turn 的 text、reasoning、tools 和 source-owned Interaction。卡片按[本次委派的结果](../../packages/runtime-core/src/agent/completion.ts)展示完成、失败或取消。[流帧](../../schemas/streaming/chat-uimessage-stream.md)只用一个状态字段。启动前失败也有结果，后续委派入账后回到运行中。只有子会话结束才关闭其订阅。首条任务气泡由 `spawn_agent` 输入提供，[消息投影](../../packages/runtime-core/src/hosts/runtime/ui-message.ts)按投递来源排除继承的父会话历史与框架生成的初始委派，保留所有实际追问，即使第一条可见消息就是追问。列表和等待操作中的任务状态只代表工具返回时的快照。
+委派工具共享 `uiKind: subagent`。`spawn_agent` 的 terminal tool output 返回 taskId、childSessionId 与 durable acceptance 状态。Subagent 卡片通过 root 授权的会话树订阅读取各 ChildSession 的独立游标，复用主消息 renderer，持续展示多个 child Turn 的正文、工具和 source-owned Interaction，推理状态遵循同一规则。卡片按[本次委派的结果](../../packages/runtime-core/src/agent/completion.ts)展示完成、失败或取消。[流帧](../../schemas/streaming/chat-uimessage-stream.md)只用一个状态字段。委派成功后可以在同一子会话再次派发。启动被拒、执行失败或取消会终结任务并释放订阅，关闭会话时仍保留失败或取消状态。首条任务气泡由 `spawn_agent` 输入提供，[消息投影](../../packages/runtime-core/src/hosts/runtime/ui-message.ts)按投递来源排除继承的父会话历史与框架生成的初始委派，保留所有实际追问，即使第一条可见消息就是追问。列表和等待操作中的任务状态只代表工具返回时的快照。
 
-[会话树](../../apps/frontend/packages/ai-elements/src/Conversation/lib/agent-tree-stream.ts)由根会话持有。Cloud 的共享连接失败统一在输入区提供重连，Desktop 的独立订阅失败在对应卡片提供重连。两端在重连期间保留最后一帧，只接受同一子会话游标更大的快照。[子任务卡片](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatDelegatedTask.tsx)折叠时只订阅展示状态，展开后读取最新子会话内容。主会话的审批区按来源绑定和待审批操作更新，卡片折叠或移出虚拟窗口均不影响审批。
+[会话树](../../apps/frontend/packages/ai-elements/src/Conversation/lib/agent-tree-stream.ts)由根会话持有。Cloud 的共享连接失败统一在输入区提供重连，Desktop 的独立订阅失败在对应卡片提供重连。两端按各自子会话的模型配置版本提供 providerId，由[共享消息投影](../../packages/runtime-core/src/hosts/runtime/ui-message.ts)生成每轮的状态、开始时间和用时。卡片状态描述整次委派，子会话里的过程标题只读对应轮次的消息元数据。两端在重连期间保留最后一帧，只接受同一子会话游标更大的快照。[子任务卡片](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatDelegatedTask.tsx)折叠时只订阅展示状态，展开后读取最新子会话内容。主会话的审批区按来源绑定和待审批操作更新，卡片折叠或移出虚拟窗口均不影响审批。
 
 每层子会话复用主会话的消息布局和文件打开入口。子消息只匹配自己的文件。云端主会话只能只读预览子任务已经发布且当前版本仍匹配的文件，不能借此编辑或挂载子会话的工作区。卡片用 `spawn_agent` 的输入展示唯一的首条右侧气泡，排除导入历史和框架派发指令。后续按子会话快照中的顺序和消息类型呈现。`followup_task` 开启新 Turn 的 `role:user` 输入靠右。运行期间送达的 `send_message` 在当前回复的 `steering-message` 位置靠左显示为虚线「补充」。发送工具的回执不生成子会话消息，任务状态变化也不改变已有消息的位置。
 
@@ -285,7 +289,7 @@ Provider 提供的来源由 `sendSources: true` 进入原生 parts；原生 cita
 
 当前发布入口接收 SDK data URL 或已有受权会话资源，拒绝任意远端 URL。后续 provider 如需 hosted output，必须提供可验证的来源与现有网络边界，不能凭模型给出的 URL 增加通用服务器代取能力。前端点击时经资源 owner 解析访问能力，复用图片、音视频、PDF 和文件工作区。刷新、链接过期和取消加载都有明确状态。实际存储、授权与字节交付遵循 [Files and assets](files-and-assets.md)，不在 Chat 增加第二套签名或文件数据库。
 
-`reasoning-file` 保留自己的 part 类型，放入推理披露区域。服务端从 provider 产生的 `providerReference` 按 provider 语义保存和投影，不当作公开下载地址；客户端提交的 user file 不得自带 providerReference 绕过会话文档授权，入口与 context host adapter 都拒绝。Desktop 的用户附件同样只持久化一个原生 file ref，不另写包含 `workspace_path` 的 UI text part；Desktop context host 在模型调用前才从该 ref 派生工具可用的路径提示，并只把图片 hydrate 为模型媒体输入。图片投影通过 Cloud 的 Knowledge/Storage 或 Desktop host 的受权读取生成模型输入，不把原始图片的 base64 写入 journal；journal 只保存稳定资源引用。模型上下文预算把图片作为媒体项独立预留，不把最后一跳的 base64 传输编码计作文本 token。工具、附件和文档来源可以引用同一不可变资源，UI 通过资源身份避免重复交付展示。
+`reasoning-file` 保留自己的 part 类型，通过独立的「推理附件」入口预览。服务端从 provider 产生的 `providerReference` 按 provider 语义保存和投影，不当作公开下载地址；客户端提交的 user file 不得自带 providerReference 绕过会话文档授权，入口与 context host adapter 都拒绝。Desktop 的用户附件同样只持久化一个原生 file ref，不另写包含 `workspace_path` 的 UI text part；Desktop context host 在模型调用前才从该 ref 派生工具可用的路径提示，并只把图片 hydrate 为模型媒体输入。图片投影通过 Cloud 的 Knowledge/Storage 或 Desktop host 的受权读取生成模型输入，不把原始图片的 base64 写入 journal；journal 只保存稳定资源引用。模型上下文预算把图片作为媒体项独立预留，不把最后一跳的 base64 传输编码计作文本 token。工具、附件和文档来源可以引用同一不可变资源，UI 通过资源身份避免重复交付展示。
 
 附件 admission 大小与文件预览 transport 是两个边界。Desktop 继续在模型附件 admission 处执行文件大小限制；本地二进制预览不经 bridge 搬运完整 base64，而由主进程为 sandbox 已验证的 file identity 签发不透明 capability URL，并以 Range response 提供给共享 ArtifactPanel。capability URL 不暴露本地路径，绑定会话与 `device + inode`，身份变化、会话删除或登录 scope 变化后失效。正文文件链接采用模型文案或文件标题，Tooltip 在需要时展示完整路径并允许长路径换行。云端用受权文件 ID 打开，本地用工作区引用打开。草稿文本附件的在线预览同样受 2 MiB 上限保护，超过上限只提供下载，进行中的读取在预览关闭时取消。
 
@@ -347,16 +351,16 @@ Runtime 不保存 active run 的累计原生 SSE。`GET /conversations/{id}/stre
 | 数据/操作          | 组合与行为                                                         |
 | ------------------ | ------------------------------------------------------------------ |
 | 消息与流式正文     | Message/MessageContent/MessageResponse，稳定 renderer 与滚动锚点   |
-| 工具与过程         | Tool/Trace、Reasoning；通用状态一致，业务结果按 uiKind 选择卡片    |
-| 审批、提问         | Confirmation、Questionnaire；基于原生 approval/tool parts          |
+| 工具与过程         | 过程与工具组独立展开，Tool 展示原生调用详情，推理只显示临时状态    |
+| 审批、提问         | SessionApproval 由来源交互控制器驱动，提问使用 Questionnaire          |
 | 来源与证据         | Sources、InlineCitation；文档引用可解析，迟到 citations 可补充     |
-| 文件与产物         | Attachment、Artifact、FileTree 及已有预览工作区                    |
-| 编辑与候选         | MessageActions、MessageBranch；由服务端历史路径驱动                |
+| 文件与产物         | FileTag、FileLink、Artifact 和 FileWorkspace                    |
+| 编辑与候选         | MessageActions、MessageBranch 直接读取服务端选中的分支                |
 | 使用量             | ContextUsage；区别每条回复计量与当前模型上下文占用                 |
 | 错误与恢复         | 消息级错误反馈及恢复/取消/重新生成动作，不假装网络恢复等于重新执行 |
-| 子任务、终端、测试 | Subagent、Terminal、TestResults；只呈现真实执行结果                |
+| 子任务、终端、测试 | ChatDelegatedTask、Terminal、TestResults 展示真实执行结果                |
 
-正文、推理和工具详情保持同一个会话纵向滚动视口。普通参数/JSON 渐进披露，授权、待回答问题和错误直接可见。媒体按需加载；Markdown 保持 sanitize/harden，不通过插入任意 HTML、远程图片或 provider metadata 来实现引用/文件能力。
+正文、推理和工具组共享会话滚动视口。参数和结果各预览最多 4,000 个字符，超高内容在详情内滚动。终端日志独立虚拟化，复制保留完整输出。审批依据使用完整授权内容。媒体按需加载；Markdown 保持 sanitize/harden，不通过插入任意 HTML、远程图片或 provider metadata 来实现引用/文件能力。
 
 语音、独立结构化表单、额外建议按钮等有官方可用组合，但没有对应产品需求时不纳入基础 Chat 协议的完成判据。这里的全量覆盖针对原生消息与操作语义，不以安装全部 registry 文件作为验收。
 

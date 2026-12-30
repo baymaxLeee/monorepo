@@ -19,11 +19,14 @@ import {
   normalizeToolIssue,
   toolFailed,
   type RuntimeToolExecutionOptions,
+  type SkillReference,
+  type SkillSourceEntry,
 } from "@repo/runtime-core";
 import { dynamicTool, type ToolSet } from "ai";
 import { createGuardedFetch, type GuardedFetch } from "guarded-fetch";
 import { z } from "zod";
 
+import { listMcpSkills, readMcpSkill } from "./mcp-skills.js";
 import type {
   AgentPluginContext,
   AgentPluginManifest,
@@ -171,6 +174,8 @@ export function loadMcpServer(
   options: PluginRuntimeOptions = {},
   dependencies: McpPluginDependencies = { createClient: createMCPClient },
 ): LoadedPluginContribution & {
+  listSkills(caller?: AbortSignal): Promise<SkillReference[]>;
+  bindSkill(ref: SkillReference): SkillSourceEntry;
   callAppTool(receipt: AppCallback, args: Record<string, unknown>): Promise<CallToolResult>;
 } {
   const { plugin, server, grant, activation } = resolved;
@@ -402,8 +407,41 @@ export function loadMcpServer(
     );
   });
 
+  const prefix = plugin.id + ":" + server.name + ":";
+  const skillSignal = (caller?: AbortSignal) =>
+    AbortSignal.any([signal, AbortSignal.timeout(MCP_HANDSHAKE_TIMEOUT_MS), ...(caller ? [caller] : [])]);
   return {
     manifests,
+    async listSkills(caller) {
+      if (!server.skills) return [];
+      const request = skillSignal(caller);
+      request.throwIfAborted();
+      const skills = await listMcpSkills(await connect(), request, checkGrant);
+      return skills.map((ref) => ({ ...ref, name: prefix + ref.name }));
+    },
+    bindSkill(ref) {
+      if (!server.skills || !ref.name.startsWith(prefix)) throw new Error("Unexpected MCP skill binding");
+      const read = async (path: string, caller?: AbortSignal) => {
+        const request = skillSignal(caller);
+        request.throwIfAborted();
+        return readMcpSkill(
+          await connect(),
+          { ...ref, name: ref.name.slice(prefix.length) },
+          path,
+          request,
+          checkGrant,
+        );
+      };
+      return {
+        ...ref,
+        loadBody: (caller) => read("SKILL.md", caller),
+        loadFile: async (path, caller) => ({
+          storageKind: "inline",
+          mimeType: "text/plain",
+          content: await read(path, caller),
+        }),
+      };
+    },
     async callAppTool(receipt, args) {
       const tool = server.tools.find((candidate) => candidate.name === receipt.tool);
       if (

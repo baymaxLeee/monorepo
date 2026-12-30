@@ -55,6 +55,8 @@ export interface McpServerContribution {
   name: string;
   /** Fixed HTTP endpoint owned by the release. */
   url: string;
+  /** Permit discovery and authenticated text reads from the MCP Skills extension. */
+  skills?: true;
   requiredBindings?: readonly string[];
   optionalBindings?: readonly string[];
   tools: readonly McpToolContribution[];
