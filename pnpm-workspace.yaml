@@ -108,6 +108,8 @@ catalog:
   yaml: 2.9.0
   zod: ^4.6.5
   zustand: ^5.0.2
+  ajv: 8.20.0
+  "@larksuite/cli": 1.0.101
 
 permissions:
   agent-browser:

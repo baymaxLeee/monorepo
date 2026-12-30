@@ -19,6 +19,8 @@ import { sessionCommand } from "./session-commands";
 import { endpoint, endFrames, readFrames, writeFrame } from "./socket";
 import { availableProjects, requireWorkspaceDirectory, WorkspaceGrants } from "./workspace-grants";
 
+declare const BUNDLED_SHELL_BINS: readonly [string, string][];
+
 const target = endpoint(process.argv[2]);
 const controls = [target.directory, target.control];
 const runtime = join(target.control, "runtime");
@@ -194,27 +196,37 @@ function start() {
   mkdirSync(runtime, { mode: 0o700 });
   // Keep the running executable's inode alive across atomic upgrades and
   // uninstall. Launching a fresh copy on every cold start is costly on macOS.
-  const node = join(runtime, "node");
-  try {
-    linkSync(process.execPath, node);
-  } catch (error) {
-    // Read-only installations and separate volumes may not allow a hard link.
-    if (
-      !["EXDEV", "EPERM", "EACCES", "EROFS", "ENOTSUP", "EMLINK"].includes((error as NodeJS.ErrnoException).code ?? "")
-    )
-      throw error;
-    copyFileSync(process.execPath, node, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+  function pin(source: string, destination: string) {
+    try {
+      linkSync(source, destination);
+    } catch (error) {
+      // Read-only installations and separate volumes may not allow a hard link.
+      if (
+        !["EXDEV", "EPERM", "EACCES", "EROFS", "ENOTSUP", "EMLINK"].includes(
+          (error as NodeJS.ErrnoException).code ?? "",
+        )
+      )
+        throw error;
+      copyFileSync(source, destination, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+    }
   }
+  const node = join(runtime, "node");
+  pin(process.execPath, node);
   for (const file of [
     "supervisor",
     "agent-browser",
-    "lark-cli",
     "agent-desktop",
     "agent-desktop-macos-helper",
     "runtime-worker.cjs",
     "file-worker.cjs",
   ])
     copyFileSync(join(__dirname, file), join(runtime, file), constants.COPYFILE_FICLONE);
+  // Pin the private distribution across upgrades. Each Bash launch selects its own directories.
+  for (const [key, bin] of BUNDLED_SHELL_BINS) {
+    const directory = join(runtime, "bin", key);
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    pin(join(__dirname, "bin", key, bin), join(directory, bin));
+  }
   let connections = 0;
   function idle() {
     if (connections) return;

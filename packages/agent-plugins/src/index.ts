@@ -1,7 +1,7 @@
 export { findAppCallback, callMcpAppTool } from "./app-call.js";
 export { preparePlugins } from "./contributions.js";
 export type { PluginPackage, BundledPlugin } from "./package.js";
-export { definePlugin, type CliBinding, type ExtensionTool, type MountedExtension } from "./extension.js";
+export { definePlugin, type ExtensionTool, type MountedExtension } from "./extension.js";
 export {
   createPluginSnapshot,
   normalizePersistedTurnPluginSnapshot,

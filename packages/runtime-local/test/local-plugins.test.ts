@@ -1,7 +1,3 @@
-import { link, mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-
 import { createPluginSnapshot, toPersistedTurnPluginSnapshot, validateResolvedSnapshot } from "@repo/agent-plugins";
 import { localCatalog } from "@repo/agent-product/local";
 import { assertBrowserContract, loadTestPlugins } from "@repo/agent-product/testing";
@@ -9,10 +5,7 @@ import { expect, it, vi } from "vitest";
 
 import { LocalBrowserSandbox } from "../src/runtime/browser";
 import { defaultLocalPlugins, resolveLocalPlugins } from "../src/runtime/local-plugins";
-import { mountLocalPlugins } from "../src/runtime/plugin-ports";
 import { sessionCommand } from "../src/session-commands";
-import { bindWorkspaceDirectory } from "../src/workspace-grants";
-
 const signal = new AbortController().signal;
 
 it("registers browser tools and the inspection skill offline, without reading user installations", async () => {
@@ -83,9 +76,10 @@ it("registers browser tools and the inspection skill offline, without reading us
       );
       expect(set.instructions?.join(" ")).toContain("browser__open");
       expect(set.skills[0]?.name).toBe("doubaowork-i18n@builtin:i18n-inspect");
-      const publish = set.manifests.find((t) => t.name === "doubaowork-i18n__publish_report");
-      expect(publish?.policy).toMatchObject({ effect: "write", pluginApprovalKey: { session: false } });
-      expect(publish?.policy.callableByCodeMode).toBeUndefined();
+      expect(visible.some((name) => name.startsWith("doubaowork-i18n__"))).toBe(false);
+      const inspection = extensions.find((e) => e.inventory.id === "doubaowork-i18n@builtin")!;
+      expect(inspection.inventory.clis.map((cli) => cli.bin)).toEqual(["lark-cli"]);
+      expect(inspection.loadFile("i18n-inspect", "references/feishu.md")).toContain("lark-cli docs +create");
       const load = set.manifests.find((item) => item.name === "load_skill")!.tool!;
       const skill = JSON.stringify(
         await load.execute!({ name: set.skills[0]!.name } as never, {
@@ -139,58 +133,4 @@ it("rejects client-supplied activations even when the list is empty", () => {
   };
   expect(() => sessionCommand("create", input)).not.toThrow();
   expect(() => sessionCommand("create", { ...input, pluginActivations: [] })).toThrow();
-});
-
-it("the report tool checks the authorized directory before staging a report", async (t) => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "local-report-")));
-  t.onTestFinished(() => rm(root, { recursive: true, force: true }));
-  const workspace = join(root, "workspace");
-  const target = join(workspace, "reports/i18n-2026-12-21-test.md");
-  const outside = join(root, "private");
-  await mkdir(join(workspace, "reports"), { recursive: true });
-  const directory = await bindWorkspaceDirectory(workspace);
-  const snapshot = await defaultLocalPlugins(signal);
-  const extensions = mountLocalPlugins(
-    snapshot,
-    "test",
-    {
-      supervisor: "unavailable",
-      fileWorker: join(root, "file-worker.cjs"),
-      controlDirectories: [],
-      emit: vi.fn(),
-    },
-    directory,
-  );
-  const loaded = await loadTestPlugins(snapshot, { extensions, signal });
-  try {
-    await writeFile(outside, "Private file");
-    const tool = loaded.manifests.find((m) => m.name === "doubaowork-i18n__publish_report")!.tool!;
-    const publish = async () =>
-      JSON.stringify(
-        await tool.execute!({ date: "2026-12-21", environment: "test" } as never, {
-          toolCallId: "report",
-          messages: [],
-          context: undefined,
-        }),
-      );
-    await symlink(outside, target);
-    expect(await publish()).toContain("Invalid report source");
-    await rm(target);
-    await link(outside, target);
-    expect(await publish()).toContain("Invalid report file");
-    await rm(target);
-    await writeFile(target, "No P0 or P1");
-    expect(await publish()).toContain("Feishu wiki +node-get failed");
-    expect((await bindWorkspaceDirectory(workspace)).digest).toBe(directory.digest);
-    await rename(workspace, join(root, "original"));
-    await mkdir(join(workspace, "reports"), { recursive: true });
-    await writeFile(target, "Unrelated report");
-    expect((await bindWorkspaceDirectory(workspace)).digest).not.toBe(directory.digest);
-    expect(await publish()).toContain("移动或替换");
-    await rename(workspace, join(root, "replacement"));
-    await symlink(join(root, "replacement"), workspace);
-    expect(await publish()).toContain("移动或替换");
-  } finally {
-    await loaded.dispose();
-  }
 });

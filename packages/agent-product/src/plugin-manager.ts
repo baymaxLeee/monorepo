@@ -5,6 +5,7 @@ import {
   type ResolvedPluginSet,
   type ResolvedTurnPluginSnapshot,
 } from "@repo/agent-plugins";
+import { cliDirectory, shellClis } from "@repo/agent-plugins/cli";
 import { createSkillCatalog, createPluginDiscovery, type SessionView } from "@repo/runtime-core";
 
 /** One physical attempt owns the handles. Only committed results in this Turn select a package. */
@@ -63,7 +64,15 @@ export class PluginManager {
           entry.open().manifests.map((manifest) => ({ ...manifest, discoveryScope: "turn" as const })),
         ),
       ];
-      const scope = { key, manifests, skills: catalog.skills, unavailable: blocked, programInstructions };
+      const commands = shellClis(...accessible.map(({ inventory }) => inventory));
+      const scope = {
+        key,
+        manifests,
+        skills: catalog.skills,
+        unavailable: blocked,
+        programInstructions,
+        shellClis: commands.map(cliDirectory),
+      };
       scopes.set(key, scope);
       return scope;
     }
@@ -74,6 +83,7 @@ export class PluginManager {
       snapshotDigest: snapshot.snapshotDigest,
       packages: packages.map((entry) => entry.inventory),
       manifests: initial.manifests,
+      shellClis: initial.shellClis,
       skills: initial.skills,
       project,
       instructions: [discovery.instructions(explicit?.inventory.id), explicit?.instructions].filter(

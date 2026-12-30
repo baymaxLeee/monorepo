@@ -70,6 +70,7 @@ export async function seatbeltProfile(
   attachmentRoot?: string,
   networkProxyPort?: number,
   fileWorker?: string,
+  shellBins: readonly string[] = [],
 ): Promise<string> {
   const ownershipDenial = `${marker}.ownership-denied`;
   const protectedRules = protectedPaths.flatMap((path) => {
@@ -186,7 +187,8 @@ export async function seatbeltProfile(
     '(deny mach-lookup (xpc-service-name-prefix ""))',
     ...(!fullWrite || protectedPaths.length ? ["(deny system-fcntl (fcntl-command 80 110))"] : []),
     ...protectedRules,
-    // Only the file helper needs to load its script inside the private control directory.
+    // Keep host files private. Shell commands can only read the staged CLI directory.
+    ...shellBins.map((bin) => `(allow file-read* (subpath ${quote(bin)}))`),
     ...(fileWorker ? [`(allow file-read* (literal ${quote(fileWorker)}))`] : []),
     ...Array.from(anchors, (path) => `(deny file-write-unlink (literal ${quote(path)}))`),
   ].join("\n");

@@ -8,8 +8,7 @@
     "./package": "./package.cjs",
     "./browser": "./plugins/browser/index.ts",
     "./browser/testing": "./plugins/browser/test/testing.ts",
-    "./doubaowork-i18n": "./plugins/doubaowork-i18n/index.ts",
-    "./doubaowork-i18n/binary": "./plugins/doubaowork-i18n/binary.cjs",
+    "./cli": "./src/cli.ts",
     "./media": "./plugins/media/index.ts",
     "./desktop": "./plugins/desktop/index.ts"
   },
@@ -22,15 +21,16 @@
     "@ai-sdk/mcp": "catalog:",
     "@ai-sdk/provider": "catalog:",
     "@ai-sdk/provider-utils": "catalog:",
-    "@larksuite/cli": "1.0.101",
     "@repo/platform-client": "workspace:*",
     "@repo/runtime-core": "workspace:*",
     "ai": "catalog:",
+    "ajv": "catalog:",
     "guarded-fetch": "catalog:",
     "yaml": "catalog:",
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@larksuite/cli": "catalog:",
     "@types/node": "^24.0.0",
     "@typescript/native": "catalog:",
     "tsx": "^4.19.0"

@@ -143,18 +143,34 @@ test("quality metadata does not widen a runtime change", () => {
   assert.equal(plan.conservative, false);
 });
 
-test("sandbox browser command and installed version match the shared plugin", () => {
+test("the sandbox cache follows the CLI declarations of the reviewed cloud plugins", async () => {
+  const { default: resources } = await import("../packages/agent-product/resources.cjs");
+  const { shellClis } = await import("../packages/agent-plugins/src/cli.ts");
+  const dockerfile = readFileSync(
+    resolve(root, "apps/backend/services/runtime/sandbox-assets/runtime/Dockerfile"),
+    "utf8",
+  );
+  assert.deepEqual(imagePlan(["packages/agent-plugins/src/cli.ts"]).build, ["runtime", "sandbox-runtime"]);
+  for (const { source } of Object.values({ ...resources.shared, ...resources.cloud })) {
+    const commands = shellClis(source);
+    for (const cli of source.clis ?? []) {
+      if (commands.includes(cli)) {
+        const manifest = "packages/agent-plugins/plugins/" + source.namespace + "/plugin.json";
+        assert.deepEqual(imagePlan([manifest]).build, ["runtime", "sandbox-runtime"]);
+        assert.ok(dockerfile.includes("COPY " + manifest + " /tmp/cli-plugins/"));
+        assert.ok(!dockerfile.includes(cli.identifier + "@"));
+      } else {
+        assert.ok(dockerfile.split(/\s+/).includes(cli.identifier + "@" + cli.version));
+        assert.ok(dockerfile.includes(cli.bin + " --version"));
+      }
+    }
+  }
+});
+
+test("sandbox browser command matches the shared plugin", () => {
   const assets = resolve(root, "apps/backend/services/runtime/sandbox-assets/runtime");
   const pkg = resolve(root, "packages/agent-plugins/plugins/browser");
   const { command, args } = JSON.parse(readFileSync(resolve(pkg, "mcp.json"), "utf8")).mcpServers.browser;
-  const cli = JSON.parse(readFileSync(resolve(pkg, "plugin.json"), "utf8")).extensions["com.comer"].clis.find(
-    (item) => item.bin === command,
-  );
-  assert.ok(
-    readFileSync(resolve(assets, "Dockerfile"), "utf8")
-      .split(/\s+/)
-      .includes(cli.identifier + "@" + cli.version),
-  );
   assert.ok(
     readFileSync(resolve(assets, "browser"), "utf8")
       .split("\n")

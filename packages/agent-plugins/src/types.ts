@@ -16,8 +16,6 @@ import type { PluginPackage } from "./package.js";
 export interface PluginActivation {
   /** Stable `name@marketplace` identity selected by the product host. */
   pluginId: string;
-  /** Non-secret scope of a bundled extension, shared by recovery and tool approval. */
-  authorityDigest?: string;
   /** Manifest-declared, non-secret resource bindings such as project or canvas IDs. */
   bindings?: Readonly<Record<string, string>>;
   /** Actual HTTP routes for logical package endpoints, supplied only by the trusted host. */
@@ -152,11 +150,13 @@ export interface ResolvedPluginSet {
     skills: SkillListing[];
     unavailable: readonly string[];
     programInstructions: readonly string[];
+    shellClis: readonly string[];
   };
   instructions?: readonly string[];
   snapshotId: string;
   snapshotDigest: string;
   manifests: AgentToolManifest[];
+  shellClis: readonly string[];
   packages: readonly PluginPackage[];
   skills: SkillListing[];
   selectedSkill?: SkillSourceEntry;

@@ -2,8 +2,6 @@ import {
   createPluginSnapshot,
   definePlugin,
   type AgentPluginManifest,
-  type CliBinding,
-  type PluginPackage,
   type McpConnectionGrant,
   type MountedExtension,
   type PluginActivation,
@@ -18,7 +16,6 @@ interface HostPlugin<Host> {
 }
 interface Authorization {
   allows(resource: string): boolean;
-  authorityDigest?(manifest: AgentPluginManifest): string | undefined;
   bind(manifest: AgentPluginManifest): {
     bindings?: PluginActivation["bindings"];
     endpoints?: PluginActivation["endpoints"];
@@ -26,15 +23,9 @@ interface Authorization {
   };
 }
 
-type CommandResolver<Host> = (host: Host, pkg: PluginPackage) => readonly CliBinding[];
-
-function portable<Host>(name: string, source: Entry["source"], commands?: CommandResolver<Host>): HostPlugin<Host> {
+function portable<Host>(name: string, source: Entry["source"]): HostPlugin<Host> {
   const plugin = definePlugin(source, undefined, name);
-  const direct = plugin.inventory.clis.some((cli) => cli.tool);
-  return {
-    manifest: plugin.manifest,
-    mount: (host) => plugin.mount(undefined, direct ? commands?.(host, plugin.inventory) : []),
-  };
+  return { manifest: plugin.manifest, mount: () => plugin.mount() };
 }
 
 function targetEntries(target: "local" | "cloud") {
@@ -48,14 +39,13 @@ function targetEntries(target: "local" | "cloud") {
 export function createProductCatalog<Host>(
   target: "local" | "cloud" | Readonly<Record<string, Entry>>,
   adapters: Readonly<Record<string, HostPlugin<Host>>>,
-  commands?: CommandResolver<Host>,
 ) {
   const entries: Readonly<Record<string, Entry>> = typeof target === "string" ? targetEntries(target) : target;
   const catalog = new Map<string, { plugin: HostPlugin<Host>; required: readonly string[] }>();
   for (const [name, entry] of Object.entries(entries)) {
     if (entry.native !== Object.hasOwn(adapters, name))
       throw new Error("Missing or unexpected product adapter: " + name);
-    const plugin: HostPlugin<Host> = entry.native ? adapters[name]! : portable(name, entry.source, commands);
+    const plugin: HostPlugin<Host> = entry.native ? adapters[name]! : portable(name, entry.source);
     const { manifest } = plugin;
     if (manifest.id !== name + "@builtin" || manifest.version !== entry.source.version || catalog.has(manifest.id))
       throw new Error("Invalid product registration: " + name);
@@ -77,12 +67,11 @@ export function createProductCatalog<Host>(
         required,
       } of catalog.values()) {
         if (!required.every((name) => authorization?.allows(name))) continue;
-        const authorityDigest = authorization?.authorityDigest?.(manifest);
         if (manifest.mcpServers.length) {
           const { connections, ...activation } = authorization!.bind(manifest);
           grants.push(...connections);
-          selected.push({ manifest, authorityDigest, ...activation });
-        } else selected.push({ manifest, authorityDigest });
+          selected.push({ manifest, ...activation });
+        } else selected.push({ manifest });
       }
       return createPluginSnapshot(selected, grants);
     },

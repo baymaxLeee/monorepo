@@ -86,6 +86,8 @@ Cloud 与 Desktop 使用同一套权限、审批和执行协议。权限决策�
 
 本地与云端都通过 `createToolManifests` 绑定同名 `bash`、`read_file`、`apply_patch` 与 `write_file`，云端按已声明的只读外部 source 能力追加 `refresh_session_sources`，再由 Cloud adapter 注册 `upload_artifacts`。工厂拒绝宿主回调与环境声明不一致。共享内核在 Turn 开始时渲染一份 `<execution_environment>`。设置生效时，下一次采样用当前权限替换该段，保留稳定前缀。审批提示与执行策略使用同一个授权模式编译结果。工作区文件变化仍以 transcript runtime fact 进入。
 
+[随包 CLI](agent-plugins.md#cli-一律通过-bash-调用)由产品按调用签发时已激活的插件选定。Bash 通过原审批流程后，宿主才为该进程准备命令查找路径。云端由宿主在启动请求的 `env` 中传递 `COMER_PLUGIN_CLIS`，执行器先移除该字段，再逐项校验并在受管模式下只读挂载对应版本。文件操作、审批审查和浏览器进程不接收这份命令列表。插件发现、技能加载和审批等待都不触发沙箱安装。
+
 环境拥有仓库与依赖准备、工具和服务、文件与网络访问策略；Thread/Task 选择执行位置并在该边界内运行；Agent 决定任务步骤并观察工具结果。当前云端仍只有部署级默认环境，尚未提供可发布、共享和按会话选择的环境资源；后续增加环境产品能力时必须扩展环境 owner 与绑定关系，不能把 setup script、域名、凭据或镜像选择塞回 Agent 提示词或 Bash 工具 schema。
 
 [产品矩阵](client-resource-boundaries.md#两条业务路径的依赖边界)规定宿主之间的依赖方向。共享工具和模型适配分别装入两端，跨进程请求只面向本端业务及公共平台能力。

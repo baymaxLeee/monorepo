@@ -15,6 +15,13 @@ const excludedRuntimePlugins = readFileSync(
   .split(/\r?\n/)
   .filter((line) => /^packages\/agent-plugins\/plugins\/[\w-]+$/.test(line));
 
+// A plugin release used by the sandbox is a build input even when it lives outside the service.
+const sandboxPluginInputs = new Set(
+  readFileSync(resolve(ROOT, "apps/backend/services/runtime/sandbox-assets/runtime/Dockerfile"), "utf8")
+    .split(/\r?\n/)
+    .flatMap((line) => (line.startsWith("COPY packages/agent-plugins/") ? line.split(/\s+/).slice(1, -1) : [])),
+);
+
 const projects = discoverProjects(ROOT);
 const backendServices = projects.filter(({ area, kind }) => area === "backend" && kind === "services");
 
@@ -101,7 +108,8 @@ function affectedByFile(file) {
     }
   }
 
-  if (matches(file, "apps/backend/services/runtime/sandbox-assets/runtime")) selected.add("sandbox-runtime");
+  if (matches(file, "apps/backend/services/runtime/sandbox-assets/runtime") || sandboxPluginInputs.has(file))
+    selected.add("sandbox-runtime");
   if (matches(file, "apps/backend/services/runtime/sandbox-assets/proxy")) selected.add("sandbox-proxy");
 
   for (const project of projects.filter((p) => p.area === "shared" && p.runtime === "node")) {

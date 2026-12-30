@@ -4,7 +4,6 @@ import test from "node:test";
 import packages from "@repo/agent-plugins/package";
 
 import { fixture } from "../../browser/test/browser-fixture.js";
-import { reportParentToken } from "../lark.js";
 
 const skill = packages.readBuiltin("doubaowork-i18n").skills!.find((skill) => skill.name === "i18n-inspect")!;
 const inspection = skill.body;
@@ -12,7 +11,7 @@ const target = { url: "https://example.com/" };
 test("the inspection skill and Feishu guide publish to the same fixed wiki root", () => {
   const guide = skill.files!.find((file) => file.path === "references/feishu.md")!.content;
   for (const text of [inspection, guide]) {
-    assert.ok(text.includes("https://bytedance.larkoffice.com/wiki/" + reportParentToken));
+    assert.ok(text.includes("https://bytedance.larkoffice.com/wiki/IZoQwZYnbi3rFAknvEMcW09JnCb"));
     assert.ok(text.includes("豆包工作国际化巡检日报-2026-12-26 14:00:00"));
     assert.doesNotMatch(text, /parentToken/u);
   }

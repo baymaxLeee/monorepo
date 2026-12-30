@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
+import { cliDirectory } from "@repo/agent-plugins/cli";
+import resources from "@repo/agent-product/resources";
 import {
   type SandboxAttempt,
   type SandboxAttemptResult,
@@ -76,6 +78,42 @@ describe.skipIf(process.platform !== "darwin")("macOS OS boundary and process ow
       await fresh.prepareShell(signal);
       await fresh.prepareShell(signal);
       expect(execute.mock.calls.filter(([, , args]) => args[0] === "-ilc")).toHaveLength(2);
+    } finally {
+      fresh.cancel();
+    }
+  });
+
+  it("exposes the installed CLI through Bash without exposing private host executables", async () => {
+    const cli = resources.shared["doubaowork-i18n"].source.clis![0]!;
+    const key = cliDirectory(cli);
+    const bin = join(dirname(sandbox.options.fileWorker), "bin", key);
+    await mkdir(bin, { recursive: true });
+    await copyFile(resolve(import.meta.dirname, "../dist/bin", key, cli.bin), join(bin, cli.bin));
+    const fresh = new LocalSandbox(sandbox.options);
+    try {
+      await fresh.initialize();
+      await fresh.prepareShell(new AbortController().signal);
+      const selected = { ...attempt(), shellClis: [key] };
+      const inactive = () =>
+        fresh.execute(attempt(), "/bin/bash", ["-c", 'test ! -r "$1"', "check", join(bin, cli.bin)]);
+      expect(await inactive()).toMatchObject({ exitCode: 0 });
+      const result = await fresh.execute(selected, "/bin/bash", [
+        "--noprofile",
+        "--norc",
+        "-c",
+        "command -v lark-cli && lark-cli --version",
+      ]);
+      expect(result).toMatchObject({ type: "exit", exitCode: 0 });
+      expect(result.stdout.split("\n")[0]).toBe(join(bin, "lark-cli"));
+      expect(result.stdout).toContain(cli.version);
+      expect(await inactive()).toMatchObject({ exitCode: 0 });
+      await expect(
+        fresh.execute({ ...attempt(), shellClis: ["lark-cli@0.0.0"] }, "/bin/bash", ["-c", "true"]),
+      ).rejects.toThrow("ENOENT");
+      const write = await fresh.execute(selected, "/usr/bin/touch", [join(bin, "other")]);
+      expect(write).not.toMatchObject({ type: "exit", exitCode: 0 });
+      const denied = await fresh.execute(selected, "/bin/cat", [sandbox.options.fileWorker]);
+      expect(denied).not.toMatchObject({ type: "exit", exitCode: 0 });
     } finally {
       fresh.cancel();
     }

@@ -20,6 +20,7 @@ interface Launch {
   fileSystem: { root: "none" | "read" | "write"; entries: Mount[] };
   restrictedNetwork: boolean;
   browser?: boolean;
+  cliDirectories: string[];
   uid: number;
   gid: number;
   cwd: string;
@@ -48,7 +49,7 @@ function linkedGitDirectory(path: string) {
   }
 }
 
-function buildArgs({ fileSystem, restrictedNetwork, browser, uid, gid, cwd, command }: Launch) {
+function buildArgs({ fileSystem, restrictedNetwork, browser, cliDirectories, uid, gid, cwd, command }: Launch) {
   const { root, entries } = fileSystem;
   if (!["none", "read", "write"].includes(root)) throw new Error("invalid Linux sandbox root mount");
   const mounts = new Map<string, Mount["access"]>();
@@ -128,6 +129,11 @@ function buildArgs({ fileSystem, restrictedNetwork, browser, uid, gid, cwd, comm
     else if (info?.isDirectory()) args.push("--perms", "000", "--tmpfs", path, "--remount-ro", path);
     else args.push("--ro-bind", "/dev/null", path);
   }
+  // Hide the image cache, including from other shells in this same workspace.
+  const cache = "/opt/plugin-clis";
+  args.push("--tmpfs", cache);
+  for (const path of cliDirectories) args.push("--ro-bind", path, path);
+  args.push("--remount-ro", cache);
   if (root === "none") args.push("--remount-ro", "/");
   // Chromium and its controller require Unix sockets. Neither the runner nor the egress socket
   // may be addressable here. The entire browser profile dies with this mount namespace.

@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 
-import { definePlugin, createPluginSnapshot, resolveTurnPluginSnapshot, type CliBinding } from "@repo/agent-plugins";
-import { readPlugin } from "@repo/agent-plugins/package";
+import { definePlugin, createPluginSnapshot, resolveTurnPluginSnapshot } from "@repo/agent-plugins";
+import { readBuiltin } from "@repo/agent-plugins/package";
 import { loadTestPlugins } from "@repo/agent-product/testing";
 import { emptySessionView, toolOutcomeData, type AgentToolManifest } from "@repo/runtime-core";
 
@@ -17,7 +17,6 @@ const command = {
   identifier: "@sample/helper",
   version: "1.2.3",
   bin: "helper",
-  tool: { name: "run", description: "Run a local utility." },
 } as const;
 const server = { name: "sample", command: "other-mcp", args: ["serve"], version: "2.1.0" };
 const adapter = {
@@ -46,7 +45,7 @@ function fixture(t: TestContext, parts: readonly string[]) {
   writeFileSync(
     join(root, "plugin.json"),
     JSON.stringify({
-      $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+      $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
       name: "sample",
       version: "1.0.0",
       description: "Sample package",
@@ -62,11 +61,11 @@ function fixture(t: TestContext, parts: readonly string[]) {
     writeFileSync(
       join(root, "mcp.json"),
       JSON.stringify({
-        $schema: "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+        $schema: "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
         mcpServers: { sample: { type: "stdio", command: server.command, args: server.args } },
       }),
     );
-  return { root, read: () => readPlugin(directory, "sample") };
+  return { root, read: () => readBuiltin("sample", directory) };
 }
 
 async function invoke(manifests: readonly AgentToolManifest[], name: string, input: unknown) {
@@ -86,36 +85,18 @@ for (const parts of [
 ]) {
   test("a plugin can contribute " + parts.join(" + "), async (t) => {
     const plugin = definePlugin(fixture(t, parts).read(), parts.includes("mcp") ? adapter : undefined);
-    const runs: string[][] = [];
-    const binding: CliBinding = {
-      ...command,
-      async run(args, signal) {
-        signal.throwIfAborted();
-        runs.push([...args]);
-        return "done";
-      },
-    };
     const snapshot = createPluginSnapshot([plugin]);
-    const mount = plugin.mount(undefined, parts.includes("cli") ? [binding] : []);
+    const mount = plugin.mount();
     const loaded = await loadTestPlugins(snapshot, { extensions: [mount] });
     t.after(loaded.dispose);
-    assert.deepEqual(runs, []);
     assert.deepEqual(loaded.packages, [plugin.inventory]);
     assert.doesNotMatch(JSON.stringify([snapshot, loaded.packages]), /Inspect the notes/);
     const { clis, mcpServers, skills } = loaded.packages[0]!;
     assert.equal(clis.length, Number(parts.includes("cli")));
     assert.equal(mcpServers.length, Number(parts.includes("mcp")));
     assert.equal(skills.length, Number(parts.includes("skill")));
-    assert.equal(loaded.manifests.length, 1 + clis.length + mcpServers.length + skills.length);
-    if (clis.length) {
-      const cli = loaded.manifests.find((item) => item.name === "sample__run")!;
-      assert.equal(cli.policy.pluginApprovalKey?.session, false);
-      assert.equal(cli.policy.effect, "unknown");
-      assert.equal(cli.exposure, "deferred");
-      const args = ["one argument", "two"];
-      assert.equal(toolOutcomeData(await invoke([cli], cli.name, { args })), "done");
-      assert.deepEqual(runs, [args]);
-    }
+    assert.equal(loaded.manifests.length, 1 + mcpServers.length + skills.length);
+    assert.ok(!loaded.manifests.some((m) => m.name === "sample__run"));
     if (mcpServers.length) {
       assert.equal(toolOutcomeData(await invoke(loaded.manifests, "sample__status", {})), "ready");
     }
@@ -124,11 +105,6 @@ for (const parts of [
       assert.deepEqual(loaded.skills, [{ name, description: "Review notes" }]);
       const output = await invoke(loaded.manifests, "load_skill", { name });
       assert.partialDeepStrictEqual(toolOutcomeData(output), { name, instructions: "Inspect the notes." });
-    }
-    if (clis.length) {
-      await loaded.dispose();
-      await assert.rejects(invoke(loaded.manifests, "sample__run", { args: [] }), { name: "AbortError" });
-      assert.equal(runs.length, 1);
     }
   });
 }
@@ -155,12 +131,17 @@ test("a resumed Turn keeps the same catalog and never re-reads the committed Ski
   assert.match(JSON.stringify(blocked), /SKILL_ALREADY_LOADED/u);
 });
 
-test("a distribution-only CLI neither grants model access nor requires an MCP service", async (t) => {
+test("a CLI provides Bash command metadata without registering its own tool", async (t) => {
   const input = fixture(t, ["cli"]).read();
-  const plugin = definePlugin({ ...input, clis: [{ ...command, tool: undefined }] });
+  const plugin = definePlugin(input);
   const loaded = await loadTestPlugins(createPluginSnapshot([plugin]), { extensions: [plugin.mount()] });
   t.after(loaded.dispose);
   assert.equal(loaded.packages[0]!.clis[0]!.identifier, command.identifier);
+  const receipt = await invoke(loaded.manifests, "load_plugin", { id: plugin.manifest.id });
+  assert.partialDeepStrictEqual(toolOutcomeData(receipt), {
+    tools: [],
+    instructions: "Use helper through the bash tool. Run `helper --help` for available commands.",
+  });
   assert.deepEqual(
     loaded.manifests.map((item) => item.name),
     ["load_plugin"],
@@ -176,21 +157,8 @@ test("invalid packages and unapproved launch bindings fail before activation", a
   assert.throws(() => definePlugin({ ...input, clis: [command, command] }), /Duplicate CLI/);
   assert.throws(() => definePlugin({ ...input, clis: [{ ...command, version: "latest" }] }));
   assert.throws(() => definePlugin({ ...input, clis: [{ ...command, bin: "../helper" }] }));
-  const plugin = definePlugin(input);
-  for (const bindings of [
-    [],
-    [
-      {
-        ...command,
-        version: "2.0.0",
-        async run() {
-          return "unexpected";
-        },
-      },
-    ],
-  ]) {
-    assert.throws(() => plugin.mount(undefined, bindings), /binding/);
-  }
+  const obsolete = { ...command, tool: { name: "run", description: "Run" } };
+  assert.throws(() => definePlugin({ ...input, clis: [obsolete] }), /tool/);
   const mcp = fixture(t, ["mcp"]).read();
   assert.throws(() => definePlugin(mcp), /disagree/);
   assert.throws(() => definePlugin(mcp, { ...adapter, servers: [{ ...server, args: [] }] }), /disagree/);
@@ -198,11 +166,9 @@ test("invalid packages and unapproved launch bindings fail before activation", a
 
 test("HTTP MCP contracts must match the package and cannot provide headers or runtime policy", (t) => {
   const { root, read } = fixture(t, ["skill", "cli"]);
-  const metadata = join(root, "plugin.json");
-  const input = JSON.parse(readFileSync(metadata, "utf8"));
   const mcp = join(root, "mcp.json");
   const server = { type: "streamable-http", url: "https://docs.example/mcp" };
-  const config = { $schema: "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json", mcpServers: { docs: server } };
+  const config = { $schema: "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json", mcpServers: { docs: server } };
   writeFileSync(mcp, JSON.stringify(config));
   assert.throws(read, /Missing HTTP MCP contract/);
   const policy = { capability: "search", trust: "open-world", execution: "inline", effect: "read" };
@@ -213,21 +179,25 @@ test("HTTP MCP contracts must match the package and cannot provide headers or ru
     policy,
     planning: { summary: "Find docs" },
   };
-  input.extensions["com.comer"].mcpContracts = { docs: { tools: [tool] } };
-  writeFileSync(metadata, JSON.stringify(input));
+  Object.assign(server, { extensions: { "com.comer": { tools: [tool] }, "org.editor": { enabled: true } } });
+  writeFileSync(mcp, JSON.stringify(config));
   const plugin = definePlugin(read());
   assert.deepEqual(plugin.inventory.mcpServers, [{ name: "docs", transport: "streamable-http" }]);
   assert.equal(plugin.inventory.skills.length, 1);
   assert.equal(plugin.inventory.clis.length, 1);
   assert.equal(plugin.manifest.mcpServers[0]!.tools[0]!.name, "search");
   Object.assign(policy, { source: "builtin" });
-  writeFileSync(metadata, JSON.stringify(input));
+  writeFileSync(mcp, JSON.stringify(config));
   assert.throws(() => definePlugin(read()));
   Object.assign(server, { headers: { Authorization: "forged" } });
   writeFileSync(mcp, JSON.stringify(config));
   assert.throws(read);
+  const metadata = join(root, "plugin.json");
+  const input = JSON.parse(readFileSync(metadata, "utf8"));
+  input.extensions["com.comer"].mcpContracts = { docs: { tools: [tool] } };
+  writeFileSync(metadata, JSON.stringify(input));
   writeFileSync(mcp, JSON.stringify({ ...config, mcpServers: {} }));
-  assert.throws(read, /Unexpected HTTP MCP contract/);
+  assert.throws(read, /mcpContracts/);
 });
 
 test("two loaded Skills retain separate references, revisions and committed reads across recovery", async (t) => {
@@ -302,7 +272,6 @@ test("a mixed package binds HTTP, CLI and native tools together without executin
     ],
   };
   let ports = 0,
-    runs = 0,
     disposed = 0;
   function build(body: string) {
     return definePlugin(
@@ -329,17 +298,7 @@ test("a mixed package binds HTTP, CLI and native tools together without executin
     bindings.project = "overwritten";
     assert.equal(selected.plugins[0]!.activation.bindings!.project, project);
     const loaded = await loadTestPlugins(selected, {
-      extensions: [
-        pkg.mount(undefined, [
-          {
-            ...command,
-            run: async () => {
-              runs++;
-              return "ok";
-            },
-          },
-        ]),
-      ],
+      extensions: [pkg.mount()],
     });
     t.after(loaded.dispose);
     const keys = loaded.manifests
@@ -350,7 +309,7 @@ test("a mixed package binds HTTP, CLI and native tools together without executin
   const original = await prepare(plugin);
   assert.deepEqual(
     original.keys.map(([name]) => name),
-    ["sample__run", "sample__status", "mcp__docs__lookup"],
+    ["sample__status", "mcp__docs__lookup"],
   );
   const changed = await prepare(build("new guidance"));
   assert.notEqual(original.selected.snapshotDigest, changed.selected.snapshotDigest);
@@ -368,11 +327,9 @@ test("a mixed package binds HTTP, CLI and native tools together without executin
     );
   }
   assert.equal(ports, 0);
-  assert.equal(runs, 0);
   await invoke(original.loaded.manifests, "sample__status", {});
   await invoke(original.loaded.manifests, "sample__status", {});
   assert.equal(ports, 1);
-  assert.equal(runs, 0);
   await original.loaded.dispose();
   await original.loaded.dispose();
   assert.equal(disposed, 1);
@@ -381,17 +338,7 @@ test("a mixed package binds HTTP, CLI and native tools together without executin
 test("resource-scoped skills and commands require an explicit grant even without MCP", async (t) => {
   const sample = { source: fixture(t, ["skill", "cli"]).read(), access: { requires: ["project"] }, native: false };
   const entries = { sample };
-  const missing = createProductCatalog(entries, {});
-  let runs = 0;
-  const catalog = createProductCatalog(entries, {}, () => [
-    {
-      ...command,
-      run: async () => {
-        runs++;
-        return "ok";
-      },
-    },
-  ]);
+  const catalog = createProductCatalog(entries, {});
   assert.deepEqual(catalog.select().plugins, []);
   const snapshot = catalog.select({
     allows: (name) => name === "project",
@@ -399,13 +346,10 @@ test("resource-scoped skills and commands require an explicit grant even without
       throw new Error("No MCP service");
     },
   });
-  assert.throws(() => missing.mount(snapshot, {}), /CLI binding/);
   const loaded = await loadTestPlugins(snapshot, { extensions: catalog.mount(snapshot, {}) });
   t.after(loaded.dispose);
   assert.equal(loaded.skills[0]!.name, "sample@builtin:notes");
-  assert.equal(runs, 0);
-  await invoke(loaded.manifests, "sample__run", { args: [] });
-  assert.equal(runs, 1);
+  assert.deepEqual(loaded.packages[0]?.clis, [command]);
 });
 
 test("aborted and failed Skill reads release the slot, concurrent reads share an exclusion boundary", async (t) => {

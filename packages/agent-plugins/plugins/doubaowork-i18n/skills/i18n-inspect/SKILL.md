@@ -102,7 +102,7 @@ Use only existing evidence for the requested deliverables. A published screensho
 
 Default to Chinese. For a brief reply, give the observed issue, impact and available evidence. Use file links in chat. For a full report, read `references/findings.md` with `read_skill_file` using this skill's exact name. Summarize checked, blocked and unvisited interactions by surface, state and locale. Note which conversation steps actually ran. Compare the same state with the last authorized run and mark new, still present, verified fixed or not retested.
 
-Produce only the requested formats. Scheduled reports default to Markdown and HTML. Read the applicable guides with `read_skill_file` before writing files. For a requested Feishu sync, check the report and available screenshots, then call the report tool once.
+Produce only the requested formats. Scheduled reports default to Markdown and HTML. Read the applicable guides with `read_skill_file` before writing files. For a requested Feishu sync, check the report and available screenshots, then use `lark-cli` through `bash` as described in the Feishu guide. Keep CLI use separate from live inspection.
 
 - Markdown files or replies saved as Markdown — `references/markdown.md`
 - HTML reports — `references/html.md`
@@ -112,6 +112,6 @@ Produce only the requested formats. Scheduled reports default to Markdown and HT
 
 每次同步都在[豆包工作国际化巡检日报](https://bytedance.larkoffice.com/wiki/IZoQwZYnbi3rFAknvEMcW09JnCb)下新建一份子文档。把截图放在对应问题下方，核对成功后返回文档链接和截图数量。
 
-用巡检日期 `date` 和环境名 `environment` 定位报告。插件按同步时的北京时间生成标题，例如 `豆包工作国际化巡检日报-2026-12-26 14:00:00`。补传时复用已有报告和截图，正文保留原巡检日期和环境名。
+用巡检日期和环境名定位报告。按同步时的北京时间生成标题，例如 `豆包工作国际化巡检日报-2026-12-26 14:00:00`。补传时复用已有报告和截图，正文保留原巡检日期和环境名。
 
 Do not file tickets, change application code or claim a fix was applied.

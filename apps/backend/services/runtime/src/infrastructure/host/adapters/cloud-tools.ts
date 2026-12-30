@@ -69,61 +69,65 @@ export async function createCloudToolAdapters(authorizationMode: AuthorizationMo
       immutableWriteRoots: ["/workspace/sources", "/workspace/.home"],
     },
   };
-  const manifests = createToolManifests(
-    {
-      environment,
-      run: async (input, attempt, options, io) => {
-        options.abortSignal?.throwIfAborted();
-        return requireRunSandbox(options.experimental_sandbox).runAttempt(attempt, {
-          command: input.command,
-          shell: input.shell,
-          login: input.login,
-          io,
-          workingDirectory: input.workdir ?? "/workspace/work",
-          abortSignal: options.abortSignal,
-        });
+  function manifests(shellClis: readonly string[] = []) {
+    const manifests = createToolManifests(
+      {
+        environment,
+        run: async (input, attempt, options, io) => {
+          options.abortSignal?.throwIfAborted();
+          return requireRunSandbox(options.experimental_sandbox).runAttempt(attempt, {
+            command: input.command,
+            ...(shellClis.length ? { env: { COMER_PLUGIN_CLIS: shellClis.join(":") } } : {}),
+            shell: input.shell,
+            login: input.login,
+            io,
+            workingDirectory: input.workdir ?? "/workspace/work",
+            abortSignal: options.abortSignal,
+          });
+        },
+        files: {
+          readText: (input, authority, options) =>
+            requireRunSandbox(options.experimental_sandbox).readTextSnapshot({
+              path: input.path,
+              permissionProfile: authority.permissionProfile,
+              abortSignal: options.abortSignal
+                ? AbortSignal.any([options.abortSignal, authority.abortSignal])
+                : authority.abortSignal,
+            }),
+          writeText: (input, authority, options) =>
+            requireRunSandbox(options.experimental_sandbox).writeTextFileConditional({
+              ...input,
+              permissionProfile: authority.permissionProfile,
+              abortSignal: options.abortSignal
+                ? AbortSignal.any([options.abortSignal, authority.abortSignal])
+                : authority.abortSignal,
+            }),
+          deleteFile: (input, authority, options) =>
+            requireRunSandbox(options.experimental_sandbox).deleteTextFile({
+              ...input,
+              permissionProfile: authority.permissionProfile,
+              abortSignal: options.abortSignal
+                ? AbortSignal.any([options.abortSignal, authority.abortSignal])
+                : authority.abortSignal,
+            }),
+        },
+        refreshSources: (options) => requireRunSandbox(options.experimental_sandbox).refresh(options.abortSignal),
       },
-      files: {
-        readText: (input, authority, options) =>
-          requireRunSandbox(options.experimental_sandbox).readTextSnapshot({
-            path: input.path,
-            permissionProfile: authority.permissionProfile,
-            abortSignal: options.abortSignal
-              ? AbortSignal.any([options.abortSignal, authority.abortSignal])
-              : authority.abortSignal,
-          }),
-        writeText: (input, authority, options) =>
-          requireRunSandbox(options.experimental_sandbox).writeTextFileConditional({
-            ...input,
-            permissionProfile: authority.permissionProfile,
-            abortSignal: options.abortSignal
-              ? AbortSignal.any([options.abortSignal, authority.abortSignal])
-              : authority.abortSignal,
-          }),
-        deleteFile: (input, authority, options) =>
-          requireRunSandbox(options.experimental_sandbox).deleteTextFile({
-            ...input,
-            permissionProfile: authority.permissionProfile,
-            abortSignal: options.abortSignal
-              ? AbortSignal.any([options.abortSignal, authority.abortSignal])
-              : authority.abortSignal,
-          }),
-      },
-      refreshSources: (options) => requireRunSandbox(options.experimental_sandbox).refresh(options.abortSignal),
-    },
-    { contextSchema: artifactToolContextSchema },
-  );
-  manifests.push(
-    createUploadArtifactsTool(
-      (input, options) =>
-        requireRunSandbox(options.experimental_sandbox).save(
-          input,
-          { toolCallId: options.toolCallId, artifactIndex: options.artifactIndex },
-          options.abortSignal,
-        ),
       { contextSchema: artifactToolContextSchema },
-    ),
-  );
+    );
+    manifests.push(
+      createUploadArtifactsTool(
+        (input, options) =>
+          requireRunSandbox(options.experimental_sandbox).save(
+            input,
+            { toolCallId: options.toolCallId, artifactIndex: options.artifactIndex },
+            options.abortSignal,
+          ),
+        { contextSchema: artifactToolContextSchema },
+      ),
+    );
+    return manifests;
+  }
   return {
     environment,
     executionEnvironment,

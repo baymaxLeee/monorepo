@@ -6,6 +6,7 @@ import { setTimeout } from "node:timers/promises";
 import { serve } from "@hono/node-server";
 import { createPluginSnapshot } from "@repo/agent-plugins";
 import { browser } from "@repo/agent-product/cloud";
+import resources from "@repo/agent-product/resources";
 import { loadTestPlugins } from "@repo/agent-product/testing";
 import { TurnServices } from "@repo/runtime-core/testing";
 
@@ -79,7 +80,10 @@ test(
       process.termination?.type === "exit" ? process.termination.exit_code : null;
     const startAt = performance.now();
     let id = "";
-    const start = (script: string, extra: { tty?: boolean; yield_time_ms?: number; timeout_ms?: number } = {}) =>
+    const start = (
+      script: string,
+      extra: { env?: Record<string, string>; tty?: boolean; yield_time_ms?: number; timeout_ms?: number } = {},
+    ) =>
       client.start(id, {
         scope: activeScope,
         command: ["/bin/bash", "-c", script],
@@ -97,6 +101,21 @@ test(
       id = session.id;
       t.diagnostic(`warm-image allocation: ${Math.round(performance.now() - startAt)}ms; runtime=${config.runtime}`);
       assert.equal((await client.create(scope)).id, id);
+      await t.test("only selected Bash calls mount the pinned CLI in an offline workspace", async () => {
+        const cli = resources.shared["doubaowork-i18n"].source.clis!.find((item) => item.bin === "lark-cli")!;
+        const key = cli.bin + "@" + cli.version;
+        const path = "/opt/plugin-clis/" + key + "/" + cli.bin;
+        const hidden = "! command -v lark-cli && ! test -e " + path;
+        assert.equal(exitCode(await start(hidden)), 0);
+        const check = await start('test -z "$COMER_PLUGIN_CLIS" && command -v lark-cli && lark-cli --version', {
+          env: { COMER_PLUGIN_CLIS: key },
+          yield_time_ms: 5000,
+        });
+        assert.equal(exitCode(check), 0, check.stderr);
+        assert.ok(check.stdout.includes(path));
+        assert.ok(check.stdout.includes(cli.version));
+        assert.equal(exitCode(await start(hidden)), 0);
+      });
       await t.test("argv boundaries, offline helper and workspace metadata reach the real Linux executor", async () => {
         const policy = sandbox();
         policy.launch.file_system.entries.push({ path: "/workspace/work/.agents", access: "read" });

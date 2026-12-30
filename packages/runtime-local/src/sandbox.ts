@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { createWriteStream, type WriteStream } from "node:fs";
-import { mkdir, realpath, rm } from "node:fs/promises";
+import { constants, createWriteStream, type WriteStream } from "node:fs";
+import { access, mkdir, realpath, rm } from "node:fs/promises";
 import { homedir, tmpdir, userInfo } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { finished } from "node:stream/promises";
 import { StringDecoder } from "node:string_decoder";
 
@@ -155,6 +155,7 @@ export class LocalSandbox {
     }
     this.shellEnvironment = {
       ...loginEnvironment,
+      PATH: loginEnvironment.PATH || "/usr/bin:/bin:/usr/sbin:/sbin",
       TMPDIR: this.environment.TMPDIR || tmpdir(),
     };
   }
@@ -185,6 +186,7 @@ export class LocalSandbox {
       operation?: SandboxOperation;
       env?: NodeJS.ProcessEnv;
       attachmentRoot?: string;
+      shellClis?: readonly string[];
       maxOutputBytes?: number;
     },
     command: string,
@@ -202,12 +204,21 @@ export class LocalSandbox {
       ? await realpath(isAbsolute(cwd) ? cwd : resolve(this.options.root, cwd))
       : this.options.root;
     const marker = `com.comer.local.run.${randomUUID()}`;
+    const env =
+      attempt.env ??
+      (attempt.operation === "file-system-helper" ? this.environment : (this.shellEnvironment ?? this.environment));
+    const shellBins: string[] = [];
+    for (const key of attempt.shellClis ?? []) {
+      const directory = join(dirname(this.options.fileWorker), "bin", key);
+      if (directory.includes(delimiter) || !/^[a-z0-9][a-z0-9._-]*@[0-9][a-zA-Z0-9.+-]*$/u.test(key))
+        throw new Error("插件命令目录无效");
+      await access(join(directory, key.split("@")[0]!), constants.X_OK);
+      shellBins.push(directory);
+    }
     const wrapped = this.manager.transform(attempt.permissionProfile, {
       operation: attempt.operation ?? "command",
       command: [command, ...args],
-      env:
-        attempt.env ??
-        (attempt.operation === "file-system-helper" ? this.environment : (this.shellEnvironment ?? this.environment)),
+      env: shellBins.length ? { ...env, PATH: [...shellBins, env.PATH].join(delimiter) } : env,
       cwd: workingDirectory,
     });
     const launch = wrapped.sandbox;
@@ -234,6 +245,7 @@ export class LocalSandbox {
               attempt.attachmentRoot,
               networkProxy?.port,
               attempt.operation === "file-system-helper" ? this.options.fileWorker : undefined,
+              shellBins,
             );
       let retainedOutput: WriteStream | undefined;
       let retainedOutputDone: Promise<void> | undefined;

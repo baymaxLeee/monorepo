@@ -8,7 +8,7 @@ function entry(name, access, native = false) {
 module.exports = {
   shared: {
     browser: entry("browser", "default", true),
-    "doubaowork-i18n": entry("doubaowork-i18n", "default", true),
+    "doubaowork-i18n": entry("doubaowork-i18n", "default"),
   },
   get local() {
     return { desktop: entry("desktop", "default", true) };

@@ -133,18 +133,18 @@ func TestCanvasMCPInitializeListAndCall(t *testing.T) {
 		OutputSchema map[string]any
 	}
 	var pkg struct {
-		Extensions map[string]struct {
-			MCPContracts map[string]struct{ Tools []toolContract }
+		MCPServers map[string]struct {
+			Extensions map[string]struct{ Tools []toolContract }
 		}
 	}
-	catalog, err := os.ReadFile("../../../../../../../packages/agent-plugins/plugins/canvas/plugin.json")
+	catalog, err := os.ReadFile("../../../../../../../packages/agent-plugins/plugins/canvas/mcp.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err = json.Unmarshal(catalog, &pkg); err != nil {
 		t.Fatal(err)
 	}
-	published := pkg.Extensions["com.comer"].MCPContracts["canvas"].Tools
+	published := pkg.MCPServers["canvas"].Extensions["com.comer"].Tools
 	raw, err := json.Marshal(inventory.Tools)
 	if err != nil {
 		t.Fatal(err)

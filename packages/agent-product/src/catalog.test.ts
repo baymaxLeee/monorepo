@@ -40,7 +40,7 @@ test("active browser programs keep their guidance and identify direct-only tools
   });
   t.after(plugins.dispose);
   const product = createProductTools({ resources, delegation, webSearch, plugins });
-  const catalog = new ModelCatalog(product.buildRouter([]));
+  const catalog = new ModelCatalog(product.buildRouter(() => []));
   const view = await pluginReceipt(plugins.manifests[0]!.tool!, browser.manifest.id);
   const receipt = toolOutcomeData(view.calls[browser.manifest.id]!.output);
   assert.ok(receipt && typeof receipt === "object" && "instructions" in receipt);
@@ -65,7 +65,7 @@ test("active browser programs keep their guidance and identify direct-only tools
   assert.match(JSON.stringify(await find("browser__wait_ms")), /direct only/i);
   assert.match(JSON.stringify(await find("browser__screenshot")), /direct only/i);
   assert.deepEqual(await find("browser__locate"), { tools: [] });
-  const replay = await new ModelCatalog(product.buildRouter([])).project(view, 2);
+  const replay = await new ModelCatalog(product.buildRouter(() => [])).project(view, 2);
   assert.equal(replay.tools.workflow!.description, guide);
   assert.equal(replay.digest, active.digest);
   const next = await catalog.project({ ...view, selection: { turnId: "next" } } as typeof view, 3);

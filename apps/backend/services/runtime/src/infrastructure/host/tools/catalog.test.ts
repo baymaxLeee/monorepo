@@ -33,7 +33,8 @@ function pluginSet(overrides: Partial<ResolvedPluginSet> = {}): ResolvedPluginSe
   return {
     snapshotId: snapshot.snapshotId,
     snapshotDigest: snapshot.snapshotDigest,
-    project: () => ({ key: "[]", manifests: [], skills: [], unavailable: [], programInstructions: [] }),
+    shellClis: [],
+    project: () => ({ key: "[]", manifests: [], skills: [], unavailable: [], programInstructions: [], shellClis: [] }),
     manifests: [],
     packages: [],
     skills: [],
@@ -135,8 +136,13 @@ void test("cloud product skills load on demand and resume from the same package 
     const view = await pluginReceipt(first.tools.load_plugin!, "knowledge@builtin");
     const opened = first.catalogAt!(view, view.position);
     assert.ok(opened.tools.mcp__knowledge__knowledge_search?.deferLoading);
+    const matches = await opened.tools.tool_search.execute?.({ query: "knowledge_search" }, {
+      toolCallId: "lookup",
+      messages: [],
+    } as never);
+    assert.partialDeepStrictEqual(matches, { tools: [{ name: "mcp__knowledge__knowledge_search" }] });
     const result = await opened.tools.load_skill.execute?.({ name }, { toolCallId: "load", messages: [] } as never);
-    assert.match(JSON.stringify(result), /mcp__knowledge__knowledge_search/);
+    assert.match(JSON.stringify(result), /`knowledge_search`/);
   } finally {
     await first.dispose();
   }
@@ -148,7 +154,7 @@ void test("cloud product skills load on demand and resume from the same package 
   });
   try {
     assert.equal(resumed.activatedSkill?.name, name);
-    assert.match(resumed.activatedSkill!.body, /mcp__knowledge__knowledge_search/);
+    assert.match(resumed.activatedSkill!.body, /`knowledge_search`/);
     const listing = resumed.extensionInstructions?.[0] ?? "";
     assert.match(listing, /knowledge@builtin \(active at turn start\)/);
     assert.ok(listing.includes('load_plugin({"id":"browser@builtin"})'));
@@ -233,7 +239,7 @@ void test("cloud mounts the same bundled browser tools and reads the inspection 
     const selected = await pluginReceipt(catalog.tools.load_plugin!, "doubaowork-i18n@builtin");
     const inspection = catalog.catalogAt!(selected, selected.position);
     assert.ok(!inspection.tools.browser__open);
-    assert.ok(inspection.tools["doubaowork-i18n__publish_report"]?.deferLoading);
+    assert.ok(!Object.keys(inspection.tools).some((name) => name.startsWith("doubaowork-i18n__")));
     const result = await inspection.tools.load_skill.execute?.({ name: "doubaowork-i18n@builtin:i18n-inspect" }, {
       toolCallId: "skill",
       messages: [],

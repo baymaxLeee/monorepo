@@ -1389,6 +1389,39 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     expect(f.options.config).toHaveBeenCalledTimes(2);
   });
 
+  it("runs an ordinary Lark subcommand through Bash after discovering the plugin", async () => {
+    const requests: ModelCallInput[] = [];
+    const {
+      runtime,
+      sessionSnapshot: { id },
+    } = await fixture(async (request) => {
+      requests.push(request);
+      if (requests.length === 1) return pluginRequest("doubaowork-i18n@builtin");
+      if (requests.length === 2)
+        return reply([
+          {
+            type: "tool-call",
+            toolCallId: "lark",
+            toolName: "bash",
+            input: JSON.stringify({ command: "command -v lark-cli && lark-cli calendar --help" }),
+          },
+        ]);
+      return reply(text());
+    });
+    await runtime.send(id, user("查看飞书日历 CLI 的帮助"), randomUUID());
+    if ((await done(runtime, id)).status === "waiting") await submitApproval(runtime, id, true);
+    expect((await done(runtime, id)).status).toBe("idle");
+    expect(JSON.stringify(requests[1]!.options.prompt)).toContain("lark-cli --help");
+    const { view } = await runtime.journal.load(id);
+    expect(view.calls.lark).toMatchObject({
+      capability: { name: "bash" },
+      outcome: "completed",
+      output: { data: { exit_code: 0 } },
+    });
+    expect(JSON.stringify(view.calls.lark!.output)).toContain("/bin/lark-cli@");
+    expect(JSON.stringify(view.calls.lark!.output)).toContain("lark-cli calendar");
+  });
+
   it("loads the inspection plugin and its skill independently of browser actions", async () => {
     const requests: ModelCallInput[] = [];
     const f = await fixture(async (request) => {
@@ -3587,29 +3620,14 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     },
   );
 
-  it("rejects a pending report approval after a restart if the workspace directory was replaced", async () => {
-    const plugin = "doubaowork-i18n@builtin";
-    const toolName = "doubaowork-i18n__publish_report";
-    const call = vi
-      .fn<LocalSessionOptions["call"]>()
-      .mockImplementationOnce(async () => pluginRequest(plugin))
-      .mockImplementationOnce(async () => pluginRequest(plugin, toolName))
-      .mockImplementationOnce(async () =>
-        reply([
-          {
-            type: "tool-call",
-            toolName,
-            toolCallId: "publish",
-            input: JSON.stringify({ date: "2026-12-21", environment: "test" }),
-          },
-        ]),
-      );
+  it("rejects a pending Bash approval after a restart if the workspace directory was replaced", async () => {
+    const call = reviewedBashCall();
     const f = await fixture(call);
     const { id, workspace } = f.sessionSnapshot;
-    await f.runtime.send(id, user("publish report"), randomUUID());
+    await f.runtime.send(id, user("run command"), randomUUID());
     const waiting = await done(f.runtime, id);
     expect(waiting.status).toBe("waiting");
-    expect(waiting.interactionBindings.some((b) => b.toolCallId === "publish")).toBe(true);
+    expect(waiting.interactionBindings.some((b) => b.toolCallId === "reviewed")).toBe(true);
     await f.runtime.close();
     runtimes.splice(runtimes.indexOf(f.runtime), 1);
     await rename(workspace, workspace + "-original");
@@ -3618,8 +3636,8 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     runtimes.push(resumed);
     await expect.poll(() => resumed.get(id).status).toBe("error");
     const { view } = await resumed.journal.load(id);
-    expect(Object.values(view.effects).some((effect) => effect.callId === "publish")).toBe(false);
-    expect(call).toHaveBeenCalledTimes(3);
+    expect(Object.values(view.effects).some((effect) => effect.callId === "reviewed")).toBe(false);
+    expect(call).toHaveBeenCalledTimes(1);
   });
 
   it.each([false, true])("refreshes grants only for the frozen MCP configuration (changed=%s)", async (changed) => {
@@ -3635,7 +3653,15 @@ describe.skipIf(process.platform !== "darwin")("local assistant owns execution a
     const load = vi.fn(async (snapshot: ResolvedTurnPluginSnapshot) => ({
       snapshotId: snapshot.snapshotId,
       snapshotDigest: snapshot.snapshotDigest,
-      project: () => ({ key: "[]", manifests: [], skills: [], unavailable: [], programInstructions: [] }),
+      shellClis: [],
+      project: () => ({
+        key: "[]",
+        manifests: [],
+        skills: [],
+        unavailable: [],
+        programInstructions: [],
+        shellClis: [],
+      }),
       packages: [],
       skills: [],
       manifests: [],

@@ -49,127 +49,128 @@ export function localExecutionTools(
   attachmentRoot: string,
 ) {
   const environment = localExecutionEnvironment(sessionSnapshot, activePermission);
-  const executionManifests = createToolManifests({
-    environment,
-    files: {
-      readText: async ({ path }, authority, options) => {
-        const signal = options.abortSignal
-          ? AbortSignal.any([options.abortSignal, authority.abortSignal])
-          : authority.abortSignal;
-        const result = await workspaces.access(sessionSnapshot.workspace, (current) =>
-          current.sandbox.file(
-            authority.permissionProfile,
-            { operation: "readOptional", path },
-            signal,
-            attachmentRoot,
-            "/",
-          ),
-        );
-        if (result === null) return null;
-        if (
-          !result ||
-          typeof result !== "object" ||
-          !("content" in result) ||
-          typeof result.content !== "string" ||
-          !("hash" in result) ||
-          typeof result.hash !== "string" ||
-          !/^[a-f0-9]{64}$/u.test(result.hash)
-        ) {
-          throw new Error("文件 helper 返回了无效读取结果");
-        }
-        return { content: result.content, sha256: result.hash, bytes: Buffer.byteLength(result.content) };
-      },
-      writeText: async ({ path, content, mode, expectedSha256 }, authority, options) => {
-        const signal = options.abortSignal
-          ? AbortSignal.any([options.abortSignal, authority.abortSignal])
-          : authority.abortSignal;
-        const result = await workspaces.access(sessionSnapshot.workspace, async (current) => {
-          const written = await current.sandbox.file(
-            authority.permissionProfile,
-            {
-              operation: "write",
-              path,
-              content,
-              expectedHash: mode === "create" ? null : expectedSha256,
-            },
-            signal,
-            undefined,
-            "/",
+  const executionManifests = (shellClis: readonly string[]) =>
+    createToolManifests({
+      environment,
+      files: {
+        readText: async ({ path }, authority, options) => {
+          const signal = options.abortSignal
+            ? AbortSignal.any([options.abortSignal, authority.abortSignal])
+            : authority.abortSignal;
+          const result = await workspaces.access(sessionSnapshot.workspace, (current) =>
+            current.sandbox.file(
+              authority.permissionProfile,
+              { operation: "readOptional", path },
+              signal,
+              attachmentRoot,
+              "/",
+            ),
           );
-          await new Promise<void>((resolve) => {
-            setImmediate(resolve);
+          if (result === null) return null;
+          if (
+            !result ||
+            typeof result !== "object" ||
+            !("content" in result) ||
+            typeof result.content !== "string" ||
+            !("hash" in result) ||
+            typeof result.hash !== "string" ||
+            !/^[a-f0-9]{64}$/u.test(result.hash)
+          ) {
+            throw new Error("文件 helper 返回了无效读取结果");
+          }
+          return { content: result.content, sha256: result.hash, bytes: Buffer.byteLength(result.content) };
+        },
+        writeText: async ({ path, content, mode, expectedSha256 }, authority, options) => {
+          const signal = options.abortSignal
+            ? AbortSignal.any([options.abortSignal, authority.abortSignal])
+            : authority.abortSignal;
+          const result = await workspaces.access(sessionSnapshot.workspace, async (current) => {
+            const written = await current.sandbox.file(
+              authority.permissionProfile,
+              {
+                operation: "write",
+                path,
+                content,
+                expectedHash: mode === "create" ? null : expectedSha256,
+              },
+              signal,
+              undefined,
+              "/",
+            );
+            await new Promise<void>((resolve) => {
+              setImmediate(resolve);
+            });
+            current.flushChanges();
+            return written;
           });
-          current.flushChanges();
-          return written;
-        });
-        if (
-          !result ||
-          typeof result !== "object" ||
-          !("hash" in result) ||
-          typeof result.hash !== "string" ||
-          !/^[a-f0-9]{64}$/u.test(result.hash)
-        ) {
-          throw new Error("文件 helper 返回了无效写入结果");
-        }
-        const file = localWorkspaceFile({
-          root: sessionSnapshot.workspace,
-          path,
-          sha256: result.hash,
-          updated: mode === "overwrite",
-        });
-        return {
-          ...(file && { files: [file] }),
-          path,
-          sha256: result.hash,
-          bytes: Buffer.byteLength(content),
-          created: mode === "create",
-        };
+          if (
+            !result ||
+            typeof result !== "object" ||
+            !("hash" in result) ||
+            typeof result.hash !== "string" ||
+            !/^[a-f0-9]{64}$/u.test(result.hash)
+          ) {
+            throw new Error("文件 helper 返回了无效写入结果");
+          }
+          const file = localWorkspaceFile({
+            root: sessionSnapshot.workspace,
+            path,
+            sha256: result.hash,
+            updated: mode === "overwrite",
+          });
+          return {
+            ...(file && { files: [file] }),
+            path,
+            sha256: result.hash,
+            bytes: Buffer.byteLength(content),
+            created: mode === "create",
+          };
+        },
+        deleteFile: async ({ path, expectedSha256 }, authority, options) => {
+          const signal = options.abortSignal
+            ? AbortSignal.any([options.abortSignal, authority.abortSignal])
+            : authority.abortSignal;
+          await workspaces.access(sessionSnapshot.workspace, async (current) => {
+            await current.sandbox.file(
+              authority.permissionProfile,
+              { operation: "delete", path, expectedHash: expectedSha256 },
+              signal,
+              undefined,
+              "/",
+            );
+            await new Promise<void>((resolve) => {
+              setImmediate(resolve);
+            });
+            current.flushChanges();
+          });
+          return localWorkspaceFile({ root: sessionSnapshot.workspace, path, sha256: expectedSha256, updated: true });
+        },
       },
-      deleteFile: async ({ path, expectedSha256 }, authority, options) => {
-        const signal = options.abortSignal
-          ? AbortSignal.any([options.abortSignal, authority.abortSignal])
-          : authority.abortSignal;
-        await workspaces.access(sessionSnapshot.workspace, async (current) => {
-          await current.sandbox.file(
-            authority.permissionProfile,
-            { operation: "delete", path, expectedHash: expectedSha256 },
-            signal,
-            undefined,
-            "/",
+      run: async (input, attempt, options, io) => {
+        options.abortSignal?.throwIfAborted();
+        const { w, running } = await workspaces.access(sessionSnapshot.workspace, async (w) => {
+          await w.sandbox.prepareShell(
+            AbortSignal.any([attempt.abortSignal, io.signal, ...(options.abortSignal ? [options.abortSignal] : [])]),
           );
-          await new Promise<void>((resolve) => {
-            setImmediate(resolve);
-          });
-          current.flushChanges();
+          const running = w.sandbox.execute(
+            { ...attempt, attachmentRoot, shellClis },
+            input.shell ?? w.sandbox.shell,
+            [input.login ? "-lc" : "-c", input.command],
+            undefined,
+            io.signal,
+            undefined,
+            io,
+            input.workdir,
+          );
+          return { w, running };
         });
-        return localWorkspaceFile({ root: sessionSnapshot.workspace, path, sha256: expectedSha256, updated: true });
+        const result = await running;
+        await new Promise<void>((resolve) => {
+          setImmediate(resolve);
+        });
+        w.flushChanges();
+        return result;
       },
-    },
-    run: async (input, attempt, options, io) => {
-      options.abortSignal?.throwIfAborted();
-      const { w, running } = await workspaces.access(sessionSnapshot.workspace, async (w) => {
-        await w.sandbox.prepareShell(
-          AbortSignal.any([attempt.abortSignal, io.signal, ...(options.abortSignal ? [options.abortSignal] : [])]),
-        );
-        const running = w.sandbox.execute(
-          { ...attempt, attachmentRoot },
-          input.shell ?? w.sandbox.shell,
-          [input.login ? "-lc" : "-c", input.command],
-          undefined,
-          io.signal,
-          undefined,
-          io,
-          input.workdir,
-        );
-        return { w, running };
-      });
-      const result = await running;
-      await new Promise<void>((resolve) => {
-        setImmediate(resolve);
-      });
-      w.flushChanges();
-      return result;
-    },
-  });
+    });
   return { environment, executionManifests };
 }

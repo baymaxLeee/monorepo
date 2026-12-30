@@ -4,7 +4,8 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import larkCli from "@repo/agent-plugins/doubaowork-i18n/binary";
+import { cliDirectory, shellClis } from "@repo/agent-plugins/cli";
+import { nativeCli } from "@repo/agent-plugins/package";
 import resources from "@repo/agent-product/resources";
 import { rspack } from "@rspack/core";
 
@@ -22,6 +23,7 @@ async function verifiedCli(source, manifestUrl) {
 
 export async function buildLocalApp(output, entries = {}) {
   const local = resources.local;
+  const commands = shellClis(...Object.values({ ...resources.shared, ...local }).map(({ source }) => source));
   await mkdir(output, { recursive: true });
   const compiler = rspack({
     context: root,
@@ -30,7 +32,10 @@ export async function buildLocalApp(output, entries = {}) {
     devtool: false,
     plugins: [
       // Bundled modules using createRequire must resolve from the installed bundle.
-      new rspack.DefinePlugin({ "import.meta.url": 'require("node:url").pathToFileURL(__filename).href' }),
+      new rspack.DefinePlugin({
+        "import.meta.url": 'require("node:url").pathToFileURL(__filename).href',
+        BUNDLED_SHELL_BINS: JSON.stringify(commands.map((cli) => [cliDirectory(cli), cli.bin])),
+      }),
     ],
     entry: {
       ...entries,
@@ -78,11 +83,11 @@ export async function buildLocalApp(output, entries = {}) {
     );
     const desktopManifest = await verifiedCli(local.desktop.source, import.meta.resolve("agent-desktop/package.json"));
     // Never replace the contents of a binary while an existing worker may be running it.
-    async function stageExecutable(source, name) {
-      const staged = path.join(output, "." + name + "-" + process.pid);
+    async function stageExecutable(source, name, directory = output) {
+      const staged = path.join(directory, "." + name + "-" + process.pid);
       try {
         await copyFile(source, staged);
-        await rename(staged, path.join(output, name));
+        await rename(staged, path.join(directory, name));
       } finally {
         await rm(staged, { force: true });
       }
@@ -91,8 +96,13 @@ export async function buildLocalApp(output, entries = {}) {
       createRequire(manifest).resolve("@agent-browser/cli-darwin-" + process.arch + "/bin/agent-browser"),
       "agent-browser",
     );
-    await stageExecutable(larkCli.path, "lark-cli");
-    await copyFile(larkCli.license, path.join(output, "lark-cli-LICENSE"));
+    for (const command of commands) {
+      const file = nativeCli(command);
+      const bin = path.join(output, "bin", cliDirectory(command));
+      await mkdir(bin, { recursive: true });
+      await stageExecutable(file.path, command.bin, bin);
+      await copyFile(file.license, path.join(output, command.bin + "-LICENSE"));
+    }
     for (const name of ["agent-desktop", "agent-desktop-macos-helper"]) {
       await stageExecutable(path.join(path.dirname(desktopManifest), "bin", name + "-darwin-" + process.arch), name);
     }

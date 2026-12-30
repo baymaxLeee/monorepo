@@ -55,11 +55,10 @@ export function createProductTools<
     manifests,
     skills: plugins?.skills ?? [],
     extensionInstructions: plugins?.instructions,
-    buildRouter(host: readonly AgentToolManifest[]) {
-      const base = [...manifests, ...host];
+    buildRouter(host: (shellClis: readonly string[]) => readonly AgentToolManifest[]) {
       const routers = new Map<string, ReturnType<typeof buildAgentToolRouter>>();
       const project = plugins?.project;
-      return buildAgentToolRouter([...base, ...(plugins?.manifests ?? [])], {
+      return buildAgentToolRouter([...manifests, ...host(plugins?.shellClis ?? []), ...(plugins?.manifests ?? [])], {
         memory,
         ...(project && {
           // A frozen opening instruction can still list a withdrawn plugin after compaction.
@@ -80,7 +79,7 @@ export function createProductTools<
             const selection = project(view, before);
             let router = routers.get(selection.key);
             if (!router) {
-              router = buildAgentToolRouter([...base, ...selection.manifests], {
+              router = buildAgentToolRouter([...manifests, ...host(selection.shellClis), ...selection.manifests], {
                 memory,
                 programInstructions: selection.programInstructions,
               });

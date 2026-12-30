@@ -9,7 +9,6 @@ import {
 } from "@repo/agent-plugins";
 import { browserExtension } from "@repo/agent-plugins/browser";
 import { fixture } from "@repo/agent-plugins/browser/testing";
-import { inspectionExtension } from "@repo/agent-plugins/doubaowork-i18n";
 import resources from "@repo/agent-product/resources";
 import { loadTestPlugins } from "@repo/agent-product/testing";
 import { buildAgentToolRouter, emptySessionView } from "@repo/runtime-core";
@@ -18,7 +17,31 @@ import { ModelCatalog } from "@repo/runtime-core/testing";
 import { browser } from "./browser.js";
 import { PluginManager } from "./plugin-manager.js";
 import { createProductCatalog } from "./plugins.js";
-import { inspection } from "./shared-plugins.js";
+import { pluginReceipt } from "./test/plugins.js";
+
+const inspection = definePlugin(resources.shared["doubaowork-i18n"].source);
+
+test("Bash gets the pinned CLI only after a committed plugin selection or an explicit skill", async (t) => {
+  const snapshot = createPluginSnapshot([inspection]);
+  const manager = new PluginManager();
+  const version = inspection.inventory.clis[0]!.version;
+  const set = await manager.load(snapshot, { extensions: [inspection.mount()] });
+  t.after(set.dispose);
+  const issued = await pluginReceipt(
+    set.manifests.find((item) => item.name === "load_plugin")!.tool!,
+    inspection.manifest.id,
+  );
+  assert.deepEqual(set.shellClis, []);
+  assert.deepEqual(set.project(issued, 1).shellClis, []);
+  assert.deepEqual(set.project(issued, 2).shellClis, ["lark-cli@" + version]);
+  assert.deepEqual(set.project({ ...issued, session: { ...issued.session, latestTurnId: "next" } }, 2).shellClis, []);
+  const explicit = await manager.load(snapshot, {
+    extensions: [inspection.mount()],
+    skillSource: { activeSkillName: "doubaowork-i18n@builtin:i18n-inspect", skills: [] },
+  });
+  t.after(explicit.dispose);
+  assert.deepEqual(explicit.shellClis, ["lark-cli@" + version]);
+});
 
 test("a terminal browser failure withdraws the plugin from this turn after settlement only", async (t) => {
   const f = await fixture("0.0.0");
@@ -57,16 +80,13 @@ test("a terminal browser failure withdraws the plugin from this turn after settl
 });
 
 test("editing an inspection changes its package revision, never browser tools or approvals", async () => {
-  const next = definePlugin(
-    {
-      ...resources.shared["doubaowork-i18n"].source,
-      skills: resources.shared["doubaowork-i18n"].source.skills!.map((skill) => ({
-        ...skill,
-        body: skill.body + "\nReview all labels.",
-      })),
-    },
-    inspectionExtension,
-  );
+  const next = definePlugin({
+    ...resources.shared["doubaowork-i18n"].source,
+    skills: resources.shared["doubaowork-i18n"].source.skills!.map((skill) => ({
+      ...skill,
+      body: skill.body + "\nReview all labels.",
+    })),
+  });
   assert.deepEqual(browser.inventory.skills, []);
   assert.notEqual(inspection.inventory.skills[0]!.sha256, next.inventory.skills[0]!.sha256);
   assert.notEqual(inspection.manifest.digest, next.manifest.digest);
@@ -79,7 +99,7 @@ test("editing an inspection changes its package revision, never browser tools or
   await using scope = f.resources;
   async function catalog(plugin?: typeof inspection) {
     const loaded = await loadTestPlugins(createPluginSnapshot(plugin ? [browser, plugin] : [browser]), {
-      extensions: [browser.mount(() => f.sandbox), ...(plugin ? [plugin.mount(() => undefined)] : [])],
+      extensions: [browser.mount(() => f.sandbox), ...(plugin ? [plugin.mount()] : [])],
     });
     scope.defer(loaded.dispose);
     const tools = loaded.manifests.filter((t) => t.policy.pluginId === browser.manifest.id);
@@ -92,7 +112,8 @@ test("editing an inspection changes its package revision, never browser tools or
   const standalone = await catalog();
   assert.deepEqual(standalone, await catalog(inspection));
   assert.deepEqual(standalone, await catalog(next));
-  assert.ok(browser.inventory.clis.every((cli) => !cli.tool));
+  assert.deepEqual(inspection.mount().toolNames, []);
+  assert.doesNotMatch(browser.mount(() => f.sandbox).instructions, /agent-browser --help/);
   assert.doesNotMatch(
     JSON.stringify([browserExtension.instructions, browserExtension.programInstructions, browserExtension.tools]),
     /i18n-inspect|漏翻|Language settings English|each confirmed issue/iu,
@@ -150,6 +171,12 @@ test("two mounts of the same package own distinct skills, connections, tools and
     active.manifests.filter((m) => m.policy.source === "mcp").map((m) => m.name),
     ["mcp__work__knowledge__knowledge_search", "mcp__personal__knowledge__knowledge_search"],
   );
+  for (const plugin of extensions) {
+    const tool = plugin.manifest.mcpServers[0]!.tools[0]!;
+    const guide = plugin.loadBody("knowledge-search")!;
+    assert.ok(guide.includes("`" + tool.name + "`"));
+    assert.doesNotMatch(guide, /mcp__/);
+  }
   assert.notEqual(extensions[0]!.executionDigest, extensions[1]!.executionDigest);
   assert.doesNotMatch(JSON.stringify(toPersistedTurnPluginSnapshot(snapshot)), /Authorization/);
 });

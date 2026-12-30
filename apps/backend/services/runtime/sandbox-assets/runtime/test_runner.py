@@ -24,6 +24,7 @@ from runner import (
     command_seccomp_rules,
     parse_egress_gateway,
     parse_proxy_target,
+    plugin_cli_dirs,
     reset_directory,
     safe_open,
     safe_unlink,
@@ -298,6 +299,14 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(proxy_rules["socketpair"], ((0, SCMP_CMP_NE, socket.AF_UNIX),))
         for syscall in ("ptrace", "process_vm_readv", "request_key", "io_uring_setup"):
             self.assertIn(syscall, proxy_rules)
+
+    def test_plugin_cli_selection_never_falls_back_to_an_unpinned_command(self):
+        self.assertEqual(plugin_cli_dirs(None), [])
+        for invalid in ("../../bin/sh", "sh@1.0.0:/bin", "sh@latest", "sh@1.0.0/../../sh"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                plugin_cli_dirs(invalid)
+        with self.assertRaisesRegex(ValueError, "plugin CLI unavailable"):
+            plugin_cli_dirs("sh@0.0.0")
 
     def test_browser_uses_private_socket_mounts_and_rejects_environment_overrides(self):
         request = {

@@ -7,7 +7,7 @@ import type { Tool, ToolExecutionOptions } from "ai";
 import { CLOUD_EXECUTION_ENVIRONMENT, createCloudToolAdapters } from "./cloud-tools.js";
 
 function executable(runtime: Awaited<ReturnType<typeof createCloudToolAdapters>>, name: string) {
-  const definition = runtime.manifests.find((manifest) => manifest.name === name)?.tool as
+  const definition = runtime.manifests().find((manifest) => manifest.name === name)?.tool as
     | Tool<unknown, unknown>
     | undefined;
   assert.ok(definition?.execute);
@@ -24,7 +24,7 @@ const options = { toolCallId: "runtime-test", messages: [], context: undefined }
 
 test("cloud artifact schema has a strict-provider-compatible object root", async () => {
   const runtime = await createCloudToolAdapters();
-  const definition = runtime.manifests.find((entry) => entry.name === "upload_artifacts")!.tool;
+  const definition = runtime.manifests().find((entry) => entry.name === "upload_artifacts")!.tool;
   assert.ok(definition && definition.inputSchema);
   const schema = await asSchema(definition.inputSchema).jsonSchema;
   assert.equal(schema.type, "object");
@@ -35,7 +35,7 @@ test("cloud artifact schema has a strict-provider-compatible object root", async
 test("cloud adapters expose only cloud workspace capabilities", async () => {
   const runtime = await createCloudToolAdapters();
   assert.deepEqual(
-    runtime.manifests.map((manifest) => manifest.name),
+    runtime.manifests().map((manifest) => manifest.name),
     [
       "bash",
       "request_permissions",
@@ -47,14 +47,17 @@ test("cloud adapters expose only cloud workspace capabilities", async () => {
     ],
   );
   for (const name of ["bash", "request_permissions", "read_file", "apply_patch", "write_file", "upload_artifacts"]) {
-    assert.equal(runtime.manifests.find((manifest) => manifest.name === name)?.exposure, "direct");
+    assert.equal(runtime.manifests().find((manifest) => manifest.name === name)?.exposure, "direct");
   }
-  assert.equal(runtime.manifests.find((manifest) => manifest.name === "refresh_session_sources")?.exposure, "deferred");
+  assert.equal(
+    runtime.manifests().find((manifest) => manifest.name === "refresh_session_sources")?.exposure,
+    "deferred",
+  );
 });
 
 test("session source refresh remains a Runtime-only incremental import adapter", async () => {
   const runtime = await createCloudToolAdapters();
-  const refresh = runtime.manifests.find((manifest) => manifest.name === "refresh_session_sources");
+  const refresh = runtime.manifests().find((manifest) => manifest.name === "refresh_session_sources");
   assert.equal("modes" in (refresh?.policy ?? {}), false);
   assert.match(staticDescription(refresh?.tool), /after another tool adds or updates/i);
   assert.match(staticDescription(refresh?.tool), /workspace files are preserved/i);

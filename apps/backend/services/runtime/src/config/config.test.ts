@@ -84,19 +84,3 @@ test("Runtime accepts either product alone and rejects absent, unknown, weak or 
     assert.throws(() => parse(invalid), /INTERNAL_SERVICE_TOKENS/);
   }
 });
-
-test("the Runtime server uses the Feishu app credentials for inspection reports", () => {
-  const env = {
-    ENVIRONMENT: "development",
-    RUNTIME_I18N_APP_ID: "cli_test",
-    RUNTIME_I18N_APP_SECRET: "private-test-value",
-  };
-  assert.equal(parseServerSettings({ ENVIRONMENT: "development" }).inspectionReport, undefined);
-  assert.throws(() => parseServerSettings({ ...env, RUNTIME_I18N_APP_ID: "" }), /credentials/);
-  assert.throws(() => parseServerSettings({ ...env, RUNTIME_I18N_APP_SECRET: "" }), /credentials/);
-  assert.deepEqual(parseServerSettings(env).inspectionReport, {
-    appId: "cli_test",
-    appSecret: "private-test-value",
-  });
-  assert.doesNotMatch(JSON.stringify(getSandboxSettings(env)), /private-test-value|cli_test/);
-});

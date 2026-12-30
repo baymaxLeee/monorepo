@@ -10,6 +10,7 @@ import json
 import os
 import pathlib
 import pty
+import re
 import resource
 import select
 import shutil
@@ -474,7 +475,25 @@ class SyntheticMountTargets:
 PLAN_NODE = "/usr/local/bin/node"
 
 
-def bwrap_argv(request, root, uid, gid, pids, targets, lifetime):
+def plugin_cli_dirs(selection):
+    if not selection:
+        return []
+    directories = []
+    names = set()
+    for key in selection.split(":"):
+        if not re.fullmatch(r"[a-z0-9][a-z0-9._-]*@[0-9][a-zA-Z0-9.+-]*", key):
+            raise ValueError("invalid plugin CLI")
+        name = key.split("@", 1)[0]
+        directory = pathlib.Path("/opt/plugin-clis") / key
+        binary = directory / name
+        if name in names or not binary.is_file() or not os.access(binary, os.X_OK):
+            raise ValueError(f"plugin CLI unavailable: {key}")
+        names.add(name)
+        directories.append(str(directory))
+    return directories
+
+
+def bwrap_argv(request, root, uid, gid, pids, targets, lifetime, cli_dirs=()):
     argv = request.get("command")
     if (
         not isinstance(argv, list)
@@ -508,6 +527,7 @@ def bwrap_argv(request, root, uid, gid, pids, targets, lifetime):
         "fileSystem": profile["file_system"],
         "restrictedNetwork": restricted,
         "browser": browser,
+        "cliDirectories": cli_dirs,
         "uid": uid,
         "gid": gid,
         "cwd": request.get("workdir") or str(root),
@@ -729,7 +749,10 @@ class Process:
                 return
         options = {"cwd": cwd, "env": env, "start_new_session": True}
         try:
-            argv = bwrap_argv(request, root, uid, gid, pids, targets, self.mount_lifetime)
+            cli_dirs = plugin_cli_dirs(env.pop("COMER_PLUGIN_CLIS", None))
+            if cli_dirs:
+                env["PATH"] = os.pathsep.join([*cli_dirs, env["PATH"]])
+            argv = bwrap_argv(request, root, uid, gid, pids, targets, self.mount_lifetime, cli_dirs)
         except (RuntimeError, OSError, ValueError) as error:
             if self.egress_broker:
                 self.egress_broker.close()

@@ -2,32 +2,30 @@ import { createHash } from "node:crypto";
 
 import { z } from "zod";
 
+import manifestSchema from "../third-party/agent-plugins/plugin.schema.json" with { type: "json" };
+import { binaryPattern, isPinnedCli } from "./cli.js";
 import { freezeDeclaration } from "./immutable.js";
 import type { AgentPluginManifest, PluginSkillContribution, McpToolContribution } from "./types.js";
 
+const pluginName = manifestSchema.properties.name;
+const invalidName = new RegExp(pluginName.not.pattern, "u");
 const name = z
   .string()
   .regex(/^[a-z][a-z0-9_]*$/u)
   .max(64)
   .refine((value) => !value.includes("__"));
-const binary = z.string().regex(/^[a-z0-9][a-z0-9._-]*$/u);
-const version = z
-  .string()
-  .regex(
-    /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u,
-  );
+const binary = z.string().regex(binaryPattern);
 const text = z.string().refine((value) => !!value.trim());
 
 /** Distribution metadata, never a command line. A host chooses how to provision its pinned executables. */
 const cli = z
   .strictObject({
     registryType: z.literal("npm"),
-    identifier: z.string().regex(/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/u),
-    version,
-    bin: binary,
-    /** A server dependency alone never grants direct command access. */
-    tool: z.strictObject({ name, description: text }).readonly().optional(),
+    identifier: z.string(),
+    version: z.string(),
+    bin: z.string(),
   })
+  .refine(isPinnedCli, "Invalid CLI distribution")
   .readonly();
 const stdio = z
   .strictObject({
@@ -109,9 +107,10 @@ const bundledPluginSchema = z
     schemaVersion: z.literal(1),
     namespace: z
       .string()
-      .max(64)
-      .regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u),
-    version,
+      .max(pluginName.maxLength)
+      .regex(new RegExp(pluginName.pattern, "u"))
+      .refine((value) => !invalidName.test(value)),
+    version: text,
     displayName: text,
     description: text,
     clis: z.array(cli).readonly().optional(),

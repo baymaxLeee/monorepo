@@ -222,6 +222,9 @@ catalogs:
     '@hookform/resolvers':
       specifier: ^5.9.1
       version: 5.9.1
+    '@larksuite/cli':
+      specifier: 1.0.101
+      version: 1.0.101
     '@module-federation/enhanced':
       specifier: ^2.9.1
       version: 2.9.1
@@ -342,6 +345,9 @@ catalogs:
     ahooks:
       specifier: 3.8.5
       version: 3.8.5
+    ajv:
+      specifier: 8.20.0
+      version: 8.20.0
     cn:
       specifier: ^0.3.2
       version: 0.3.2
@@ -1665,9 +1671,6 @@ importers:
       '@ai-sdk/provider-utils':
         specifier: 'catalog:'
         version: 5.0.91(zod@4.6.5)
-      '@larksuite/cli':
-        specifier: 1.0.101
-        version: 1.0.101
       '@repo/platform-client':
         specifier: workspace:*
         version: link:../platform-client
@@ -1677,6 +1680,9 @@ importers:
       ai:
         specifier: ^7.1.4
         version: 7.1.4(zod@4.6.5)
+      ajv:
+        specifier: 'catalog:'
+        version: 8.20.0
       guarded-fetch:
         specifier: 'catalog:'
         version: 0.3.0
@@ -1687,6 +1693,9 @@ importers:
         specifier: ^4.6.5
         version: 4.6.5
     devDependencies:
+      '@larksuite/cli':
+        specifier: 'catalog:'
+        version: 1.0.101
       '@types/node':
         specifier: ^24.0.0
         version: 24.13.3

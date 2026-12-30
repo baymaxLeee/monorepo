@@ -183,9 +183,9 @@ CLI、Desktop 和云端使用同一个[浏览器扩展](../../packages/agent-plu
 
 请在操作前核对目标和授权范围。读取页面和截图可能把业务数据写入会话，避免截取敏感内容。Desktop 和 Chat 在回复中提供可点击的截图，打开同一回复中的 Markdown 和 HTML 报告也能查看配图。Desktop 还支持引用当前会话分支已加载的历史回复中唯一发布的图片。云端使用沙箱内的无头浏览器，目标须符合出口策略且从沙箱可达，当前没有远程登录窗口。
 
-要同步飞书，告诉 Agent 巡检日期和环境名，并明确要求上报。客户端已带 `lark-cli`，本机需要登录飞书。插件从 `reports/i18n-日期-环境.md` 读取正文，按相对路径嵌入对应的 PNG。没有上报授权时只保留工作区文件。
+要同步飞书，告诉 Agent 巡检日期和环境名，并明确要求上报。客户端随包提供 `lark-cli`。本轮选中巡检插件或直接指定巡检技能后，Agent 通过通用 `bash` 按需使用随包版本，可以用 `lark-cli auth status` 核对当前登录身份。按巡检指南从 `reports/i18n-日期-环境.md` 和已有 PNG 准备草稿，先预演再发布。没有上报授权时只保留工作区文件。
 
-每次同步都在[豆包工作国际化巡检日报](https://bytedance.larkoffice.com/wiki/IZoQwZYnbi3rFAknvEMcW09JnCb)下新建直接子文档，无需提供目录。标题取同步时的北京时间，例如 `豆包工作国际化巡检日报-2026-12-26 14:00:00`。插件核对正文和截图后返回文档链接和截图数。详见[上报指南](../../packages/agent-plugins/plugins/doubaowork-i18n/skills/i18n-inspect/references/feishu.md)。
+每次同步都在[豆包工作国际化巡检日报](https://bytedance.larkoffice.com/wiki/IZoQwZYnbi3rFAknvEMcW09JnCb)下新建直接子文档，无需提供目录。标题取同步时的北京时间，例如 `豆包工作国际化巡检日报-2026-12-26 14:00:00`。Agent 回读正文和截图后返回文档链接和截图数。详见[上报指南](../../packages/agent-plugins/plugins/doubaowork-i18n/skills/i18n-inspect/references/feishu.md)。
 
 ## 操作本机 Mac
 

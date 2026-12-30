@@ -1,11 +1,11 @@
 {
-  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "doubaowork-i18n",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Run targeted or full Doubao Work localization checks (豆包工作国际化巡检、漏翻、布局适配), export the findings or publish a screenshot report to Feishu. Pair with browser for live checks.",
+  "displayName": "豆包工作国际化巡检",
   "extensions": {
     "com.comer": {
-      "displayName": "豆包工作国际化巡检",
       "clis": [
         {
           "registryType": "npm",

@@ -8,6 +8,8 @@ import { Socket, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { cliDirectory } from "@repo/agent-plugins/cli";
+import resources from "@repo/agent-product/resources";
 import { expect, it } from "vitest";
 
 import { localProtocol } from "../contracts/app-server.generated";
@@ -270,7 +272,14 @@ it.skipIf(process.platform !== "darwin")(
       await first.close();
       await rename(installed, join(root, "retired"));
       await rm(join(root, "retired"), { recursive: true });
-      for (const executable of ["agent-browser", "lark-cli", "agent-desktop", "agent-desktop-macos-helper"]) {
+      const key = cliDirectory(resources.shared["doubaowork-i18n"].source.clis![0]!);
+      expect(readdirSync(join(target.control, "runtime", "bin", key))).toEqual(["lark-cli"]);
+      for (const executable of [
+        "agent-browser",
+        join("bin", key, "lark-cli"),
+        "agent-desktop",
+        "agent-desktop-macos-helper",
+      ]) {
         const file = await stat(join(target.control, "runtime", executable));
         expect(file.mode & 0o100).toBe(0o100);
         expect(file.nlink).toBe(1);
