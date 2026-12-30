@@ -127,5 +127,5 @@ test("tool failure shows the reason and only reports an exit code supplied by th
 
 test("nested terminal calls retain the actual tool name", async () => {
   render(<ChatTerminalTool toolName="write_stdin" nested input={{ command: "input" }} output={undefined} running />);
-  expect(await screen.findByRole("button", { name: /write stdin.*执行中/ })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: /write_stdin input.*执行中/ })).toBeTruthy();
 });

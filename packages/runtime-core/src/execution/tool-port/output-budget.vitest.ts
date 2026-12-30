@@ -1,4 +1,3 @@
-// Copyright 2026 Vercel, Inc. and contributors. Apache-2.0, see NOTICE.
 // Adapted to native SDK outputs. Keep provider annotations and non-text parts.
 import type { ToolResultOutput } from "@ai-sdk/provider-utils";
 import { describe, expect, it } from "vitest";

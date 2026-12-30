@@ -281,7 +281,7 @@ test("removes caller-supplied context management from Ark requests", async () =>
   }
 });
 
-test("normalizes reasoning_text SSE while preserving official text annotations", async () => {
+test("only native summaries reach reasoning deltas and text annotations survive", async () => {
   const originalFetch = globalThis.fetch;
   const events = [
     {
@@ -320,6 +320,24 @@ test("normalizes reasoning_text SSE while preserving official text annotations",
       output_index: 0,
       content_index: 0,
       part: { type: "reasoning_text", text: "think" },
+    },
+    {
+      type: "response.reasoning_summary_part.added",
+      item_id: "reasoning_1",
+      summary_index: 0,
+      part: { type: "summary_text", text: "" },
+    },
+    {
+      type: "response.reasoning_summary_text.delta",
+      item_id: "reasoning_1",
+      summary_index: 0,
+      delta: "**Checking sources**",
+    },
+    {
+      type: "response.reasoning_summary_part.done",
+      item_id: "reasoning_1",
+      summary_index: 0,
+      part: { type: "summary_text", text: "**Checking sources**" },
     },
     {
       type: "response.output_item.done",
@@ -372,8 +390,13 @@ test("normalizes reasoning_text SSE while preserving official text annotations",
       parts.push(part);
     }
 
-    assert.ok(parts.some((part) => part.type === "reasoning-delta" && part.delta === "think"));
-    assert.ok(parts.some((part) => part.type === "reasoning-end"));
+    assert.deepEqual(
+      parts.filter((part) => part.type.startsWith("reasoning-")).map((part) => part.type),
+      ["reasoning-start", "reasoning-delta", "reasoning-end"],
+    );
+    const summary = parts.find((part) => part.type === "reasoning-delta");
+    assert.equal(summary?.delta, "**Checking sources**");
+    assert.equal(summary?.providerMetadata?.openai?.itemId, "reasoning_1");
     assert.ok(parts.some((part) => part.type === "text-delta" && part.delta === "answer"));
     assert.ok(
       parts.some(

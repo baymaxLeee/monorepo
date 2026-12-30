@@ -8,6 +8,7 @@ import {
   APPROVAL_SESSION_OPTION_ID,
 } from "../../protocol/session-events/families/approval.js";
 import type { JsonObject, UserPart } from "../../protocol/session-events/index.js";
+import { isObject } from "../../protocol/session-events/json.js";
 import {
   callTurn,
   contentPartTurn,
@@ -163,7 +164,13 @@ export function toolPart(view: SessionView, call: CallRow): RuntimeUIMessage["pa
     toolCallId: call.callId,
     input: call.inputError ? call.inputSchemaInput : (call.input ?? {}),
     ...(call.capability.label === undefined ? {} : { title: call.capability.label }),
-    toolMetadata: metadata,
+    toolMetadata:
+      "callId" in call.owner
+        ? {
+            ...metadata,
+            agent: { ...(isObject(metadata.agent) && metadata.agent), parentCallId: call.owner.callId },
+          }
+        : metadata,
     ...(call.executionOwner === "provider" ? { providerExecuted: true } : {}),
     ...(call.providerOptions === undefined ? {} : { callProviderMetadata: call.providerOptions }),
   };

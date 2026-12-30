@@ -524,7 +524,7 @@ test.each([
     expect(screen.queryByRole("status", { name: "正在加载问题" })).toBeNull();
     expect(
       screen
-        .getByRole("button", { name: call === "ask" ? /询问用户\s*已回答/ : /bash\s*已处理/ })
+        .getByRole("button", { name: call === "ask" ? /ask_user\s*已回答/ : /bash\s*已处理/ })
         .getAttribute("aria-expanded"),
     ).toBe("false");
     expect(screen.queryByText("当前客户端不能处理此工具授权。")).toBeNull();

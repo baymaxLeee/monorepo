@@ -1,4 +1,5 @@
 import { createModelApprovalReviewer } from "@repo/runtime-core/testing";
+import { readUIMessageStream, streamText } from "ai";
 import { describe, expect, it } from "vitest";
 
 import type { ModelCallInput } from "../src/runtime/local-model";
@@ -27,6 +28,46 @@ describe("Local model", () => {
     maxOutputTokens: 2000,
   };
   const prompt = [{ role: "user" as const, content: [{ type: "text" as const, text: "hello" }] }];
+  it.each(["", "**核对三年预算**"])(
+    "streams only provider summaries to local Chat without provider metadata (%s)",
+    async (summary) => {
+      const item = { id: "r1", type: "reasoning", encrypted_content: null };
+      const events = [
+        { type: "response.output_item.added", output_index: 0, item },
+        { type: "response.reasoning_text.delta", item_id: item.id, content_index: 0, delta: "**private**" },
+        { type: "response.reasoning_text.done", item_id: item.id, content_index: 0, text: "**private**" },
+        ...(summary
+          ? [{ type: "response.reasoning_summary_text.delta", item_id: item.id, summary_index: 0, delta: summary }]
+          : []),
+        { type: "response.output_item.done", output_index: 0, item },
+        {
+          type: "response.completed",
+          response: { incomplete_details: null, usage: null, reasoning: null, service_tier: null },
+        },
+      ];
+      const model = localModel(
+        config,
+        platformModelCall(
+          async () =>
+            new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), {
+              headers: { "content-type": "text/event-stream" },
+            }),
+        ),
+      );
+      const stream = streamText({ model, messages: prompt }).toUIMessageStream();
+      const states = [];
+      for await (const message of readUIMessageStream({ stream, terminateOnError: true })) {
+        const part = message.parts.at(-1);
+        if (part?.type !== "reasoning") continue;
+        expect(part.id).toBeTruthy();
+        expect(part.providerMetadata).toBeUndefined();
+        states.push([part.state, part.text]);
+      }
+      expect(states).toContainEqual(["streaming", summary]);
+      expect(states.at(-1)).toEqual(["done", summary]);
+      expect(JSON.stringify(states)).not.toContain("private");
+    },
+  );
   it("reports premature EOF through the SDK without completing a partial tool", async () => {
     const model = localModel(
       config,

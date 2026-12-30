@@ -1,4 +1,3 @@
-// Copyright 2026 Vercel, Inc. and contributors. Apache-2.0, see NOTICE.
 import { ToolButton } from "@repo/ai-elements";
 import { DisclosureChevron } from "@repo/design-system";
 import { useEffect, useState } from "react";

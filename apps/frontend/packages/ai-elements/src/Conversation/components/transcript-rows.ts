@@ -1,4 +1,4 @@
-import { isToolUIPart } from "ai/ui";
+import { isToolUIPart, type ReasoningUIPart } from "ai/ui";
 
 import type { ChatUIMessage } from "../lib/chat-message";
 import { messageBlocks } from "./message-blocks";
@@ -11,6 +11,7 @@ type MessageRow = {
   block?: DisplayBlock;
   insideGroup?: boolean;
   pending: boolean;
+  reasoning?: ReasoningUIPart;
   showHeader: boolean;
   showFooter: boolean;
 };
@@ -40,8 +41,8 @@ export function messageRows(
   const live =
     active && assistant && !message.metadata?.fork && !message.metadata?.notice && (!status || status === "streaming");
   const replyKey = assistant && previous?.role === "user" ? `reply:${previous.id}` : undefined;
-  // Reuse the submission row through the first reasoning deltas. Neither
-  // their text nor their number changes the content or identity of the row.
+  const tail = message.parts.at(-1);
+  const reasoning = live && tail?.type === "reasoning" && tail.state === "streaming" ? tail : undefined;
   const pending =
     live &&
     message.parts.every(
@@ -54,6 +55,7 @@ export function messageRows(
         key: replyKey ?? `message:${message.id}`,
         message,
         pending,
+        reasoning,
         showHeader: true,
         showFooter: true,
       },
@@ -62,12 +64,9 @@ export function messageRows(
   const layout = messageBlocks(message);
   const { nested } = layout;
   const parts = displayBlocks(layout, opened);
-  // After commentary, only a live trailing reasoning part can add a status.
-  // A subsequent tool or answer takes precedence even if the old part is still streaming.
-  const tail = message.parts.at(-1);
   const first = parts[0];
   const collapsed = typeof first === "object" && first.kind === "turn" && !first.open;
-  const thinking = live && !collapsed && tail?.type === "reasoning" && tail.state === "streaming";
+  const thinking = !!reasoning && !collapsed;
   if (!parts.length && !thinking) parts.push(-1);
   const rows = parts.map<MessageRow>((block, rowIndex) => {
     const next = parts[rowIndex + 1];
@@ -88,6 +87,7 @@ export function messageRows(
       key: `${message.id}:thinking`,
       message,
       pending: true,
+      reasoning,
       showHeader: !rows.length,
       showFooter: true,
     });

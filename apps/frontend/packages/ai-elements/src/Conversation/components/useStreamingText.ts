@@ -1,4 +1,3 @@
-// Copyright 2026 Vercel, Inc. and contributors. Apache-2.0, see NOTICE.
 // Only smooth appended text. A mounted virtual row starts at the current
 // snapshot and final content (including citation offsets) is available at once.
 import { useEffect, useEffectEvent, useState } from "react";

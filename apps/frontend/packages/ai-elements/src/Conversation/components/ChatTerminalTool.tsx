@@ -66,7 +66,7 @@ const TerminalContent = memo(function TerminalContent({
   exitCode?: number;
   backgrounded: boolean;
 }) {
-  const action = terminalAction(command, title);
+  const action = terminalAction(command, title, toolName);
   const suites = useMemo(() => (!running ? parseTapResults(stdout) : null), [stdout, running]);
   const output = useMemo(() => [stdout, failure].filter(Boolean).join("\n"), [stdout, failure]);
   return (

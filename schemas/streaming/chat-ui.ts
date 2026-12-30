@@ -8,6 +8,8 @@ const usageSchema = z.object({
   totalTokens: z.number().int().nonnegative().nullable(),
 });
 
+export const nestedToolMetadataSchema = z.object({ parentCallId: z.string().min(1) });
+
 export const chatMessageMetadataSchema = z
   .object({
     runId: z.string().min(1).max(32).optional(),

@@ -99,7 +99,7 @@ flowchart LR
 | 原生内容 | 终态处理 |
 | --- | --- |
 | `text` | Markdown 正文、逐 part streaming 状态、citations 与 provider metadata 完整保留 |
-| `reasoning` | 保留原生 part，消息列表不渲染推理文本。仅活动消息末尾的流式推理显示不可展开的「正在思考」，与首段输出前的等待提示共用一行样式 |
+| `reasoning` | [共享适配器](../../packages/platform-client/src/index.ts)过滤原始推理，只让供应商公开摘要填充原生 part。仅活动消息末尾的流式 part 可更新[思考状态](../../apps/frontend/packages/ai-elements/src/Conversation/components/ThinkingStatus.tsx)，按 part ID 切换。等待首段输出或没有可用摘要时只显示图标和「正在思考」 |
 | `reasoning-file` | 作为推理附件单独展示，复用受权文件预览，不冒充最终交付物 |
 | `tool-<name>` / `dynamic-tool` | SDK 归并输入和结果；统一完整状态展示；业务卡是其呈现方式 |
 | `file` | 规范文件引用，区分用户输入、模型直接输出与工具产物；规则见第 9 节 |
@@ -111,7 +111,9 @@ flowchart LR
 
 `text-start/delta/end`、`reasoning-start/delta/end`、工具输入/输出 chunk、 `start-step/finish-step`、`start/finish`、`error/abort`、`message-metadata` 是流事件；由 SDK 归并为消息和状态，不能要求每个事件都落成一个持久化 part。SSE 的 `[DONE]` 是传输结束标记，不是业务成功证明。
 
-App、Web 和子会话共用[消息分组](../../apps/frontend/packages/ai-elements/src/Conversation/components/tool-groups.ts)。同一条 assistant 消息内，正文、补充消息和子任务分隔工具组。相邻调用跨过推理和步骤标记合并。推理状态随正文、工具、终止或过程收起而消失，历史回放不显示。单次调用直接显示动作和目标。终端优先显示 SDK 提供的标题，完整命令保留在详情里。同类调用显示次数，重复路径只在标题中合并。混合操作优先显示待处理项或正在执行的动作，其次显示实际检索目标或网页，最后才选最近的动作。每个调用按原有 toolCallId 保留参数、状态和回执。
+App、Web 和子会话共用[消息分组](../../apps/frontend/packages/ai-elements/src/Conversation/components/tool-groups.ts)。同一条 assistant 消息内，正文、补充消息和子任务分隔工具组。相邻顶层调用跨过推理和步骤标记合并。推理状态随正文、工具、终止或过程收起而消失，历史回放不显示。单次调用保留工具原名，可附上路径、网址或 SDK 标题。完整脚本保留在详情里。同类调用显示次数，重复路径只在标题中合并。混合操作优先显示待处理项或正在执行的动作，其次显示实际检索目标或网页，最后才选最近的动作。每个调用按原有 toolCallId 保留参数、状态和回执。
+
+[运行时](../../packages/runtime-core/src/hosts/runtime/ui-message.ts)将子调用的 `owner.callId` 投影为 `toolMetadata.agent.parentCallId`。[可见消息](../../apps/frontend/packages/ai-elements/src/Conversation/components/ChatPlanState.ts)在分组前排除同条消息中属于 `workflow` 的子调用。工作流只计一次，状态由它自己的回执决定，展开直接显示 `input.js` 和结果或错误。独立调用保留。审批卡仍从原始消息和交互绑定中读取真实操作。
 
 每条助手消息至多有一个过程标题和一处计时，只有本轮顶层能创建它。整轮过程、每组操作和单次详情可以分别展开。只有同一原生 step 内确实发起工具的前置说明才归入过程。执行中保留说明正文，完成且后面有答复时默认收起过程，单独成段的结论、带引用或文件链接的正文、补充消息、交互式 MCP App 和子会话留在外面。失败或停止提示始终可见。工具组保留失败和拒绝数，单条命令失败时可显示退出码。用时取运行时的 durationMs，进行中的计时只由 startedAt 推导。
 
@@ -188,7 +190,7 @@ App、Web 和子会话共用[消息分组](../../apps/frontend/packages/ai-eleme
 
 ### 7.1 统一识别与呈现
 
-使用 `isToolUIPart` 和 `getToolName`，不靠 `startsWith('tool-')` 判断完整工具集合。 `title` 是优先展示名称；`toolMetadata.agent.uiKind` 只选择业务视图，不能决定权限。
+使用 `isToolUIPart` 和 `getToolName`，不靠 `startsWith('tool-')` 判断完整工具集合。工具行用原始名称识别调用，`title` 可补充说明。`toolMetadata.agent.uiKind` 只选择业务视图，不能决定权限。
 
 | 原生状态                                 | 用户可见含义与允许动作                                                 |
 | ---------------------------------------- | ---------------------------------------------------------------------- |

@@ -221,6 +221,47 @@ function fixture(invalid = false) {
   return f;
 }
 
+test("workflow ownership survives live SDK delivery, reconnect and history without exposing child results", async () => {
+  const f = journal();
+  const base = { catalogRevision: "c", executionOwner: "runtime", inputDigest: "i", ordinal: 0 } as const;
+  const metadata = { agent: { source: "builtin", capability: "research" } };
+  f.apply(
+    fact("call.requested", {
+      ...base,
+      callId: "batch",
+      owner: { modelRunId: "m" },
+      capability: { kind: "tool", name: "workflow" },
+      input: {},
+    }),
+    fact("call.started", { callId: "batch" }),
+    fact("call.requested", {
+      ...base,
+      callId: "fetch",
+      owner: { callId: "batch" },
+      program: { interruptionId: "cursor" },
+      capability: { kind: "tool", name: "web_fetch", metadata },
+      input: { url: "https://example.org" },
+    }),
+  );
+  const expected = { agent: { ...metadata.agent, parentCallId: "batch" } };
+  assert.deepEqual((await reconnect(f.live)).tools[1]?.toolMetadata, expected);
+  f.apply(
+    fact("call.settled", { callId: "fetch", outcome: "completed", output: { content: "internal" } }),
+    fact("call.settled", { callId: "batch", outcome: "completed", output: { data: "summary" } }),
+  );
+  const history = projectSessionUIMessages(f.view).at(-1)!.parts.filter(isToolUIPart);
+  for (const tools of [history, (await reconnect(f.live)).tools, (await reconnect(f.snapshot())).tools]) {
+    assert.deepEqual(
+      tools.map((part) => part.toolCallId),
+      ["batch", "fetch"],
+    );
+    assert.deepEqual(tools[0]?.toolMetadata, { agent: { execution: "runtime" } });
+    assert.deepEqual(tools[1]?.toolMetadata, expected);
+    assert.deepEqual(tools[1]?.output, { status: "completed" });
+  }
+  assert.deepEqual(f.view.calls.fetch?.capability.metadata, metadata);
+});
+
 test("published files reconcile by ID in the SDK stream, reconnect snapshot and journal history", async () => {
   const f = journal();
   const image = {

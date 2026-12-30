@@ -677,7 +677,7 @@ test("a partly successful image tool exposes its failure alongside the published
     ]),
   );
   expect(screen.queryByRole("button", { name: /执行过程/ })).toBeNull();
-  const tool = await screen.findByRole("button", { name: /生成图片.*部分成功/ });
+  const tool = await screen.findByRole("button", { name: /generate_images.*部分成功/ });
   fireEvent.click(tool);
   expect(screen.getByText("已发布 1/2 张图片")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "打开文件 封面" }));
@@ -731,7 +731,9 @@ test("a browser capture stays in the final reply and accompanies both published 
       message: { id: "turn", role: "assistant", metadata: { status: "completed" }, parts },
     }),
   );
-  expect((await screen.findByRole("button", { name: /截取网页/ })).getAttribute("aria-expanded")).toBe("false");
+  expect((await screen.findByRole("button", { name: /browser__screenshot/ })).getAttribute("aria-expanded")).toBe(
+    "false",
+  );
   expect(container.querySelector("img")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /其他图片.*1/ }));
   fireEvent.click(screen.getByRole("button", { name: "打开文件 shot.png" }));

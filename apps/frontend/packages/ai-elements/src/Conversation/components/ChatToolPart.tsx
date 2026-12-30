@@ -51,6 +51,10 @@ export function ChatToolPart({
   const { input, output } = part;
   const rawInput = "rawInput" in part ? compactRawInput(part.rawInput) : undefined;
   const errorText = userFacingToolError(part.errorText);
+  const displayInput =
+    toolName === "workflow" && input && typeof input === "object" && "js" in input && typeof input.js === "string"
+      ? input.js
+      : input;
 
   if (part.state === "approval-requested") {
     const responseSettled = interactionResponseState !== "idle";
@@ -63,7 +67,7 @@ export function ChatToolPart({
         <ToolHeader
           nested={nested}
           type={part.type}
-          title={part.title}
+          title={toolTitle(part)}
           toolName={part.type === "dynamic-tool" ? toolName : undefined}
           disabled={responseSettled}
           statusLabel={
@@ -92,7 +96,7 @@ export function ChatToolPart({
         <ToolHeader
           nested={nested}
           type={part.type}
-          title={part.title}
+          title={toolTitle(part)}
           toolName={part.type === "dynamic-tool" ? toolName : undefined}
           state={part.state}
         />
@@ -215,7 +219,7 @@ export function ChatToolPart({
           )}
           {kind === "ask-user" && !hasError ? null : (
             <>
-              <ToolInput input={input ?? (rawInput === undefined ? undefined : { rawInput })} />
+              <ToolInput input={displayInput ?? (rawInput === undefined ? undefined : { rawInput })} />
               <ToolOutput
                 output={
                   step || progress || (hasError && outcome?.status !== "partial")

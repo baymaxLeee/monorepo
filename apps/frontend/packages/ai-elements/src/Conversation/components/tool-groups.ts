@@ -1,5 +1,3 @@
-// Copyright 2026 Vercel, Inc. and contributors. Apache-2.0, see NOTICE.
-// Copyright 2025 OpenAI. Apache-2.0, see NOTICE.
 // Adapted turn_details.rs to UIMessage steps, independent virtual rows and approvals.
 import { getToolName, isToolUIPart } from "ai/ui";
 
@@ -75,28 +73,27 @@ export function toolStatus(part: ToolPart): ToolPart["state"] {
 function summarizeToolGroup(parts: readonly ToolPart[], active?: ToolPart) {
   const last = parts.at(-1)!;
   const count = parts.length;
-  const sameTool = parts.every((part) => getToolName(part) === getToolName(last));
-  if (sameTool && getToolName(last) === "read_file") {
+  const name = getToolName(last);
+  const sameTool = parts.every((part) => getToolName(part) === name);
+  if (sameTool && name === "read_file") {
     const paths = new Set<string>();
     for (const { input } of parts) {
       if (input && typeof input === "object" && "path" in input && typeof input.path === "string")
         paths.add(input.path);
     }
     const target = [...paths].slice(0, 2).join("、") + (paths.size > 2 ? "…" : "");
-    return { icon: toolIcon(last), label: (target ? "读取 " + target : "读取文件") + " · " + count + " 次调用" };
+    return { icon: toolIcon(last), label: (target ? name + " " + target : name) + " · " + count + " 次调用" };
   }
   const terminal = parts.every((part) => toolUiKind(part) === "terminal");
   const source = parts.find(hasSourceTarget);
   const focus = active ?? source ?? last;
   const icon = toolIcon(focus);
   const title = toolTitle(focus);
-  if (terminal && last.title?.trim() && parts.every((part) => part.title === last.title))
+  if (sameTool && terminal && last.title?.trim() && parts.every((part) => part.title === last.title))
     return { icon, label: title + " · " + count + " 条命令" };
   if (sameTool && !terminal && parts.every((part) => toolTitle(part) === title))
     return { icon, label: title + " · " + count + " 次调用" };
-  if (terminal && !active && !source) return { icon, label: "执行 " + count + " 条命令" };
-  if (sameTool && !terminal && getToolName(last).startsWith("read_"))
-    return { icon, label: "读取文件 · " + count + " 次调用" };
+  if (sameTool && !active) return { icon, label: name + " · " + count + " 次调用" };
   return { icon, label: title + " · " + count + " 项操作" };
 }
 

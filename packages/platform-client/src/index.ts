@@ -94,20 +94,7 @@ function normalizeResponsesEventLine(line: string): string | null {
   ) {
     return null;
   }
-  if (event.type === "response.reasoning_text.delta") {
-    event.type = "response.reasoning_summary_text.delta";
-    event.summary_index = typeof event.content_index === "number" ? event.content_index : 0;
-    delete event.content_index;
-    return `data: ${JSON.stringify(event)}`;
-  }
-  if (event.type === "response.reasoning_text.done") {
-    event.type = "response.reasoning_summary_part.done";
-    event.summary_index = typeof event.content_index === "number" ? event.content_index : 0;
-    event.part = { type: "summary_text", text: typeof event.text === "string" ? event.text : "" };
-    delete event.content_index;
-    delete event.text;
-    return `data: ${JSON.stringify(event)}`;
-  }
+  if (event.type === "response.reasoning_text.delta" || event.type === "response.reasoning_text.done") return null;
   return line;
 }
 

@@ -34,6 +34,7 @@ import { Sources } from "./ChatCitedResponse";
 import { RemainingFiles, type MessageFileHost } from "./ChatFileLink";
 import { ChatMessagePart, openMessageImage, type MessageImage } from "./ChatMessagePart";
 import { messageBlocks, useExpandedBlocks } from "./message-blocks";
+import { ThinkingStatus } from "./ThinkingStatus";
 import type { DisplayBlock } from "./tool-groups";
 import { formatTurnDuration, ToolGroup } from "./ToolGroup";
 import { messageRows, partRowKey } from "./transcript-rows";
@@ -75,14 +76,6 @@ export interface ChatMessageViewProps extends MessageFileHost {
   busy: boolean;
 }
 
-export function ThinkingStatus() {
-  return (
-    <div role="status" className="w-fit text-sm leading-6 text-muted-foreground shimmer motion-reduce:shimmer-none">
-      正在思考
-    </div>
-  );
-}
-
 // Embedded conversations lay out the same rows without a second virtualizer.
 export const ChatMessageView = memo(function ChatMessageView(props: ChatMessageViewProps) {
   const { opened, toggle } = useExpandedBlocks(props.conversationId);
@@ -91,7 +84,7 @@ export const ChatMessageView = memo(function ChatMessageView(props: ChatMessageV
     <div className="min-w-0">
       {rows.map((row) =>
         row.pending ? (
-          <ThinkingStatus key={row.key} />
+          <ThinkingStatus key={row.key} reasoning={row.reasoning} />
         ) : (
           <ChatMessageRow
             key={row.key}

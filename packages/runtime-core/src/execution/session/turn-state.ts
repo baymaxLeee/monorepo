@@ -1,4 +1,3 @@
-// Copyright 2026 Vercel, Inc. and contributors. Apache-2.0, see NOTICE.
 // Active turn inspection from a complete journal projection (no tail scan).
 import { callsForTurn, modelRunsForTurn, runningTasksForTurn } from "#kernel/projection.js";
 import type { Principal } from "#protocol/session-events/envelope.js";

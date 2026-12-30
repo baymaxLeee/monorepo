@@ -1,4 +1,3 @@
-// Copyright 2026 Vercel, Inc. and contributors. Apache-2.0, see NOTICE.
 // Template ToolGroup, ToolCallItem and ToolPayload with the SDK's native states.
 import { DisclosureChevron } from "@repo/design-system";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@repo/design-system/shadcn/collapsible";
@@ -112,9 +111,7 @@ export function ToolButton({
         className={cn("size-4 shrink-0", running && "motion-safe:animate-pulse")}
       />
       {duration && <span className="shrink-0 tabular-nums">{duration}</span>}
-      {nested && name && label !== name.replace(/[_-]+/gu, " ") && (
-        <span className="sr-only">{name.replace(/[_-]+/gu, " ")}</span>
-      )}
+      {nested && name && label !== name && !label?.startsWith(name + " ") && <span className="sr-only">{name}</span>}
       <span className={cn("min-w-0 truncate", running && "shimmer motion-reduce:shimmer-none")} title={label}>
         {label}
       </span>

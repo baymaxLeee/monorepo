@@ -121,6 +121,35 @@ test("the child starts with one visible parent bubble that stays stable across s
   expect(card.getAttribute("aria-expanded")).toBe("true");
 });
 
+test("a workflow in a subagent keeps child approvals at the composer without adding tool rows", async () => {
+  const submit = vi.fn(async () => true);
+  render(
+    <TestConversation value={{ submitInteractionResponse: submit }}>
+      <ChatSubagents conversationId="root" part={worker} />
+    </TestConversation>,
+  );
+  const frame = approvalFrame("child");
+  frame.messages[0].parts = [
+    { type: "tool-workflow", toolCallId: "batch", state: "input-available", input: { js: "return 1" } },
+    {
+      type: "tool-bash",
+      toolCallId: "bash",
+      toolMetadata: { agent: { parentCallId: "batch" } },
+      input: { command: "ls" },
+      state: "approval-requested",
+      approval: { id: "approval" },
+    },
+  ];
+  await act(async () => publish?.(frame));
+  const trigger = await screen.findByRole("button", { name: /^workflow\s*执行中$/ });
+  fireEvent.click(trigger);
+  expect(screen.getByText("return 1")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /bash.*等待授权/ })).toBeNull();
+  const approval = screen.getByRole("region", { name: "会话审批" });
+  expect(within(approval).getByText("ls")).toBeTruthy();
+  expect(submit).not.toHaveBeenCalled();
+});
+
 test("a failed start preserves the original assignment and failure without a phantom reply", async () => {
   render(
     <TestConversation value={{ submitInteractionResponse: vi.fn(async () => {}) }}>
@@ -207,7 +236,7 @@ test("a running child receives one parent supplement after reporting and keeps i
     },
   ];
   await publishFrame(6, report);
-  const receipt = await screen.findByRole("button", { name: "向主 Agent 汇报 · 已入队" });
+  const receipt = await screen.findByRole("button", { name: "send_message parent · 已入队" });
   expect(screen.queryByRole("complementary")).toBeNull();
 
   const delivered: ChatUIMessage["parts"] = [
@@ -517,12 +546,12 @@ test("a nested Subagent keeps the root conversation route and authorizes through
   });
   await act(async () => streamCalls[1].publish({ ...runningFrame(5), messages: [progress(false)] }));
   const turn = await screen.findByRole("button", { name: /处理中，已用时/ });
-  const group = screen.getByRole("button", { name: /读取 a.ts、b.ts · 2 次调用/ });
+  const group = screen.getByRole("button", { name: /read_file a.ts、b.ts · 2 次调用/ });
   expect(group.querySelector(".lucide-chevron-right")).toBeTruthy();
   fireEvent.click(group);
   expect(group.querySelector(".lucide-chevron-down")).toBeTruthy();
-  const first = screen.getByRole("button", { name: /读取 a.ts\s*已完成/ }).closest('[data-slot="message"]');
-  const last = screen.getByRole("button", { name: /读取 b.ts\s*已完成/ }).closest('[data-slot="message"]');
+  const first = screen.getByRole("button", { name: /read_file a.ts\s*已完成/ }).closest('[data-slot="message"]');
+  const last = screen.getByRole("button", { name: /read_file b.ts\s*已完成/ }).closest('[data-slot="message"]');
   expect(first?.nextElementSibling).toBe(last);
   expect(first?.classList.contains("pb-3")).toBe(false);
   await act(async () =>
@@ -532,14 +561,16 @@ test("a nested Subagent keeps the root conversation route and authorizes through
   expect(turn.getAttribute("aria-expanded")).toBe("false");
   expect(screen.getByText("核对完成")).toBeTruthy();
   fireEvent.click(turn);
-  expect(screen.getByRole("button", { name: /读取 a.ts、b.ts · 2 次调用/ }).getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByRole("button", { name: /read_file a.ts、b.ts · 2 次调用/ }).getAttribute("aria-expanded")).toBe(
+    "true",
+  );
   expect(parentBubble("inspect deeper")).toBe(initial);
   expect(screen.queryByText(/agent_assignment|父会话的历史/)).toBeNull();
 });
 
 test.each([
-  ["tool-wait_agent", "等待子任务"],
-  ["tool-list_agents", "查看子任务"],
+  ["tool-wait_agent", "wait_agent"],
+  ["tool-list_agents", "list_agents"],
 ] as const)("%s has no empty disclosure while waiting for the first snapshot", (type, title) => {
   render(<ChatSubagents part={{ type, toolCallId: "pending", input: {}, state: "input-available" }} />);
   expect(screen.getByText(title)).toBeTruthy();
@@ -558,7 +589,7 @@ test("spawn is pending until the child starts", () => {
       }}
     />,
   );
-  const trigger = screen.getByRole("button", { name: "research · 启动中" });
+  const trigger = screen.getByRole("button", { name: "spawn_agent research · 启动中" });
   expect(trigger.getAttribute("aria-expanded")).toBe("false");
   fireEvent.click(trigger);
   expect(screen.getByText("汇总资料")).toBeTruthy();
@@ -576,8 +607,8 @@ test("a successful empty list of tasks completes", () => {
       }}
     />,
   );
-  expect(screen.getByRole("button", { name: "查看子任务 · 已完成" })).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: /查看子任务/ }));
+  expect(screen.getByRole("button", { name: "list_agents · 已完成" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /list_agents/ }));
   expect(screen.getByText("当时没有子任务")).toBeTruthy();
 });
 
@@ -598,9 +629,9 @@ test("list_agents shows an idle task without marking its latest Turn successful"
     />,
   );
 
-  fireEvent.click(screen.getByRole("button", { name: /查看子任务/ }));
+  fireEvent.click(screen.getByRole("button", { name: /list_agents/ }));
   expect(screen.getByText("worker · 空闲")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "查看子任务 · 已完成" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "list_agents · 已完成" })).toBeTruthy();
   expect(view.container.querySelector(".lucide-users")).toBeTruthy();
   expect(view.container.querySelector(".lucide-check")).toBeNull();
 });
@@ -625,7 +656,7 @@ test.each([
       }}
     />,
   );
-  fireEvent.click(screen.getByRole("button", { name: `等待子任务 · ${label}` }));
+  fireEvent.click(screen.getByRole("button", { name: `wait_agent · ${label}` }));
   const snapshot = screen.getByRole("list", { name: "当时的任务状态" });
   expect(within(snapshot).getByText("packing · 运行中")).toBeTruthy();
   expect(snapshot.querySelector('[data-status="running"], .animate-spin')).toBeNull();
@@ -647,7 +678,7 @@ test("a failed delegation result does not look like a successful wait", () => {
       }}
     />,
   );
-  fireEvent.click(screen.getByRole("button", { name: "等待子任务 · 失败" }));
+  fireEvent.click(screen.getByRole("button", { name: "wait_agent · 失败" }));
   expect(screen.getByRole("alert").textContent).toContain("子任务不可用");
 });
 
@@ -664,7 +695,7 @@ test("send_message stays a regular tool card in the sender transcript", () => {
     />,
   );
 
-  fireEvent.click(screen.getByRole("button", { name: "发送消息 · 已入队" }));
+  fireEvent.click(screen.getByRole("button", { name: "send_message · 已入队" }));
   expect(screen.getByText("请先核对成本口径。")).toBeTruthy();
   expect(screen.queryByText(/child-task/)).toBeNull();
   expect(screen.queryByRole("complementary", { name: "主 Agent 补充" })).toBeNull();
@@ -772,9 +803,16 @@ test("child thinking is a transient status in the same Subagent card across Turn
   expect(screen.getByRole("button", { name: "worker · 运行中" })).toBeTruthy();
   expect(screen.getByText("正在思考").closest("button")).toBeNull();
   expect(screen.queryByText(live.text)).toBeNull();
-  await update(10, [live, { type: "text", text: "正在执行新 Turn", state: "streaming" }]);
+  const summary = { ...live, id: "r1", text: "**核对三年预算**" };
+  await update(10, [summary]);
+  expect(await screen.findByText(/核对三年预算/)).toBeTruthy();
+  const thinking = screen.getByText("正在思考").closest('[role="status"]');
+  expect(thinking?.querySelector(".lucide-brain")).toBeTruthy();
+  expect(thinking?.textContent).toBe("正在思考 · 核对三年预算");
+  await update(11, [summary, { type: "text", text: "正在执行新 Turn", state: "streaming" }]);
   expect(await screen.findByText("正在执行新 Turn")).toBeTruthy();
   expect(screen.queryByText("正在思考")).toBeNull();
+  expect(screen.queryByText(/核对三年预算/)).toBeNull();
   expect(screen.queryByText(live.text)).toBeNull();
   parentBubble("预算按三年口径继续。");
   expect(screen.queryByRole("button", { name: "主 Agent 追加说明" })).toBeNull();
@@ -793,7 +831,7 @@ test("a follow-up shows which task received the dispatch without duplicating its
       }}
     />,
   );
-  const receipt = screen.getByRole("button", { name: "继续子任务 budget · 已派发" });
+  const receipt = screen.getByRole("button", { name: "followup_task budget · 已派发" });
   expect(receipt.getAttribute("aria-expanded")).toBe("false");
   fireEvent.click(receipt);
   expect(screen.getByText("改成五人")).toBeTruthy();

@@ -1,4 +1,3 @@
-// Copyright 2026 Vercel, Inc. and contributors. Apache-2.0, see NOTICE.
 // Pin each discovered manifest to its activation receipt, including across restarts.
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";

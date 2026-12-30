@@ -6,8 +6,9 @@ import { type ReactNode, type Ref, memo, useImperativeHandle, useLayoutEffect, u
 
 import { useTranscriptHistory, type TranscriptPage } from "../hooks/useTranscriptHistory";
 import type { ChatUIMessage } from "../lib/chat-message";
-import { ChatMessageRow, ThinkingStatus, type ChatMessageRowProps, type ChatMessageViewProps } from "./ChatMessageView";
+import { ChatMessageRow, type ChatMessageRowProps, type ChatMessageViewProps } from "./ChatMessageView";
 import { useExpandedBlocks } from "./message-blocks";
+import { ThinkingStatus } from "./ThinkingStatus";
 import { createTranscriptIndex, type TranscriptRow } from "./transcript-rows";
 
 export type ChatTranscriptHandle = { scrollToEnd: () => void };
@@ -84,7 +85,7 @@ const VirtualTranscriptRow = memo(function VirtualTranscriptRow({
       ) : row.kind === "footer" ? (
         footer
       ) : row.kind === "pending" || row.pending ? (
-        <ThinkingStatus />
+        <ThinkingStatus reasoning={row.kind === "message" ? row.reasoning : undefined} />
       ) : (
         <ChatMessageRow
           {...messageProps}

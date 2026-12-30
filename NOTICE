@@ -9,7 +9,7 @@ Adapted from https://github.com/vercel/eve/tree/d0e3b35d5692ffb5f7828160910e36c7
   Reasoning, tool details, streaming reveal, scroll and input controls adapt
   the same template and its conversation.tsx and composer.tsx components.
 - packages/eve/src/tools/tool-label.ts
-  Localized verbs and targets for the runtime tools.
+  Runtime tool labels retain SDK names and identify action targets.
 - packages/eve/src/execution/tool-port/output-budget.ts
   The runtime bounds native SDK model receipts and retains the full tool result.
 - packages/eve/src/execution/tool-port/output-budget.test.ts

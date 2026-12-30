@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import type { ChatUIMessage } from "../lib/chat-message";
 import { toolSettled, toolUiKind } from "../lib/conversation-messages";
-import { planSnapshotSchema, publishedWorkspaceFileSchema } from "../lib/generated/chat-ui";
+import { nestedToolMetadataSchema, planSnapshotSchema, publishedWorkspaceFileSchema } from "../lib/generated/chat-ui";
 import { parseToolOutcome } from "../lib/tool-outcome";
 
 type ToolPart = Extract<UIMessage["parts"][number], { toolCallId: string }>;
@@ -115,6 +115,7 @@ export function projectActiveTodoList(messages: ChatUIMessage[]): ActiveTodoList
 // Plan progress lives in the active composer surface. Approval and failure
 // states remain in the transcript because they require user action or diagnosis.
 export function visibleMessageParts(parts: ChatUIMessage["parts"]) {
+  const workflows = new Set<string>();
   return parts.map((part) => {
     // Reasoning is a transient activity, never transcript content. Sources
     // and files are positioned by the message body, outside the tool log.
@@ -129,6 +130,12 @@ export function visibleMessageParts(parts: ChatUIMessage["parts"]) {
     // ReactChatState pushes its working message before it starts publishing
     // shallow snapshots. Keep memo comparisons independent of live mutations.
     if (!isToolUIPart(part)) return part.type === "text" && part.state === "streaming" ? { ...part } : part;
+    if (getToolName(part) === "workflow") workflows.add(part.toolCallId);
+    const agent = part.toolMetadata?.agent;
+    if (agent && typeof agent === "object" && "parentCallId" in agent) {
+      const owner = nestedToolMetadataSchema.safeParse(agent).data;
+      if (owner && workflows.has(owner.parentCallId)) return null;
+    }
     if (
       toolUiKind(part) === "todo-list" &&
       (part.state === "input-streaming" ||
